@@ -136,6 +136,44 @@ public final class Mirror121 {
         }
     }
 
+    /**
+     * A player hits (`attack`) or uses one of the mods' entities with what is in their hand, as
+     * the game's ServerPlayer.attack / interactOn would: the result code (0 passed, 1 taken,
+     * 2 taken with a swing), the hand's item and count after.
+     */
+    public static Object[] entityAction(String uuid, String name, String dimension, int id, boolean attack,
+            int hand, String item, int count, boolean creative, boolean sneaking,
+            double px, double py, double pz, double yaw, double pitch) {
+        begin0();
+        try {
+            ServerLevel level = level(dimension);
+            var entity = Entities121.byId(id);
+            if (entity == null) return new Object[] {0, item, count};
+            var player = player(uuid, name, level);
+            player.setPos(px, py, pz);
+            player.setYRot((float) yaw);
+            player.setXRot((float) pitch);
+            player.setShiftKeyDown(sneaking);
+            player.gameMode.changeGameModeForPlayer(creative ? net.minecraft.world.level.GameType.CREATIVE : net.minecraft.world.level.GameType.SURVIVAL);
+            var h = hand == 1 ? net.minecraft.world.InteractionHand.OFF_HAND : net.minecraft.world.InteractionHand.MAIN_HAND;
+            var stack = item.isEmpty() || count <= 0 ? net.minecraft.world.item.ItemStack.EMPTY
+                    : new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse(item)), count);
+            player.setItemInHand(h, stack);
+            int code;
+            if (attack) {
+                player.attack(entity);
+                code = 2;
+            } else {
+                var result = player.interactOn(entity, h);
+                code = !result.consumesAction() ? 0 : result.shouldSwing() ? 2 : 1;
+            }
+            var after = player.getItemInHand(h);
+            return new Object[] {code, after.isEmpty() ? "" : BuiltInRegistries.ITEM.getKey(after.getItem()).toString(), after.getCount()};
+        } finally {
+            finish();
+        }
+    }
+
     /** What the mods' entities in `dimension` look like this tick (Render121.renderEntities), as JSON. */
     public static Object[] renderEntities(String dimension) {
         begin0();

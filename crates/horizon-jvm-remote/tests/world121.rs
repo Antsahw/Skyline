@@ -413,6 +413,30 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     let drawn = parsed.as_object().unwrap().values().filter(|m| m.as_array().is_some_and(|a| !a.is_empty())).count();
     println!("entities drawn: {drawn} of {}", last.len());
     assert!(drawn > 0, "{}", &looks[..looks.len().min(300)]);
+    // A player hits a living one of them: its health falls.
+    if let Some(mob) = last.iter().find(|e| e.health.is_some()) {
+        let before = mob.health.unwrap();
+        let hit = runtime
+            .entity_action_in_world(
+                &world,
+                ("11111111-2222-3333-4444-555555555555", "Tester"),
+                overworld,
+                mob.id,
+                true,
+                false,
+                "",
+                0,
+                false,
+                false,
+                ([mob.pos[0], mob.pos[1], mob.pos[2] + 1.5], 180.0, 0.0),
+            )
+            .unwrap();
+        assert_eq!(hit.result, 2);
+        let after = runtime.tick_entities_in_world(&world, overworld).unwrap().0;
+        let now = after.iter().find(|e| e.id == mob.id).and_then(|e| e.health);
+        println!("{} health {before} -> {now:?}", mob.kind);
+        assert!(now.is_none_or(|h| h < before), "{before} -> {now:?}");
+    }
     // A break: the mod's block goes as the game's destroyBlock runs it (onRemove), without error.
     runtime
         .before_break_in_world(

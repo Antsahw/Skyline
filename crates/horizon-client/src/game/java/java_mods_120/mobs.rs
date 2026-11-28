@@ -917,6 +917,10 @@ impl Game<'_> {
         id: i32,
         used: Option<&Interact>,
     ) -> bool {
+        #[cfg(feature = "java-mods-121")]
+        if id >= super::super::java_mods_121::mobs::FIRST_ID {
+            return self.java121_entity_action(conn, id, used);
+        }
         if !IDS.contains(&id) {
             return false;
         }

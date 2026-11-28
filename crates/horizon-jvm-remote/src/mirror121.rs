@@ -486,6 +486,54 @@ impl Runtime121 {
         Ok((entities, outcome))
     }
 
+    /// A player hits (`attack`) or uses one of the mods' entities with `item` in their hand, as
+    /// the game's `attack` / `interactOn` would; the result, the hand's stack after, and what the
+    /// call did (its loot lands as dropped items).
+    #[allow(clippy::too_many_arguments)]
+    pub fn entity_action_in_world(
+        &mut self,
+        world: &dyn World120,
+        player: (&str, &str),
+        dimension: &str,
+        id: i32,
+        attack: bool,
+        off_hand: bool,
+        item: &str,
+        count: i32,
+        creative: bool,
+        sneaking: bool,
+        stance: ([f64; 3], f64, f64),
+    ) -> Result<Used121, String> {
+        let args = [
+            Value::Str(player.0.into()),
+            Value::Str(player.1.into()),
+            Value::Str(dimension.into()),
+            Value::I32(id),
+            Value::Bool(attack),
+            Value::I32(i32::from(off_hand)),
+            Value::Str(item.into()),
+            Value::I32(count),
+            Value::Bool(creative),
+            Value::Bool(sneaking),
+            Value::F64(stance.0[0]),
+            Value::F64(stance.0[1]),
+            Value::F64(stance.0[2]),
+            Value::F64(stance.1),
+            Value::F64(stance.2),
+        ];
+        let (values, outcome) = self.in_world(world, "entityAction", &args)?;
+        match values.as_slice() {
+            [Value::I32(result), Value::Str(item), Value::I32(count)] => Ok(Used121 {
+                result: *result,
+                item: item.clone(),
+                count: *count,
+                menu: None,
+                outcome,
+            }),
+            other => Err(format!("entityAction: unexpected answer {other:?}")),
+        }
+    }
+
     /// What the mods' entities in `dimension` look like this tick, as their renderers draw them:
     /// JSON `{id: [{"tex","o","v"}...]}` as the 1.20.1 runtime answers.
     pub fn render_entities_in_world(

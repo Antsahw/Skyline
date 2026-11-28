@@ -14,6 +14,12 @@ const IDLE_EVERY: u64 = 20;
 static TYPES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// How many mobs the runtime had at the last tick.
 static LAST_COUNT: Mutex<usize> = Mutex::new(0);
+/// Where each mob was at the last tick, for reach checks.
+static POSITIONS: Mutex<Vec<(i32, [f64; 3])>> = Mutex::new(Vec::new());
+/// The 1.21.1 runtime's entity ids start here (`Entities121.FIRST_ID`).
+pub(in crate::game) const FIRST_ID: i32 = 0x7fff_0000;
+/// How far (squared, in blocks) a player may reach a mob (vanilla's interaction range plus slack).
+const REACH_SQUARED: f64 = 36.0;
 /// What was last sent, for a tick that is skipped.
 static LAST_ENTRIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -78,6 +84,8 @@ impl Game<'_> {
             entities.len(),
         );
         self.apply_java121(&dimension, &out);
+        *POSITIONS.lock().unwrap_or_else(|e| e.into_inner()) =
+            entities.iter().map(|e| (e.id, e.pos)).collect();
         if entities.is_empty() && was == 0 {
             last.clear();
             return (Vec::new(), false);
@@ -123,5 +131,99 @@ impl Game<'_> {
                 Some(false)
             }
         }
+    }
+
+    /// The server half: a connection's player attacks (`used` None) or uses one of the 1.21.1
+    /// mods' entities. False when `id` isn't theirs, for Horizon to go on; else it was handled
+    /// here: nothing for a spectator or from out of reach, else the mods' code runs it.
+    pub(in crate::game) fn java121_entity_action(
+        &mut self,
+        conn: u32,
+        id: i32,
+        used: Option<&horizon_protocol::packets::play::Interact>,
+    ) -> bool {
+        if id < FIRST_ID {
+            return false;
+        }
+        let Some(guest) = self.hub_host().hub.guest(conn) else {
+            return true;
+        };
+        if guest.spectator() {
+            return true;
+        }
+        let feet = guest.position;
+        let near = POSITIONS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(i, _)| *i == id)
+            .is_some_and(|(_, at)| {
+                (0..3).map(|i| (at[i] - feet[i]) * (at[i] - feet[i])).sum::<f64>() < REACH_SQUARED
+            });
+        if !near {
+            return true;
+        }
+        let swung = self.as_guest(conn, |g| g.java121_act_on(id, used)).flatten();
+        if used.is_some() {
+            self.lan_swing_back(conn, swung);
+        }
+        true
+    }
+
+    /// The player acting now hits or uses mod entity `id` with what's in that hand; whether the
+    /// arm swings (None when it couldn't be asked).
+    fn java121_act_on(&mut self, id: i32, used: Option<&horizon_protocol::packets::play::Interact>) -> Option<bool> {
+        let off_hand = used.is_some_and(|p| p.hand == 1);
+        let hand = if off_hand { crate::game::Hand::Off } else { crate::game::Hand::Main };
+        let held = self.with_hand(hand, |g| g.held().cloned());
+        let item = held.as_ref().map(|h| h.item.to_string()).unwrap_or_default();
+        let count = held.as_ref().map_or(0, |h| h.count as i32);
+        let dimension = self.dim.id().to_owned();
+        let actor = self.java120_actor();
+        let name = self.acting_player_name().to_owned();
+        let creative = self.mode == horizon_client::command::args::GameMode::Creative;
+        let stance = self.java120_stance().map(|s| (s.feet, f64::from(s.yaw), f64::from(s.pitch)));
+        let done = {
+            let mut guard = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+            let runtime = guard.as_mut()?;
+            runtime.entity_action_in_world(
+                &Level121(super::super::java_mods_120::Level(self)),
+                (&actor, &name),
+                &dimension,
+                id,
+                used.is_none(),
+                off_hand,
+                &item,
+                count,
+                creative,
+                used.is_some_and(|p| p.secondary),
+                stance.unwrap_or(([0.0; 3], 0.0, 0.0)),
+            )
+        };
+        let done = match done {
+            Ok(done) => done,
+            Err(e) => {
+                log::warn!("1.21.1 mods: acting on entity {id} failed: {e}");
+                return None;
+            }
+        };
+        if used.is_none() {
+            self.attack_ticks = 0;
+        }
+        self.apply_java121(&dimension, &done.outcome);
+        if (done.item.as_str(), done.count) != (item.as_str(), count) {
+            self.with_hand(hand, |g| {
+                let damage = g.held().map_or(0, |h| h.damage);
+                *g.held_mut() = (done.count > 0 && !done.item.is_empty() && done.item != "minecraft:air").then(|| {
+                    horizon_client::items::ItemStack {
+                        item: done.item.as_str().into(),
+                        count: done.count as u32,
+                        damage,
+                        extra: None,
+                    }
+                });
+            });
+        }
+        Some(done.result == 2)
     }
 }

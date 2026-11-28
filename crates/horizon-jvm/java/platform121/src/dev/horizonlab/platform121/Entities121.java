@@ -71,6 +71,15 @@ final class Entities121 implements LevelEntityGetter<Entity> {
         return add(level, entity) ? entity.getId() : -1;
     }
 
+    /** The entity with this id, in any level. */
+    static synchronized Entity byId(int id) {
+        for (Entities121 here : LEVELS.values()) {
+            Entity e = here.get(id);
+            if (e != null) return e;
+        }
+        return null;
+    }
+
     /** A tick of a level's entities, as ServerLevel.tick ticks them; the removed ones go after. */
     static void tick(Level level) {
         List<Entity> now;

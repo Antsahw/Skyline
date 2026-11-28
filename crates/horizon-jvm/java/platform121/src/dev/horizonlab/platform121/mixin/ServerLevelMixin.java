@@ -98,4 +98,11 @@ public abstract class ServerLevelMixin {
     private void horizon$raidAt(BlockPos pos, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<net.minecraft.world.entity.raid.Raid> cir) {
         if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) cir.setReturnValue(null);
     }
+
+    /** Spawn protection is the server's; a mirror level lets the mods' code interact. */
+    @Inject(method = "mayInteract", at = @At("HEAD"), cancellable = true)
+    private void horizon$mayInteract(net.minecraft.world.entity.player.Player player, BlockPos pos,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) cir.setReturnValue(true);
+    }
 }
