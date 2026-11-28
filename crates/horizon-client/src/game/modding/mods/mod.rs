@@ -1038,6 +1038,9 @@ fn with_java_content(root: &std::path::Path, sources: &ModsState) -> Option<Mods
         // So are the 1.20.1 mods' (mods-java-1.20.1/, docs/java-bridge-120.md).
         #[cfg(feature = "java-mods-120")]
         paths.extend(super::java_mods_120::content(root));
+        // And the 1.21.1 mods' (mods-java-fabric-1.21.1/, docs/java-bridge-121.md).
+        #[cfg(feature = "java-mods-121")]
+        paths.extend(super::java_mods_121::content(root));
         paths
     });
     if paths.is_empty() {

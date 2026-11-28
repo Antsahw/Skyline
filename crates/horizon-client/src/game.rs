@@ -66,11 +66,11 @@ include!(concat!(env!("OUT_DIR"), "/game_modules.rs"));
 mod host;
 mod native_hooks;
 use event_loop::EventLoopCtl;
-#[cfg(feature = "java-mods-120")]
-pub(crate) use java_mods_120::loot_table_load as java120_loot_table_load;
 use hand::interact_location;
 pub(crate) use hit::Hit;
 use horizon_client::random_source;
+#[cfg(feature = "java-mods-120")]
+pub(crate) use java_mods_120::loot_table_load as java120_loot_table_load;
 use loading_window::{
     build_renderer, loading_frame, loading_renderer, prepare_renderer_textures, start_game,
 };

@@ -227,3 +227,13 @@ skipped.
 State names between the games: a 1.21.1 mod's block state that Horizon (26.3) lacks is read as its
 block's default state (or air for a block it lacks) in the child, and written back as the block alone
 (or dropped, said once) by `States121` (`Runtime121::set_states`, from the prepared `facts.json`).
+
+## M3 progress: Horizon's client (first slice)
+
+Feature `java-mods-121` (`game/java/java_mods_121.rs`): Fabric 1.21.1 jars in `mods-java-fabric-1.21.1/`
+beside `options.txt` (NeoForge's will be `mods-java-neoforge-1.21.1/`; the loader is in the name) become
+content mods like the 1.20.1 ones: from the cache when the jars are the ones it was made from (the
+runtime then boots beside the game's start), else made with the runtime, which then stays up. The
+runtime gets Horizon's block states (`States121`). Needs `fetch121.py`'s folder and `build121.sh`'s
+platform jar. Not yet: clicks, ticks and menus from the game loop. (This module is type-checked
+against `horizon-jvm-remote`; the full client needs the audio headers this workspace lacks.)

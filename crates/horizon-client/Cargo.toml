@@ -160,6 +160,8 @@ java-mods-prototypes = ["java-mods-dev", "horizon-jvm/prototypes"]
 # crates/horizon-jvm-remote, docs/java-bridge-120.md). Off by default; with it on and no jars,
 # nothing starts.
 java-mods-120 = ["dep:horizon-jvm-remote"]
+# Fabric 1.21.1 mods from mods-java-fabric-1.21.1/, the same way (docs/java-bridge-121.md).
+java-mods-121 = ["dep:horizon-jvm-remote"]
 # Horizon's own extras over the vanilla game, for a fork that wants them out (docs/forking.md):
 # cosmetics and emotes, the "Horizon player" presence, the official server added to
 # the server list, the Horizon Settings and Mods pages and Play with Friends. Players always get
