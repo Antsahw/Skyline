@@ -29,7 +29,8 @@
     "RecipeBookComponentMixin",
     "TextureAtlasSpriteAccess",
     "SpriteContentsAccess",
-    "MinecraftMixin"
+    "MinecraftMixin",
+    "GuiSpriteManagerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

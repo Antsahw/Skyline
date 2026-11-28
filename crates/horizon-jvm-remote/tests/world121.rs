@@ -365,6 +365,13 @@ fn real_mods_blocks_place_open_menus_and_tick() {
             .unwrap();
         assert_eq!(ticked, 1, "{state}");
     }
+    // The furnace has ticked (its slot configuration is made then), and with the mods' client reload run RebornCore's theme is there and the furnace's screen draws.
+    let furnace_frame = runtime
+        .screen_frame(&world, "11111111-2222-3333-4444-555555555555", &none, [4.5, 65.0, 0.5], (427, 240), (10, 10))
+        .unwrap()
+        .expect("the furnace has a screen");
+    println!("furnace screen: {}", &furnace_frame[..furnace_frame.len().min(400)]);
+    assert!(furnace_frame.contains("techreborn") || furnace_frame.contains("reborncore"), "{furnace_frame}");
     // A break: the mod's block goes as the game's destroyBlock runs it (onRemove), without error.
     runtime
         .before_break_in_world(

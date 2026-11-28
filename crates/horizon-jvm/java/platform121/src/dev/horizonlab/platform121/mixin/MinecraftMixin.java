@@ -18,4 +18,9 @@ public abstract class MinecraftMixin {
             CallbackInfoReturnable<Function<ResourceLocation, TextureAtlasSprite>> cir) {
         cir.setReturnValue(dev.horizonlab.platform121.Sprites121.atlas(atlas));
     }
+
+    @Inject(method = "getGuiSprites()Lnet/minecraft/client/gui/GuiSpriteManager;", at = @At("HEAD"), cancellable = true)
+    private void horizon$guiSprites(CallbackInfoReturnable<net.minecraft.client.gui.GuiSpriteManager> cir) {
+        cir.setReturnValue(dev.horizonlab.platform121.Sprites121.guiManager());
+    }
 }

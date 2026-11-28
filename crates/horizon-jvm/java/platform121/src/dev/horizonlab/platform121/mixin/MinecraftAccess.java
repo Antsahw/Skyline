@@ -32,4 +32,8 @@ public interface MinecraftAccess {
     @Mutable
     @Accessor("font")
     void horizon$setFont(Font font);
+
+    @Mutable
+    @Accessor("resourceManager")
+    void horizon$setResourceManager(net.minecraft.server.packs.resources.ReloadableResourceManager manager);
 }

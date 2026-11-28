@@ -184,6 +184,12 @@ public final class Screens121 {
             }
             return screen != null;
         }
+        // The mods' client data (reload listeners) is read before their first screen is made.
+        try {
+            Resources121.manager();
+        } catch (RuntimeException | LinkageError e) {
+            System.out.println("Screens121: the client resources didn't load: " + e);
+        }
         Object constructor = dev.horizonlab.platform121.mixin.MenuScreensAccess.horizon$screens().get(menu.getType());
         if (constructor == null) {
             if (NO_SCREEN.add(String.valueOf(net.minecraft.core.registries.BuiltInRegistries.MENU.getKey(menu.getType())))) {

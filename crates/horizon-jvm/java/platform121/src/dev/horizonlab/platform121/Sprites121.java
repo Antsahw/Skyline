@@ -41,4 +41,17 @@ public final class Sprites121 {
             }
         };
     }
+
+    private static net.minecraft.client.gui.GuiSpriteManager gui;
+
+    /** The client's GUI sprites: a manager that answers by name (GuiSpriteManagerMixin). */
+    public static synchronized net.minecraft.client.gui.GuiSpriteManager guiManager() {
+        if (gui == null) gui = Mirror121.make(net.minecraft.client.gui.GuiSpriteManager.class);
+        return gui;
+    }
+
+    /** A GUI sprite by its name. */
+    public static TextureAtlasSprite gui(ResourceLocation name) {
+        return atlas(ResourceLocation.withDefaultNamespace("textures/atlas/gui.png")).apply(name);
+    }
 }

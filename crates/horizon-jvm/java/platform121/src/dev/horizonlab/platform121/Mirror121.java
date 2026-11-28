@@ -358,6 +358,7 @@ public final class Mirror121 {
             BlockEntity entity = block.newBlockEntity(pos.immutable(), state);
             if (entity != null) {
                 entity.setLevel(level);
+                onLoad(entity);
                 keep(level, key, entity, "");
                 return true;
             }
@@ -422,7 +423,10 @@ public final class Mirror121 {
         try {
             var tag = net.minecraft.nbt.TagParser.parseTag(snbt);
             BlockEntity entity = BlockEntity.loadStatic(pos.immutable(), blockState(level, pos), tag, Registries121.provider());
-            if (entity != null) entity.setLevel(level);
+            if (entity != null) {
+                entity.setLevel(level);
+                onLoad(entity);
+            }
             return entity;
         } catch (Exception e) {
             System.err.println("Mirror121: the block entity at " + pos.toShortString() + " didn't load: " + e);
@@ -430,9 +434,21 @@ public final class Mirror121 {
         }
     }
 
+    /** A chunk tells the mods a block entity is in the level (Fabric's BLOCK_ENTITY_LOAD: a machine makes its slot configuration). */
+    private static void onLoad(BlockEntity entity) {
+        try {
+            if (entity.getLevel() instanceof ServerLevel server) {
+                net.fabricmc.fabric.api.event.lifecycle.v1.ServerBlockEntityEvents.BLOCK_ENTITY_LOAD.invoker().onLoad(entity, server);
+            }
+        } catch (RuntimeException | LinkageError e) {
+            System.err.println("Mirror121: the block entity at " + entity.getBlockPos().toShortString() + " failed to load: " + e);
+        }
+    }
+
     /** Level.setBlockEntity: a mod's own, for this call and for Horizon when it ends. */
     public static synchronized void addBlockEntity(Level level, BlockEntity entity) {
         entity.setLevel(level);
+        onLoad(entity);
         keep(level, entity.getBlockPos().asLong(), entity, "");
     }
 
