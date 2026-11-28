@@ -181,5 +181,6 @@ when a mod changed them (tested with a chest). A hollow server (`Server121`) giv
 levels the registries as vanilla's WorldLoader makes them (worldgen and dimensions from the data packs,
 mods' included), the reloadable data (recipes, loot, tags bound, advancements) and `registryAccess()`.
 A mirror player (a real `ServerPlayer` on the hollow server, no connection) uses items on
-blocks through vanilla's own game mode (`useBlock`; tested with a lever). Next: ticks, entities,
-menus/screens (M3).
+blocks through vanilla's own game mode (`useBlock`; tested with a lever). Block entities tick with their
+blocks' own tickers (`tickBlockEntities`; a furnace with ore and coal lights itself). Next: random and
+scheduled block ticks, entities, menus/screens (M3).

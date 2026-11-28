@@ -430,6 +430,40 @@ public final class Mirror121 {
         return new Object[] {code, BuiltInRegistries.ITEM.getKey(after.getItem()).toString(), after.getCount()};
     }
 
+    private static final Set<String> TICK_FAILED = new HashSet<>();
+
+    /**
+     * One tick of the block entities at {@code positions} (x, y, z each): each is loaded from
+     * Horizon as a chunk would load it, its block's own ticker run once, and what changed goes back
+     * when the call ends. A type whose tick throws is said once and left out from then on, so one
+     * mod's bad tick doesn't stop the rest. How many were ticked.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static Object[] tickBlockEntities(String dimension, int[] positions) {
+        begin0();
+        ServerLevel level = level(dimension);
+        int ticked = 0;
+        for (int i = 0; i + 2 < positions.length; i += 3) {
+            BlockPos pos = new BlockPos(positions[i], positions[i + 1], positions[i + 2]);
+            BlockState state = blockState(level, pos);
+            if (!(state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock block)) continue;
+            BlockEntity entity = blockEntity(level, pos);
+            if (entity == null) continue;
+            String kind = String.valueOf(BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(entity.getType()));
+            if (TICK_FAILED.contains(kind)) continue;
+            net.minecraft.world.level.block.entity.BlockEntityTicker ticker = block.getTicker(level, state, entity.getType());
+            if (ticker == null) continue;
+            try {
+                ticker.tick(level, pos, blockState(level, pos), entity);
+                ticked++;
+            } catch (RuntimeException | LinkageError e) {
+                if (TICK_FAILED.add(kind)) System.err.println("Mirror121: the tick of " + kind + " failed, and is left out from now on: " + e);
+            }
+        }
+        finish();
+        return new Object[] {ticked};
+    }
+
     private static void begin0() {
         begin();
     }

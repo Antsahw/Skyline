@@ -292,5 +292,31 @@ fn a_mirror_level_places_and_reads_blocks_through_the_games_own_calls() {
             .unwrap()
             .contains("powered=true")
     );
+    // A block entity's tick, from vanilla's own ticker: a furnace given an ore and a fuel starts
+    // to burn and lights itself (the recipes are the server's own data).
+    let furnace = "minecraft:furnace[facing=north,lit=false]";
+    assert!(runtime.place(overworld, [12, 64, 12], furnace).unwrap());
+    assert!(
+        runtime
+            .set_slot(overworld, [12, 64, 12], 0, "minecraft:raw_iron", 1)
+            .unwrap()
+    );
+    assert!(
+        runtime
+            .set_slot(overworld, [12, 64, 12], 1, "minecraft:coal", 1)
+            .unwrap()
+    );
+    assert_eq!(
+        runtime
+            .tick_block_entities(overworld, &[[12, 64, 12], [13, 64, 12]])
+            .unwrap(),
+        1
+    );
+    assert!(
+        runtime
+            .block_at(overworld, [12, 64, 12])
+            .unwrap()
+            .contains("lit=true")
+    );
     runtime.stop();
 }

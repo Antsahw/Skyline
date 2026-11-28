@@ -102,6 +102,7 @@ public final class Boot121 implements RemoteRuntime {
             case "blockAt":
             case "place":
             case "useBlock":
+            case "tickBlockEntities":
             case "serverData":
             case "entityAt":
             case "setSlot":

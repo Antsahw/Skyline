@@ -321,6 +321,27 @@ impl Runtime121 {
         }
     }
 
+    /// One tick of the block entities at `positions` of a mirror level, with their blocks' own
+    /// tickers; how many were ticked.
+    pub fn tick_block_entities(
+        &mut self,
+        dimension: &str,
+        positions: &[[i32; 3]],
+    ) -> Result<i32, String> {
+        let mut handler = Phase1 {
+            log: self.inner.log.clone(),
+        };
+        let flat: Vec<i32> = positions.iter().flatten().copied().collect();
+        let args = [Value::Str(dimension.into()), Value::I32s(flat)];
+        let values = self
+            .inner
+            .call_values("tickBlockEntities", &args, &mut handler)?;
+        match values.as_slice() {
+            [Value::I32(n)] => Ok(*n),
+            other => Err(format!("tickBlockEntities: unexpected answer {other:?}")),
+        }
+    }
+
     /// Says goodbye and waits for the process to end.
     pub fn stop(self) {
         self.inner.stop();
