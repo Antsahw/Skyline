@@ -421,6 +421,71 @@ impl Runtime121 {
         }
     }
 
+    /// The mods' entity types (not vanilla's), by id: what `/summon` may make in the runtime.
+    pub fn mod_entity_types(&mut self) -> Result<Vec<String>, String> {
+        match self.call_answers("modEntityTypes", &[])?.first() {
+            Some(Value::Strs(types)) => Ok(types.clone()),
+            other => Err(format!("modEntityTypes: answer {other:?}")),
+        }
+    }
+
+    /// Makes one of the mods' entities as `/summon` does; its id, or `None` when it wasn't made.
+    pub fn spawn_entity_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        kind: &str,
+        pos: [f64; 3],
+        yaw: f64,
+    ) -> Result<(Option<i32>, Outcome), String> {
+        let args = [
+            Value::Str(dimension.into()),
+            Value::Str(kind.into()),
+            Value::F64(pos[0]),
+            Value::F64(pos[1]),
+            Value::F64(pos[2]),
+            Value::F64(yaw),
+        ];
+        let (values, outcome) = self.in_world(world, "spawnEntity", &args)?;
+        match values.first() {
+            Some(Value::I32(id)) => Ok(((*id >= 0).then_some(*id), outcome)),
+            other => Err(format!("spawnEntity: answer 0 is {other:?}")),
+        }
+    }
+
+    /// A tick of the mods' entities in `dimension` (their AI, paths and physics, on Horizon's
+    /// blocks), and where they are after.
+    pub fn tick_entities_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+    ) -> Result<(Vec<crate::mirror120::ModEntity>, Outcome), String> {
+        let (values, outcome) =
+            self.in_world(world, "tickEntities", &[Value::Str(dimension.into())])?;
+        let (Some(Value::F64s(numbers)), Some(Value::Strs(kinds)), Some(Value::Strs(categories))) =
+            (values.first(), values.get(1), values.get(2))
+        else {
+            return Err(format!("tickEntities: answers {values:?}"));
+        };
+        let entities = numbers
+            .chunks_exact(11)
+            .zip(kinds)
+            .zip(categories)
+            .map(|((n, kind), category)| crate::mirror120::ModEntity {
+                id: n[0] as i32,
+                kind: kind.clone(),
+                pos: [n[1], n[2], n[3]],
+                rot: [n[4] as f32, n[5] as f32, n[6] as f32, n[7] as f32],
+                size: [n[8] as f32, n[9] as f32],
+                health: (n[10] >= 0.0).then_some(n[10] as f32),
+                category: category.clone(),
+                is_mob: false,
+                persistent: false,
+            })
+            .collect();
+        Ok((entities, outcome))
+    }
+
     /// A payload Horizon's server half sent the player, for the receiver the mods' client half
     /// registered (`ClientPlayNetworking`). Whether one took it.
     pub fn client_packet(

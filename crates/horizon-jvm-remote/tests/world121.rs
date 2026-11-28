@@ -389,6 +389,25 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         .render_block_entities(&world, overworld, &[0, 64, 0, 4, 64, 0])
         .unwrap();
     println!("block entity renderers: {}", &drawn_entities[..drawn_entities.len().min(300)]);
+    // The mods' entity types are known, and one of them lives and ticks in the mirror level.
+    let kinds = runtime.mod_entity_types().unwrap();
+    println!("mod entity types: {} e.g. {:?}", kinds.len(), kinds.first());
+    assert!(!kinds.is_empty());
+    let mut made = 0;
+    for kind in kinds.iter().take(40) {
+        let (id, _) = runtime.spawn_entity_in_world(&world, overworld, kind, [8.5, 65.0, 8.5], 0.0).unwrap();
+        if id.is_some() {
+            made += 1;
+        }
+    }
+    println!("entities made: {made}");
+    assert!(made > 0);
+    let mut last = Vec::new();
+    for _ in 0..5 {
+        last = runtime.tick_entities_in_world(&world, overworld).unwrap().0;
+    }
+    println!("entities after 5 ticks: {}, e.g. {:?}", last.len(), last.first().map(|e| (&e.kind, e.pos, e.health)));
+    assert!(last.len() <= made && !last.is_empty());
     // A break: the mod's block goes as the game's destroyBlock runs it (onRemove), without error.
     runtime
         .before_break_in_world(

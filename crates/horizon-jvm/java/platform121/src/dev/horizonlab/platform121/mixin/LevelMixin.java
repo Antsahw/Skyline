@@ -42,10 +42,25 @@ public abstract class LevelMixin {
         if (horizon$mirror()) cir.setReturnValue(!((Level) (Object) this).isOutsideBuildHeight(pos));
     }
 
+    /**
+     * What an entity moving through a mirror level collides with: the level itself, whose blocks
+     * are Horizon's. The chunk vanilla asks for is none here, which would let it fall through.
+     */
+    @Inject(method = "getChunkForCollisions", at = @At("HEAD"), cancellable = true)
+    private void horizon$collisions(int x, int z, CallbackInfoReturnable<net.minecraft.world.level.BlockGetter> cir) {
+        if (horizon$mirror()) cir.setReturnValue((Level) (Object) this);
+    }
+
     /** No profiler: the constructor that sets it never ran. */
     @Inject(method = "getProfiler", at = @At("HEAD"), cancellable = true)
     private void horizon$profiler(CallbackInfoReturnable<net.minecraft.util.profiling.ProfilerFiller> cir) {
         if (horizon$mirror()) cir.setReturnValue(net.minecraft.util.profiling.InactiveProfiler.INSTANCE);
+    }
+
+    /** What a mob's goal selectors read the profiler through (the field was never set). */
+    @Inject(method = "getProfilerSupplier", at = @At("HEAD"), cancellable = true)
+    private void horizon$profilerSupplier(CallbackInfoReturnable<java.util.function.Supplier<net.minecraft.util.profiling.ProfilerFiller>> cir) {
+        if (horizon$mirror()) cir.setReturnValue(() -> net.minecraft.util.profiling.InactiveProfiler.INSTANCE);
     }
 
     /** Neighbour updates are Horizon's to run. */

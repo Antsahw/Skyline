@@ -80,7 +80,7 @@ public abstract class ServerLevelMixin {
     @Inject(method = "getEntities()Lnet/minecraft/world/level/entity/LevelEntityGetter;", at = @At("HEAD"), cancellable = true)
     private void horizon$entities(org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<net.minecraft.world.level.entity.LevelEntityGetter<net.minecraft.world.entity.Entity>> cir) {
         if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) {
-            cir.setReturnValue(dev.horizonlab.platform121.Mirror121.noEntities());
+            cir.setReturnValue(dev.horizonlab.platform121.Mirror121.entities((ServerLevel) (Object) this));
         }
     }
 
@@ -91,5 +91,11 @@ public abstract class ServerLevelMixin {
         if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) {
             cir.setReturnValue(dev.horizonlab.platform121.Mirror121.addEntity((ServerLevel) (Object) this, entity));
         }
+    }
+
+    /** A mirror level has no raids: Horizon has none to hand the mods yet. */
+    @Inject(method = "getRaidAt", at = @At("HEAD"), cancellable = true)
+    private void horizon$raidAt(BlockPos pos, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<net.minecraft.world.entity.raid.Raid> cir) {
+        if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) cir.setReturnValue(null);
     }
 }

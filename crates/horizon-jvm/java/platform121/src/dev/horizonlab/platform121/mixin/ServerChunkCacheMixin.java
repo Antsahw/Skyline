@@ -28,4 +28,17 @@ public abstract class ServerChunkCacheMixin {
         cir.setReturnValue(dev.horizonlab.platform121.Mirror121.lightEngine(
                 ((dev.horizonlab.platform121.mixin.ServerChunkCacheAccess) this).horizon$getLevel()));
     }
+
+    /** Nobody watches a mirror level's chunks: what would be sent to those who do is Horizon's. */
+    @Inject(method = "broadcast", at = @At("HEAD"), cancellable = true)
+    private void horizon$broadcast(net.minecraft.world.entity.Entity entity, net.minecraft.network.protocol.Packet<?> packet,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        ci.cancel();
+    }
+
+    @Inject(method = "broadcastAndSend", at = @At("HEAD"), cancellable = true)
+    private void horizon$broadcastAndSend(net.minecraft.world.entity.Entity entity, net.minecraft.network.protocol.Packet<?> packet,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        ci.cancel();
+    }
 }

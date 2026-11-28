@@ -114,6 +114,40 @@ public final class Mirror121 {
         return NoEntities121.INSTANCE;
     }
 
+    /** The entities of a mirror level: the mods' own (Entities121), nobody else's. */
+    public static net.minecraft.world.level.entity.LevelEntityGetter<net.minecraft.world.entity.Entity> entities(Level level) {
+        return Entities121.of(level);
+    }
+
+    /** The mods' entity types ("ns:name"), sorted. */
+    public static Object[] modEntityTypes() {
+        return new Object[] {BuiltInRegistries.ENTITY_TYPE.keySet().stream()
+                .filter(id -> !"minecraft".equals(id.getNamespace()))
+                .map(Object::toString).sorted().toArray(String[]::new)};
+    }
+
+    /** Makes one of the mods' entities (Entities121.spawn): {id} or {-1}. */
+    public static Object[] spawnEntity(String dimension, String type, double x, double y, double z, double yaw) {
+        begin0();
+        try {
+            return new Object[] {Entities121.spawn(level(dimension), type, x, y, z, yaw)};
+        } finally {
+            finish();
+        }
+    }
+
+    /** A tick of the mods' entities in `dimension` and where they are after (Entities121.snapshot). */
+    public static Object[] tickEntities(String dimension) {
+        begin0();
+        try {
+            ServerLevel level = level(dimension);
+            Entities121.tick(level);
+            return Entities121.snapshot(level);
+        } finally {
+            finish();
+        }
+    }
+
     /** What the standalone mirror was told to do, for tests (with Horizon behind it these are events it applies). */
     private static final java.util.List<String> EMITTED = new java.util.ArrayList<>();
 
@@ -162,6 +196,7 @@ public final class Mirror121 {
             emit("spawnXp", new Object[] {dimension(level), orb.getX(), orb.getY(), orb.getZ(), orb.getValue()});
             return true;
         }
+        if (Entities121.modded(entity)) return Entities121.add(level, entity);
         if (!(entity instanceof net.minecraft.world.entity.item.ItemEntity dropped)) {
             String kind = String.valueOf(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
             if (TURNED_AWAY.add(kind)) System.err.println("Mirror121: a mod put a " + kind + " into the world; only dropped items arrive so far");
