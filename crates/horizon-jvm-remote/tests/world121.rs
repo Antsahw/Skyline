@@ -434,3 +434,62 @@ fn a_mods_payloads_go_both_ways() {
     assert!(!taken);
     runtime.stop();
 }
+
+/// The real mods' content as Horizon content folders (M4): each jar carried with its models,
+/// textures, lang and data under its own namespace. Needs `HORIZON_121_MODS` like the test above.
+#[test]
+fn real_mods_content_is_carried_with_its_assets() {
+    let Some(mods) = std::env::var_os("HORIZON_121_MODS").map(PathBuf::from) else {
+        eprintln!("HORIZON_121_MODS is not set (skipping)");
+        return;
+    };
+    let jars: Vec<PathBuf> = std::fs::read_dir(&mods)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "jar"))
+        .collect();
+    let Some(mut runtime) = boot("mods-content", Some(mods)) else {
+        return;
+    };
+    let cache = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content121");
+    let folders = horizon_jvm_remote::content121::build(&mut runtime, &jars, None, &cache, &|l| {
+        println!("{l}")
+    })
+    .unwrap();
+    println!("content folders: {folders:?}");
+    runtime.stop();
+    assert!(!folders.is_empty());
+    let find = |name: &str| {
+        folders
+            .iter()
+            .find(|f| f.to_string_lossy().contains(name))
+            .unwrap_or_else(|| panic!("no content folder for {name}: {folders:?}"))
+    };
+    let tints = std::fs::read_to_string(cache.join(horizon_jvm_remote::content120::BLOCK_TINTS))
+        .expect("the mods' block tints were written");
+    let tints: serde_json::Value = serde_json::from_str(&tints).unwrap();
+    println!("block tints: {tints}");
+    let delight = find("farmersdelight");
+    let has = |root: &PathBuf, tail: &str| {
+        walk(root).iter().any(|p| p.to_string_lossy().ends_with(tail))
+    };
+    assert!(has(delight, "models/block/stove.json") || has(delight, "blockstates/stove.json"), "no stove model in {delight:?}");
+    assert!(has(delight, "textures/block/stove_top.png") || has(delight, "textures/gui/cooking_pot.png"), "no textures in {delight:?}");
+}
+
+fn walk(root: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(read) = std::fs::read_dir(&dir) else { continue };
+        for entry in read.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    out
+}

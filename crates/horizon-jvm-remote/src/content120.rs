@@ -780,7 +780,7 @@ fn spawn_eggs(eggs: &str, textures: &Path, carried: &[PathBuf]) -> usize {
 /// none]}`, their ItemColors: a leaves item's foliage green). 26.3 tints in the item's
 /// definition, so each such item's gets the colours as constants on its model (a definition
 /// made for it when the carry-over gave none). How many items.
-fn item_tints(tints: &str, carried: &[PathBuf]) -> usize {
+pub(crate) fn item_tints(tints: &str, carried: &[PathBuf]) -> usize {
     let Ok(serde_json::Value::Object(tints)) = serde_json::from_str(tints) else {
         return 0;
     };

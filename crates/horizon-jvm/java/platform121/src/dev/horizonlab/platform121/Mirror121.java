@@ -791,6 +791,16 @@ public final class Mirror121 {
         TITLES.put(player, title);
     }
 
+    /** The mods' block tints (Tints121.blocks) as JSON, for the mesher. */
+    public static Object[] blockTints() {
+        return new Object[] {Tints121.blocks()};
+    }
+
+    /** The mods' item tints (Tints121.items) as JSON. */
+    public static Object[] itemTints() {
+        return new Object[] {Tints121.items()};
+    }
+
     /**
      * One frame of the screen of the menu a player has open, as Horizon's screen operations (JSON),
      * the window `width` by `height` and the mouse at (`mouseX`, `mouseY`). The player's 36 main

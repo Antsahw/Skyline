@@ -129,6 +129,19 @@ fn keep(mut runtime: Runtime121, resources: &Path) {
     }
 }
 
+/// Hands the mods' block tints in the content cache to the mesher (waystones' dyed stones, a
+/// jar's water colour).
+fn remember_tints(cache: &Path) {
+    let Ok(json) = std::fs::read_to_string(cache.join(horizon_jvm_remote::content120::BLOCK_TINTS))
+    else {
+        return;
+    };
+    match horizon_client::mesher::set_mod_tints(&json) {
+        Ok(n) => log::info!("1.21.1 mods: tints of {n} block(s)"),
+        Err(e) => log::warn!("1.21.1 mods: their block tints were not read: {e}"),
+    }
+}
+
 fn remember_namespaces(folders: &[PathBuf]) {
     let names: HashSet<String> = folders
         .iter()
@@ -153,6 +166,7 @@ pub(in crate::game) fn content(base: &Path) -> Vec<PathBuf> {
     if let Some(folders) = content121::cached(&stamped(&jars), &cache) {
         log::info!("1.21.1 mods: {} content mod(s) from the cache", folders.len());
         remember_namespaces(&folders);
+        remember_tints(&cache);
         // Their code: the runtime boots beside the game's start (clicks pass until it's up).
         let (dir, home) = (dir.clone(), home.clone());
         let started = std::thread::Builder::new()
@@ -187,6 +201,7 @@ pub(in crate::game) fn content(base: &Path) -> Vec<PathBuf> {
                 started.elapsed().as_millis()
             );
             remember_namespaces(&folders);
+            remember_tints(&cache);
             folders
         }
         Err(e) => {

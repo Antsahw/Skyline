@@ -14,13 +14,13 @@
 
 use crate::boot121::Runtime121;
 use crate::content120::{
-    carried, creative_tabs, entries_crc, foods, mob_effects, nested_jars, trades,
-    vanilla_as_in_26_3,
+    BLOCK_TINTS, carried, creative_tabs, entries_crc, foods, item_tints, mob_effects, nested_jars,
+    trades, vanilla_as_in_26_3,
 };
 use std::path::{Path, PathBuf};
 
 /// The version of what this module writes: bump it when the facts or the carry-over change.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 /// The stamp of a set of jars: their names, sizes and modification times, and [`FORMAT`]. The
 /// bridge's own platform jar is written again by every `build121.sh` run: by what is in it.
@@ -133,6 +133,23 @@ pub fn build(
         log(format!(
             "1.21.1 mods' content: {tabs} creative tab(s) of their own"
         ));
+    }
+    // The colours the mods tint their blocks and items with (Fabric's ColorProviderRegistry).
+    match runtime.call_with("blockTints", &[]) {
+        Ok(tints) => std::fs::write(cache.join(BLOCK_TINTS), tints)
+            .map_err(|e| format!("{BLOCK_TINTS}: {e}"))?,
+        Err(e) => log(format!("1.21.1 mods' content: their block tints were not read: {e}")),
+    }
+    match runtime.call_with("itemTints", &[]) {
+        Ok(tints) => {
+            let tinted = item_tints(&tints, &carried(&work));
+            if tinted > 0 {
+                log(format!(
+                    "1.21.1 mods' content: {tinted} item(s) tinted as their code tints them"
+                ));
+            }
+        }
+        Err(e) => log(format!("1.21.1 mods' content: their item tints were not read: {e}")),
     }
     let _ = std::fs::remove_dir_all(&instance);
     std::fs::write(cache.join("stamp"), stamp(jars)).map_err(|e| format!("stamp: {e}"))?;
