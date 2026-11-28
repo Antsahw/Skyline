@@ -94,6 +94,11 @@ impl Handler for InWorld<'_> {
                         .map_or(Value::Null, Value::Str),
                 ])
             }
+            "light" => {
+                let (x, y, z) = (int(&args, 1)?, int(&args, 2)?, int(&args, 3)?);
+                let light = self.world.light(dimension, x, y, z).unwrap_or(0xF0);
+                Ok(vec![Value::I32(i32::from(light))])
+            }
             "blockEntity" => {
                 let (x, y, z) = (int(&args, 1)?, int(&args, 2)?, int(&args, 3)?);
                 Ok(vec![
@@ -394,6 +399,29 @@ impl Runtime121 {
         {
             [Value::Str(json)] => serde_json::from_str(json).map_err(|e| e.to_string()),
             other => Err(format!("commandTree: unexpected answer {other:?}")),
+        }
+    }
+
+    /// Block ticks at `positions` of Horizon's world: `random` false runs the scheduled tick a
+    /// block asked for, true the random tick (a crop grows, a sapling tries to); how many ran,
+    /// and what they did.
+    pub fn tick_blocks_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        positions: &[[i32; 3]],
+        random: bool,
+    ) -> Result<(i32, Outcome), String> {
+        let flat: Vec<i32> = positions.iter().flatten().copied().collect();
+        let args = [
+            Value::Str(dimension.into()),
+            Value::I32s(flat),
+            Value::I32(i32::from(random)),
+        ];
+        let (values, outcome) = self.in_world(world, "tickBlocks", &args)?;
+        match values.as_slice() {
+            [Value::I32(n)] => Ok((*n, outcome)),
+            other => Err(format!("tickBlocks: unexpected answer {other:?}")),
         }
     }
 

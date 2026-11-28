@@ -4569,6 +4569,8 @@ impl Game<'_> {
         #[cfg(feature = "java-mods-121")]
         self.tick_java121();
         #[cfg(feature = "java-mods-121")]
+        self.tick_java121_random();
+        #[cfg(feature = "java-mods-121")]
         self.tick_java121_commands();
         #[cfg(feature = "java-mods-120")]
         self.tell_java120_keys();

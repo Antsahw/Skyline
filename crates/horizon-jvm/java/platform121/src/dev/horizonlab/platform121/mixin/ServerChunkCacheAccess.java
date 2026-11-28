@@ -19,4 +19,7 @@ public interface ServerChunkCacheAccess {
     @Mutable
     @Accessor("chunkMap")
     void horizon$setChunkMap(net.minecraft.server.level.ChunkMap map);
+
+    @Accessor("level")
+    net.minecraft.server.level.ServerLevel horizon$getLevel();
 }

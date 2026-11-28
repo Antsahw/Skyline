@@ -288,6 +288,20 @@ public final class Mirror121 {
         return state;
     }
 
+    /** The light at a position as Horizon says it (sky << 4 | block); full sky light where it doesn't. */
+    public static synchronized int light(Level level, BlockPos pos) {
+        if (standalone) return 0xF0;
+        Object[] answer = call.apply("light", new Object[] {dimension(level), pos.getX(), pos.getY(), pos.getZ()});
+        return answer != null && answer.length > 0 && answer[0] instanceof Integer i ? i : 0xF0;
+    }
+
+    private static final Map<Level, Light121> LIGHTS = new java.util.IdentityHashMap<>();
+
+    /** The light engine of a mirror level (ServerChunkCacheMixin). */
+    public static synchronized net.minecraft.server.level.ThreadedLevelLightEngine lightEngine(Level level) {
+        return LIGHTS.computeIfAbsent(level, Light121::of);
+    }
+
     /** Level.setBlock on a mirror level: kept for this call, sent to Horizon at its end. */
     public static synchronized boolean setBlock(Level level, BlockPos pos, BlockState state, int flags) {
         if (level.isOutsideBuildHeight(pos)) return false;

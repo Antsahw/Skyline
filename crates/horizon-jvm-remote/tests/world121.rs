@@ -73,6 +73,8 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
         (1, 64, 1),
         "minecraft:lever[face=floor,facing=north,powered=false]".to_string(),
     );
+    blocks.insert((5, 64, 5), "minecraft:farmland[moisture=7]".to_string());
+    blocks.insert((5, 65, 5), "minecraft:wheat[age=0]".to_string());
     let world = Fake {
         blocks,
         sounds: Default::default(),
@@ -135,6 +137,28 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
     let tree = runtime.command_tree(&["setblock".to_string()]).unwrap();
     assert_eq!(tree["type"], "root");
     assert!(tree["children"]["setblock"].is_object(), "{tree}");
+    // A random tick on a block that has none does nothing; on the lever (no random tick) neither.
+    let (ran, _) = runtime
+        .tick_blocks_in_world(&world, overworld, &[[1, 64, 1]], true)
+        .unwrap();
+    assert_eq!(ran, 0);
+    // A crop's random tick runs the block's own code: it grows, as a set block for Horizon.
+    let mut grown = false;
+    for _ in 0..200 {
+        let (ran, out) = runtime
+            .tick_blocks_in_world(&world, overworld, &[[5, 65, 5]], true)
+            .unwrap();
+        assert_eq!(ran, 1);
+        if out
+            .set
+            .iter()
+            .any(|s| s.state.starts_with("minecraft:wheat[age="))
+        {
+            grown = true;
+            break;
+        }
+    }
+    assert!(grown, "wheat never grew");
     // A break event with no listener changes nothing.
     let broke = runtime
         .after_break_in_world(

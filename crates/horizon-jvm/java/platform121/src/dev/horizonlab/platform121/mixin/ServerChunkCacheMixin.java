@@ -22,4 +22,10 @@ public abstract class ServerChunkCacheMixin {
     private void horizon$chunkNow(int x, int z, CallbackInfoReturnable<net.minecraft.world.level.chunk.LevelChunk> cir) {
         cir.setReturnValue(null);
     }
+
+    @Inject(method = "getLightEngine()Lnet/minecraft/server/level/ThreadedLevelLightEngine;", at = @At("HEAD"), cancellable = true)
+    private void horizon$light(CallbackInfoReturnable<net.minecraft.server.level.ThreadedLevelLightEngine> cir) {
+        cir.setReturnValue(dev.horizonlab.platform121.Mirror121.lightEngine(
+                ((dev.horizonlab.platform121.mixin.ServerChunkCacheAccess) this).horizon$getLevel()));
+    }
 }

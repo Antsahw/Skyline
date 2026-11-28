@@ -43,20 +43,20 @@ Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon
 
 ## Milestones
 
-Overall: about 45% (2026-11-28). Each milestone's share is a rough count of its items done.
+Overall: about 47% (2026-11-28). Each milestone's share is a rough count of its items done.
 
 | | What | Done |
 |---|---|---|
 | M1 | Fabric 1.21.1 boots hidden in its own JVM and reports | 100% |
-| M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, commands, real mods | 83% |
-| M3 | Horizon's game hooked to it: content, clicks, ticks, break events, commands, items, payloads | 60% |
+| M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, commands, real mods | 86% |
+| M3 | Horizon's game hooked to it: content, clicks, random ticks, break events, commands, items, payloads | 65% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 0% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 5% |
 | M6 | Screens: a menu's slots and a mod's screen shown and synced | 0% |
 | M7 | NeoForge 1.21.1 as another child | 0% |
 | M8 | A real pack played end to end; performance; the bugs that shows | 0% |
 
-### M2 (83%)
+### M2 (86%)
 - [x] carry-over of content, block/block entity mirror, server and data packs, players, game-mode use
 - [x] block/block entity ticks, menus and clicks, item and xp drops, payload networking, lifecycle events
 - [x] block states Horizon lacks (both ways)
@@ -67,7 +67,7 @@ Overall: about 45% (2026-11-28). Each milestone's share is a rough count of its 
 - [ ] advancements, scoreboard
 - [ ] chunk generator stub (the last tolerated `SERVER_STARTED` listener)
 
-### M3 (60%)
+### M3 (65%)
 - [x] feature `java-mods-121`, content from the cache or made, runtime kept
 - [x] right-click on a mod's block or item (`java121_use_block`)
 - [x] ticking the mods' block entities and the server tick events from the game loop (`tick_java121`)
@@ -75,7 +75,8 @@ Overall: about 45% (2026-11-28). Each milestone's share is a rough count of its 
 - [x] items and block entities cross in 1.21.1's form: drops read at data version 3955 and brought up (`stack_from_121`); vanilla block entities go to the mods as 26.3 writes them, not 1.20.1's (`Level121`; component names 26.3 renamed are not mapped back yet)
 - [x] recipes of vanilla types carry as 26.3 reads them (the mods' own recipe types need their runtime: M5)
 - [ ] the mods' own break and place hooks (`onRemove`, `setPlacedBy`) and their drops
-- [ ] block ticks and random ticks
+- [x] random ticks of the mods' blocks near the player at vanilla's density (`tick_java121_random`; a wheat plant grows in the mirror test, reading Horizon's light through `Light121`)
+- [ ] scheduled block ticks the mods ask for (`scheduleTick`): kept in the runtime, to be taken and run on time
 - [ ] payloads: Horizon's players' packets to the runtime, and the runtime's to them
 - [x] commands in the client: a player's line for a mod's command runs in the runtime as them, the tree is merged into Horizon's (`KEY_121`), what it said goes to their chat (shared with the 1.20.1 glue; untested here, the client doesn't build in this workspace)
 - [ ] a game test of the whole path (needs a machine that builds the client)

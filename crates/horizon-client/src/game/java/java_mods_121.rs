@@ -631,3 +631,62 @@ impl super::Game<'_> {
         true
     }
 }
+
+/// How many positions around the player are tried for a random tick each game tick: about the
+/// density vanilla's `randomTickSpeed` 3 gives (3 per 4096 blocks) over 64 x 64 x 24 blocks.
+const RANDOM_SAMPLES: usize = 72;
+
+impl super::Game<'_> {
+    /// The random ticks of the 1.21.1 mods' blocks near the player (a crop grows, a sapling tries
+    /// to): positions tried at vanilla's density, those of the mods' blocks sent to their code.
+    pub(in crate::game) fn tick_java121_random(&mut self) {
+        if self.remote.is_some() || NAMESPACES.read().unwrap_or_else(|e| e.into_inner()).is_none() {
+            return;
+        }
+        let Some(p) = self.player.as_ref() else {
+            return;
+        };
+        let centre = [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32];
+        // xorshift, seeded by the game time: no two ticks try the same positions.
+        let mut state = (self.world.game_time as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut next = |range: i32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % range as u64) as i32
+        };
+        let registry = self.pack.assets.registry;
+        let mut positions: Vec<[i32; 3]> = Vec::new();
+        for _ in 0..RANDOM_SAMPLES {
+            let (x, y, z) = (centre[0] + next(64) - 32, centre[1] + next(24) - 12, centre[2] + next(64) - 32);
+            if !self.world.loaded(x, z) {
+                continue;
+            }
+            if owns(&super::java_mods_120::state_name(registry, self.world.block(x, y, z))) {
+                positions.push([x, y, z]);
+            }
+        }
+        if positions.is_empty() {
+            return;
+        }
+        let dimension = self.dim.id().to_owned();
+        let ticked = {
+            let Ok(mut guard) = RUNTIME.try_lock() else {
+                return;
+            };
+            let Some(runtime) = guard.as_mut() else {
+                return;
+            };
+            runtime.tick_blocks_in_world(
+                &Level121(super::java_mods_120::Level(self)),
+                &dimension,
+                &positions,
+                true,
+            )
+        };
+        match ticked {
+            Ok((_, out)) => self.apply_java121(&dimension, &out),
+            Err(e) => tick_failed_once(&e),
+        }
+    }
+}
