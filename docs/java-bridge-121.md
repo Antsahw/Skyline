@@ -184,5 +184,5 @@ A mirror player (a real `ServerPlayer` on the hollow server, no connection) uses
 blocks through vanilla's own game mode (`useBlock`; tested with a lever). Block entities tick with their
 blocks' own tickers (`tickBlockEntities`; a furnace with ore and coal lights itself). Scheduled and random block ticks
 (`tickBlocks`; a lit lamp switches off). A click that opens a menu reports its type and title
-(a chest: `minecraft:generic_9x3`), for Horizon's screen. Next: clicking inside a menu, entities,
+(a chest: `minecraft:generic_9x3`), for Horizon's screen. Clicks inside the open menu run through vanilla's `clicked` (a shift-click moves a chest's diamonds out). Next: entities,
 then M3 (networking, rendering).

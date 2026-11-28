@@ -371,6 +371,21 @@ impl Runtime121 {
         }
     }
 
+    /// A click in the menu the test player has open (the game's own `clicked`): `kind` is the
+    /// ClickType's number (0 pick up, 1 quick move, ...). The menu's slots after it, as
+    /// `id x count` joined by commas (empty slots empty); empty when no menu is open.
+    pub fn menu_click(&mut self, slot: i32, button: i32, kind: i32) -> Result<String, String> {
+        self.call_with(
+            "menuClick",
+            &[
+                Value::Str("11111111-2222-3333-4444-555555555555".into()),
+                Value::I32(slot),
+                Value::I32(button),
+                Value::I32(kind),
+            ],
+        )
+    }
+
     /// Says goodbye and waits for the process to end.
     pub fn stop(self) {
         self.inner.stop();

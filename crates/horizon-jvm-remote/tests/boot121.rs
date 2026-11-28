@@ -354,5 +354,15 @@ fn a_mirror_level_places_and_reads_blocks_through_the_games_own_calls() {
         .unwrap();
     assert_eq!(menu, "minecraft:generic_9x3");
     assert!(title.contains("container.chest"), "{title}");
+    // A shift-click in the open chest menu moves the diamonds out into the player's inventory.
+    let slots = runtime.menu_click(3, 0, 1).unwrap();
+    assert!(slots.starts_with(",,,,"), "slot 3 is empty now: {slots}");
+    assert!(slots.contains("minecraft:diamondx7"), "{slots}");
+    assert!(
+        !runtime
+            .entity_at(overworld, [5, 64, 5])
+            .unwrap()
+            .contains("diamond")
+    );
     runtime.stop();
 }

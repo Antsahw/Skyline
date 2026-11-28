@@ -466,6 +466,27 @@ public final class Mirror121 {
         TITLES.put(player, title);
     }
 
+    /**
+     * A click in the menu the player has open (vanilla's {@code AbstractContainerMenu.clicked}:
+     * pick up, quick move, swap...). {@code type} is the ClickType's ordinal. What changed in
+     * block entities goes back as every call's does. Answers the menu's slots as
+     * {@code "<id>x<count>"}, comma separated, empty for none; "" when the player has no menu.
+     */
+    public static Object[] menuClick(String uuid, int slot, int button, int type) {
+        var player = PLAYERS.get(java.util.UUID.fromString(uuid));
+        if (player == null || player.containerMenu == player.inventoryMenu) return new Object[] {""};
+        begin0();
+        player.containerMenu.clicked(slot, button, net.minecraft.world.inventory.ClickType.values()[type], player);
+        player.containerMenu.broadcastChanges();
+        finish();
+        var out = new java.util.StringJoiner(",");
+        for (var s : player.containerMenu.slots) {
+            var stack = s.getItem();
+            out.add(stack.isEmpty() ? "" : BuiltInRegistries.ITEM.getKey(stack.getItem()) + "x" + stack.getCount());
+        }
+        return new Object[] {out.toString()};
+    }
+
     private static final Set<String> TICK_FAILED = new HashSet<>();
 
     /**
