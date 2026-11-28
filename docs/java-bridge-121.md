@@ -235,5 +235,5 @@ beside `options.txt` (NeoForge's will be `mods-java-neoforge-1.21.1/`; the loade
 content mods like the 1.20.1 ones: from the cache when the jars are the ones it was made from (the
 runtime then boots beside the game's start), else made with the runtime, which then stays up. The
 runtime gets Horizon's block states (`States121`). Needs `fetch121.py`'s folder and `build121.sh`'s
-platform jar. Not yet: clicks, ticks and menus from the game loop. (This module is type-checked
+platform jar. A right-click on a 1.21.1 mod's block or with its item runs the mods' own `useItemOn` on Horizon's world (`java121_use_block`, after the 1.20.1 hook; the feature turns `java-mods-120` on for the shared world glue); what it set, dropped and did to the held stack lands. Not yet: ticks, menus shown, payloads to the client half. (This module is type-checked
 against `horizon-jvm-remote`; the full client needs the audio headers this workspace lacks.)

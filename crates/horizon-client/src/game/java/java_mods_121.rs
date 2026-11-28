@@ -200,3 +200,127 @@ pub(in crate::game) fn content(base: &Path) -> Vec<PathBuf> {
         }
     }
 }
+
+/// How long a click waits for a busy runtime before it passes (a person is waiting on it).
+const BUSY_WAIT: Duration = Duration::from_millis(1500);
+
+/// A click on `pos` with `item`: the 1.21.1 mods' own code runs it (vanilla's useItemOn) on
+/// `world`, if the clicked block or the held item is one of theirs. `None` lets the game go on (no
+/// 1.21.1 mod involved, the runtime not up yet or busy, or the call failed); else what the click
+/// did (`Used121`: result, the held stack after, a menu, the blocks it set), for the caller to apply.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::game) fn use_block(
+    world: &dyn horizon_jvm_remote::mirror120::World120,
+    player: (&str, &str),
+    dimension: &str,
+    pos: [i32; 3],
+    clicked: &str,
+    item: &str,
+    count: i32,
+    creative: bool,
+) -> Option<horizon_jvm_remote::mirror121::Used121> {
+    if !owns(clicked) && !owns(item) {
+        return None;
+    }
+    let until = std::time::Instant::now() + BUSY_WAIT;
+    let mut guard = loop {
+        match RUNTIME.try_lock() {
+            Ok(guard) => break guard,
+            Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if std::time::Instant::now() >= until {
+                    log::warn!("1.21.1 mods: their runtime was busy; this click did nothing");
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    };
+    let runtime = guard.as_mut()?;
+    match runtime.use_block_in_world(world, player, dimension, pos, item, count, creative) {
+        Ok(used) => Some(used),
+        Err(e) => {
+            log::warn!("1.21.1 mods: using {clicked} failed: {e}");
+            None
+        }
+    }
+}
+
+impl super::Game<'_> {
+    /// The player acting now right-clicks the block at `pos`: when the block or the held item is a
+    /// 1.21.1 mod's, the mods' code runs it (vanilla 1.21.1's useItemOn) on this world, and what it
+    /// set, dropped and did to the held stack lands here. Some(swing) when it was used; None to
+    /// let the game go on. A menu it opens is not shown yet.
+    pub(in crate::game) fn java121_use_block(
+        &mut self,
+        pos: [i32; 3],
+        face: i32,
+        point: [f64; 3],
+        off_hand: bool,
+    ) -> Option<bool> {
+        let _ = (face, point);
+        if self.remote.is_some() {
+            // A client of a server: the click reaches the runtime where that server runs it.
+            return None;
+        }
+        let hand = if off_hand {
+            super::Hand::Off
+        } else {
+            super::Hand::Main
+        };
+        let held = self.with_hand(hand, |g| g.held().cloned());
+        let registry = self.pack.assets.registry;
+        let clicked = super::java_mods_120::state_name(
+            registry,
+            self.world.block(pos[0], pos[1], pos[2]),
+        );
+        let item = held
+            .as_ref()
+            .map(|h| h.item.to_string())
+            .unwrap_or_default();
+        let count = held.as_ref().map_or(0, |h| h.count as i32);
+        let dimension = self.dim.id().to_owned();
+        let actor = self.java120_actor();
+        let name = self.acting_player_name().to_owned();
+        let creative = self.mode == horizon_client::command::args::GameMode::Creative;
+        let used = use_block(
+            &super::java_mods_120::Level(self),
+            (&actor, &name),
+            &dimension,
+            pos,
+            &clicked,
+            &item,
+            count,
+            creative,
+        )?;
+        let out = &used.outcome;
+        self.apply_java120(&dimension, &out.set, &out.block_entities, &out.spawned);
+        if let Some((kind, _)) = &used.menu {
+            log::info!("1.21.1 mods: their menu {kind} opened (menus are not shown yet)");
+        }
+        // The held stack as the mods' code left it (worn, used up, turned into another).
+        if (used.item.as_str(), used.count) != (item.as_str(), count) {
+            self.with_hand(hand, |g| {
+                let extra = g.held().and_then(|h| h.extra.clone());
+                let damage = g.held().map_or(0, |h| h.damage);
+                *g.held_mut() = (used.count > 0 && used.item != "minecraft:air").then(|| {
+                    horizon_client::items::ItemStack {
+                        item: used.item.as_str().into(),
+                        count: used.count as u32,
+                        damage,
+                        extra: if used.item == item { extra } else { None },
+                    }
+                });
+            });
+        }
+        // result 2 = SUCCESS (swing), 1 = CONSUME (no swing), 0 = PASS.
+        if used.result != 0 {
+            return Some(used.result == 2);
+        }
+        // An empty hand passing on one of their blocks is consumed all the same.
+        if owns(&clicked) && held.is_none() {
+            return Some(false);
+        }
+        None
+    }
+}

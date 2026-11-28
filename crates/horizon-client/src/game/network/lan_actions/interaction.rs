@@ -345,6 +345,13 @@ impl Game<'_> {
                     {
                         return (swing, true, false);
                     }
+                    // And the 1.21.1 mods' (their own JVM).
+                    #[cfg(feature = "java-mods-121")]
+                    if let Some(swing) =
+                        g.java121_use_block(hit.pos, face_index, hit.point, hand == Hand::Off)
+                    {
+                        return (swing, true, false);
+                    }
                     let attempt = g.was_block_placement_attempt(hand);
                     let saved = (g.forced_hit, g.guest_use);
                     g.forced_hit = Some(hit);

@@ -802,7 +802,7 @@ fn stand_in_among(
     })
 }
 
-fn state_name(
+pub(in crate::game) fn state_name(
     registry: &horizon_world::registry::BlockRegistry,
     state: horizon_world::registry::BlockStateId,
 ) -> String {
@@ -834,7 +834,7 @@ fn uuid_string(u: u128) -> String {
 }
 
 /// The level running now, as the 1.20.1 mods' code reads it.
-struct Level<'a, 'g>(&'a super::Game<'g>);
+pub(in crate::game) struct Level<'a, 'g>(pub(in crate::game) &'a super::Game<'g>);
 
 impl World120 for Level<'_, '_> {
     fn block_state(&self, dimension: &str, x: i32, y: i32, z: i32) -> Option<String> {
@@ -918,7 +918,7 @@ impl World120 for Level<'_, '_> {
 
 impl super::Game<'_> {
     /// The player acting now, as the runtime knows them (`UUID.toString()`).
-    fn java120_actor(&self) -> String {
+    pub(in crate::game) fn java120_actor(&self) -> String {
         let uuid = self.lan_acting_uuid.unwrap_or_else(|| {
             self.level.player_uuid.map_or_else(
                 || horizon_protocol::crypto::offline_uuid(super::chat::PLAYER_NAME),
@@ -934,7 +934,7 @@ impl super::Game<'_> {
     }
 
     /// Where the player acting now stands and looks.
-    fn java120_stance(&self) -> Option<horizon_jvm_remote::mirror120::Stance> {
+    pub(in crate::game) fn java120_stance(&self) -> Option<horizon_jvm_remote::mirror120::Stance> {
         let p = self.player.as_ref()?;
         Some(horizon_jvm_remote::mirror120::Stance {
             feet: [p.position.x, p.position.y, p.position.z],
