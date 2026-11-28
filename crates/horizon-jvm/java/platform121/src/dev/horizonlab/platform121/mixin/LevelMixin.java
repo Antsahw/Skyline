@@ -92,4 +92,10 @@ public abstract class LevelMixin {
             ci.cancel();
         }
     }
+
+    /** The data packs' registries: a mirror level's own, loaded by Server121. */
+    @Inject(method = "registryAccess", at = @At("HEAD"), cancellable = true)
+    private void horizon$registries(CallbackInfoReturnable<net.minecraft.core.RegistryAccess> cir) {
+        if (horizon$mirror()) cir.setReturnValue(Mirror121.registries());
+    }
 }

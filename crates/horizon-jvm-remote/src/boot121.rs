@@ -273,6 +273,11 @@ impl Runtime121 {
         .map(|answer| answer == "true")
     }
 
+    /// What a mirror level's server answers (registries and data from the data packs), as text.
+    pub fn server_data(&mut self, dimension: &str) -> Result<String, String> {
+        self.call_with("serverData", &[Value::Str(dimension.into())])
+    }
+
     /// Says goodbye and waits for the process to end.
     pub fn stop(self) {
         self.inner.stop();

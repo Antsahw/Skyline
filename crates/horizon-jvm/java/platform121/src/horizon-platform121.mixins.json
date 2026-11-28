@@ -4,6 +4,8 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "LevelAccess",
+    "ServerLevelAccess",
+    "MinecraftServerAccess",
     "LevelMixin"
   ],
   "injectors": {

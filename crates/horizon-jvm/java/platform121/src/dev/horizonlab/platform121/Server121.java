@@ -1,0 +1,105 @@
+package dev.horizonlab.platform121;
+
+import dev.horizonlab.platform121.mixin.MinecraftServerAccess;
+import java.lang.reflect.Constructor;
+import net.minecraft.core.LayeredRegistryAccess;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.RegistryLayer;
+import net.minecraft.server.ReloadableServerResources;
+import net.minecraft.server.dedicated.DedicatedServer;
+import net.minecraft.server.packs.resources.MultiPackResourceManager;
+
+/**
+ * The server a mirror level has (docs/java-bridge-121.md, M2): made without its constructor, with
+ * the registries as vanilla's WorldLoader makes them (the built-in ones, then the data packs'
+ * worldgen and dimensions: vanilla's and the mods') and the reloadable data (recipes, loot,
+ * tags bound into the registries, advancements, functions). Nothing runs on it: Horizon has
+ * the world, this holds what mods' code asks a server for.
+ */
+final class Server121 {
+    private Server121() {}
+
+    private static DedicatedServer server;
+    private static LayeredRegistryAccess<RegistryLayer> layers;
+    private static ReloadableServerResources data;
+    private static MultiPackResourceManager packs;
+
+    static synchronized DedicatedServer server() {
+        if (server == null) setUp();
+        return server;
+    }
+
+    static RegistryAccess.Frozen registries() {
+        server();
+        return layers.compositeAccess();
+    }
+
+    static ReloadableServerResources data() {
+        server();
+        return data;
+    }
+
+    private static void setUp() {
+        packs = Tags121.dataPacks();
+        var access = Mirror121.make(DedicatedServer.class);
+        layers = RegistryLayer.createRegistryAccess();
+        var worldgen = net.minecraft.resources.RegistryDataLoader.load(packs,
+                layers.getAccessForLoading(RegistryLayer.WORLDGEN), net.minecraft.resources.RegistryDataLoader.WORLDGEN_REGISTRIES);
+        layers = layers.replaceFrom(RegistryLayer.WORLDGEN, worldgen);
+        var dimensions = net.minecraft.resources.RegistryDataLoader.load(packs,
+                layers.getAccessForLoading(RegistryLayer.DIMENSIONS), net.minecraft.resources.RegistryDataLoader.DIMENSION_REGISTRIES);
+        layers = layers.replaceFrom(RegistryLayer.DIMENSIONS, dimensions);
+        try {
+            data = ReloadableServerResources.loadResources(packs, layers, net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS,
+                    net.minecraft.commands.Commands.CommandSelection.DEDICATED, 2,
+                    net.minecraft.Util.backgroundExecutor(), Runnable::run).get();
+        } catch (InterruptedException | java.util.concurrent.ExecutionException e) {
+            throw new IllegalStateException("the data packs didn't load", e);
+        }
+        data.updateRegistryTags();
+        var serverAccess = (MinecraftServerAccess) access;
+        serverAccess.horizon$setRegistries(layers);
+        setResources(access, resources());
+        serverAccess.horizon$setLevels(Mirror121.serverLevels());
+        server = access;
+    }
+
+    /**
+     * The server's reloadable resources field, found by its type (a private record: its names
+     * are the runtime's, not Mojang's): written without a constructor, as the rest.
+     */
+    private static void setResources(MinecraftServer server, Object resources) {
+        for (var field : MinecraftServer.class.getDeclaredFields()) {
+            if (field.getType() == resources.getClass()) {
+                try {
+                    var f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+                    f.setAccessible(true);
+                    var unsafe = (sun.misc.Unsafe) f.get(null);
+                    unsafe.putObject(server, unsafe.objectFieldOffset(field), resources);
+                    return;
+                } catch (ReflectiveOperationException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        }
+        throw new IllegalStateException("no reloadable resources field in MinecraftServer");
+    }
+
+    /** MinecraftServer.ReloadableResources(resourceManager, managers): a private record. */
+    private static Object resources() {
+        try {
+            for (Class<?> nested : MinecraftServer.class.getDeclaredClasses()) {
+                if (nested.isRecord() && nested.getRecordComponents().length == 2
+                        && nested.getRecordComponents()[0].getType().isAssignableFrom(packs.getClass())) {
+                    Constructor<?> constructor = nested.getDeclaredConstructors()[0];
+                    constructor.setAccessible(true);
+                    return constructor.newInstance(packs, data);
+                }
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+        throw new IllegalStateException("no MinecraftServer.ReloadableResources");
+    }
+}

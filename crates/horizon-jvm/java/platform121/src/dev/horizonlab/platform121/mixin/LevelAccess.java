@@ -31,4 +31,12 @@ public interface LevelAccess {
     @Mutable
     @Accessor("worldBorder")
     void horizon$setWorldBorder(net.minecraft.world.level.border.WorldBorder border);
+
+    @Mutable
+    @Accessor("registryAccess")
+    void horizon$setRegistryAccess(net.minecraft.core.RegistryAccess registries);
+
+    @Mutable
+    @Accessor("damageSources")
+    void horizon$setDamageSources(net.minecraft.world.damagesource.DamageSources sources);
 }

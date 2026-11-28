@@ -271,5 +271,12 @@ fn a_mirror_level_places_and_reads_blocks_through_the_games_own_calls() {
         "{nbt}"
     );
     assert_eq!(runtime.entity_at(overworld, [6, 64, 5]).unwrap(), "");
+    // The server's own data, as vanilla's WorldLoader makes it: recipes, damage types, biomes, tags.
+    let data = runtime.server_data(overworld).unwrap();
+    assert!(
+        data.contains("fall=true") && data.contains("planks=true"),
+        "{data}"
+    );
+    assert!(!data.contains("recipes=0 "), "{data}");
     runtime.stop();
 }

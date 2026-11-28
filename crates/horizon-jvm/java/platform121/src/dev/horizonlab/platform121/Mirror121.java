@@ -49,6 +49,12 @@ public final class Mirror121 {
     private static final Set<Level> MIRRORS = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private static final Map<String, BlockState> STATES = new HashMap<>();
     /** This call's writes, per level, by packed position (and standalone's blocks). */
+    private static final Map<net.minecraft.resources.ResourceKey<Level>, ServerLevel> SERVER_LEVELS = new java.util.LinkedHashMap<>();
+
+    static Map<net.minecraft.resources.ResourceKey<Level>, ServerLevel> serverLevels() {
+        return SERVER_LEVELS;
+    }
+
     private static final Map<Level, Map<Long, BlockState>> WRITES = new java.util.IdentityHashMap<>();
     private static final Map<Level, Map<Long, BlockState>> READS = new java.util.IdentityHashMap<>();
 
@@ -72,12 +78,16 @@ public final class Mirror121 {
     }
 
     @SuppressWarnings("unchecked")
-    private static <T> T make(Class<T> type) {
+    static <T> T make(Class<T> type) {
         try {
             return (T) unsafe().allocateInstance(type);
         } catch (InstantiationException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    public static net.minecraft.core.RegistryAccess registries() {
+        return Server121.registries();
     }
 
     public static boolean isMirror(Level level) {
@@ -93,8 +103,13 @@ public final class Mirror121 {
             access.horizon$setRandom(RandomSource.create());
             access.horizon$setThreadSafeRandom(RandomSource.createThreadSafe());
             access.horizon$setWorldBorder(new net.minecraft.world.level.border.WorldBorder());
-            access.horizon$setDimensionType(Registries121.provider().lookupOrThrow(Registries.DIMENSION_TYPE)
-                    .getOrThrow(BuiltinDimensionTypes.OVERWORLD));
+            var registries = Server121.registries();
+            access.horizon$setDimensionType(registries.registryOrThrow(Registries.DIMENSION_TYPE)
+                    .getHolderOrThrow(BuiltinDimensionTypes.OVERWORLD));
+            access.horizon$setRegistryAccess(registries);
+            access.horizon$setDamageSources(new net.minecraft.world.damagesource.DamageSources(registries));
+            ((dev.horizonlab.platform121.mixin.ServerLevelAccess) level).horizon$setServer(Server121.server());
+            SERVER_LEVELS.put(level.dimension(), level);
             MIRRORS.add(level);
             return level;
         });
@@ -357,6 +372,17 @@ public final class Mirror121 {
         entity.setChanged();
         finish();
         return new Object[] {"true"};
+    }
+
+    /** What a server answers mods' code (the registries and data of the data packs), as counts, for tests. */
+    public static Object[] serverData(String dimension) {
+        var level = level(dimension);
+        var damage = level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE);
+        int recipes = level.getServer().getRecipeManager().getRecipes().size();
+        boolean fall = damage.containsKey(ResourceLocation.parse("minecraft:fall"));
+        boolean tagged = state("minecraft:oak_planks").is(net.minecraft.tags.BlockTags.PLANKS);
+        return new Object[] {"recipes=" + recipes + " fall=" + fall + " planks=" + tagged
+                + " biomes=" + level.registryAccess().registryOrThrow(Registries.BIOME).size()};
     }
 
     private static void begin0() {

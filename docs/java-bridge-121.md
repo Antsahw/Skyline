@@ -177,5 +177,7 @@ Horizon's: `LevelMixin` sends `getBlockState`, `getFluidState`, `setBlock` and `
 neighbour updates (Horizon's to run). Tested through the game's own `Level.setBlock`.
 Block entities too: one object per position per call, loaded from Horizon's NBT with the game's own
 `BlockEntity.loadStatic`, made with the block as a chunk makes them, and sent back at the call's end
-when a mod changed them (tested with a chest). Next: a server and players (`useBlock`), ticks,
-registries from data packs, entities.
+when a mod changed them (tested with a chest). A hollow server (`Server121`) gives
+levels the registries as vanilla's WorldLoader makes them (worldgen and dimensions from the data packs,
+mods' included), the reloadable data (recipes, loot, tags bound, advancements) and `registryAccess()`.
+Next: players (`useBlock`), ticks, entities.
