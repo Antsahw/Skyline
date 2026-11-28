@@ -1,0 +1,109 @@
+# Unmodified Fabric 1.21.1 mods on Horizon 26.3
+
+Plan and status of the bridge's 1.21.1 runtime. It is the 1.20.1 runtime's sibling
+([java-bridge-120.md](java-bridge-120.md): read its "idea", "one JVM per runtime" and
+"transport" sections first, all of them hold here): a child JVM with **Mojang's real 1.21.1
+jar + Fabric Loader + Fabric API 1.21.1**, hollow client and levels, the mods' Mixins applied
+exactly as written. Only world state is translated, never the mods' code.
+
+1.21.1 is the version most current mods target, and it is **closer to Horizon's 26.3 than 1.20.1
+is**: item data components, codec-based data, data-driven registries and the new payload
+networking already exist in it. The 26.3 side (`java/platform/`, ~75 mixins of prior art) is
+the first place to look for how to do something; the 1.20.1 side shows how to do it from a
+child process.
+
+## What differs from 1.20.1
+
+| | 1.20.1 | 1.21.1 |
+|---|---|---|
+| Java | 17 | 21 (the child runs 25 by default; `--release 17` bridge classes run on both) |
+| Item data | NBT on the stack | data components (1.20.5): durability, food, tool, rarity are an item's *default components* (`Item.components()`) |
+| Networking | `FriendlyByteBuf` packets | `CustomPacketPayload` + `StreamCodec` |
+| `Minecraft.user` | `User(String, String, ...)` | `User(String, UUID, ...)` |
+| Resource packs | `DownloadedPackSource(File)` | `...resources.server.DownloadedPackSource(Minecraft, Path, UserData)`; packs' folders checked by a `DirectoryValidator` |
+| Registries | biomes, dimension types by code | data-driven: enchantments, damage types, jukebox songs... |
+| Loader of the big packs | Fabric, Forge | Fabric, **NeoForge** (Forge 1.21.1 exists but few packs use it) |
+
+## Pins
+
+`research-lock.json` → `fabric121`, apart from `fabric120` and the 26.3 side, so any of them
+can move alone: Mojang's version JSON by SHA-1, the same Fabric Loader as 1.20.1, the
+1.21.1 intermediary mappings, Fabric API **0.116.18+1.21.1**, Mod Menu **11.0.5**.
+
+```sh
+python3 -I tools/java_bridge/fetch120.py --runtime fabric121   # ~100 MB into ~/.cache/horizon-121
+tools/java_bridge/run121.sh [MODS_DIR] [report.json]           # standalone: boot + report + summary
+cargo test -p horizon-jvm-remote --test boot121 -- --nocapture # the same boot through Rust and the socket
+HORIZON_121_MODS=~/mods-1.21.1 cargo test -p horizon-jvm-remote --test boot121 -- --nocapture
+```
+
+Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon-jvm-remote/src/boot121.rs`.
+`r121` started as a copy of `r120`; what is the same in both (`Json`, `MiniJson`, `Api`, most of
+`Names`) should move to a shared package once a third runtime (NeoForge) needs it.
+
+## Milestones
+
+| | What | State |
+|---|---|---|
+| M1 | Fabric 1.21.1 boots hidden in its own JVM, with Fabric API, a headless client and every mod's entrypoints, and reports | **done** |
+| M2 | Mods' content (blocks, items, recipes, tags) becomes Horizon content; the world is mirrored; mod blocks place, tick, keep block entity state | not started |
+| M3 | Networking (`CustomPacketPayload`), screens, rendering; then NeoForge 1.21.1 as another child | not started |
+
+## M1 status: Fabric 1.21.1 boots hidden in its own JVM (2026-11-28)
+
+**Runs:** Horizon's side (`boot121::start`) starts the child, `Boot121` starts Fabric Loader
+**0.20.1** with its own Minecraft provider (it remaps Mojang's jar to intermediary on the
+first boot, cached in `.fabric/remappedJars`), loads Fabric API, bootstraps the registries,
+makes a headless client and runs every mod's `main` and `client` entrypoints one by one. A mod
+that fails is recorded and the others still run.
+
+| Run (2-core cloud box, Java 21) | Start | Mods | Blocks / items / entity types | Entrypoints failed |
+|---|---:|---:|---:|---:|
+| Vanilla + Fabric API + Mod Menu | 16 s | 54 | 1060 / 1333 / 130 | 0 of 25 |
+
+The report matches facts of vanilla 1.21.1 known independently: a diamond sword has 1561
+durability (read from its default components), ender pearls stack to 16, oak stairs have 80
+states, glowstone has light 15, there are 64 biomes, and the crafter (1.20.3) and the trial
+chambers' trial spawner and vault (1.21) exist. `tests/boot121.rs` asserts these.
+
+**What 1.21.1 needed that 1.20.1 did not** (the places the copy of `r120` broke):
+- `Item.getMaxStackSize()`/`getMaxDamage()` are gone: read `Item.components()`.
+- `User` takes a `UUID`; `ClientPackSource` and `FolderRepositorySource` take a
+  `DirectoryValidator`; `DownloadedPackSource` needs the launch's user data.
+
+**Not done / not verified:**
+- No mods other than Fabric API and Mod Menu have been booted yet. The first real pack is the
+  M2 starting point: boot it, read the entrypoint failures, fix them one cause at a time.
+- Only the boot and report exist. No mirror, no content, no screens, no networking: the
+  runtime answers `start`, `report`, `facts` (needs the platform jar, not built) and `ping`.
+- No `platform121` mod (the 1.21.1 counterpart of `platform120`) and no `build121.sh`.
+- Java 17 is not supported for this runtime (1.21.1 needs 21); `boot121::start` says so.
+- The Rust side reuses `boot120`'s types (`Fabric120`, `Runtime120`); they should be renamed
+  to something version-neutral when the shared parts move.
+
+## What common mods need (roadmap, 1.21.1)
+
+What a pack of common mods (Create-likes, tech, food, storage, worldgen) asks of the bridge,
+in the order that unlocks the most mods per unit of work. Core features first; a mod's own
+bugs after.
+
+1. **Boot a real pack** (M2 start). Dependency ranges, mixin failures against hollow
+   classes (`Constructed121`: replaying constructor injections), mod libraries.
+2. **Content: blocks and items.** Blocks with properties, items with default components,
+   creative tabs, tags, recipes (1.21's recipe JSON differs from 1.20.1's; not yet
+   checked against what `content120` reads), loot tables. Converted once into Horizon content mods,
+   as `content120` does.
+3. **Item components across the wire.** 1.20.5's `ItemStackComponentizationFix` is for
+   1.20.1 → 26.3; for 1.21.1 → 26.3 the components are *already* components, so most of them
+   cross by registry name. Mods' own component types need a codec round trip through Horizon.
+4. **World mirror and ticking.** Chunk-section mirror pushed as deltas (not per-block reads),
+   block entities as opaque NBT, mod blocks that tick, shapes per position.
+5. **Networking.** Mods' `CustomPacketPayload`s (Fabric API's `PayloadTypeRegistry`) to and
+   from Horizon's players; the largest user-visible gap after content.
+6. **Menus and screens.** `AbstractContainerMenu` sync and the screens' drawing, as
+   `Screens120` records it.
+7. **Rendering.** Block and item models, block entity renderers, entity renderers.
+8. **Entities, worldgen, fluids.** Data-driven features and structures; the mods' biome
+   modifications.
+9. **NeoForge 1.21.1** as another child (`java-bridge-neoforge.md` is the 26.3 prototype's
+   plan): the largest mod ecosystem for this version. Its loader's source is never read.

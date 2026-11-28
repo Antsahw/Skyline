@@ -1,5 +1,5 @@
 //! Compiles the bridge's classes for runtimes in processes of their own (the transport,
-//! `java/dev/horizonlab/bridge/remote`, and the 1.20.1 boot, `.../r120`: JDK types only) into
+//! `java/dev/horizonlab/bridge/remote`, and the 1.20.1 and 1.21.1 boots, `.../r120` and `.../r121`: JDK types only) into
 //! a jar the crate carries ([`BRIDGE120_JAR`] in lib.rs), as horizon-jvm carries its boot jar.
 //! Without a JDK the jar is empty and the 1.20.1 runtime says so when asked to start.
 
@@ -12,7 +12,7 @@ fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let jar = out.join("bridge120.jar");
     let mut sources = Vec::new();
-    for dir in ["remote", "r120"] {
+    for dir in ["remote", "r120", "r121"] {
         let dir = root.join(dir);
         println!("cargo:rerun-if-changed={}", dir.display());
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {

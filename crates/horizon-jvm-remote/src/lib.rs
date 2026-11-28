@@ -6,9 +6,11 @@
 //! talks to it through a socket instead of JNI: [`wire`] (the frames), [`peer`] (synchronous
 //! calls that nest both ways, as JNI calls do), [`child`] (starting it, the handshake).
 //! [`boot120`] starts Fabric 1.20.1 with unmodified mods there and returns its report;
+//! [`boot121`] does the same for Fabric 1.21.1 (a child of its own, `r121`);
 //! [`content120`] turns their blocks, items and assets into Horizon content mods.
 
 pub mod boot120;
+pub mod boot121;
 pub mod child;
 pub mod content120;
 pub mod forge120;

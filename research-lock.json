@@ -142,5 +142,63 @@
       }
     ],
     "note": "Fabric 1.20.1 in a JVM of its own (docs/java-bridge-120.md), pinned apart from the 26.3 side's fabric-libs.tsv / fabric-api.tsv so either can move alone: the newest Fabric Loader and the newest Fabric API built for 1.20.1. Mojang's version JSON is pinned by SHA-1 and vouches for the client jar, its mappings and libraries (SHA-1s inside). Java 25 by default (1.20.1 asks for 17: java-runtime-gamma); a pack can choose 17. Fetched by tools/java_bridge/fetch120.py, never committed. build_tools: Fabric's tiny-remapper (with ASM and mapping-io inside), for tools/java_bridge/build120.sh only: it remaps Mojang's jar to Mojang's names for compiling and the bridge's compiled 1.20.1 code to intermediary, as Loom does; never on a game's class path."
+  },
+  "fabric121": {
+    "minecraft": "1.21.1",
+    "version_json_url": "https://piston-meta.mojang.com/v1/packages/dfd8a7b2515a97eeea2c32af7645bc7794911eec/1.21.1.json",
+    "version_json_sha1": "dfd8a7b2515a97eeea2c32af7645bc7794911eec",
+    "java_major": 25,
+    "loader": [
+      {
+        "file": "fabric-loader-0.20.1.jar",
+        "url": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar",
+        "sha256": "d0c5a082e07410aaff9de7ab196aa6b4236002870f9ba3ad5c1260fcce5110ad"
+      },
+      {
+        "file": "asm-9.10.1.jar",
+        "url": "https://maven.fabricmc.net/org/ow2/asm/asm/9.10.1/asm-9.10.1.jar",
+        "sha256": "ed825d10ab1399c8c0cb669e688cf0c8c82629b4c8399b58352b68e92ca10fcb"
+      },
+      {
+        "file": "asm-analysis-9.10.1.jar",
+        "url": "https://maven.fabricmc.net/org/ow2/asm/asm-analysis/9.10.1/asm-analysis-9.10.1.jar",
+        "sha256": "dede75a21306b65974ecd8f87114ff6970f09fb794157a4ca09ab25c888c2bfc"
+      },
+      {
+        "file": "asm-commons-9.10.1.jar",
+        "url": "https://maven.fabricmc.net/org/ow2/asm/asm-commons/9.10.1/asm-commons-9.10.1.jar",
+        "sha256": "6d0abefb7cbf972ea16edb37ec14835372505063a45f976ab7ea889ed9497895"
+      },
+      {
+        "file": "asm-tree-9.10.1.jar",
+        "url": "https://maven.fabricmc.net/org/ow2/asm/asm-tree/9.10.1/asm-tree-9.10.1.jar",
+        "sha256": "3dfb0d5b6a106cd40b5b250e39935fbf2f927f4477546a5369a3ac609cf0506b"
+      },
+      {
+        "file": "asm-util-9.10.1.jar",
+        "url": "https://maven.fabricmc.net/org/ow2/asm/asm-util/9.10.1/asm-util-9.10.1.jar",
+        "sha256": "1bb99d091fba2597dc6d51193e9bbcf0d8447e7ed96bd8f0198b18152f09655c"
+      },
+      {
+        "file": "sponge-mixin-0.17.5+mixin.0.8.7.jar",
+        "url": "https://maven.fabricmc.net/net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar",
+        "sha256": "03f0065023bfc3045d71bfb99872451d9ad5a0800a5a0dac34ab8c7d5c134f5d"
+      }
+    ],
+    "intermediary_url": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.21.1/intermediary-1.21.1-v2.jar",
+    "intermediary_sha256": "e8bd6a4c39e235ee2dc73063558610775c72a2572fa0c6b32915b149074012a6",
+    "fabric_api_url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.116.18+1.21.1/fabric-api-0.116.18+1.21.1.jar",
+    "fabric_api_mirror": "https://github.com/FabricMC/fabric/releases/download/0.116.18%2B1.21.1/fabric-api-0.116.18%2B1.21.1.jar",
+    "fabric_api_sha256": "1cb46442dda6d3be9979a2619610eb1c1f6641cd7ed7cb3eec058589ce9eed46",
+    "mod_menu_url": "https://cdn.modrinth.com/data/mOgUt4GM/versions/6lgOkclV/modmenu-11.0.5.jar",
+    "mod_menu_sha256": "afa55fe4e7c48560126dbe654fa9647f141bc6ffd3ce35525b65dd65d88251b5",
+    "build_tools": [
+      {
+        "file": "tiny-remapper-0.15.0-fat.jar",
+        "url": "https://maven.fabricmc.net/net/fabricmc/tiny-remapper/0.15.0/tiny-remapper-0.15.0-fat.jar",
+        "sha256": "ca93f562ab05daea928c7b89a355188c068d6154c9f7f485e8704dbaf35bfd44"
+      }
+    ],
+    "note": "Fabric 1.21.1 in a JVM of its own, next to fabric120 (docs/java-bridge-121.md), pinned apart so either can move alone. Same Fabric Loader as fabric120; the newest Fabric API built for 1.21.1. Mojang's version JSON is pinned by SHA-1 and vouches for the client jar, its mappings and libraries. Java 25 by default (1.21.1 asks for 21: java-runtime-delta). Fetched by tools/java_bridge/fetch120.py --runtime fabric121, never committed."
   }
 }

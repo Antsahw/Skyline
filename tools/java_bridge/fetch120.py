@@ -171,11 +171,14 @@ def plan(vj, lock, out, name=None, machine=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=os.path.expanduser("~/.cache/horizon-120"))
+    ap.add_argument("--runtime", default="fabric120", choices=["fabric120", "fabric121"],
+                    help="which pinned runtime (research-lock.json key); fabric121 is Fabric 1.21.1")
+    ap.add_argument("--out", default=None, help="default ~/.cache/horizon-120 (fabric121: ~/.cache/horizon-121)")
     ap.add_argument("--assets", action="store_true", help="also the asset objects (textures and sounds: later phases)")
     a = ap.parse_args()
-    lock = json.load(open(os.path.join(ROOT, "research-lock.json")))["fabric120"]
-    out = os.path.join(a.out, lock["minecraft"])
+    lock = json.load(open(os.path.join(ROOT, "research-lock.json")))[a.runtime]
+    base = a.out or os.path.expanduser("~/.cache/horizon-" + a.runtime[-3:])
+    out = os.path.join(base, lock["minecraft"])
     vj_path = save(lock["version_json_url"], os.path.join(out, "versions", lock["minecraft"] + ".json"),
                    "sha1", lock["version_json_sha1"])
     vj = json.load(open(vj_path))

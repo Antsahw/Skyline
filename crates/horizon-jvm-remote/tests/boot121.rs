@@ -1,0 +1,141 @@
+//! Fabric 1.21.1 booted from Rust through the socket transport, in a child JVM, with the
+//! pinned Fabric API and any mods in `HORIZON_121_MODS`. Needs fetch120.py's folder for the
+//! `fabric121` runtime (`HORIZON_121_CACHE`, default `~/.cache/horizon-121`) and a JDK 21+;
+//! passes without them.
+//!   python3 -I tools/java_bridge/fetch120.py --runtime fabric121
+//!   cargo test -p horizon-jvm-remote --test boot121 -- --nocapture
+
+mod support;
+
+use horizon_jvm_remote::boot120::{Fabric120, Side};
+use horizon_jvm_remote::boot121;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The bridge's `remote` and `r121` classes, compiled into the target folder.
+fn bridge_classes() -> Option<PathBuf> {
+    let home = support::java_home()?;
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bridge121-classes");
+    let _ = std::fs::remove_dir_all(&out);
+    let mut sources = Vec::new();
+    for dir in ["remote", "r121"] {
+        let dir = manifest
+            .join("../horizon-jvm/java/dev/horizonlab/bridge")
+            .join(dir);
+        for entry in std::fs::read_dir(dir).ok()? {
+            let path = entry.ok()?.path();
+            if path.extension().is_some_and(|e| e == "java") {
+                sources.push(path);
+            }
+        }
+    }
+    let status = std::process::Command::new(home.join("bin/javac"))
+        .args(["--release", "17", "-proc:none", "-nowarn", "-d"])
+        .arg(&out)
+        .args(&sources)
+        .status()
+        .ok()?;
+    assert!(status.success(), "javac failed");
+    Some(out)
+}
+
+/// fetch120.py's folder for 1.21.1, or `None` (and a note) without one.
+fn cache() -> Option<PathBuf> {
+    let cache = std::env::var_os("HORIZON_121_CACHE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache/horizon-121")))?
+        .join(boot121::MINECRAFT);
+    if !cache.join("launch.json").exists() {
+        eprintln!(
+            "no {}: run tools/java_bridge/fetch120.py --runtime fabric121 (skipping)",
+            cache.display()
+        );
+        return None;
+    }
+    Some(cache)
+}
+
+type Lines = Arc<std::sync::Mutex<Vec<String>>>;
+
+fn config(cache: PathBuf, bridge: PathBuf, game: PathBuf, lines: Lines) -> Fabric120 {
+    Fabric120 {
+        // The child's Java: HORIZON_121_JAVA (a `java` executable, 21 or newer), else the test's JDK.
+        java: std::env::var_os("HORIZON_121_JAVA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| support::java_home().unwrap().join("bin/java")),
+        install: cache,
+        bridge,
+        game_dir: game,
+        mods: None,
+        platform: None,
+        side: Side::Client,
+        max_heap: "3G".into(),
+        jvm_args: vec![],
+        timeout: std::time::Duration::from_secs(600),
+        log: Arc::new(move |l: &str| {
+            println!("{l}");
+            lines.lock().unwrap().push(l.to_string());
+        }),
+    }
+}
+
+#[test]
+fn fabric_1_21_1_boots_in_its_own_jvm_and_reports() {
+    let Some(cache) = cache() else { return };
+    let Some(bridge) = bridge_classes() else {
+        eprintln!("no JDK (skipping)");
+        return;
+    };
+    let game = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("game121");
+    let _ = std::fs::remove_dir_all(game.join("mods"));
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+    if let Some(dir) = std::env::var_os("HORIZON_121_MODS").map(PathBuf::from) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            std::fs::copy(&path, game.join("mods").join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    let lines: Lines = Arc::default();
+    let config = config(cache, bridge, game, lines.clone());
+    let (mut runtime, report) = match boot121::start(&config) {
+        Ok(started) => started,
+        // A JDK older than 21 cannot run 1.21.1: not a failure of the bridge.
+        Err(e) if e.contains("needs Java 21") => {
+            eprintln!("{e} (skipping)");
+            return;
+        }
+        Err(e) => panic!("1.21.1 boots: {e}"),
+    };
+    let r: serde_json::Value = serde_json::from_str(&report).unwrap();
+
+    // Facts of vanilla 1.21.1, known independently of this code.
+    assert_eq!(r["minecraft"], "1.21.1");
+    // Durability is an item's default data component since 1.20.5.
+    assert_eq!(r["items"]["minecraft:diamond_sword"]["damage"], 1561);
+    assert_eq!(r["items"]["minecraft:ender_pearl"]["stack"], 16);
+    assert_eq!(r["blocks"]["minecraft:oak_stairs"]["states"], 80);
+    assert_eq!(r["blocks"]["minecraft:glowstone"]["light"], 15);
+    // The crafter (1.20.3) and 1.21's trial chambers blocks exist; 1.20.1 has none of them.
+    for block in ["crafter", "trial_spawner", "vault"] {
+        assert!(
+            r["blocks"][format!("minecraft:{block}")].is_object(),
+            "{block}"
+        );
+    }
+    assert_eq!(r["biomes"].as_object().map(|b| b.len()), Some(2));
+    assert_eq!(r["problems"], serde_json::json!([]), "{report}");
+    assert_eq!(
+        runtime.call("ping").expect("answers"),
+        "pong",
+        "the runtime answers after the boot"
+    );
+    runtime.stop();
+    assert!(
+        lines
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("Fabric 1.21.1 ready"))
+    );
+}
