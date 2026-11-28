@@ -8,5 +8,8 @@
   "depends": {
     "minecraft": "1.21.1",
     "fabricloader": ">=0.16"
-  }
+  },
+  "mixins": [
+    "horizon-platform121.mixins.json"
+  ]
 }

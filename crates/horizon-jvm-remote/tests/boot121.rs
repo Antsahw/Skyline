@@ -13,10 +13,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The bridge's `remote` and `r121` classes, compiled into the target folder.
-fn bridge_classes() -> Option<PathBuf> {
+fn bridge_classes(name: &str) -> Option<PathBuf> {
     let home = support::java_home()?;
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bridge121-classes");
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("bridge121-classes-{name}"));
     let _ = std::fs::remove_dir_all(&out);
     let mut sources = Vec::new();
     for dir in ["remote", "r121"] {
@@ -82,7 +82,7 @@ fn config(cache: PathBuf, bridge: PathBuf, game: PathBuf, lines: Lines) -> Fabri
 #[test]
 fn fabric_1_21_1_boots_in_its_own_jvm_and_reports() {
     let Some(cache) = cache() else { return };
-    let Some(bridge) = bridge_classes() else {
+    let Some(bridge) = bridge_classes("boots") else {
         eprintln!("no JDK (skipping)");
         return;
     };
@@ -160,7 +160,7 @@ fn the_content_facts_carry_items_as_their_default_components() {
     let Some(platform) = platform(&cache) else {
         return;
     };
-    let Some(bridge) = bridge_classes() else {
+    let Some(bridge) = bridge_classes("facts") else {
         return;
     };
     let game = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("game121-facts");
@@ -213,4 +213,42 @@ fn the_content_facts_carry_items_as_their_default_components() {
     // Blocks as 1.20.1's facts have them.
     let stairs = &facts["blocks"]["minecraft:oak_stairs"];
     assert_eq!(stairs["states"].as_object().map(|s| s.len()), Some(80));
+}
+
+/// The 1.21.1 world as Horizon's (M2): a mirror level made without a server, and blocks placed
+/// and read through the game's own `Level.setBlock` and `getBlockState` (the mixins).
+#[test]
+fn a_mirror_level_places_and_reads_blocks_through_the_games_own_calls() {
+    let Some(cache) = cache() else { return };
+    let Some(platform) = platform(&cache) else {
+        return;
+    };
+    let Some(bridge) = bridge_classes("mirror") else {
+        return;
+    };
+    let game = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("game121-mirror");
+    let _ = std::fs::remove_dir_all(game.join("mods"));
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+    let lines: Lines = Arc::default();
+    let mut config = config(cache, bridge, game, lines);
+    config.platform = Some(platform);
+    let (mut runtime, _) = match boot121::start(&config) {
+        Ok(started) => started,
+        Err(e) if e.contains("needs Java 21") => return,
+        Err(e) => panic!("1.21.1 boots: {e}"),
+    };
+    runtime.mirror_standalone().unwrap();
+    let overworld = "minecraft:overworld";
+    assert_eq!(
+        runtime.block_at(overworld, [1, 64, 2]).unwrap(),
+        "minecraft:air"
+    );
+    let stairs = "minecraft:oak_stairs[facing=west,half=top,shape=straight,waterlogged=false]";
+    assert!(runtime.place(overworld, [1, 64, 2], stairs).unwrap());
+    assert_eq!(runtime.block_at(overworld, [1, 64, 2]).unwrap(), stairs);
+    // The same state again changes nothing, as vanilla's setBlock answers.
+    assert!(!runtime.place(overworld, [1, 64, 2], stairs).unwrap());
+    // Out of the build range: nothing is placed.
+    assert!(!runtime.place(overworld, [0, 4000, 0], stairs).unwrap());
+    runtime.stop();
 }

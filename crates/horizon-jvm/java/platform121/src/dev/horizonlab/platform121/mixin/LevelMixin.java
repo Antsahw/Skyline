@@ -1,0 +1,67 @@
+package dev.horizonlab.platform121.mixin;
+
+import dev.horizonlab.platform121.Mirror121;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+/**
+ * A mirror level's blocks are Horizon's (Mirror121): reads ask Horizon, writes go back to it.
+ * Server levels only; a level the game makes itself keeps vanilla's.
+ */
+@Mixin(Level.class)
+public abstract class LevelMixin {
+    private boolean horizon$mirror() {
+        return Mirror121.isMirror((Level) (Object) this);
+    }
+
+    @Inject(method = "getBlockState", at = @At("HEAD"), cancellable = true)
+    private void horizon$blockState(BlockPos pos, CallbackInfoReturnable<BlockState> cir) {
+        if (horizon$mirror()) cir.setReturnValue(Mirror121.blockState((Level) (Object) this, pos));
+    }
+
+    @Inject(method = "getFluidState", at = @At("HEAD"), cancellable = true)
+    private void horizon$fluidState(BlockPos pos, CallbackInfoReturnable<FluidState> cir) {
+        if (horizon$mirror()) cir.setReturnValue(Mirror121.blockState((Level) (Object) this, pos).getFluidState());
+    }
+
+    @Inject(method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",
+            at = @At("HEAD"), cancellable = true)
+    private void horizon$setBlock(BlockPos pos, BlockState state, int flags, int recursion, CallbackInfoReturnable<Boolean> cir) {
+        if (horizon$mirror()) cir.setReturnValue(Mirror121.setBlock((Level) (Object) this, pos, state, flags));
+    }
+
+    @Inject(method = "isLoaded", at = @At("HEAD"), cancellable = true)
+    private void horizon$isLoaded(BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
+        if (horizon$mirror()) cir.setReturnValue(!((Level) (Object) this).isOutsideBuildHeight(pos));
+    }
+
+    /** No profiler: the constructor that sets it never ran. */
+    @Inject(method = "getProfiler", at = @At("HEAD"), cancellable = true)
+    private void horizon$profiler(CallbackInfoReturnable<net.minecraft.util.profiling.ProfilerFiller> cir) {
+        if (horizon$mirror()) cir.setReturnValue(net.minecraft.util.profiling.InactiveProfiler.INSTANCE);
+    }
+
+    /** Neighbour updates are Horizon's to run. */
+    @Inject(method = "neighborShapeChanged", at = @At("HEAD"), cancellable = true)
+    private void horizon$shapeChanged(net.minecraft.core.Direction side, BlockState state, BlockPos pos, BlockPos from,
+            int flags, int depth, CallbackInfo ci) {
+        if (horizon$mirror()) ci.cancel();
+    }
+
+    @Inject(method = "updateNeighborsAt", at = @At("HEAD"), cancellable = true)
+    private void horizon$neighbours(BlockPos pos, net.minecraft.world.level.block.Block block, CallbackInfo ci) {
+        if (horizon$mirror()) ci.cancel();
+    }
+
+    @Inject(method = "updateNeighbourForOutputSignal", at = @At("HEAD"), cancellable = true)
+    private void horizon$outputSignal(BlockPos pos, net.minecraft.world.level.block.Block block, CallbackInfo ci) {
+        if (horizon$mirror()) ci.cancel();
+    }
+}

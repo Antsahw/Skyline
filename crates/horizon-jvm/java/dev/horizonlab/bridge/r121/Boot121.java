@@ -99,6 +99,13 @@ public final class Boot121 implements RemoteRuntime {
                 return new Object[] {facts((String) args[0])};
             // The mirror's calls (useBlock, tick, screens, entities...) arrive with the 1.21.1
             // platform jar (platform121's Mirror121): milestones M2 and M3 of docs/java-bridge-121.md.
+            case "blockAt":
+            case "place":
+                return mirror(method, args);
+            case "standalone":
+                // Tests: the mirror keeps its own blocks, no Horizon behind it.
+                mirrorStandalone();
+                return new Object[] {"ok"};
             case "ping":
                 return new Object[] {"pong"};
             default:
@@ -121,6 +128,18 @@ public final class Boot121 implements RemoteRuntime {
             throw new IllegalStateException("the platform jar isn't loaded (tools/java_bridge/build121.sh, then --add-mods it)");
         } catch (java.lang.reflect.InvocationTargetException e) {
             throw e.getCause() instanceof Exception x ? x : e;
+        } finally {
+            thread.setContextClassLoader(before);
+        }
+    }
+
+    /** The mirror with no Horizon behind it: its level keeps its own blocks (tests). */
+    private void mirrorStandalone() throws Exception {
+        Thread thread = Thread.currentThread();
+        ClassLoader before = thread.getContextClassLoader();
+        thread.setContextClassLoader(game);
+        try {
+            Class.forName("dev.horizonlab.platform121.Mirror121", true, game).getField("standalone").set(null, true);
         } finally {
             thread.setContextClassLoader(before);
         }

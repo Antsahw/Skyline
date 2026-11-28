@@ -168,3 +168,11 @@ Real 12-mod pack (Farmer's Delight, TechReborn, Waystones, Supplementaries, Jade
 1791 blocks, 1136 items, 40+ carried folders with models, textures, blockstates, recipes
 and Horizon data. Not yet: the calls the 1.20.1 side asks the running game for (loot pools,
 tints, spawn eggs, runtime packs, worldgen), villager trades, and the world mirror.
+
+## M2 progress: the world mirror (first slice)
+
+platform121's `Mirror121` makes a hollow `ServerLevel` (no server, no chunks) whose blocks are
+Horizon's: `LevelMixin` sends `getBlockState`, `getFluidState`, `setBlock` and `isLoaded` to it
+(reads ask Horizon, writes become `setBlock` events, a call reads its own writes), and cancels
+neighbour updates (Horizon's to run). Tested through the game's own `Level.setBlock`.
+Next: block entities, a server and players (`useBlock`), ticks, registries from data packs, entities.

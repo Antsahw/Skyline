@@ -201,6 +201,41 @@ impl Runtime121 {
             .ok_or_else(|| format!("{command}: no text in the answer"))
     }
 
+    /// The 1.21.1 world as Horizon's, with no Horizon behind it (tests): its level keeps its own
+    /// blocks.
+    pub fn mirror_standalone(&mut self) -> Result<(), String> {
+        self.call("standalone").map(|_| ())
+    }
+
+    /// The block at a position of a mirror level, as its state's name.
+    pub fn block_at(&mut self, dimension: &str, at: [i32; 3]) -> Result<String, String> {
+        self.call_with(
+            "blockAt",
+            &[
+                Value::Str(dimension.into()),
+                Value::I32(at[0]),
+                Value::I32(at[1]),
+                Value::I32(at[2]),
+            ],
+        )
+    }
+
+    /// Places a block state by name through the level's own `setBlock`, as a mod's code does;
+    /// whether it changed.
+    pub fn place(&mut self, dimension: &str, at: [i32; 3], state: &str) -> Result<bool, String> {
+        self.call_with(
+            "place",
+            &[
+                Value::Str(dimension.into()),
+                Value::I32(at[0]),
+                Value::I32(at[1]),
+                Value::I32(at[2]),
+                Value::Str(state.into()),
+            ],
+        )
+        .map(|answer| answer == "true")
+    }
+
     /// Says goodbye and waits for the process to end.
     pub fn stop(self) {
         self.inner.stop();

@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "package": "dev.horizonlab.platform121.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "LevelAccess",
+    "LevelMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

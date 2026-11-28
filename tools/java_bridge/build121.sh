@@ -63,7 +63,7 @@ done
 API=$(for m in $API_MODULES; do printf '%s:' "$API_NAMED/$m.jar"; done)
 # 3. Compile.
 "${JAVAC[@]}" -cp "$NAMED:$LIBS:$MIXIN:$API" -d "$TMP/classes" $(find "$SRC/src" -name '*.java')
-cp "$SRC/src/fabric.mod.json" "$TMP/classes/"
+cp "$SRC/src/fabric.mod.json" "$SRC/src/horizon-platform121.mixins.json" "$TMP/classes/"
 mkdir -p "$TMP/classes/horizon"
 python3 -I - "$MAPPINGS" "$TMP/classes/horizon/classes-1.21.1.tsv" "$TMP/classes/horizon/methods-1.21.1.tsv" <<'PY'
 import sys
