@@ -23,14 +23,14 @@
 
 Horizon plays Minecraft in Rust. The bridges let it play the **mods people already use**, unchanged: the same Fabric jars you'd drop in a normal mods folder. Horizon keeps running the game (world, mobs, redstone, physics, saving, multiplayer, all rendering); the mods' own code runs in a Java VM, and only where a mod changes something. Turned off, it's plain Horizon with no Java at all.
 
-Two bridges, side by side in the same game:
+Three bridges, side by side in the same game:
 
-| | Mods for 26.3 | Mods for 1.20.1 |
-|---|---|---|
-| Folder | `mods-java/` | `mods-java-1.20.1/` (Fabric), `mods-java-forge-1.20.1/` (Forge) |
-| Feature | `java-mods` (`java-mods-dev` from source) | `java-mods-120` |
-| Runs in | Horizon's own process | a JVM of its own |
-| State | beta, 39 of the top 60 mods play | early: blocks place, tick and break; no mod screens yet |
+| | Mods for 26.3 | Mods for 1.20.1 | Mods for 1.21.1 |
+|---|---|---|---|
+| Folder | `mods-java/` | `mods-java-1.20.1/` (Fabric), `mods-java-forge-1.20.1/` (Forge) | `mods-java-fabric-1.21.1/` (Fabric; NeoForge is planned) |
+| Feature | `java-mods` (`java-mods-dev` from source) | `java-mods-120` | `java-mods-121` (includes `java-mods-120`) |
+| Runs in | Horizon's own process | a JVM of its own | a JVM of its own |
+| State | beta, 39 of the top 60 mods play | early: blocks, items, screens, networking, mobs | early, about 80%: blocks, items, menus and screens, mobs, networking, HUD, keys, recipes; no mod worldgen yet |
 
 ## Get it
 
@@ -204,6 +204,21 @@ Details for developers: **[docs/java-bridge.md](docs/java-bridge.md)** (where ev
 
 **Tests:** `python3 tools/java_bridge/regress.py --jars <jars>` plays every scene that once worked, headless, with screenshots.
 
+## Mods for 1.21.1
+
+The 1.21.1 bridge is the 1.20.1 one's sibling, for the version most current Fabric mods target:
+Mojang's real 1.21.1 jar, Fabric Loader and Fabric API run the mods' jars in a JVM of their own,
+over a hollow server and client that Horizon fills in. Fetch it with
+`python3 -I tools/java_bridge/fetch120.py --runtime fabric121` and build it with
+`tools/java_bridge/build121.sh`; then put Fabric 1.21.1 jars (and Fabric API) in
+`mods-java-fabric-1.21.1/`. Working with the real Farmer's Delight, Tech Reborn, Supplementaries,
+Waystones and others: their blocks, items (with their own models, and ones their code draws),
+block entities and renderers, menus and screens, mobs, networking, HUD, key bindings, commands and
+the recipes viewers show. Not yet: their worldgen features and structures, fluids and pistons
+moving their blocks, remote players' packets, NeoForge. The plan and status, milestone by
+milestone, is **[docs/java-bridge-121.md](docs/java-bridge-121.md)**; it has not yet been played
+on a machine with a GPU.
+
 ## Mods for 1.20.1
 
 The 1.20.1 bridge is younger and more honest about it. A real 1.20.1 client, a real Fabric
@@ -213,9 +228,8 @@ its world is Horizon's 26.3 one, with block states, items and NBT translated bot
 
 Working: mod blocks place and break, respond to right-clicks with the mod's own code, keep their
 block entity state across saves, tick, drop items with their enchantments and names intact, and
-take the shape their own code gives them. Not yet: the mods' screens, their networking to
-players, their entities and worldgen, and drawing their own geometry — a mod block is drawn with
-a stand-in model.
+take the shape their own code gives them; their screens, networking, mobs and worldgen are in
+too (the status, phase by phase, is in the document below).
 
 The detail, phase by phase, is in **[docs/java-bridge-120.md](docs/java-bridge-120.md)**; what
 the fork is for and how both bridges fit together is in **[docs/skyline.md](docs/skyline.md)**.
