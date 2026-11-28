@@ -48,7 +48,7 @@ Overall: about 80% (2026-11-28). Each milestone's share is a rough count of its 
 | | What | Done |
 |---|---|---|
 | M1 | Fabric 1.21.1 boots hidden in its own JVM and reports | 100% |
-| M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, commands, real mods | 88% |
+| M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, commands, real mods | 90% |
 | M3 | Horizon's game hooked to it: content, clicks, random and scheduled ticks, break hooks, commands, items, payloads | 90% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 78% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 40% |
@@ -105,13 +105,13 @@ Overall: about 80% (2026-11-28). Each milestone's share is a rough count of its 
 - [x] Horizon's players are present in the mirror level while the mobs tick (`ServerLevel.players`: checkDespawn, goals that look for a player)
 - [ ] mobs' renderers (the entity model layers), projectiles
 - [ ] fluids, features and structures, recipes with the mods' types
-### M6 (88%) menus shown (slot sync, clicks back), mods' screens, tooltips
+### M6 (90%) menus shown (slot sync, clicks back), mods' screens, tooltips
 - [x] a recorder for `GuiGraphics` (`Graphics121`, `GuiGraphicsMixin`): fill, gradient, blit, GUI sprites (whole and part), text, items, decorations, tooltips, scissor
 - [x] a headless client (allocated `Minecraft`, measuring font, default options, no GL, no narrator)
 - [x] the screen of the player's open menu from `MenuScreens`' registry (vanilla's and the mods'), drawn per frame; tested with the stonecutter
 - [x] input: press, release, drag, move, scroll, key, char, close; a slot click runs on the server's menu; the 36 inventory slots go both ways (tested: shift-click into the stonecutter)
 - [x] the client shows it (`java_mods_121/screens.rs`, sharing the 1.20.1 glue's input translation and the 26.3 drawing code)
-- [ ] nine-sliced and tiled GUI sprites are drawn whole (stretched); tinted blits lose the tint
+- [x] nine-sliced and tiled GUI sprites follow their .mcmeta (`Graphics121.sprite`); [ ] tinted blits lose the tint
 - [x] a real mod's screen checked in a frame: Farmer's Delight's cooking pot (its texture, the recipe book button, the empty-bowl slot sprite, labels); the recipe book itself is inert (no client player/recipe book here)
 - [x] a menu's block entity stays the same object while its menu is open (RebornCore's `stillValid` compares it)
 - [x] client resource reload: vanilla and the mods' client packs in a resource manager, the mods' Fabric reload listeners run (13 with the real mods), GUI sprites as named stand-ins; Tech Reborn's iron furnace screen draws with RebornCore's theme (its machine ticks first: Fabric's block-entity load event is fired too)

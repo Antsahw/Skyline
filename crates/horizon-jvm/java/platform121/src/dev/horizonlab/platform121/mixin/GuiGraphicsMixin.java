@@ -119,13 +119,13 @@ public abstract class GuiGraphicsMixin {
     @Inject(method = "blitSprite(Lnet/minecraft/resources/ResourceLocation;IIII)V",
             at = @At("HEAD"), cancellable = true)
     private void horizon$sprite4(ResourceLocation sprite, int x, int y, int w, int h, CallbackInfo ci) {
-        horizon$sprite(sprite, x, y, w, h, 0f, 0f, 1f, 1f, ci);
+        horizon$wholeSprite(sprite, x, y, w, h, ci);
     }
 
     @Inject(method = "blitSprite(Lnet/minecraft/resources/ResourceLocation;IIIII)V",
             at = @At("HEAD"), cancellable = true)
     private void horizon$sprite5(ResourceLocation sprite, int x, int y, int z, int w, int h, CallbackInfo ci) {
-        horizon$sprite(sprite, x, y, w, h, 0f, 0f, 1f, 1f, ci);
+        horizon$wholeSprite(sprite, x, y, w, h, ci);
     }
 
     @Inject(method = "blitSprite(Lnet/minecraft/resources/ResourceLocation;IIIIIIII)V",
@@ -142,6 +142,15 @@ public abstract class GuiGraphicsMixin {
             int x, int y, int z, int w, int h, CallbackInfo ci) {
         horizon$sprite(sprite, x, y, w, h, (float) u / texW, (float) v / texH,
                 (float) (u + w) / texW, (float) (v + h) / texH, ci);
+    }
+
+    private void horizon$wholeSprite(ResourceLocation sprite, int x, int y, int w, int h, CallbackInfo ci) {
+        Graphics121 to = Graphics121.current();
+        if (to != null) {
+            int[] a = horizon$at(x, y), b = horizon$at(x + w, y + h);
+            to.sprite(sprite, a[0], a[1], b[0] - a[0], b[1] - a[1]);
+            ci.cancel();
+        }
     }
 
     private void horizon$sprite(ResourceLocation sprite, int x, int y, int w, int h,

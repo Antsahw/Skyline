@@ -83,6 +83,74 @@ public final class Graphics121 {
         o.addProperty("v1", v1);
     }
 
+    /** A sprite's scaling from its .mcmeta: {kind (0 stretch, 1 nine slice, 2 tile), w, h, l, t, r, b}. */
+    private static final java.util.Map<ResourceLocation, int[]> SCALING = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static int[] scaling(ResourceLocation sprite) {
+        return SCALING.computeIfAbsent(sprite, s -> {
+            int[] none = {0, 0, 0, 0, 0, 0, 0};
+            try {
+                var tex = spriteTexture(s);
+                var meta = ResourceLocation.fromNamespaceAndPath(tex.getNamespace(), tex.getPath() + ".mcmeta");
+                var res = Resources121.manager().getResource(meta);
+                if (res.isEmpty()) return none;
+                try (var in = res.get().open()) {
+                    var json = com.google.gson.JsonParser.parseReader(
+                            new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+                    if (!json.has("gui")) return none;
+                    var gui = json.getAsJsonObject("gui");
+                    if (!gui.has("scaling")) return none;
+                    var sc = gui.getAsJsonObject("scaling");
+                    String type = sc.get("type").getAsString();
+                    int w = sc.get("width").getAsInt(), h = sc.get("height").getAsInt();
+                    if (type.equals("tile")) return new int[] {2, w, h, 0, 0, 0, 0};
+                    if (!type.equals("nine_slice")) return none;
+                    var b = sc.get("border");
+                    if (b.isJsonObject()) {
+                        var o = b.getAsJsonObject();
+                        return new int[] {1, w, h, o.get("left").getAsInt(), o.get("top").getAsInt(),
+                                o.get("right").getAsInt(), o.get("bottom").getAsInt()};
+                    }
+                    int n = b.getAsInt();
+                    return new int[] {1, w, h, n, n, n, n};
+                }
+            } catch (Exception | LinkageError e) {
+                return none;
+            }
+        });
+    }
+
+    /**
+     * A whole GUI sprite at (x, y) w by h, drawn as its .mcmeta says: stretched, nine-sliced (the
+     * corners as they are, the edges and middle stretched) or tiled. Used for the sprites a mod
+     * draws whole (a button, a panel).
+     */
+    public void sprite(ResourceLocation sprite, int x, int y, int w, int h) {
+        var texture = spriteTexture(sprite);
+        int[] sc = scaling(sprite);
+        if (sc[0] == 1) {
+            int sw = sc[1], sh = sc[2], l = sc[3], t = sc[4], r = sc[5], b = sc[6];
+            int[] xs = {0, l, w - r, w}, ys = {0, t, h - b, h};
+            float[] us = {0, (float) l / sw, (float) (sw - r) / sw, 1}, vs = {0, (float) t / sh, (float) (sh - b) / sh, 1};
+            for (int j = 0; j < 3; j++) {
+                for (int i = 0; i < 3; i++) {
+                    int pw = xs[i + 1] - xs[i], ph = ys[j + 1] - ys[j];
+                    if (pw <= 0 || ph <= 0) continue;
+                    blitUv(texture, x + xs[i], y + ys[j], pw, ph, us[i], vs[j], us[i + 1], vs[j + 1]);
+                }
+            }
+        } else if (sc[0] == 2 && sc[1] > 0 && sc[2] > 0) {
+            for (int ty = 0; ty < h; ty += sc[2]) {
+                for (int tx = 0; tx < w; tx += sc[1]) {
+                    int pw = Math.min(sc[1], w - tx), ph = Math.min(sc[2], h - ty);
+                    blitUv(texture, x + tx, y + ty, pw, ph, 0, 0, (float) pw / sc[1], (float) ph / sc[2]);
+                }
+            }
+        } else {
+            blitUv(texture, x, y, w, h, 0, 0, 1, 1);
+        }
+    }
+
     /** A GUI sprite: its picture is {@code textures/gui/sprites/<name>.png} in the resource packs. */
     public static ResourceLocation spriteTexture(ResourceLocation sprite) {
         return ResourceLocation.fromNamespaceAndPath(sprite.getNamespace(),
