@@ -821,7 +821,7 @@ pub(in crate::game) fn state_name(
 }
 
 /// `UUID.toString()`.
-fn uuid_string(u: u128) -> String {
+pub(in crate::game) fn uuid_string(u: u128) -> String {
     let h = format!("{u:032x}");
     format!(
         "{}-{}-{}-{}-{}",
@@ -1600,7 +1600,7 @@ pub(in crate::game) mod block_renders;
 #[path = "java_mods_120/breaking.rs"]
 mod breaking;
 #[path = "java_mods_120/commands.rs"]
-mod commands;
+pub(in crate::game) mod commands;
 #[path = "java_mods_120/fluids.rs"]
 mod fluids;
 #[path = "java_mods_120/levels.rs"]

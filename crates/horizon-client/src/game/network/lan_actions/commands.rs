@@ -80,6 +80,11 @@ impl Game<'_> {
         if self.guest_java120_command(conn, command.trim_start_matches('/')) {
             return;
         }
+        // And a 1.21.1 mod's (java_mods_121.rs).
+        #[cfg(feature = "java-mods-121")]
+        if self.guest_java121_command(conn, command.trim_start_matches('/')) {
+            return;
+        }
         // A Java mod's command, for every player whatever their level (game/java_server.rs).
         if self.guest_java_command(conn, command.trim_start_matches('/')) {
             return;

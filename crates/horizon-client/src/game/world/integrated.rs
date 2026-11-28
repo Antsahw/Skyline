@@ -1255,6 +1255,10 @@ impl Game<'_> {
             if self.guest_java120_command(conn, command.trim_start_matches('/')) {
                 return vec![String::from("(run by a server mod)")];
             }
+            #[cfg(feature = "java-mods-121")]
+            if self.guest_java121_command(conn, command.trim_start_matches('/')) {
+                return vec![String::from("(run by a server mod)")];
+            }
             if self.guest_java_command(conn, command.trim_start_matches('/')) {
                 return vec![String::from("(run by a server mod)")];
             }

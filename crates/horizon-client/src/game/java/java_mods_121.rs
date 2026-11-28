@@ -520,3 +520,114 @@ impl super::Game<'_> {
         }
     }
 }
+
+/// The hub's key for a command tree with the 1.21.1 mods' commands merged in.
+const KEY_121: u64 = (1 << 63) | (1 << 61);
+
+/// The 1.21.1 mods' commands (not vanilla's or Horizon's): their names, and their tree as a root of
+/// the commands report. Read once, as the runtime's server has loaded its data.
+struct Commands121 {
+    names: std::collections::HashSet<String>,
+    tree: serde_json::Value,
+}
+
+static COMMANDS: std::sync::OnceLock<Commands121> = std::sync::OnceLock::new();
+
+fn commands() -> Option<&'static Commands121> {
+    use super::java_mods_120::commands::horizons;
+    if let Some(commands) = COMMANDS.get() {
+        return Some(commands);
+    }
+    let mut guard = RUNTIME.try_lock().ok()?;
+    let runtime = guard.as_mut()?;
+    let theirs: Vec<String> = match runtime.command_names() {
+        Ok(names) => names.into_iter().filter(|n| !horizons(n)).collect(),
+        Err(e) => {
+            log::warn!("1.21.1 mods: their commands can't be read: {e}");
+            return None;
+        }
+    };
+    let tree = if theirs.is_empty() {
+        serde_json::json!({"type": "root", "children": {}})
+    } else {
+        match runtime.command_tree(&theirs) {
+            Ok(tree) => tree,
+            Err(e) => {
+                log::warn!("1.21.1 mods: their command tree can't be read: {e}");
+                return None;
+            }
+        }
+    };
+    if !theirs.is_empty() {
+        log::info!("1.21.1 mods: commands /{}", theirs.join(", /"));
+    }
+    Some(COMMANDS.get_or_init(|| Commands121 {
+        names: theirs.into_iter().collect(),
+        tree,
+    }))
+}
+
+impl super::Game<'_> {
+    /// Each tick: the 1.21.1 mods' commands into the players' command trees (once, and again when
+    /// the hub's tree is set anew).
+    pub(in crate::game) fn tick_java121_commands(&mut self) {
+        if self.remote.is_some() {
+            return;
+        }
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        if let Some(commands) = commands()
+            && host.hub.mod_commands_key() != Some(KEY_121)
+            && let Some(tree) =
+                super::java_mods_120::commands::merged(host.hub.mod_commands(), &commands.tree)
+        {
+            host.hub.set_mod_commands(KEY_121, tree);
+        }
+    }
+
+    /// `line` (no slash) from `conn`'s player, when a 1.21.1 mod owns the command: run in the
+    /// runtime as them. False when none does.
+    pub(in crate::game) fn guest_java121_command(&mut self, conn: u32, line: &str) -> bool {
+        let name = line.split_whitespace().next().unwrap_or_default();
+        if !commands().is_some_and(|c| c.names.contains(name)) {
+            return false;
+        }
+        let Some(guest) = self.hub_host().hub.guest(conn).filter(|g| g.placed) else {
+            return false;
+        };
+        let (uuid, player, permission) = (
+            super::java_mods_120::uuid_string(guest.uuid),
+            guest.name.clone(),
+            guest.permission,
+        );
+        self.as_guest(conn, |g| {
+            let dimension = g.dim.id().to_owned();
+            let at = g.player.as_ref().map_or([0.0; 3], |p| [p.position.x, p.position.y, p.position.z]);
+            let ran = {
+                let mut guard = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+                let runtime = guard.as_mut()?;
+                runtime.command_in_world(
+                    &Level121(super::java_mods_120::Level(g)),
+                    (&uuid, &player),
+                    &dimension,
+                    at,
+                    i32::from(permission),
+                    line,
+                )
+            };
+            match ran {
+                Ok((_, said, out)) => {
+                    g.apply_java121(&dimension, &out);
+                    for json in said {
+                        super::java_mods_120::commands::told(&uuid, &json, false);
+                    }
+                }
+                Err(e) => log::warn!("1.21.1 mods: /{line} failed: {e}"),
+            }
+            Some(())
+        });
+        super::java_mods_120::commands::send_told(self.hub_host());
+        true
+    }
+}

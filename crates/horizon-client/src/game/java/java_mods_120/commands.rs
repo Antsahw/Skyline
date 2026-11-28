@@ -28,7 +28,7 @@ const KEY_120: u64 = (1 << 63) | (1 << 62);
 static TOLD: Mutex<Vec<(String, String, bool)>> = Mutex::new(Vec::new());
 
 /// A message the mods sent a player (`World120::tell`).
-pub(super) fn told(player: &str, json: &str, overlay: bool) {
+pub(in crate::game) fn told(player: &str, json: &str, overlay: bool) {
     TOLD.lock().unwrap_or_else(|e| e.into_inner()).push((
         player.to_owned(),
         json.to_owned(),
@@ -37,7 +37,7 @@ pub(super) fn told(player: &str, json: &str, overlay: bool) {
 }
 
 /// Whether a command name is one Horizon has itself: vanilla's, or a server's own.
-fn horizons(name: &str) -> bool {
+pub(in crate::game) fn horizons(name: &str) -> bool {
     let d = horizon_client::command::vanilla::game_dispatcher();
     d.nodes[0]
         .children
@@ -105,7 +105,7 @@ fn commands() -> Option<&'static Commands120> {
 /// The tree a hub's players have, with `ours` merged in: a command of the same name already
 /// there (vanilla's, a native or 26.3 mod's) stays, as it runs first. `None` when every one of
 /// ours is there already.
-fn merged(theirs: &serde_json::Value, ours: &serde_json::Value) -> Option<serde_json::Value> {
+pub(in crate::game) fn merged(theirs: &serde_json::Value, ours: &serde_json::Value) -> Option<serde_json::Value> {
     let ours = ours["children"].as_object()?;
     if ours.is_empty() {
         return None;
@@ -191,7 +191,7 @@ impl super::super::Game<'_> {
 }
 
 /// What the mods told players, to those of them on this server.
-fn send_told(host: &mut LanHost) {
+pub(in crate::game) fn send_told(host: &mut LanHost) {
     let told = std::mem::take(&mut *TOLD.lock().unwrap_or_else(|e| e.into_inner()));
     for (player, json, overlay) in told {
         let Ok(text) = serde_json::from_str::<serde_json::Value>(&json) else {
