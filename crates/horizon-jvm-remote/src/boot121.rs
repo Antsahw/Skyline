@@ -386,6 +386,34 @@ impl Runtime121 {
         )
     }
 
+    /// A standalone mirror's events since the last call (what Horizon would be told to do),
+    /// one per line.
+    pub fn take_events(&mut self) -> Result<String, String> {
+        self.call("takeEvents")
+    }
+
+    /// A stack dropped into a mirror level through its `addFreshEntity`, as a mod's code does.
+    pub fn drop_item(
+        &mut self,
+        dimension: &str,
+        at: [f64; 3],
+        item: &str,
+        count: i32,
+    ) -> Result<bool, String> {
+        self.call_with(
+            "dropItem",
+            &[
+                Value::Str(dimension.into()),
+                Value::F64(at[0]),
+                Value::F64(at[1]),
+                Value::F64(at[2]),
+                Value::Str(item.into()),
+                Value::I32(count),
+            ],
+        )
+        .map(|answer| answer == "true")
+    }
+
     /// Says goodbye and waits for the process to end.
     pub fn stop(self) {
         self.inner.stop();

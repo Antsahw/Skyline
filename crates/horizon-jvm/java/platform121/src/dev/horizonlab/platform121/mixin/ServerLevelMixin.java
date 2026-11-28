@@ -66,4 +66,13 @@ public abstract class ServerLevelMixin {
             cir.setReturnValue(dev.horizonlab.platform121.Mirror121.noEntities());
         }
     }
+
+    /** ServerLevel's own addFreshEntity (it overrides Level's): the same, Horizon's. */
+    @Inject(method = "addFreshEntity", at = @At("HEAD"), cancellable = true)
+    private void horizon$addEntity(net.minecraft.world.entity.Entity entity,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) {
+            cir.setReturnValue(dev.horizonlab.platform121.Mirror121.addEntity((ServerLevel) (Object) this, entity));
+        }
+    }
 }

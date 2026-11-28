@@ -364,5 +364,18 @@ fn a_mirror_level_places_and_reads_blocks_through_the_games_own_calls() {
             .unwrap()
             .contains("diamond")
     );
+    // Items a mod drops go to Horizon to spawn, with their components as the game saves them.
+    runtime.take_events().unwrap();
+    assert!(
+        runtime
+            .drop_item(overworld, [3.5, 65.0, 3.5], "minecraft:diamond_sword", 1)
+            .unwrap()
+    );
+    let events = runtime.take_events().unwrap();
+    assert!(
+        events.starts_with("spawnItem[minecraft:overworld, 3.5, 65.0, 3.5"),
+        "{events}"
+    );
+    assert!(events.contains("minecraft:diamond_sword"), "{events}");
     runtime.stop();
 }

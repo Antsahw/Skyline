@@ -94,6 +94,62 @@ public final class Mirror121 {
         return NoEntities121.INSTANCE;
     }
 
+    /** What the standalone mirror was told to do, for tests (with Horizon behind it these are events it applies). */
+    private static final java.util.List<String> EMITTED = new java.util.ArrayList<>();
+
+    /** An event for Horizon, applied after the call. */
+    static synchronized void emit(String name, Object[] args) {
+        if (standalone) EMITTED.add(name + java.util.Arrays.toString(args));
+        else if (event != null) event.accept(name, args);
+    }
+
+    /** The events a standalone mirror emitted since the last call, one per line. */
+    public static synchronized Object[] takeEvents() {
+        String all = String.join("\n", EMITTED);
+        EMITTED.clear();
+        return new Object[] {all};
+    }
+
+    /**
+     * Level.addFreshEntity on a mirror level. Horizon owns the world's entities and a mirror level
+     * has nowhere to put one, so an item a mod drops or ejects is sent for Horizon to spawn (a
+     * chest spilling its contents, a machine putting its output into the world), experience
+     * as Horizon's own orbs, and anything else is turned away until entities are a phase of
+     * their own. The stack crosses as the game saves it (components included).
+     *
+     * @return whether the entity was taken, which is what vanilla's caller reads.
+     */
+    public static boolean addEntity(Level level, net.minecraft.world.entity.Entity entity) {
+        if (entity instanceof net.minecraft.world.entity.ExperienceOrb orb) {
+            emit("spawnXp", new Object[] {dimension(level), orb.getX(), orb.getY(), orb.getZ(), orb.getValue()});
+            return true;
+        }
+        if (!(entity instanceof net.minecraft.world.entity.item.ItemEntity dropped)) {
+            String kind = String.valueOf(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
+            if (TURNED_AWAY.add(kind)) System.err.println("Mirror121: a mod put a " + kind + " into the world; only dropped items arrive so far");
+            return false;
+        }
+        var stack = dropped.getItem();
+        if (stack.isEmpty()) return false;
+        var motion = dropped.getDeltaMovement();
+        emit("spawnItem", new Object[] {
+            dimension(level), dropped.getX(), dropped.getY(), dropped.getZ(), motion.x, motion.y, motion.z,
+            stack.save(Registries121.provider()).toString()
+        });
+        return true;
+    }
+
+    private static final Set<String> TURNED_AWAY = new HashSet<>();
+
+    /** Drops a stack at a position through the level, as a mod's code does (for tests). */
+    public static Object[] dropItem(String dimension, double x, double y, double z, String item, int count) {
+        begin0();
+        var level = level(dimension);
+        var stack = new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse(item)), count);
+        boolean taken = level.addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(level, x, y, z, stack));
+        return new Object[] {String.valueOf(taken)};
+    }
+
     public static boolean isMirror(Level level) {
         return MIRRORS.contains(level);
     }
@@ -160,9 +216,7 @@ public final class Mirror121 {
                 }
                 if (now.equals(ENTITY_NBT.get(entity))) continue;
                 BlockPos pos = BlockPos.of(made.getKey());
-                if (!standalone && event != null) {
-                    event.accept("setBlockEntity", new Object[] {dimension, pos.getX(), pos.getY(), pos.getZ(), now});
-                }
+                emit("setBlockEntity", new Object[] {dimension, pos.getX(), pos.getY(), pos.getZ(), now});
                 ENTITY_NBT.put(entity, now);
             }
         }
@@ -199,9 +253,7 @@ public final class Mirror121 {
         if (before == state) return false;
         long key = key(pos);
         WRITES.computeIfAbsent(level, l -> new HashMap<>()).put(key, state);
-        if (!standalone && event != null) {
-            event.accept("setBlock", new Object[] {dimension(level), pos.getX(), pos.getY(), pos.getZ(), name(state), flags});
-        }
+        emit("setBlock", new Object[] {dimension(level), pos.getX(), pos.getY(), pos.getZ(), name(state), flags});
         // The old block hears it is going, as vanilla's LevelChunk.setBlockState tells it: a mod's
         // container drops what it holds. Only a mod's block: Horizon runs vanilla's removal itself.
         if (!before.isAir() && !"minecraft".equals(BuiltInRegistries.BLOCK.getKey(before.getBlock()).getNamespace())) {
