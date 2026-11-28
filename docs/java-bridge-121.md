@@ -16,7 +16,7 @@ child process.
 
 | | 1.20.1 | 1.21.1 |
 |---|---|---|
-| Java | 17 | 21 (the child runs 25 by default; `--release 17` bridge classes run on both) |
+| Java | 17 | 21 or newer. The child runs on **25 when a JDK 25 is installed** (`boot121::java()`: `HORIZON_121_JAVA`, `HORIZON_JAVA_HOME`, `JAVA_HOME`, else the best under `/usr/lib/jvm`: 25, then the newest of 21-24); `run121.sh` picks the same. `--release 17` bridge classes run on all |
 | Item data | NBT on the stack | data components (1.20.5): durability, food, tool, rarity are an item's *default components* (`Item.components()`) |
 | Networking | `FriendlyByteBuf` packets | `CustomPacketPayload` + `StreamCodec` |
 | `Minecraft.user` | `User(String, String, ...)` | `User(String, UUID, ...)` |

@@ -9,9 +9,22 @@
 # The same boot through Rust and the socket: cargo test -p horizon-jvm-remote --test boot121
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+# Java: HORIZON_JAVA_HOME, JAVA_HOME; else the best JDK under /usr/lib/jvm (25 if there is one,
+# then the newest of 21-24: what boot121.rs's java() picks), then javac on the PATH.
 JAVA_HOME=${HORIZON_JAVA_HOME:-${JAVA_HOME:-}}
 if [ -z "$JAVA_HOME" ]; then
-  if [ -x /usr/lib/jvm/default/bin/javac ]; then JAVA_HOME=/usr/lib/jvm/default
+  BEST=""; BEST_RANK=-1
+  for home in /usr/lib/jvm/* "$HOME"/.sdkman/candidates/java/* "$HOME"/.jdks/*; do
+    [ -x "$home/bin/javac" ] || continue
+    major=$(sed -n 's/^JAVA_VERSION="\([0-9]*\).*/\1/p' "$home/release" 2>/dev/null | head -1)
+    [ -n "$major" ] || continue
+    if [ "$major" -eq 25 ]; then rank=1000
+    elif [ "$major" -ge 21 ] && [ "$major" -lt 25 ]; then rank=$major
+    elif [ "$major" -gt 25 ]; then rank=$((500 - major))
+    else continue; fi
+    [ "$rank" -gt "$BEST_RANK" ] && { BEST=$home; BEST_RANK=$rank; }
+  done
+  if [ -n "$BEST" ]; then JAVA_HOME=$BEST
   else JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")"); fi
 fi
 CACHE=${HORIZON_121_CACHE:-$HOME/.cache/horizon-121}/1.21.1

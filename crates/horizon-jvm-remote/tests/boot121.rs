@@ -60,10 +60,9 @@ type Lines = Arc<std::sync::Mutex<Vec<String>>>;
 
 fn config(cache: PathBuf, bridge: PathBuf, game: PathBuf, lines: Lines) -> Fabric120 {
     Fabric120 {
-        // The child's Java: HORIZON_121_JAVA (a `java` executable, 21 or newer), else the test's JDK.
-        java: std::env::var_os("HORIZON_121_JAVA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| support::java_home().unwrap().join("bin/java")),
+        // The child's Java: HORIZON_121_JAVA (a `java` executable, 21 or newer), else the best
+        // JDK found (25 if there is one: boot121::java).
+        java: boot121::java(),
         install: cache,
         bridge,
         game_dir: game,

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "hello121",
+  "version": "1.0.0",
+  "name": "Hello 1.21.1",
+  "description": "A test fixture of Skyline's 1.21.1 runtime: a block with light, a food and a tool (docs/java-bridge-121.md).",
+  "environment": "*",
+  "entrypoints": { "main": ["dev.horizonlab.hello121.Hello121"] },
+  "depends": { "minecraft": "1.21.1", "fabricloader": ">=0.16" }
+}

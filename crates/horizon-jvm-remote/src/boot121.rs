@@ -47,10 +47,84 @@ impl Handler for Phase1 {
     }
 }
 
-/// The Java for the 1.21.1 child: the same search as 1.20.1's, which must find Java 21 or newer
-/// (1.21.1 asks for 21).
+/// The Java major the pins ask for (`research-lock.json`, `fabric121`.`java_major`): the child
+/// runs on it when it can, as the 26.3 side does.
+pub const PREFERRED_JAVA: i64 = 25;
+
+/// The oldest Java 1.21.1 runs on.
+pub const MINIMUM_JAVA: i64 = 21;
+
+/// Which of `majors` to run: [`PREFERRED_JAVA`] if there is one; else the newest below it (but
+/// not below [`MINIMUM_JAVA`]); else the oldest above it (a newer Java may still run the game).
+pub fn choose_java(majors: &[i64]) -> Option<i64> {
+    if majors.contains(&PREFERRED_JAVA) {
+        return Some(PREFERRED_JAVA);
+    }
+    let below = majors
+        .iter()
+        .copied()
+        .filter(|m| (MINIMUM_JAVA..PREFERRED_JAVA).contains(m))
+        .max();
+    below.or_else(|| majors.iter().copied().filter(|m| *m > PREFERRED_JAVA).min())
+}
+
+/// The Java for the 1.21.1 child: an explicit choice first (`HORIZON_121_JAVA`, a `java`
+/// executable; `HORIZON_JAVA_HOME`, `JAVA_HOME`: a home), else the best JDK found under the usual
+/// places ([`choose_java`]: 25 if there is one, then the newest of 21-24), else
+/// [`find_java`]'s answer, which [`start`] refuses when it is older than 21.
 pub fn java() -> std::path::PathBuf {
+    let exe = if cfg!(windows) { "java.exe" } else { "java" };
+    if let Some(java) = std::env::var_os("HORIZON_121_JAVA").map(std::path::PathBuf::from)
+        && java.exists()
+    {
+        return java;
+    }
+    for var in ["HORIZON_JAVA_HOME", "JAVA_HOME"] {
+        if let Some(home) = std::env::var_os(var) {
+            let java = std::path::PathBuf::from(home).join("bin").join(exe);
+            if java.exists() {
+                return java;
+            }
+        }
+    }
+    let mut roots = vec![std::path::PathBuf::from("/usr/lib/jvm")];
+    if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+        roots.push(home.join(".sdkman/candidates/java"));
+        roots.push(home.join(".jdks"));
+    }
+    let mut found: Vec<(i64, std::path::PathBuf)> = Vec::new();
+    for root in roots {
+        for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+            let java = entry.path().join("bin").join(exe);
+            if let Some(major) = java.exists().then(|| java_major(&java)).flatten() {
+                found.push((major, java));
+            }
+        }
+    }
+    let majors: Vec<i64> = found.iter().map(|(m, _)| *m).collect();
+    if let Some(best) = choose_java(&majors)
+        && let Some((_, java)) = found.into_iter().find(|(m, _)| *m == best)
+    {
+        return java;
+    }
     find_java()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::choose_java;
+
+    #[test]
+    fn java_25_is_preferred_and_the_newest_of_21_to_24_is_next() {
+        assert_eq!(choose_java(&[17, 21, 25]), Some(25));
+        assert_eq!(choose_java(&[21, 25, 26]), Some(25));
+        assert_eq!(choose_java(&[17, 21, 22]), Some(22));
+        assert_eq!(choose_java(&[21]), Some(21));
+        // Only newer than 25: the oldest of them; only older than 21: none.
+        assert_eq!(choose_java(&[26, 27]), Some(26));
+        assert_eq!(choose_java(&[8, 17]), None);
+        assert_eq!(choose_java(&[]), None);
+    }
 }
 
 /// Starts the 1.21.1 runtime and boots it. `config.install` is the 1.21.1 folder of the cache.
