@@ -52,7 +52,7 @@ fi
 API_NAMED=$DEV/fabric-api-named
 # M2 so far reads registries only: no Fabric API at compile time yet (modules are added here as
 # platform121 starts calling them).
-API_MODULES="fabric-networking-api-v1 fabric-api-base fabric-lifecycle-events-v1"
+API_MODULES="fabric-networking-api-v1 fabric-api-base fabric-lifecycle-events-v1 fabric-events-interaction-v0"
 mkdir -p "$API_NAMED"
 for m in $API_MODULES; do
   [ -s "$API_NAMED/$m.jar" ] && continue

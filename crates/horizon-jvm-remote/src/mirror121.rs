@@ -285,6 +285,31 @@ impl Runtime121 {
         }
     }
 
+    /// A player broke the block at `at` (it was `state`; Horizon removed it already): Fabric's
+    /// `PlayerBlockBreakEvents.AFTER` for the mods listening; what they did.
+    pub fn after_break_in_world(
+        &mut self,
+        world: &dyn World120,
+        player: (&str, &str),
+        dimension: &str,
+        at: [i32; 3],
+        state: &str,
+        creative: bool,
+    ) -> Result<Outcome, String> {
+        let args = [
+            Value::Str(player.0.into()),
+            Value::Str(player.1.into()),
+            Value::Str(dimension.into()),
+            Value::I32(at[0]),
+            Value::I32(at[1]),
+            Value::I32(at[2]),
+            Value::Str(state.into()),
+            Value::Bool(creative),
+        ];
+        let (_, outcome) = self.in_world(world, "afterBreak", &args)?;
+        Ok(outcome)
+    }
+
     /// One server tick in Horizon's world: Fabric's start and end tick events of the server and its
     /// levels, for mods that count ticks or do per-tick work; what they did.
     pub fn server_tick_in_world(&mut self, world: &dyn World120) -> Result<Outcome, String> {

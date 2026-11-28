@@ -564,6 +564,23 @@ public final class Mirror121 {
         return new Object[] {code, BuiltInRegistries.ITEM.getKey(after.getItem()).toString(), after.getCount(), menu, title};
     }
 
+    /**
+     * A player broke the block at a position (it was {@code state}; Horizon removed it already):
+     * Fabric's {@code PlayerBlockBreakEvents.AFTER} for the mods that listen (a vein miner, a
+     * tree feller). What the listeners did goes back as every call's does.
+     */
+    public static Object[] afterBreak(String uuid, String name, String dimension, int x, int y, int z,
+            String state, boolean creative) {
+        begin0();
+        ServerLevel level = level(dimension);
+        var player = player(uuid, name, level);
+        player.gameMode.changeGameModeForPlayer(creative ? net.minecraft.world.level.GameType.CREATIVE : net.minecraft.world.level.GameType.SURVIVAL);
+        net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.AFTER.invoker()
+                .afterBlockBreak(level, player, new BlockPos(x, y, z), state(state), null);
+        finish();
+        return new Object[] {"true"};
+    }
+
     private static final Map<net.minecraft.server.level.ServerPlayer, net.minecraft.network.chat.Component> TITLES = new java.util.IdentityHashMap<>();
 
     public static synchronized void menuTitle(net.minecraft.server.level.ServerPlayer player, net.minecraft.network.chat.Component title) {

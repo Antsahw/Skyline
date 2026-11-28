@@ -43,13 +43,13 @@ Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon
 
 ## Milestones
 
-Overall: about 38% (2026-11-28). Each milestone's share is a rough count of its items done.
+Overall: about 40% (2026-11-28). Each milestone's share is a rough count of its items done.
 
 | | What | Done |
 |---|---|---|
 | M1 | Fabric 1.21.1 boots hidden in its own JVM and reports | 100% |
 | M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, real mods | 75% |
-| M3 | Horizon's game hooked to it: content, clicks, ticks, menus, items, payloads | 40% |
+| M3 | Horizon's game hooked to it: content, clicks, ticks, menus, items, payloads | 50% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 0% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 5% |
 | M6 | Screens: a menu's slots and a mod's screen shown and synced | 0% |
@@ -65,11 +65,12 @@ Overall: about 38% (2026-11-28). Each milestone's share is a rough count of its 
 - [ ] sounds, particles, advancements, scoreboard, commands mods register
 - [ ] chunk generator stub (the last tolerated `SERVER_STARTED` listener)
 
-### M3 (40%)
+### M3 (50%)
 - [x] feature `java-mods-121`, content from the cache or made, runtime kept
 - [x] right-click on a mod's block or item (`java121_use_block`)
 - [x] ticking the mods' block entities and the server tick events from the game loop (`tick_java121`)
-- [ ] block break and place by a player (mods' `onRemove`, `setPlacedBy`), drops
+- [x] block break: Fabric's `PlayerBlockBreakEvents.AFTER` (`java121_after_break`)
+- [ ] the mods' own break and place hooks (`onRemove`, `setPlacedBy`) and their drops
 - [ ] block ticks and random ticks
 - [ ] payloads: Horizon's players' packets to the runtime, and the runtime's to them
 - [ ] a game test of the whole path (needs a machine that builds the client)

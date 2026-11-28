@@ -4212,6 +4212,10 @@ impl Game<'_> {
         if after_120 && removed {
             self.java120_after_break(pos, broken);
         }
+        #[cfg(feature = "java-mods-121")]
+        if removed {
+            self.java121_after_break(pos, broken);
+        }
         Ok(removed)
     }
     /// The `ItemStack.interactLivingEntity` fallback in `Player.interactOn`,

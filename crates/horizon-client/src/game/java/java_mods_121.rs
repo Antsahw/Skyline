@@ -385,3 +385,42 @@ fn tick_failed_once(e: &str) {
         log::warn!("1.21.1 mods: a tick failed: {e}");
     }
 }
+
+impl super::Game<'_> {
+    /// The player acting now broke the block at `pos` (it was `state`): Fabric's
+    /// `PlayerBlockBreakEvents.AFTER` for the 1.21.1 mods that listen; what they did lands here.
+    pub(in crate::game) fn java121_after_break(
+        &mut self,
+        pos: [i32; 3],
+        state: horizon_world::registry::BlockStateId,
+    ) {
+        if self.remote.is_some() {
+            return;
+        }
+        let state = super::java_mods_120::state_name(self.pack.assets.registry, state);
+        let dimension = self.dim.id().to_owned();
+        let actor = self.java120_actor();
+        let name = self.acting_player_name().to_owned();
+        let creative = self.mode == horizon_client::command::args::GameMode::Creative;
+        let broke = {
+            let Ok(mut guard) = RUNTIME.try_lock() else {
+                return;
+            };
+            let Some(runtime) = guard.as_mut() else {
+                return;
+            };
+            runtime.after_break_in_world(
+                &super::java_mods_120::Level(self),
+                (&actor, &name),
+                &dimension,
+                pos,
+                &state,
+                creative,
+            )
+        };
+        match broke {
+            Ok(out) => self.apply_java120(&dimension, &out.set, &out.block_entities, &out.spawned),
+            Err(e) => log::warn!("1.21.1 mods: after breaking {state}: {e}"),
+        }
+    }
+}

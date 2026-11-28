@@ -93,6 +93,18 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
     assert!(used.result >= 1, "{used:?}");
     assert_eq!(used.outcome.set.len(), 1, "{used:?}");
     assert!(used.outcome.set[0].state.contains("powered=true"));
+    // A break event with no listener changes nothing.
+    let broke = runtime
+        .after_break_in_world(
+            &world,
+            ("11111111-2222-3333-4444-555555555555", "Tester"),
+            overworld,
+            [1, 64, 1],
+            "minecraft:lever[face=floor,facing=north,powered=false]",
+            false,
+        )
+        .unwrap();
+    assert!(broke.set.is_empty(), "{broke:?}");
     runtime.stop();
 }
 
