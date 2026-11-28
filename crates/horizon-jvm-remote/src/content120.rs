@@ -1161,7 +1161,7 @@ fn worldgen_pack(
 /// share one modifier, in the order the mods added them. A feature a mod registers in code, so
 /// that no carried mod has its file, is written from the runtime's own encoding of it. How many
 /// modifiers were written.
-fn biome_modifiers(changes: &str, carried: &[PathBuf]) -> usize {
+pub(crate) fn biome_modifiers(changes: &str, carried: &[PathBuf]) -> usize {
     use std::collections::BTreeMap;
     let Ok(changes) = serde_json::from_str::<serde_json::Value>(changes) else {
         return 0;

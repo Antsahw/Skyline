@@ -1,0 +1,171 @@
+package dev.horizonlab.platform121;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.mojang.serialization.JsonOps;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
+import net.minecraft.world.level.levelgen.placement.PlacedFeature;
+
+/**
+ * The 1.21.1 mods' world generation as Horizon's generator takes it: Fabric API's
+ * {@code BiomeModifications} applied to the runtime's registries, each biome's feature and spawn
+ * lists compared with what they were (the same data shape as 1.20.1's Worldgen120).
+ */
+final class Worldgen121 {
+    private Worldgen121() {}
+
+    private static String changes;
+
+    static synchronized String biomeChanges() {
+        if (changes == null) changes = compute();
+        return changes;
+    }
+
+    private static String compute() {
+        RegistryAccess registries = Server121.registries();
+        Registry<Biome> biomes = registries.registryOrThrow(Registries.BIOME);
+        var before = snapshot(biomes);
+        var spawnsBefore = spawns(biomes);
+        try {
+            Class<?> impl = Class.forName("net.fabricmc.fabric.impl.biome.modification.BiomeModificationImpl");
+            Object instance = impl.getField("INSTANCE").get(null);
+            impl.getMethod("finalizeWorldGen", RegistryAccess.class).invoke(instance, registries);
+        } catch (ClassNotFoundException e) {
+            // no Fabric API biome module: nothing to apply
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            System.out.println("Worldgen121: " + "the mods' biome modifications failed: " + e);
+        }
+        var after = snapshot(biomes);
+        var spawnsAfter = spawns(biomes);
+        JsonObject spawnsAdded = new JsonObject();
+        for (var entry : keys(spawnsAfter).entrySet()) {
+            Map<String, JsonObject> was = spawnsBefore.getOrDefault(entry.getValue(), Map.of());
+            JsonArray plus = new JsonArray();
+            for (var spawner : spawnsAfter.get(entry.getValue()).entrySet()) {
+                if (!was.containsKey(spawner.getKey())) plus.add(spawner.getValue());
+            }
+            if (!plus.isEmpty()) spawnsAdded.add(entry.getKey(), plus);
+        }
+        JsonObject added = new JsonObject();
+        JsonObject removed = new JsonObject();
+        Set<String> features = new LinkedHashSet<>();
+        for (var entry : keys(after).entrySet()) {
+            var key = entry.getValue();
+            List<Set<String>> was = before.getOrDefault(key, List.of());
+            List<Set<String>> now = after.get(key);
+            JsonObject add = new JsonObject();
+            JsonObject take = new JsonObject();
+            int steps = Math.max(was.size(), now.size());
+            for (int step = 0; step < steps; step++) {
+                Set<String> a = step < was.size() ? was.get(step) : Set.of();
+                Set<String> b = step < now.size() ? now.get(step) : Set.of();
+                JsonArray plus = new JsonArray();
+                for (String f : b) if (!a.contains(f)) { plus.add(f); features.add(f); }
+                JsonArray minus = new JsonArray();
+                for (String f : a) if (!b.contains(f)) minus.add(f);
+                String name = stepName(step);
+                if (name == null) continue;
+                if (!plus.isEmpty()) add.add(name, plus);
+                if (!minus.isEmpty()) take.add(name, minus);
+            }
+            if (add.size() > 0) added.add(entry.getKey(), add);
+            if (take.size() > 0) removed.add(entry.getKey(), take);
+        }
+        var ops = RegistryOps.create(JsonOps.INSTANCE, registries);
+        Registry<PlacedFeature> placed = registries.registryOrThrow(Registries.PLACED_FEATURE);
+        JsonObject placedJson = new JsonObject();
+        JsonObject configuredJson = new JsonObject();
+        for (String id : features) {
+            PlacedFeature feature = placed.get(ResourceLocation.parse(id));
+            if (feature == null) continue;
+            try {
+                placedJson.add(id, PlacedFeature.DIRECT_CODEC.encodeStart(ops, feature).getOrThrow());
+            } catch (RuntimeException e) {
+                System.out.println("Worldgen121: " + "feature " + id + " can't be written as data: " + e);
+                continue;
+            }
+            Holder<ConfiguredFeature<?, ?>> inner = feature.feature();
+            var innerKey = inner.unwrapKey();
+            if (innerKey.isPresent()) {
+                String innerId = innerKey.get().location().toString();
+                try {
+                    configuredJson.add(innerId, ConfiguredFeature.DIRECT_CODEC.encodeStart(ops, inner.value()).getOrThrow());
+                } catch (RuntimeException e) {
+                    System.out.println("Worldgen121: " + "feature " + innerId + " can't be written as data: " + e);
+                }
+            }
+        }
+        JsonObject out = new JsonObject();
+        out.add("added", added);
+        out.add("removed", removed);
+        out.add("placed", placedJson);
+        out.add("configured", configuredJson);
+        out.add("spawns", spawnsAdded);
+        return out.toString();
+    }
+
+    private static Map<String, ResourceKey<Biome>> keys(Map<ResourceKey<Biome>, ?> map) {
+        Map<String, ResourceKey<Biome>> out = new TreeMap<>();
+        for (var key : map.keySet()) out.put(key.location().toString(), key);
+        return out;
+    }
+
+    private static Map<ResourceKey<Biome>, List<Set<String>>> snapshot(Registry<Biome> biomes) {
+        Map<ResourceKey<Biome>, List<Set<String>>> out = new java.util.HashMap<>();
+        for (var entry : biomes.entrySet()) {
+            List<Set<String>> steps = new ArrayList<>();
+            for (var step : entry.getValue().getGenerationSettings().features()) {
+                Set<String> ids = new LinkedHashSet<>();
+                for (Holder<PlacedFeature> holder : step) {
+                    holder.unwrapKey().ifPresent(k -> ids.add(k.location().toString()));
+                }
+                steps.add(ids);
+            }
+            out.put(entry.getKey(), steps);
+        }
+        return out;
+    }
+
+    private static Map<ResourceKey<Biome>, Map<String, JsonObject>> spawns(Registry<Biome> biomes) {
+        Map<ResourceKey<Biome>, Map<String, JsonObject>> out = new java.util.HashMap<>();
+        for (var entry : biomes.entrySet()) {
+            Map<String, JsonObject> spawners = new java.util.LinkedHashMap<>();
+            var settings = entry.getValue().getMobSettings();
+            for (var category : net.minecraft.world.entity.MobCategory.values()) {
+                for (var data : settings.getMobs(category).unwrap()) {
+                    JsonObject one = new JsonObject();
+                    one.addProperty("type", BuiltInRegistries.ENTITY_TYPE.getKey(data.type).toString());
+                    one.addProperty("category", category.getName());
+                    one.addProperty("weight", data.getWeight().asInt());
+                    one.addProperty("minCount", data.minCount);
+                    one.addProperty("maxCount", data.maxCount);
+                    spawners.put(one.toString(), one);
+                }
+            }
+            out.put(entry.getKey(), spawners);
+        }
+        return out;
+    }
+
+    private static String stepName(int step) {
+        GenerationStep.Decoration[] all = GenerationStep.Decoration.values();
+        return step < all.length ? all[step].name().toLowerCase(Locale.ROOT) : null;
+    }
+}

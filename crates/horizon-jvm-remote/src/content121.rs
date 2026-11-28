@@ -14,13 +14,13 @@
 
 use crate::boot121::Runtime121;
 use crate::content120::{
-    BLOCK_TINTS, carried, creative_tabs, entries_crc, foods, item_tints, mob_effects, nested_jars,
+    BLOCK_TINTS, carried, creative_tabs, entries_crc, foods, biome_modifiers, item_tints, mob_effects, nested_jars,
     trades, vanilla_as_in_26_3,
 };
 use std::path::{Path, PathBuf};
 
 /// The version of what this module writes: bump it when the facts or the carry-over change.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 /// The stamp of a set of jars: their names, sizes and modification times, and [`FORMAT`]. The
 /// bridge's own platform jar is written again by every `build121.sh` run: by what is in it.
@@ -133,6 +133,18 @@ pub fn build(
         log(format!(
             "1.21.1 mods' content: {tabs} creative tab(s) of their own"
         ));
+    }
+    // The mods' Fabric biome changes, as NeoForge biome modifiers in the carried mods.
+    match runtime.call_with("biomeChanges", &[]) {
+        Ok(changes) => {
+            let modifiers = biome_modifiers(&changes, &carried(&work));
+            if modifiers > 0 {
+                log(format!(
+                    "1.21.1 mods' content: {modifiers} biome modifier(s) from the mods' Fabric biome changes"
+                ));
+            }
+        }
+        Err(e) => log(format!("1.21.1 mods' content: their biome changes were not read: {e}")),
     }
     // The colours the mods tint their blocks and items with (Fabric's ColorProviderRegistry).
     match runtime.call_with("blockTints", &[]) {

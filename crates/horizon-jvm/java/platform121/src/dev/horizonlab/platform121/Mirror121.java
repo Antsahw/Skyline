@@ -796,6 +796,11 @@ public final class Mirror121 {
         return new Object[] {Tints121.blocks()};
     }
 
+    /** The mods' biome modifications as data (Worldgen121.biomeChanges). */
+    public static Object[] biomeChanges() {
+        return new Object[] {Worldgen121.biomeChanges()};
+    }
+
     /** The mods' item tints (Tints121.items) as JSON. */
     public static Object[] itemTints() {
         return new Object[] {Tints121.items()};
