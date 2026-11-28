@@ -324,3 +324,64 @@ impl super::Game<'_> {
         None
     }
 }
+
+impl super::Game<'_> {
+    /// One tick of the 1.21.1 mods in the level running now: their block entities' tickers (a
+    /// machine works), then Fabric's server tick events; what they did lands here. A runtime busy
+    /// with something else misses this tick (a tick is every 50 ms; nobody waits on it).
+    pub(in crate::game) fn tick_java121(&mut self) {
+        if self.remote.is_some() {
+            return;
+        }
+        let registry = self.pack.assets.registry;
+        // Their block entities, which Horizon keeps as `BlockEntity::Mod`, of blocks that are
+        // the 1.21.1 mods' own.
+        let mut positions: Vec<[i32; 3]> = Vec::new();
+        for ((x, y, z), entity) in &self.world.block_entities {
+            if matches!(entity, horizon_client::containers::BlockEntity::Mod(_))
+                && owns(&super::java_mods_120::state_name(
+                    registry,
+                    self.world.block(*x, *y, *z),
+                ))
+            {
+                positions.push([*x, *y, *z]);
+            }
+        }
+        let dimension = self.dim.id().to_owned();
+        let ticked = {
+            let Ok(mut guard) = RUNTIME.try_lock() else {
+                return;
+            };
+            let Some(runtime) = guard.as_mut() else {
+                return;
+            };
+            let world = super::java_mods_120::Level(self);
+            let mut outcomes = Vec::new();
+            if !positions.is_empty() {
+                outcomes.push(
+                    runtime
+                        .tick_block_entities_in_world(&world, &dimension, &positions)
+                        .map(|(_, out)| out),
+                );
+            }
+            outcomes.push(runtime.server_tick_in_world(&world));
+            outcomes
+        };
+        for outcome in ticked {
+            match outcome {
+                Ok(out) => {
+                    self.apply_java120(&dimension, &out.set, &out.block_entities, &out.spawned);
+                }
+                Err(e) => tick_failed_once(&e),
+            }
+        }
+    }
+}
+
+/// A failed tick is said once (it would repeat every 50 ms).
+fn tick_failed_once(e: &str) {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        log::warn!("1.21.1 mods: a tick failed: {e}");
+    }
+}

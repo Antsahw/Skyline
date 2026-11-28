@@ -43,13 +43,13 @@ Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon
 
 ## Milestones
 
-Overall: about 35% (2026-11-28). Each milestone's share is a rough count of its items done.
+Overall: about 38% (2026-11-28). Each milestone's share is a rough count of its items done.
 
 | | What | Done |
 |---|---|---|
 | M1 | Fabric 1.21.1 boots hidden in its own JVM and reports | 100% |
 | M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, real mods | 75% |
-| M3 | Horizon's game hooked to it: content, clicks, ticks, menus, items, payloads | 25% |
+| M3 | Horizon's game hooked to it: content, clicks, ticks, menus, items, payloads | 40% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 0% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 5% |
 | M6 | Screens: a menu's slots and a mod's screen shown and synced | 0% |
@@ -65,12 +65,12 @@ Overall: about 35% (2026-11-28). Each milestone's share is a rough count of its 
 - [ ] sounds, particles, advancements, scoreboard, commands mods register
 - [ ] chunk generator stub (the last tolerated `SERVER_STARTED` listener)
 
-### M3 (25%)
+### M3 (40%)
 - [x] feature `java-mods-121`, content from the cache or made, runtime kept
 - [x] right-click on a mod's block or item (`java121_use_block`)
-- [ ] ticking the mods' block entities from the game loop (`tick_java121_block_entities`)
+- [x] ticking the mods' block entities and the server tick events from the game loop (`tick_java121`)
 - [ ] block break and place by a player (mods' `onRemove`, `setPlacedBy`), drops
-- [ ] `server_tick_in_world` each game tick; block ticks, random ticks
+- [ ] block ticks and random ticks
 - [ ] payloads: Horizon's players' packets to the runtime, and the runtime's to them
 - [ ] a game test of the whole path (needs a machine that builds the client)
 
@@ -266,5 +266,5 @@ beside `options.txt` (NeoForge's will be `mods-java-neoforge-1.21.1/`; the loade
 content mods like the 1.20.1 ones: from the cache when the jars are the ones it was made from (the
 runtime then boots beside the game's start), else made with the runtime, which then stays up. The
 runtime gets Horizon's block states (`States121`). Needs `fetch121.py`'s folder and `build121.sh`'s
-platform jar. A right-click on a 1.21.1 mod's block or with its item runs the mods' own `useItemOn` on Horizon's world (`java121_use_block`, after the 1.20.1 hook; the feature turns `java-mods-120` on for the shared world glue); what it set, dropped and did to the held stack lands. Not yet: ticks, menus shown, payloads to the client half. (This module is type-checked
+platform jar. A right-click on a 1.21.1 mod's block or with its item runs the mods' own `useItemOn` on Horizon's world (`java121_use_block`, after the 1.20.1 hook; the feature turns `java-mods-120` on for the shared world glue); what it set, dropped and did to the held stack lands. Their block entities and Fabric's server tick events run each game tick (`tick_java121`). Not yet: menus shown, payloads to the client half. (This module is type-checked
 against `horizon-jvm-remote`; the full client needs the audio headers this workspace lacks.)
