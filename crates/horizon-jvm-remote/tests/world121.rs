@@ -196,6 +196,11 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
     };
     let early = runtime.server_tick_in_world(&held, 110).unwrap();
     assert!(early.set.is_empty(), "{early:?}");
+    // Saved with the level and read back (as after a restart), the tick still waits.
+    let saved = runtime.save_ticks(overworld).unwrap();
+    assert!(saved.contains("minecraft:stone_button"), "{saved}");
+    runtime.load_ticks(overworld, "").unwrap();
+    runtime.load_ticks(overworld, &saved).unwrap();
     let due = runtime.server_tick_in_world(&held, 121).unwrap();
     assert!(
         due.set.iter().any(|s| s.state.contains("powered=false")),

@@ -14,6 +14,7 @@ import net.minecraft.world.ticks.ScheduledTick;
  */
 public final class Ticks121<T> extends LevelTicks<T> {
     private final Set<Long> chunks = new HashSet<>();
+    private final java.util.Map<Long, LevelChunkTicks<T>> containers = new java.util.HashMap<>();
 
     public Ticks121() {
         super(pos -> true, () -> net.minecraft.util.profiling.InactiveProfiler.INSTANCE);
@@ -22,7 +23,42 @@ public final class Ticks121<T> extends LevelTicks<T> {
     @Override
     public void schedule(ScheduledTick<T> tick) {
         ChunkPos chunk = new ChunkPos(tick.pos());
-        if (chunks.add(chunk.toLong())) addContainer(chunk, new LevelChunkTicks<>());
+        if (chunks.add(chunk.toLong())) {
+            var container = new LevelChunkTicks<T>();
+            containers.put(chunk.toLong(), container);
+            addContainer(chunk, container);
+        }
         super.schedule(tick);
+    }
+
+    /**
+     * The ticks still waiting, as JSON {chunk: SNBT of the saved ticks} (their delays counted from
+     * `gameTime`, as a chunk saves them).
+     */
+    public String save(long gameTime, java.util.function.Function<T, String> name) {
+        var out = new com.google.gson.JsonObject();
+        for (var entry : containers.entrySet()) {
+            var list = entry.getValue().save(gameTime, name);
+            if (!list.isEmpty()) out.addProperty(Long.toString(entry.getKey()), list.toString());
+        }
+        return out.toString();
+    }
+
+    /** Ticks saved by {@link #save}, scheduled again to run `delay` ticks after `gameTime`. */
+    public void load(String json, long gameTime, java.util.function.Function<String, java.util.Optional<T>> parse) {
+        var in = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+        for (var entry : in.entrySet()) {
+            try {
+                var list = (net.minecraft.nbt.ListTag) net.minecraft.nbt.TagParser.parseTag("{l:" + entry.getValue().getAsString() + "}").get("l");
+                ChunkPos chunk = new ChunkPos(Long.parseLong(entry.getKey()));
+                var container = LevelChunkTicks.load(list, parse, chunk);
+                container.unpack(gameTime);
+                containers.put(chunk.toLong(), container);
+                chunks.add(chunk.toLong());
+                addContainer(chunk, container);
+            } catch (Exception e) {
+                System.err.println("Ticks121: scheduled ticks of chunk " + entry.getKey() + " were not read: " + e);
+            }
+        }
     }
 }

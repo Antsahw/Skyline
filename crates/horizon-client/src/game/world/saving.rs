@@ -459,6 +459,8 @@ impl Game<'_> {
         // The 1.20.1 mods' mobs in this level (java_mods_120/mobs.rs).
         #[cfg(feature = "java-mods-120")]
         self.save_java120_mobs();
+        #[cfg(feature = "java-mods-121")]
+        self.save_java121_ticks();
         if durable {
             self.save.flush()?;
         }

@@ -24,6 +24,53 @@ pub(in crate::game) const DIR: &str = "mods-java-fabric-1.21.1";
 /// The running 1.21.1 runtime, once booted.
 static RUNTIME: Mutex<Option<Runtime121>> = Mutex::new(None);
 
+/// The world and dimension whose saved scheduled ticks the runtime holds now.
+static LOADED_TICKS: Mutex<Option<(std::path::PathBuf, String)>> = Mutex::new(None);
+
+fn ticks_path(root: &std::path::Path, dimension: &str) -> std::path::PathBuf {
+    horizon_client::save::dimension_dir(root, dimension).join("data/skyline/ticks121.json")
+}
+
+impl super::Game<'_> {
+    /// The scheduled ticks the 1.21.1 mods wait on in this level, written with it.
+    pub(in crate::game) fn save_java121_ticks(&mut self) {
+        if self.remote.is_some() {
+            return;
+        }
+        let dimension = self.dim.id().to_owned();
+        let held = LOADED_TICKS.lock().unwrap_or_else(|e| e.into_inner());
+        if held.as_ref() != Some(&(self.world_root.clone(), dimension.clone())) {
+            return; // the runtime holds another level's (or none): nothing of this one's
+        }
+        drop(held);
+        let Ok(mut guard) = RUNTIME.try_lock() else {
+            return;
+        };
+        let Some(runtime) = guard.as_mut() else {
+            return;
+        };
+        let saved = match runtime.save_ticks(&dimension) {
+            Ok(saved) => saved,
+            Err(e) => {
+                log::warn!("1.21.1 mods: their scheduled ticks in {dimension} weren't saved: {e}");
+                return;
+            }
+        };
+        let path = ticks_path(&self.world_root, &dimension);
+        let written = (|| -> std::io::Result<()> {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let part = path.with_extension("json.part");
+            std::fs::write(&part, saved)?;
+            std::fs::rename(&part, &path)
+        })();
+        if let Err(e) = written {
+            log::warn!("1.21.1 mods: {} not written: {e}", path.display());
+        }
+    }
+}
+
 /// Payloads the mods sent players, waiting for the next tick to reach the mods' client half (the
 /// runtime is locked while a call's outcome is applied).
 static PENDING_PACKETS: Mutex<Vec<horizon_jvm_remote::mirror121::Packet121>> = Mutex::new(Vec::new());
@@ -374,6 +421,18 @@ impl super::Game<'_> {
             let Some(runtime) = guard.as_mut() else {
                 return;
             };
+            // The ticks the mods were waiting on when this level was last saved come back, once
+            // per world and dimension.
+            let root = self.world_root.clone();
+            let mut loaded = LOADED_TICKS.lock().unwrap_or_else(|e| e.into_inner());
+            if loaded.as_ref() != Some(&(root.clone(), dimension.clone())) {
+                let json = std::fs::read_to_string(ticks_path(&root, &dimension)).unwrap_or_default();
+                match runtime.load_ticks(&dimension, &json) {
+                    Ok(()) => *loaded = Some((root, dimension.clone())),
+                    Err(e) => log::warn!("1.21.1 mods: their scheduled ticks weren't restored: {e}"),
+                }
+            }
+            drop(loaded);
             let waiting = std::mem::take(&mut *PENDING_PACKETS.lock().unwrap_or_else(|e| e.into_inner()));
             for packet in waiting {
                 if let Err(e) = runtime.client_packet(&packet.channel, &packet.body) {

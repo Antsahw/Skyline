@@ -847,6 +847,44 @@ public final class Mirror121 {
         return new Object[] {Tints121.blocks()};
     }
 
+    /**
+     * The scheduled block and fluid ticks the mods are waiting on in `dimension`, as JSON (Ticks121),
+     * for Horizon to keep with the level.
+     */
+    @SuppressWarnings("unchecked")
+    public static Object[] saveTicks(String dimension) {
+        ServerLevel level = level(dimension);
+        long time = level.getGameTime();
+        var out = new com.google.gson.JsonObject();
+        out.addProperty("block", ((Ticks121<net.minecraft.world.level.block.Block>) level.getBlockTicks())
+                .save(time, b -> BuiltInRegistries.BLOCK.getKey(b).toString()));
+        out.addProperty("fluid", ((Ticks121<net.minecraft.world.level.material.Fluid>) level.getFluidTicks())
+                .save(time, f -> BuiltInRegistries.FLUID.getKey(f).toString()));
+        return new Object[] {out.toString()};
+    }
+
+    /**
+     * What {@link #saveTicks} wrote, back in the level (whatever it waited on before goes: it is
+     * another world's). An empty `json` only clears.
+     */
+    public static Object[] loadTicks(String dimension, String json) {
+        ServerLevel level = level(dimension);
+        var access = (dev.horizonlab.platform121.mixin.ServerLevelAccess) level;
+        var blocks = new Ticks121<net.minecraft.world.level.block.Block>();
+        var fluids = new Ticks121<net.minecraft.world.level.material.Fluid>();
+        access.horizon$setBlockTicks(blocks);
+        access.horizon$setFluidTicks(fluids);
+        if (json != null && !json.isEmpty()) {
+            long time = level.getGameTime();
+            var in = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+            blocks.load(in.get("block").getAsString(), time,
+                    id -> BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse(id)));
+            fluids.load(in.get("fluid").getAsString(), time,
+                    id -> BuiltInRegistries.FLUID.getOptional(ResourceLocation.parse(id)));
+        }
+        return new Object[] {"true"};
+    }
+
     /** A payload for the mods' client half (Packets121.clientReceive): whether a receiver took it. */
     public static Object[] clientPacket(String channel, byte[] body) {
         try {

@@ -43,13 +43,13 @@ Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon
 
 ## Milestones
 
-Overall: about 64% (2026-11-28). Each milestone's share is a rough count of its items done.
+Overall: about 65% (2026-11-28). Each milestone's share is a rough count of its items done.
 
 | | What | Done |
 |---|---|---|
 | M1 | Fabric 1.21.1 boots hidden in its own JVM and reports | 100% |
 | M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, commands, real mods | 88% |
-| M3 | Horizon's game hooked to it: content, clicks, random and scheduled ticks, break hooks, commands, items, payloads | 83% |
+| M3 | Horizon's game hooked to it: content, clicks, random and scheduled ticks, break hooks, commands, items, payloads | 87% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 48% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 5% |
 | M6 | Screens: a menu's slots and a mod's screen shown and synced | 72% |
@@ -67,7 +67,7 @@ Overall: about 64% (2026-11-28). Each milestone's share is a rough count of its 
 - [ ] advancements, scoreboard
 - [ ] chunk generator stub (the last tolerated `SERVER_STARTED` listener)
 
-### M3 (83%)
+### M3 (87%)
 - [x] feature `java-mods-121`, content from the cache or made, runtime kept
 - [x] right-click on a mod's block or item (`java121_use_block`)
 - [x] ticking the mods' block entities and the server tick events from the game loop (`tick_java121`)
@@ -78,7 +78,7 @@ Overall: about 64% (2026-11-28). Each milestone's share is a rough count of its 
 - [x] explosions take the mods' blocks by their own code (loot with the blast radius, wasExploded)
 - [ ] pistons and fluids moving the mods' blocks (their `onRemove` too)
 - [x] random ticks of the mods' blocks near the player at vanilla's density (`tick_java121_random`; a wheat plant grows in the mirror test, reading Horizon's light through `Light121`)
-- [x] scheduled block and fluid ticks the mods ask for (`scheduleTick`): kept in the runtime (`Ticks121`), run when due on each `server_tick_in_world(world, game_time)` (a button's release in the mirror test); a mod block's `onPlace` runs when its code places it. Not saved across a runtime restart yet
+- [x] scheduled block and fluid ticks the mods ask for (`scheduleTick`): kept in the runtime (`Ticks121`), run when due on each `server_tick_in_world(world, game_time)` (a button's release in the mirror test); a mod block's `onPlace` runs when its code places it. Saved with the level (`data/skyline/ticks121.json`) and restored on the first tick in it
 - [x] payloads: the runtime's packets reach the mods' client half in the child JVM (ClientPlayNetworking receivers); Horizon's own client packets to the runtime already worked
 - [ ] payloads a mod's client half sends back (ClientPlayNetworking.send) and a real remote client's packets
 - [x] commands in the client: a player's line for a mod's command runs in the runtime as them, the tree is merged into Horizon's (`KEY_121`), what it said goes to their chat (shared with the 1.20.1 glue)

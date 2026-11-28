@@ -329,6 +329,22 @@ impl Runtime121 {
         }
     }
 
+    /// The block and fluid ticks the mods are waiting on in `dimension`, as JSON to keep with the
+    /// level (what [`Self::load_ticks`] takes back).
+    pub fn save_ticks(&mut self, dimension: &str) -> Result<String, String> {
+        self.call_with("saveTicks", &[Value::Str(dimension.into())])
+    }
+
+    /// Puts back what [`Self::save_ticks`] wrote (an empty string: none, what the level waited on
+    /// before goes).
+    pub fn load_ticks(&mut self, dimension: &str, json: &str) -> Result<(), String> {
+        self.call_with(
+            "loadTicks",
+            &[Value::Str(dimension.into()), Value::Str(json.into())],
+        )
+        .map(|_| ())
+    }
+
     /// A payload Horizon's server half sent the player, for the receiver the mods' client half
     /// registered (`ClientPlayNetworking`). Whether one took it.
     pub fn client_packet(&mut self, channel: &str, body: &[u8]) -> Result<bool, String> {
