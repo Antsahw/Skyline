@@ -770,16 +770,77 @@ public final class Mirror121 {
 
     /**
      * One frame of the screen of the menu a player has open, as Horizon's screen operations (JSON),
-     * the window `width` by `height` and the mouse at (`mouseX`, `mouseY`). "" when no screen is
+     * the window `width` by `height` and the mouse at (`mouseX`, `mouseY`). The player's 36 main
+     * slots are Horizon's as they are now ({@code [[id, count, damage] | null, ...]}), and the
+     * player stands where Horizon has them (a menu asks that to stay open). "" when no screen is
      * open (no menu, or its mod registered no screen).
      */
-    public static Object[] screenFrame(String uuid, int width, int height, int mouseX, int mouseY) {
+    public static Object[] screenFrame(String uuid, String inventory, double x, double y, double z,
+            int width, int height, int mouseX, int mouseY) {
         var player = PLAYERS.get(java.util.UUID.fromString(uuid));
         if (player == null) return new Object[] {""};
         begin0();
-        String frame = Screens121.frame(player, width, height, mouseX, mouseY);
-        finish();
-        return new Object[] {frame == null ? "" : frame};
+        try {
+            takeInventory(player, inventory);
+            player.setPos(x, y, z);
+            String frame = Screens121.frame(player, width, height, mouseX, mouseY);
+            return new Object[] {frame == null ? "" : frame};
+        } finally {
+            finish();
+        }
+    }
+
+    /**
+     * One input of a player on their open screen (Screens121.input). Answers whether the screen is
+     * still open, and the inventory slots the input changed as JSON ({@code {"<slot>": "<item
+     * SNBT>"}}, an empty string for a slot emptied).
+     */
+    public static Object[] screenInput(String uuid, String inventory, String input) {
+        var player = PLAYERS.get(java.util.UUID.fromString(uuid));
+        if (player == null) return new Object[] {false, "{}"};
+        begin0();
+        String[] given = takeInventory(player, inventory);
+        boolean open;
+        try {
+            open = Screens121.input(player, input);
+        } finally {
+            finish();
+        }
+        var changed = new com.google.gson.JsonObject();
+        var items = player.getInventory().items;
+        for (int i = 0; i < given.length && i < items.size(); i++) {
+            var now = items.get(i);
+            if (!key(now).equals(given[i])) {
+                changed.addProperty(Integer.toString(i), now.isEmpty() ? "" : now.save(Registries121.provider()).toString());
+            }
+        }
+        return new Object[] {open, changed.toString()};
+    }
+
+    /** Horizon's inventory onto the player: each slot's key as given, to tell which changed. */
+    private static String[] takeInventory(net.minecraft.server.level.ServerPlayer player, String json) {
+        var items = player.getInventory().items;
+        var slots = com.google.gson.JsonParser.parseString(json == null || json.isEmpty() ? "[]" : json).getAsJsonArray();
+        String[] given = new String[Math.min(slots.size(), items.size())];
+        for (int i = 0; i < given.length; i++) {
+            var slot = slots.get(i);
+            var stack = net.minecraft.world.item.ItemStack.EMPTY;
+            if (slot != null && slot.isJsonArray()) {
+                var a = slot.getAsJsonArray();
+                stack = new net.minecraft.world.item.ItemStack(
+                        BuiltInRegistries.ITEM.get(ResourceLocation.parse(a.get(0).getAsString())), a.get(1).getAsInt());
+                if (a.get(2).getAsInt() > 0) stack.setDamageValue(a.get(2).getAsInt());
+            }
+            given[i] = key(stack);
+            if (!key(items.get(i)).equals(given[i])) items.set(i, stack);
+        }
+        return given;
+    }
+
+    /** A stack as Horizon tells one apart: its item, count and damage. */
+    private static String key(net.minecraft.world.item.ItemStack stack) {
+        if (stack.isEmpty()) return "";
+        return BuiltInRegistries.ITEM.getKey(stack.getItem()) + "," + stack.getCount() + "," + stack.getDamageValue();
     }
 
     /**

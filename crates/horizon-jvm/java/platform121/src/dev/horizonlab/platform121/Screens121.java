@@ -43,8 +43,106 @@ public final class Screens121 {
         // A pointer: Horizon's screens are clicked, so nothing is focused by keyboard.
         ((dev.horizonlab.platform121.mixin.MinecraftAccess) client)
                 .horizon$setLastInputType(net.minecraft.client.InputType.MOUSE);
+        options(client);
         minecraft = client;
         return client;
+    }
+
+    /**
+     * The client's options: a container screen reads its key bindings from them (the pick-item
+     * button, the hotbar keys) and whether touchscreen mode is on. Real ones, built as the
+     * client builds them from a folder with nothing in it: every option at vanilla's default.
+     */
+    private static void options(net.minecraft.client.Minecraft client) {
+        var access = (dev.horizonlab.platform121.mixin.MinecraftAccess) client;
+        access.horizon$setWindow(Mirror121.make(com.mojang.blaze3d.platform.Window.class));
+        access.horizon$setSoundManager(Mirror121.make(net.minecraft.client.sounds.SoundManager.class));
+        try {
+            java.io.File none = java.nio.file.Files.createTempDirectory("horizon-options121").toFile();
+            none.deleteOnExit();
+            access.horizon$setOptions(new net.minecraft.client.Options(client, none));
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("no folder for the client's options: " + e, e);
+        }
+    }
+
+    /** The player whose input a screen is taking now: a slot click lands on their menu. */
+    private static ServerPlayer acting;
+    /** The modifier keys held with that input, as GLFW's bits: 1 shift, 2 control, 4 alt. */
+    private static int heldMods;
+    private static boolean closeAsked;
+    private static final java.util.Set<String> INPUT_FAILED = new java.util.HashSet<>();
+
+    public static ServerPlayer acting() {
+        return acting;
+    }
+
+    /** Whether a key is held (InputConstants.isKeyDown): only the modifiers the input came with. */
+    public static boolean keyDown(int key) {
+        return switch (key) {
+            case 340, 344 -> (heldMods & 1) != 0;
+            case 341, 345 -> (heldMods & 2) != 0;
+            case 342, 346 -> (heldMods & 4) != 0;
+            default -> false;
+        };
+    }
+
+    /** The screen closes itself (Escape, the inventory key). */
+    public static void closeAsked() {
+        closeAsked = true;
+    }
+
+    private static double num(com.google.gson.JsonObject o, String key) {
+        return o.has(key) && o.get(key).isJsonPrimitive() ? o.get(key).getAsDouble() : 0;
+    }
+
+    /**
+     * One input of `player`'s on their open screen, as the screen's own handlers take it: a
+     * click, a release, a drag, a move, a scroll, a key, a typed character, or a close. A slot
+     * click goes to the server's menu itself (AbstractContainerScreenMixin). True when the
+     * screen is still open after.
+     */
+    public static boolean input(ServerPlayer player, String json) {
+        var o = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+        String kind = o.has("kind") ? o.get("kind").getAsString() : "";
+        if (kind.equals("close")) {
+            close(player);
+            return false;
+        }
+        var screen = SCREENS.get(player.getUUID());
+        if (screen == null || MADE_FOR.get(player.getUUID()) != player.containerMenu) {
+            return player.containerMenu != null && player.containerMenu != player.inventoryMenu;
+        }
+        double x = num(o, "x"), y = num(o, "y");
+        int button = (int) num(o, "button");
+        acting = player;
+        heldMods = (int) num(o, "mods");
+        closeAsked = false;
+        try {
+            switch (kind) {
+                case "press" -> screen.mouseClicked(x, y, button);
+                case "release" -> screen.mouseReleased(x, y, button);
+                case "drag" -> screen.mouseDragged(x, y, button, num(o, "dx"), num(o, "dy"));
+                case "move" -> screen.mouseMoved(x, y);
+                case "scroll" -> screen.mouseScrolled(x, y, 0, num(o, "v"));
+                case "key" -> screen.keyPressed((int) num(o, "key"), (int) num(o, "scancode"), heldMods);
+                case "char" -> screen.charTyped((char) num(o, "char"), heldMods);
+                default -> { }
+            }
+        } catch (RuntimeException | LinkageError e) {
+            if (INPUT_FAILED.add(screen.getClass().getName() + " " + kind)) {
+                System.out.println("Screens121: " + screen.getClass().getName() + " couldn't take a " + kind + ":");
+                e.printStackTrace(System.out);
+            }
+        } finally {
+            acting = null;
+            heldMods = 0;
+        }
+        if (closeAsked || MADE_FOR.get(player.getUUID()) != player.containerMenu) {
+            close(player);
+            return false;
+        }
+        return true;
     }
 
     /** How far the default font moves on after a character. */
@@ -136,8 +234,15 @@ public final class Screens121 {
         }
     }
 
+    /**
+     * `player` closes their screen: the menu closes as the server closes one, so what was
+     * carried on the cursor goes back into the inventory.
+     */
     public static void close(ServerPlayer player) {
         SCREENS.remove(player.getUUID());
         MADE_FOR.remove(player.getUUID());
+        if (player.containerMenu != null && player.containerMenu != player.inventoryMenu) {
+            player.doCloseContainer();
+        }
     }
 }

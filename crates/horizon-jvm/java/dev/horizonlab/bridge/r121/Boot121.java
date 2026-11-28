@@ -113,6 +113,7 @@ public final class Boot121 implements RemoteRuntime {
             case "dropItem":
             case "menuClick":
             case "screenFrame":
+            case "screenInput":
             case "tickBlocks":
             case "tickBlockEntities":
             case "serverData":

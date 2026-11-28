@@ -32,6 +32,18 @@ pub struct Packet121 {
     pub body: Vec<u8>,
 }
 
+/// What an input on a screen did.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScreenInput121 {
+    /// Whether the screen is still open.
+    pub open: bool,
+    /// The player's inventory slots it changed (0 to 35, hotbar first), each the stack now there
+    /// as item SNBT, or `None` for a slot it emptied.
+    pub slots: Vec<(usize, Option<String>)>,
+    /// What the mods' code did in the world.
+    pub outcome: Outcome,
+}
+
 /// A player's use of an item on a block: the game's result and what the call did.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Used121 {
@@ -403,17 +415,25 @@ impl Runtime121 {
     }
 
     /// One frame of the screen of the menu `player` has open, drawn at `size` with the mouse at
-    /// `mouse`: the operations Horizon's screen drawing reads, as JSON (`[{"op": ...}]`). None
-    /// when no screen is open (no menu, or its mod registered no screen for it).
+    /// `mouse`: the operations Horizon's screen drawing reads, as JSON (`[{"op": ...}]`).
+    /// `inventory` is the player's 36 main slots ([`crate::mirror120::inventory_json`]) and `at`
+    /// where they stand. None when no screen is open (no menu, or its mod registered no screen).
+    #[allow(clippy::too_many_arguments)]
     pub fn screen_frame(
         &mut self,
         world: &dyn World120,
         player: &str,
+        inventory: &str,
+        at: [f64; 3],
         size: (i32, i32),
         mouse: (i32, i32),
     ) -> Result<Option<String>, String> {
         let args = [
             Value::Str(player.into()),
+            Value::Str(inventory.into()),
+            Value::F64(at[0]),
+            Value::F64(at[1]),
+            Value::F64(at[2]),
             Value::I32(size.0),
             Value::I32(size.1),
             Value::I32(mouse.0),
@@ -423,6 +443,46 @@ impl Runtime121 {
             [Value::Str(json)] => Ok((!json.is_empty()).then(|| json.clone())),
             other => Err(format!("screenFrame: unexpected answer {other:?}")),
         }
+    }
+
+    /// One input of `player`'s on their open screen (`input` is the JSON the screen takes:
+    /// `{"kind": "press" | "release" | "drag" | "move" | "scroll" | "key" | "char" | "close", ...}`).
+    pub fn screen_input(
+        &mut self,
+        world: &dyn World120,
+        player: &str,
+        inventory: &str,
+        input: &str,
+    ) -> Result<ScreenInput121, String> {
+        let args = [
+            Value::Str(player.into()),
+            Value::Str(inventory.into()),
+            Value::Str(input.into()),
+        ];
+        let (values, outcome) = self.in_world(world, "screenInput", &args)?;
+        let open = match values.first() {
+            Some(Value::Bool(open)) => *open,
+            other => return Err(format!("screenInput: answer 0 is {other:?}")),
+        };
+        let changed = values.get(1).and_then(Value::as_str).unwrap_or("{}");
+        let changed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(changed)
+            .map_err(|e| format!("screenInput: the changed slots don't read: {e}"))?;
+        let mut slots: Vec<(usize, Option<String>)> = changed
+            .into_iter()
+            .filter_map(|(slot, snbt)| {
+                let snbt = snbt.as_str()?;
+                Some((
+                    slot.parse().ok()?,
+                    (!snbt.is_empty()).then(|| snbt.to_owned()),
+                ))
+            })
+            .collect();
+        slots.sort();
+        Ok(ScreenInput121 {
+            open,
+            slots,
+            outcome,
+        })
     }
 
     /// The names of the commands the game and the mods registered.

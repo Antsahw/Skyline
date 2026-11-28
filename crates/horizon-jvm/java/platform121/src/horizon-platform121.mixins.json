@@ -23,7 +23,9 @@
     "ScreenMixin",
     "GuiGraphicsMixin",
     "GlStateManagerMixin",
-    "RenderSystemMixin"
+    "RenderSystemMixin",
+    "InputConstantsMixin",
+    "AbstractContainerScreenMixin"
   ],
   "injectors": {
     "defaultRequire": 1

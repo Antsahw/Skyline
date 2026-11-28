@@ -18,6 +18,18 @@ public interface MinecraftAccess {
     void horizon$setLastInputType(net.minecraft.client.InputType type);
 
     @Mutable
+    @Accessor("options")
+    void horizon$setOptions(net.minecraft.client.Options options);
+
+    @Mutable
+    @Accessor("window")
+    void horizon$setWindow(com.mojang.blaze3d.platform.Window window);
+
+    @Mutable
+    @Accessor("soundManager")
+    void horizon$setSoundManager(net.minecraft.client.sounds.SoundManager sounds);
+
+    @Mutable
     @Accessor("font")
     void horizon$setFont(Font font);
 }

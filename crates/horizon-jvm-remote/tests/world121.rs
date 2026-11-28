@@ -213,8 +213,11 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
         .use_block_in_world(&cutter, (player, "Tester"), overworld, [3, 64, 3], "minecraft:air", 0, false)
         .unwrap();
     assert_eq!(opened.menu.as_ref().map(|m| m.0.as_str()), Some("minecraft:stonecutter"), "{opened:?}");
+    // Two cobblestone in the first inventory slot, and a click on the stonecutter's input slot
+    // with it in hand: the stonecutter takes it, and the inventory slot empties.
+    let inventory = horizon_jvm_remote::mirror120::inventory_json(&[Some(("minecraft:cobblestone", 2, 0))]);
     let frame = runtime
-        .screen_frame(&cutter, player, (320, 240), (100, 100))
+        .screen_frame(&cutter, player, &inventory, [3.5, 65.0, 5.5], (320, 240), (100, 100))
         .unwrap()
         .expect("a screen for the stonecutter");
     let ops: Vec<serde_json::Value> = serde_json::from_str(&frame).unwrap();
@@ -225,6 +228,24 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
         "{frame}"
     );
     assert!(ops.iter().any(|o| o["op"] == "text"), "{frame}");
+    // The cobblestone is drawn in its slot; a shift-click on it moves it into the stonecutter
+    // (the click runs on the menu), which empties the inventory slot.
+    let stone = ops
+        .iter()
+        .find(|o| o["op"] == "item" && o["item"].as_str().is_some_and(|i| i.contains("cobblestone")))
+        .unwrap_or_else(|| panic!("no cobblestone drawn: {frame}"));
+    let (x, y) = (stone["x"].as_i64().unwrap() + 8, stone["y"].as_i64().unwrap() + 8);
+    let click = |kind: &str| {
+        format!(r#"{{"kind": "{kind}", "x": {x}, "y": {y}, "button": 0, "mods": 1}}"#)
+    };
+    let pressed = runtime.screen_input(&cutter, player, &inventory, &click("press")).unwrap();
+    runtime.screen_input(&cutter, player, &inventory, &click("release")).unwrap();
+    assert!(pressed.open, "{pressed:?}");
+    assert_eq!(pressed.slots.first().map(|s| (s.0, s.1.is_none())), Some((0, true)), "{pressed:?}");
+    let closed = runtime
+        .screen_input(&cutter, player, &inventory, r#"{"kind": "close"}"#)
+        .unwrap();
+    assert!(!closed.open, "{closed:?}");
     // A break event with no listener changes nothing.
     let broke = runtime
         .after_break_in_world(
