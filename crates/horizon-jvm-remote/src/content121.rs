@@ -13,14 +13,15 @@
 //! resource packs, world generation as a data pack): the 1.21.1 mirror has not got those calls.
 
 use crate::boot121::Runtime121;
+use crate::wire::Value;
 use crate::content120::{
-    BLOCK_TINTS, carried, creative_tabs, entries_crc, foods, biome_modifiers, item_tints, mob_effects, nested_jars,
+    BLOCK_TINTS, LOOT_ADDED, carried, creative_tabs, entries_crc, foods, biome_modifiers, item_tints, spawn_eggs, mob_effects, nested_jars,
     trades, vanilla_as_in_26_3,
 };
 use std::path::{Path, PathBuf};
 
 /// The version of what this module writes: bump it when the facts or the carry-over change.
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 5;
 
 /// The stamp of a set of jars: their names, sizes and modification times, and [`FORMAT`]. The
 /// bridge's own platform jar is written again by every `build121.sh` run: by what is in it.
@@ -134,6 +135,38 @@ pub fn build(
             "1.21.1 mods' content: {tabs} creative tab(s) of their own"
         ));
     }
+    // The pools the mods add to loot tables in code (Fabric's LootTableEvents.MODIFY).
+    match runtime.call_with("lootAdded", &[]) {
+        Ok(json) => {
+            let added = loot_added(&json);
+            let pools: usize = added.values().map(Vec::len).sum();
+            if pools > 0 {
+                log(format!(
+                    "1.21.1 mods' content: {pools} loot pool(s) they add to {} table(s)",
+                    added.len()
+                ));
+            }
+            std::fs::write(cache.join(LOOT_ADDED), serde_json::to_vec(&added).unwrap_or_default())
+                .map_err(|e| format!("{LOOT_ADDED}: {e}"))?;
+        }
+        Err(e) => log(format!("1.21.1 mods' content: their loot pools were not read: {e}")),
+    }
+    // Their spawn eggs, drawn as 1.21.1 draws them (26.3 has no template egg).
+    let textures = cache.join("spawn_egg");
+    match runtime.call_with(
+        "spawnEggs",
+        &[Value::Str(textures.to_string_lossy().into_owned())],
+    ) {
+        Ok(eggs) => {
+            let eggs = spawn_eggs(&eggs, &textures, &carried(&work));
+            if eggs > 0 {
+                log(format!(
+                    "1.21.1 mods' content: {eggs} spawn egg(s) drawn as 1.21.1 draws them"
+                ));
+            }
+        }
+        Err(e) => log(format!("1.21.1 mods' content: their spawn eggs were not read: {e}")),
+    }
     // The mods' Fabric biome changes, as NeoForge biome modifiers in the carried mods.
     match runtime.call_with("biomeChanges", &[]) {
         Ok(changes) => {
@@ -166,4 +199,24 @@ pub fn build(
     let _ = std::fs::remove_dir_all(&instance);
     std::fs::write(cache.join("stamp"), stamp(jars)).map_err(|e| format!("stamp: {e}"))?;
     Ok(carried(&work))
+}
+
+/// The pools the mods add to loot tables in code (the runtime's `lootAdded`, `{table: [pool]}` in
+/// 1.21.1's JSON) in 26.3's form, as the carry-over upgrades a mod's own loot tables, by table id.
+fn loot_added(json: &str) -> std::collections::BTreeMap<String, Vec<serde_json::Value>> {
+    let Ok(serde_json::Value::Object(tables)) = serde_json::from_str(json) else {
+        return Default::default();
+    };
+    tables
+        .into_iter()
+        .filter_map(|(id, pools)| {
+            let mut table = serde_json::json!({ "pools": pools });
+            horizon_port_pack::carry::upgrade_loot(&mut table);
+            horizon_port_pack::carry::renamed_ids(&mut table);
+            match table["pools"].take() {
+                serde_json::Value::Array(pools) if !pools.is_empty() => Some((id, pools)),
+                _ => None,
+            }
+        })
+        .collect()
 }

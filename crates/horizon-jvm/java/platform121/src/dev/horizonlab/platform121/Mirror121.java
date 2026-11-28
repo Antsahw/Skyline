@@ -885,6 +885,38 @@ public final class Mirror121 {
         return new Object[] {"true"};
     }
 
+    /**
+     * The mods' spawn eggs as 1.21.1 draws them (vanilla's tinted egg and spots, which 26.3 no
+     * longer has): {json} `{item: [egg colour, spots colour]}`, the two textures from the game's own
+     * jar written into `dir`.
+     */
+    public static Object[] spawnEggs(String dir) throws java.io.IOException {
+        var out = new com.google.gson.JsonObject();
+        for (var item : BuiltInRegistries.ITEM) {
+            if (!(item instanceof net.minecraft.world.item.SpawnEggItem egg)) continue;
+            var id = BuiltInRegistries.ITEM.getKey(item);
+            if ("minecraft".equals(id.getNamespace())) continue;
+            var colours = new com.google.gson.JsonArray();
+            colours.add(egg.getColor(0) & 0xFFFFFF);
+            colours.add(egg.getColor(1) & 0xFFFFFF);
+            out.add(id.toString(), colours);
+        }
+        var folder = java.nio.file.Path.of(dir);
+        java.nio.file.Files.createDirectories(folder);
+        for (String name : new String[] {"spawn_egg.png", "spawn_egg_overlay.png"}) {
+            try (var in = net.minecraft.world.item.Item.class.getClassLoader()
+                    .getResourceAsStream("assets/minecraft/textures/item/" + name)) {
+                if (in != null) java.nio.file.Files.write(folder.resolve(name), in.readAllBytes());
+            }
+        }
+        return new Object[] {out.toString()};
+    }
+
+    /** The pools the mods add to loot tables in code (Loot121.added): {json}. */
+    public static Object[] lootAdded() {
+        return new Object[] {Loot121.added()};
+    }
+
     /** A payload for the mods' client half (Packets121.clientReceive): whether a receiver took it. */
     public static Object[] clientPacket(String channel, byte[] body) {
         try {

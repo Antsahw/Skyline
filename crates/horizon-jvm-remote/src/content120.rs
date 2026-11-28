@@ -717,7 +717,7 @@ fn is_worldgen(name: &str) -> bool {
 /// layers (the textures from 1.20.1's own jar, which the runtime wrote into `textures`, copied
 /// beside the mod's) and an item definition tinting them with its colours (`eggs`: the runtime's
 /// `spawnEggs`, `{item: [egg, spots]}`). An egg with a model of its own keeps it. How many eggs.
-fn spawn_eggs(eggs: &str, textures: &Path, carried: &[PathBuf]) -> usize {
+pub(crate) fn spawn_eggs(eggs: &str, textures: &Path, carried: &[PathBuf]) -> usize {
     let Ok(serde_json::Value::Object(eggs)) = serde_json::from_str(eggs) else {
         return 0;
     };

@@ -218,6 +218,7 @@ pub(in crate::game) fn content(base: &Path) -> Vec<PathBuf> {
         log::info!("1.21.1 mods: {} content mod(s) from the cache", folders.len());
         remember_namespaces(&folders);
         remember_tints(&cache);
+        super::java_mods_120::remember_loot(&cache);
         // Their code: the runtime boots beside the game's start (clicks pass until it's up).
         let (dir, home) = (dir.clone(), home.clone());
         let started = std::thread::Builder::new()
@@ -253,6 +254,7 @@ pub(in crate::game) fn content(base: &Path) -> Vec<PathBuf> {
             );
             remember_namespaces(&folders);
             remember_tints(&cache);
+            super::java_mods_120::remember_loot(&cache);
             folders
         }
         Err(e) => {

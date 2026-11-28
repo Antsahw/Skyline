@@ -313,7 +313,7 @@ fn remember_tints(cache: &Path) {
 }
 
 /// Reads the pools the mods add to loot tables from the content cache.
-fn remember_loot(cache: &Path) {
+pub(in crate::game) fn remember_loot(cache: &Path) {
     let added: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
         std::fs::read(cache.join(horizon_jvm_remote::content120::LOOT_ADDED))
             .ok()
