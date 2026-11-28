@@ -24,8 +24,8 @@ import net.minecraft.world.phys.AABB;
  * are Horizon's, so this level's entity getter holds only the mods'.
  */
 final class Entities121 implements LevelEntityGetter<Entity> {
-    /** The ids of the mods' entities start high, clear of Horizon's own. */
-    static final int FIRST_ID = 0x7ffe_0000;
+    /** The ids of the mods' entities start high, clear of Horizon's own and of the 1.20.1 runtimes'. */
+    static final int FIRST_ID = 0x7fff_0000;
 
     private static final Map<Level, Entities121> LEVELS = new HashMap<>();
     private static int nextId = FIRST_ID;

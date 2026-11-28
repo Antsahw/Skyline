@@ -99,6 +99,12 @@ pub(super) fn know_types(runtime: &mut horizon_jvm_remote::boot120::Runtime120) 
     }
 }
 
+/// More entity types known (the 1.21.1 mods'), for Horizon's commands.
+#[cfg(feature = "java-mods-121")]
+pub(in crate::game) fn add_types(types: Vec<String>) {
+    TYPES.lock().unwrap_or_else(|e| e.into_inner()).extend(types);
+}
+
 /// The server half: which world's mobs the runtime holds (its folder), and the dimensions of it
 /// whose saved mobs are in already. A dimension's save is written only once it is in, so a
 /// save before that never writes over the mobs it would have loaded.
@@ -387,6 +393,12 @@ impl Game<'_> {
                 None => any |= !last.is_empty(),
             }
             entries.extend(last.iter().cloned());
+        }
+        #[cfg(feature = "java-mods-121")]
+        {
+            let (theirs, had) = self.tick_java121_mob_entries();
+            any |= had;
+            entries.extend(theirs);
         }
         if !any {
             return;
@@ -760,6 +772,10 @@ impl Game<'_> {
         pos: [f64; 3],
         nbt: Option<&str>,
     ) -> Option<bool> {
+        #[cfg(feature = "java-mods-121")]
+        if let Some(made) = self.java121_summon(kind, pos) {
+            return Some(made);
+        }
         if !theirs(kind) {
             return None;
         }

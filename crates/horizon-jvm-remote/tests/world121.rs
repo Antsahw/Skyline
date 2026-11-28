@@ -408,6 +408,11 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     }
     println!("entities after 5 ticks: {}, e.g. {:?}", last.len(), last.first().map(|e| (&e.kind, e.pos, e.health)));
     assert!(last.len() <= made && !last.is_empty());
+    let looks = runtime.render_entities_in_world(&world, overworld).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&looks).unwrap();
+    let drawn = parsed.as_object().unwrap().values().filter(|m| m.as_array().is_some_and(|a| !a.is_empty())).count();
+    println!("entities drawn: {drawn} of {}", last.len());
+    assert!(drawn > 0, "{}", &looks[..looks.len().min(300)]);
     // A break: the mod's block goes as the game's destroyBlock runs it (onRemove), without error.
     runtime
         .before_break_in_world(

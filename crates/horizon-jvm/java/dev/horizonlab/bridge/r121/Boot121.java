@@ -119,6 +119,7 @@ public final class Boot121 implements RemoteRuntime {
             case "modEntityTypes":
             case "spawnEntity":
             case "tickEntities":
+            case "renderEntities":
             case "renderBlockEntities":
             case "drawnByCode":
             case "renderBlock":

@@ -43,7 +43,7 @@ Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon
 
 ## Milestones
 
-Overall: about 74% (2026-11-28). Each milestone's share is a rough count of its items done.
+Overall: about 75% (2026-11-28). Each milestone's share is a rough count of its items done.
 
 | | What | Done |
 |---|---|---|
@@ -51,7 +51,7 @@ Overall: about 74% (2026-11-28). Each milestone's share is a rough count of its 
 | M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, commands, real mods | 88% |
 | M3 | Horizon's game hooked to it: content, clicks, random and scheduled ticks, break hooks, commands, items, payloads | 90% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 78% |
-| M5 | Entities and mobs, fluids, worldgen, recipes and loot | 12% |
+| M5 | Entities and mobs, fluids, worldgen, recipes and loot | 20% |
 | M6 | Screens: a menu's slots and a mod's screen shown and synced | 80% |
 | M7 | NeoForge 1.21.1 as another child | 0% |
 | M8 | A real pack played end to end; performance; the bugs that shows | 0% |
@@ -95,9 +95,10 @@ Overall: about 74% (2026-11-28). Each milestone's share is a rough count of its 
 - [ ] code-drawn blocks without a block entity; 7 items still fail (Supplementaries' jar, blackboard, heads: client stand-ins missing: model manager lookups, delta tracker, skull models)
 - [ ] a block entity renderer drawn in a frame with a real block entity (tested only that they're made)
 - [ ] looks right in the game: needs a GPU machine (Anthony's laptop) to check
-### M5 (12%) entities and mobs (types known), fluids, features and structures, recipes, loot tables
+### M5 (20%) entities and mobs (types known), fluids, features and structures, recipes, loot tables
 - [x] the mods' entity types listed (18 from the real mods); a mirror level holds the mods' entities (`Entities121`): they spawn as /summon makes them (finalizeSpawn), tick through their own code on Horizon's blocks (collisions read the level, the broadcasts and raids are stubbed), and are told as numbers (position, rotation, box, health). Tested: 18 spawn from the real mods, they fall and tick
-- [ ] the client glue: mods' mobs shown, hurt, killed, their drops; save/load; spawning in the world (biome spawns, spawn eggs); players near them (checkDespawn, goals)
+- [x] the mods' entities drawn by their own renderers (`Render121.renderEntities`: 13 of 15 from the real mods draw), `/summon` of their types, and the server half's tick sends them with the 1.20.1 mobs' message (`java_mods_121/mobs.rs`), which the window draws
+- [ ] mobs hurt, killed, their drops; players' use/attack on them; save/load; spawning in the world (biome spawns, spawn eggs); players near them (checkDespawn, goals)
 - [ ] mobs' renderers (the entity model layers), projectiles
 - [ ] fluids, features and structures, recipes with the mods' types
 ### M6 (80%) menus shown (slot sync, clicks back), mods' screens, tooltips

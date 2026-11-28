@@ -33,6 +33,7 @@
     "GuiSpriteManagerMixin",
     "ModelManagerAccess",
     "BlockEntityRenderersAccess",
+    "EntityRenderersAccess",
     "ClientPlayNetworkingMixin"
   ],
   "injectors": {

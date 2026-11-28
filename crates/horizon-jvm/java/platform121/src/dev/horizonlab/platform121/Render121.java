@@ -30,6 +30,9 @@ final class Render121 {
     private static net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher blockDispatcher;
     private static net.minecraft.client.Camera camera;
     private static net.minecraft.client.renderer.entity.ItemRenderer items;
+    private static Map<net.minecraft.world.entity.EntityType<?>,
+            net.minecraft.client.renderer.entity.EntityRenderer<?>> entityRenderers;
+    private static final Set<net.minecraft.world.entity.EntityType<?>> BROKEN = new HashSet<>();
     private static final Set<String> FAILED = new HashSet<>();
     /** A texture's name in a render type's description: `ns:textures/....png`. */
     private static final Pattern TEXTURE = Pattern.compile("([a-z0-9_.-]+:[a-z0-9_./-]+\\.png)");
@@ -49,6 +52,8 @@ final class Render121 {
         var dispatcher = new net.minecraft.client.renderer.entity.EntityRenderDispatcher(
                 client, null, null, null, client.font, client.options, models);
         dispatcher.camera = new net.minecraft.client.Camera();
+        dispatcher.overrideCameraOrientation(new org.joml.Quaternionf());
+        if (client.getEntityRenderDispatcher() == null) access.horizon$setEntityRenderDispatcher(dispatcher);
         var shaper = new net.minecraft.client.renderer.block.BlockModelShaper(null);
         shaper.replaceCache(Models121.baked());
         var blocks = new net.minecraft.client.renderer.block.BlockRenderDispatcher(shaper, null, client.getBlockColors());
@@ -56,6 +61,7 @@ final class Render121 {
         var holder = new net.minecraft.client.renderer.entity.ItemRenderer[1];
         blockDispatcher = new net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher(
                 client.font, models, () -> blocks, () -> holder[0], () -> dispatcher);
+        if (client.getBlockEntityRenderDispatcher() == null) access.horizon$setBlockEntityRenderDispatcher(blockDispatcher);
         var withoutLevel = new net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer(blockDispatcher, models);
         holder[0] = new net.minecraft.client.renderer.entity.ItemRenderer(client, null, client.getModelManager(), itemColors, withoutLevel);
         holder[0].getItemModelShaper().rebuildCache();
@@ -64,6 +70,20 @@ final class Render121 {
         items = holder[0];
         var context = new net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider.Context(
                 blockDispatcher, blocks, holder[0], dispatcher, models, client.font);
+        var entityContext = new net.minecraft.client.renderer.entity.EntityRendererProvider.Context(
+                dispatcher, holder[0], blocks, new net.minecraft.client.renderer.ItemInHandRenderer(client, dispatcher, holder[0]),
+                resources, models, client.font);
+        entityRenderers = new HashMap<>();
+        for (var entry : dev.horizonlab.platform121.mixin.EntityRenderersAccess.horizon$providers().entrySet()) {
+            var id = BuiltInRegistries.ENTITY_TYPE.getKey(entry.getKey());
+            if (id == null || "minecraft".equals(id.getNamespace())) continue;
+            try {
+                entityRenderers.put(entry.getKey(), entry.getValue().create(entityContext));
+            } catch (RuntimeException | LinkageError e) {
+                System.out.println("Render121: the renderer of " + id + " can't be made: " + e);
+            }
+        }
+        System.out.println("Render121: " + entityRenderers.size() + " mod entity renderer(s) made");
         blockRenderers = new HashMap<>();
         for (var entry : dev.horizonlab.platform121.mixin.BlockEntityRenderersAccess.horizon$providers().entrySet()) {
             var id = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(entry.getKey());
@@ -172,6 +192,43 @@ final class Render121 {
             if (!meshes.isEmpty()) out.add(pos.getX() + "," + pos.getY() + "," + pos.getZ(), meshes);
         }
         return out.toString();
+    }
+
+    /**
+     * What a level's mod entities look like this tick, as JSON: {id: [{"tex", "o", "v"}...]},
+     * each mesh's vertices nine numbers each (x y z relative to the entity, u v in the texture,
+     * the normal, ARGB), "o" its packed overlay.
+     */
+    static String renderEntities(Level level) {
+        setUp();
+        StringBuilder out = new StringBuilder(4096).append('{');
+        boolean first = true;
+        for (var entity : Entities121.of(level).getAll()) {
+            if (entity.isRemoved() || BROKEN.contains(entity.getType())) continue;
+            @SuppressWarnings("unchecked")
+            var renderer = (net.minecraft.client.renderer.entity.EntityRenderer<net.minecraft.world.entity.Entity>)
+                    entityRenderers.get(entity.getType());
+            if (renderer == null) continue;
+            Capture capture = new Capture();
+            try {
+                renderer.render(entity, entity.getYRot(), 1.0f, new PoseStack(), capture, 0xF000F0);
+            } catch (RuntimeException | LinkageError e) {
+                String type = String.valueOf(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
+                if (capture.meshes.isEmpty()) BROKEN.add(entity.getType());
+                if (FAILED.add(type)) {
+                    System.out.println("Render121: a " + type + " didn't draw: " + e);
+                    for (StackTraceElement at : e.getStackTrace()) {
+                        System.out.println("    at " + at);
+                        if (at.getClassName().startsWith("dev.horizonlab")) break;
+                    }
+                }
+            }
+            if (!first) out.append(',');
+            first = false;
+            out.append('"').append(entity.getId()).append("\":");
+            capture.meshes(out);
+        }
+        return out.append('}').toString();
     }
 
     /** A number as JSON, to four decimals. */

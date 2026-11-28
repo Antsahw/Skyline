@@ -136,6 +136,16 @@ public final class Mirror121 {
         }
     }
 
+    /** What the mods' entities in `dimension` look like this tick (Render121.renderEntities), as JSON. */
+    public static Object[] renderEntities(String dimension) {
+        begin0();
+        try {
+            return new Object[] {Render121.renderEntities(level(dimension))};
+        } finally {
+            finish();
+        }
+    }
+
     /** A tick of the mods' entities in `dimension` and where they are after (Entities121.snapshot). */
     public static Object[] tickEntities(String dimension) {
         begin0();

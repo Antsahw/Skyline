@@ -60,4 +60,12 @@ public interface MinecraftAccess {
     @Mutable
     @Accessor("gameRenderer")
     void horizon$setGameRenderer(net.minecraft.client.renderer.GameRenderer renderer);
+
+    @Mutable
+    @Accessor("blockEntityRenderDispatcher")
+    void horizon$setBlockEntityRenderDispatcher(net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher dispatcher);
+
+    @Mutable
+    @Accessor("entityRenderDispatcher")
+    void horizon$setEntityRenderDispatcher(net.minecraft.client.renderer.entity.EntityRenderDispatcher dispatcher);
 }

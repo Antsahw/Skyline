@@ -486,6 +486,20 @@ impl Runtime121 {
         Ok((entities, outcome))
     }
 
+    /// What the mods' entities in `dimension` look like this tick, as their renderers draw them:
+    /// JSON `{id: [{"tex","o","v"}...]}` as the 1.20.1 runtime answers.
+    pub fn render_entities_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+    ) -> Result<String, String> {
+        let (values, _) = self.in_world(world, "renderEntities", &[Value::Str(dimension.into())])?;
+        match values.first() {
+            Some(Value::Str(json)) => Ok(json.clone()),
+            other => Err(format!("renderEntities: answer 0 is {other:?}")),
+        }
+    }
+
     /// A payload Horizon's server half sent the player, for the receiver the mods' client half
     /// registered (`ClientPlayNetworking`). Whether one took it.
     pub fn client_packet(

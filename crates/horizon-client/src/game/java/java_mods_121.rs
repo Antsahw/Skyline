@@ -173,6 +173,7 @@ fn keep(mut runtime: Runtime121, resources: &Path) {
         Err(e) => log::warn!("1.21.1 mods: Horizon's block states are not known: {e}"),
     }
     log::info!("1.21.1 mods: their code runs");
+    mobs::know_types(&mut runtime);
     if let Some(old) = RUNTIME
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -315,6 +316,8 @@ pub(in crate::game) fn use_block(
 mod screens;
 #[path = "java_mods_121/drawn.rs"]
 mod drawn;
+#[path = "java_mods_121/mobs.rs"]
+pub(in crate::game) mod mobs;
 #[path = "java_mods_121/block_renders.rs"]
 pub(in crate::game) mod block_renders;
 
