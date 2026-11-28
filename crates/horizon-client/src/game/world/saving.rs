@@ -461,6 +461,8 @@ impl Game<'_> {
         self.save_java120_mobs();
         #[cfg(feature = "java-mods-121")]
         self.save_java121_ticks();
+        #[cfg(feature = "java-mods-121")]
+        self.save_java121_mobs();
         if durable {
             self.save.flush()?;
         }

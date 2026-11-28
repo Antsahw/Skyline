@@ -413,6 +413,15 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     let drawn = parsed.as_object().unwrap().values().filter(|m| m.as_array().is_some_and(|a| !a.is_empty())).count();
     println!("entities drawn: {drawn} of {}", last.len());
     assert!(drawn > 0, "{}", &looks[..looks.len().min(300)]);
+    // They are saved and, the runtime cleared, come back.
+    let saved = runtime.save_entities_in_world(&world, overworld).unwrap();
+    assert!(!saved.is_empty());
+    runtime.clear_entities_in_world().unwrap();
+    assert!(runtime.tick_entities_in_world(&world, overworld).unwrap().0.is_empty());
+    let back = runtime.load_entities_in_world(&world, overworld, &saved).unwrap();
+    println!("entities saved {} back {back}", saved.len());
+    assert!(back > 0);
+    let last = runtime.tick_entities_in_world(&world, overworld).unwrap().0;
     // A player hits a living one of them: its health falls.
     if let Some(mob) = last.iter().find(|e| e.health.is_some()) {
         let before = mob.health.unwrap();

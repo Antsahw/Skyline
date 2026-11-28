@@ -20,6 +20,14 @@ static POSITIONS: Mutex<Vec<(i32, [f64; 3])>> = Mutex::new(Vec::new());
 pub(in crate::game) const FIRST_ID: i32 = 0x7fff_0000;
 /// How far (squared, in blocks) a player may reach a mob (vanilla's interaction range plus slack).
 const REACH_SQUARED: f64 = 36.0;
+/// Which world's mobs the runtime holds, and the dimensions of it whose saved mobs are in already
+/// (a save before that never writes over the mobs it would have loaded).
+static HELD: Mutex<Option<(std::path::PathBuf, std::collections::HashSet<String>)>> = Mutex::new(None);
+
+/// Where a dimension's mobs are kept, beside its other data.
+fn kept_at(root: &std::path::Path, dimension: &str) -> std::path::PathBuf {
+    horizon_client::save::dimension_dir(root, dimension).join("data/skyline/entities121.json")
+}
 /// What was last sent, for a tick that is skipped.
 static LAST_ENTRIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -61,6 +69,7 @@ impl Game<'_> {
                 return (Vec::new(), false);
             };
             let world = Level121(super::super::java_mods_120::Level(self));
+            self.java121_bring_mobs(runtime, &world, &dimension);
             runtime
                 .tick_entities_in_world(&world, &dimension)
                 .and_then(|(entities, out)| {
@@ -130,6 +139,89 @@ impl Game<'_> {
                 log::warn!("1.21.1 mods: /summon {kind} failed: {e}");
                 Some(false)
             }
+        }
+    }
+
+    /// The server half, before a dimension's first tick: the mobs its save kept go back into the
+    /// runtime (and those of another world, opened before in this game, go).
+    fn java121_bring_mobs(
+        &self,
+        runtime: &mut horizon_jvm_remote::boot121::Runtime121,
+        world: &Level121<'_, '_>,
+        dimension: &str,
+    ) {
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        if held.as_ref().is_some_and(|(root, _)| root != &self.world_root) {
+            if let Err(e) = runtime.clear_entities_in_world() {
+                log::warn!("1.21.1 mods: the last world's mobs didn't go: {e}");
+            }
+            *LAST_COUNT.lock().unwrap_or_else(|e| e.into_inner()) = 0;
+            *held = None;
+        }
+        let (_, loaded) = held.get_or_insert_with(|| (self.world_root.clone(), Default::default()));
+        if !loaded.insert(dimension.to_owned()) {
+            return;
+        }
+        let path = kept_at(&self.world_root, dimension);
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        let saved: Vec<String> = match serde_json::from_str(&text) {
+            Ok(saved) => saved,
+            Err(e) => {
+                log::warn!("1.21.1 mods: {} unread: {e}", path.display());
+                return;
+            }
+        };
+        match runtime.load_entities_in_world(world, dimension, &saved) {
+            Ok(n) => log::info!("1.21.1 mods: {n} of their mobs back in {dimension}"),
+            Err(e) => log::warn!("1.21.1 mods: their mobs in {dimension} didn't load: {e}"),
+        }
+    }
+
+    /// The server half, as a dimension saves: its mobs as the mods' code saves them, beside its
+    /// other data. Not before they were brought in from there.
+    pub(in crate::game) fn save_java121_mobs(&mut self) {
+        if self.remote.is_some() {
+            return;
+        }
+        let dimension = self.dim.id().to_owned();
+        let in_already = HELD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|(root, loaded)| root == &self.world_root && loaded.contains(&dimension));
+        if !in_already {
+            return;
+        }
+        let saved = {
+            let mut guard = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(runtime) = guard.as_mut() else {
+                return;
+            };
+            runtime.save_entities_in_world(&Level121(super::super::java_mods_120::Level(self)), &dimension)
+        };
+        let saved = match saved {
+            Ok(saved) => saved,
+            Err(e) => {
+                log::warn!("1.21.1 mods: their mobs in {dimension} weren't saved: {e}");
+                return;
+            }
+        };
+        let path = kept_at(&self.world_root, &dimension);
+        let written = (|| -> std::io::Result<()> {
+            if saved.is_empty() && !path.exists() {
+                return Ok(());
+            }
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let part = path.with_extension("json.part");
+            std::fs::write(&part, serde_json::to_vec(&saved).unwrap_or_default())?;
+            std::fs::rename(&part, &path)
+        })();
+        if let Err(e) = written {
+            log::warn!("1.21.1 mods: {} not written: {e}", path.display());
         }
     }
 

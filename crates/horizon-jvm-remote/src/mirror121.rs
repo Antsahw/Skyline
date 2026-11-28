@@ -534,6 +534,41 @@ impl Runtime121 {
         }
     }
 
+    /// The mods' entities of `dimension` as 1.21.1 saves them (SNBT, each with its type's id),
+    /// for Horizon to keep with the world.
+    pub fn save_entities_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+    ) -> Result<Vec<String>, String> {
+        let (values, _) = self.in_world(world, "saveEntities", &[Value::Str(dimension.into())])?;
+        match values.into_iter().next() {
+            Some(Value::Strs(saved)) => Ok(saved),
+            Some(Value::Null) | None => Ok(Vec::new()),
+            other => Err(format!("saveEntities: answer {other:?}")),
+        }
+    }
+
+    /// Entities [`Self::save_entities_in_world`] gave, back into `dimension`; how many came back.
+    pub fn load_entities_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        saved: &[String],
+    ) -> Result<usize, String> {
+        let args = [Value::Str(dimension.into()), Value::Strs(saved.to_vec())];
+        let (values, _) = self.in_world(world, "loadEntities", &args)?;
+        match values.first() {
+            Some(Value::I32(n)) => Ok(usize::try_from(*n).unwrap_or(0)),
+            other => Err(format!("loadEntities: answer {other:?}")),
+        }
+    }
+
+    /// The world closed: every dimension's mod entities go.
+    pub fn clear_entities_in_world(&mut self) -> Result<(), String> {
+        self.call_with("clearEntities", &[]).map(|_| ())
+    }
+
     /// What the mods' entities in `dimension` look like this tick, as their renderers draw them:
     /// JSON `{id: [{"tex","o","v"}...]}` as the 1.20.1 runtime answers.
     pub fn render_entities_in_world(

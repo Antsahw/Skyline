@@ -80,6 +80,52 @@ final class Entities121 implements LevelEntityGetter<Entity> {
         return null;
     }
 
+    /**
+     * A level's entities as 1.21.1 saves them (Entity.save: with their type's id), in SNBT, to be
+     * kept with Horizon's world; passengers inside their vehicle, as vanilla keeps them.
+     */
+    static synchronized String[] save(Level level) {
+        List<String> out = new ArrayList<>();
+        for (Entity e : of(level).entities) {
+            if (e.isRemoved() || e.isPassenger()) continue;
+            var tag = new net.minecraft.nbt.CompoundTag();
+            try {
+                if (e.save(tag)) out.add(tag.toString());
+            } catch (RuntimeException | LinkageError x) {
+                System.out.println("Entities121: a " + BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()) + " failed saving: " + x);
+            }
+        }
+        return out.toArray(new String[0]);
+    }
+
+    /** Entities a save kept, back into a level; one whose UUID is already here is left out. How many came back. */
+    static int load(Level level, String[] saved) {
+        int loaded = 0;
+        for (String snbt : saved) {
+            try {
+                var tag = net.minecraft.nbt.TagParser.parseTag(snbt);
+                Entity top = net.minecraft.world.entity.EntityType.loadEntityRecursive(tag, level, e -> {
+                    synchronized (Entities121.class) {
+                        if (of(level).get(e.getUUID()) != null) return null;
+                    }
+                    return e;
+                });
+                if (top == null) continue;
+                for (Entity e : top.getSelfAndPassengers().toList()) {
+                    if (add(level, e)) loaded++;
+                }
+            } catch (Exception x) {
+                System.out.println("Entities121: a saved entity didn't load: " + x);
+            }
+        }
+        return loaded;
+    }
+
+    /** Every level's entities gone: the world they lived in closed. */
+    static synchronized void clear() {
+        LEVELS.clear();
+    }
+
     /** A tick of a level's entities, as ServerLevel.tick ticks them; the removed ones go after. */
     static void tick(Level level) {
         List<Entity> now;

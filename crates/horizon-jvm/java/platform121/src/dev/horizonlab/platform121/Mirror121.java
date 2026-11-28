@@ -174,6 +174,32 @@ public final class Mirror121 {
         }
     }
 
+    /** The mods' entities of `dimension` as 1.21.1 saves them (SNBT, each with its type's id). */
+    public static Object[] saveEntities(String dimension) {
+        begin0();
+        try {
+            return new Object[] {Entities121.save(level(dimension))};
+        } finally {
+            finish();
+        }
+    }
+
+    /** Entities saveEntities gave, back into `dimension`: how many came back. */
+    public static Object[] loadEntities(String dimension, String[] saved) {
+        begin0();
+        try {
+            return new Object[] {Entities121.load(level(dimension), saved)};
+        } finally {
+            finish();
+        }
+    }
+
+    /** The world closed: every dimension's mod entities go. */
+    public static Object[] clearEntities() {
+        Entities121.clear();
+        return new Object[] {"true"};
+    }
+
     /** What the mods' entities in `dimension` look like this tick (Render121.renderEntities), as JSON. */
     public static Object[] renderEntities(String dimension) {
         begin0();
