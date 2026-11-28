@@ -4061,6 +4061,8 @@ impl Game<'_> {
             java_mods_120::Break120::Stopped | java_mods_120::Break120::Done => return Ok(false),
             java_mods_120::Break120::Horizon { after } => after,
         };
+        #[cfg(feature = "java-mods-121")]
+        self.java121_before_break(pos, state);
         if !self.can_use_game_master_blocks()
             && is_game_master_block(&self.res.facts().get(state).name)
         {

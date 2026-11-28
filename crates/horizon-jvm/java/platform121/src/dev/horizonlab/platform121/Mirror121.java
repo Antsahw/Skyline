@@ -665,6 +665,31 @@ public final class Mirror121 {
         return out;
     }
 
+    /**
+     * A player is about to break the block at a position (Horizon removes it right after): the
+     * block's own going, as {@code ServerPlayerGameMode.destroyBlock} runs it before the removal
+     * (playerWillDestroy, then onRemove), so a mod's container drops what it holds. Only a mod's
+     * block: Horizon runs vanilla's.
+     */
+    public static Object[] beforeBreak(String uuid, String name, String dimension, int x, int y, int z, boolean creative) {
+        begin0();
+        ServerLevel level = level(dimension);
+        BlockPos pos = new BlockPos(x, y, z);
+        BlockState state = blockState(level, pos);
+        if (!state.isAir() && !"minecraft".equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace())) {
+            var player = player(uuid, name, level);
+            player.gameMode.changeGameModeForPlayer(creative ? net.minecraft.world.level.GameType.CREATIVE : net.minecraft.world.level.GameType.SURVIVAL);
+            try {
+                state.getBlock().playerWillDestroy(level, pos, state, player);
+                state.onRemove(level, pos, Blocks.AIR.defaultBlockState(), false);
+            } catch (RuntimeException | LinkageError e) {
+                System.err.println("Mirror121: the block at " + pos.toShortString() + " (" + state + ") failed as it went: " + e);
+            }
+        }
+        finish();
+        return new Object[] {"true"};
+    }
+
     /** The names of the commands the game and the mods registered, space separated. */
     public static Object[] commandNames() {
         var names = new java.util.TreeSet<String>();

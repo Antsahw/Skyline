@@ -691,3 +691,42 @@ impl super::Game<'_> {
         }
     }
 }
+
+impl super::Game<'_> {
+    /// The player acting now is about to break the block at `pos`: when it is a 1.21.1 mod's, its
+    /// own going runs first (a container drops what it holds), as vanilla's `destroyBlock` does.
+    pub(in crate::game) fn java121_before_break(
+        &mut self,
+        pos: [i32; 3],
+        state: horizon_world::registry::BlockStateId,
+    ) {
+        if self.remote.is_some() {
+            return;
+        }
+        let name = super::java_mods_120::state_name(self.pack.assets.registry, state);
+        if !owns(&name) {
+            return;
+        }
+        let dimension = self.dim.id().to_owned();
+        let actor = self.java120_actor();
+        let player = self.acting_player_name().to_owned();
+        let creative = self.mode == horizon_client::command::args::GameMode::Creative;
+        let went = {
+            let mut guard = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(runtime) = guard.as_mut() else {
+                return;
+            };
+            runtime.before_break_in_world(
+                &Level121(super::java_mods_120::Level(self)),
+                (&actor, &player),
+                &dimension,
+                pos,
+                creative,
+            )
+        };
+        match went {
+            Ok(out) => self.apply_java121(&dimension, &out),
+            Err(e) => log::warn!("1.21.1 mods: before breaking {name}: {e}"),
+        }
+    }
+}

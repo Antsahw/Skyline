@@ -276,6 +276,16 @@ fn real_mods_blocks_place_open_menus_and_tick() {
             .unwrap();
         assert_eq!(ticked, 1, "{state}");
     }
+    // A break: the mod's block goes as the game's destroyBlock runs it (onRemove), without error.
+    runtime
+        .before_break_in_world(
+            &world,
+            ("11111111-2222-3333-4444-555555555555", "Tester"),
+            overworld,
+            [0, 64, 0],
+            false,
+        )
+        .unwrap();
     runtime.stop();
 }
 

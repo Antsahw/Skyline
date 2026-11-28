@@ -317,6 +317,30 @@ impl Runtime121 {
         }
     }
 
+    /// A player is about to break the block at `at` (Horizon removes it right after): the mod
+    /// block's own going (`playerWillDestroy`, `onRemove`: a container drops what it holds); what
+    /// it did.
+    pub fn before_break_in_world(
+        &mut self,
+        world: &dyn World120,
+        player: (&str, &str),
+        dimension: &str,
+        at: [i32; 3],
+        creative: bool,
+    ) -> Result<Outcome, String> {
+        let args = [
+            Value::Str(player.0.into()),
+            Value::Str(player.1.into()),
+            Value::Str(dimension.into()),
+            Value::I32(at[0]),
+            Value::I32(at[1]),
+            Value::I32(at[2]),
+            Value::Bool(creative),
+        ];
+        let (_, outcome) = self.in_world(world, "beforeBreak", &args)?;
+        Ok(outcome)
+    }
+
     /// A player broke the block at `at` (it was `state`; Horizon removed it already): Fabric's
     /// `PlayerBlockBreakEvents.AFTER` for the mods listening; what they did.
     pub fn after_break_in_world(
