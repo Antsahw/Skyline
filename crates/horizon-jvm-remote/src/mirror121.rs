@@ -632,6 +632,33 @@ impl Runtime121 {
         Ok(values.first().and_then(Value::as_str).unwrap_or("[]").to_owned())
     }
 
+    /// The keys (GLFW's codes) the 1.21.1 mods bind.
+    pub fn mod_keys_in_world(&mut self, world: &dyn World120) -> Result<Vec<i32>, String> {
+        let (values, _) = self.in_world(world, "modKeys", &[])?;
+        match values.first() {
+            Some(Value::I32s(keys)) => Ok(keys.clone()),
+            other => Err(format!("modKeys: answer 0 is {other:?}")),
+        }
+    }
+
+    /// A player's key (GLFW's code) went down or up; their next client tick reads it.
+    pub fn key_press_in_world(
+        &mut self,
+        world: &dyn World120,
+        uuid: &str,
+        name: &str,
+        key: i32,
+        down: bool,
+    ) -> Result<(), String> {
+        let args = [
+            Value::Str(uuid.into()),
+            Value::Str(name.into()),
+            Value::I32(key),
+            Value::Bool(down),
+        ];
+        self.in_world(world, "keyPress", &args).map(|_| ())
+    }
+
     /// What the mods' entities in `dimension` look like this tick, as their renderers draw them:
     /// JSON `{id: [{"tex","o","v"}...]}` as the 1.20.1 runtime answers.
     pub fn render_entities_in_world(

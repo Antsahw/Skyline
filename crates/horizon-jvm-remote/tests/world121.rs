@@ -431,6 +431,12 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         .unwrap();
     println!("hud frame: {} chars, e.g. {}", hud.len(), &hud[..hud.len().min(160)]);
     assert!(hud.starts_with('['));
+    // Their key bindings (the modded ones) are listed, and a press is taken.
+    let keys = runtime.mod_keys_in_world(&world).unwrap();
+    println!("mod keys: {keys:?}");
+    runtime
+        .key_press_in_world(&world, "11111111-2222-3333-4444-555555555555", "Tester", keys.first().copied().unwrap_or(75), true)
+        .unwrap();
     // They are saved and, the runtime cleared, come back.
     let saved = runtime.save_entities_in_world(&world, overworld).unwrap();
     assert!(!saved.is_empty());

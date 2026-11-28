@@ -65,6 +65,7 @@ impl super::super::Game<'_> {
                     Err(e) => log::warn!("1.20.1 mods: their key bindings can't be read: {e}"),
                 }
             }
+            all.extend(super::super::java_mods_121::mod_keys(self));
             all.sort_unstable();
             all.dedup();
             told.keys = Some(all.into_iter().filter_map(scancode).collect());
@@ -122,6 +123,7 @@ impl super::super::Game<'_> {
                 Some(())
             });
         }
+        super::super::java_mods_121::key_press(self, &uuid, &name, glfw, down);
     }
 }
 

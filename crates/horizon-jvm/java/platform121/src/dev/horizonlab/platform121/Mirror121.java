@@ -213,6 +213,18 @@ public final class Mirror121 {
         }
     }
 
+    /** The keys (GLFW's codes) the mods bind. */
+    public static Object[] modKeys() {
+        return new Object[] {Keys121.modKeys()};
+    }
+
+    /** A key (GLFW's code) went down or up for a player while playing. */
+    public static Object[] keyPress(String uuid, String name, int key, boolean down) {
+        var player = PLAYERS.get(java.util.UUID.fromString(uuid));
+        if (player != null) Keys121.press(player, key, down);
+        return new Object[] {"true"};
+    }
+
     /** What the mods draw on `player`'s HUD at a `width`x`height` GUI (Hud121): operations as JSON. */
     public static Object[] hud(String uuid, String name, String state, int width, int height) {
         begin0();
@@ -1316,6 +1328,8 @@ public final class Mirror121 {
             net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_WORLD_TICK.invoker().onEndTick(level);
         }
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(server);
+        // The players with a key down or a click waiting: a client tick each (the mods' keys).
+        Keys121.tick(new java.util.HashMap<>(PLAYERS));
         finish();
         return new Object[] {String.valueOf(SERVER_LEVELS.size())};
     }

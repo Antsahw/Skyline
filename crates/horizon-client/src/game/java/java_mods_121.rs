@@ -57,6 +57,32 @@ pub(in crate::game) fn hud_ops(
     }
 }
 
+/// The keys (GLFW's codes) the 1.21.1 mods bind; empty while the runtime is busy or down.
+pub(in crate::game) fn mod_keys(game: &mut super::Game<'_>) -> Vec<i32> {
+    let Ok(mut guard) = RUNTIME.try_lock() else {
+        return Vec::new();
+    };
+    let Some(runtime) = guard.as_mut() else {
+        return Vec::new();
+    };
+    runtime
+        .mod_keys_in_world(&Level121(super::java_mods_120::Level(game)))
+        .unwrap_or_default()
+}
+
+/// A player's key (GLFW's code) pressed or let go, for the 1.21.1 mods' client tick.
+pub(in crate::game) fn key_press(game: &mut super::Game<'_>, uuid: &str, name: &str, key: i32, down: bool) {
+    let Ok(mut guard) = RUNTIME.try_lock() else {
+        return;
+    };
+    let Some(runtime) = guard.as_mut() else {
+        return;
+    };
+    if let Err(e) = runtime.key_press_in_world(&Level121(super::java_mods_120::Level(game)), uuid, name, key, down) {
+        log::warn!("1.21.1 mods: a key for {uuid}: {e}");
+    }
+}
+
 impl super::Game<'_> {
     /// The scheduled ticks the 1.21.1 mods wait on in this level, written with it.
     pub(in crate::game) fn save_java121_ticks(&mut self) {
