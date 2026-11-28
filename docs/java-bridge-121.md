@@ -72,8 +72,8 @@ chambers' trial spawner and vault (1.21) exist. `tests/boot121.rs` asserts these
   `DirectoryValidator`; `DownloadedPackSource` needs the launch's user data.
 
 **Not done / not verified:**
-- No mods other than Fabric API and Mod Menu have been booted yet. The first real pack is the
-  M2 starting point: boot it, read the entrypoint failures, fix them one cause at a time.
+- Only that one pack (12 mods) has been booted; its mods' client code (screens, renderers) is
+  not exercised: there is no window.
 - Only the boot and report exist. No mirror, no content, no screens, no networking: the
   runtime answers `start`, `report`, `facts` (needs the platform jar, not built) and `ping`.
 - No `platform121` mod (the 1.21.1 counterpart of `platform120`) and no `build121.sh`.
@@ -99,9 +99,18 @@ modifiers, the golden apple with its food effects, a pickaxe with its `tool` rul
 - `tests/boot121.rs` boots vanilla through Rust and the socket, writes the facts and checks the
   values above (`-Dhorizon.facts.vanilla_items=true` adds vanilla's items so a mod-free run has
   something to check).
-- **Not in the facts yet:** tags (they need the data packs loaded: `Tags120`'s counterpart),
-  creative tabs, villager trades, mob effects, armour layers. **Not done at all:** the Rust
-  carry-over for 1.21.1 jars (`content121.rs`), the world mirror, any mod beyond Fabric API.
+- **Tags** (`Tags121`, vanilla's `TagLoader` over the data packs a server opens, plus Fabric API's
+  mod packs), **creative tabs** (`CreativeModeTabs.tryRebuildTabContents` over `Registries121`'s
+  merged lookup: built-in registries first, vanilla's dynamic ones after, de-duplicated or the
+  merge throws on `loot_condition_type`) and **mob effects** are in the facts.
+- **On the real pack** (12 mods: Farmer's Delight, Tech Reborn, Waystones, Supplementaries +
+  Moonlight, Jade, AppleSkin, Balm, Cloth Config, Mod Menu...; 2026-11-28, Java 21): 72 mods
+  boot with 0 failed entrypoints in 23 s; the facts hold 731 mod blocks, 1136 mod items
+  (0 skipped components; Supplementaries' own `supplementaries:charges` component encodes too),
+  465 block and 869 item tags (`c:ingots` has 26 members, Tech Reborn's among them), and 3
+  creative tabs (Farmer's Delight 184 items, Tech Reborn 644, Waystones 51).
+- **Not in the facts yet:** villager trades, armour layers. **Not done at all:** the Rust
+  carry-over for 1.21.1 jars (`content121.rs`), the world mirror.
 
 ## M2 groundwork (read from the jars, nothing run)
 
@@ -117,11 +126,7 @@ Placeholder API) was read statically:
 - **Every mod here has a `main` and a `client` entrypoint** and 1 to 2 Mixin configs; Tech Reborn
   alone ships ~2600 recipes. Most also declare optional JEI/REI/EMI/Jade entrypoints, which the
   runtime ignores unless that API is present.
-- **Needed next:** the first boot of this pack to see what fails (blocked, below), tags and
-  creative tabs in the facts, and the 1.21.1 carry-over.
-
-**Blocked:** booting the pack runs third-party mod code, which the session's permission check
-refused twice; it needs the owner's explicit go-ahead.
+- **Needed next:** the 1.21.1 carry-over, then the world mirror.
 
 ## What common mods need (roadmap, 1.21.1)
 

@@ -104,16 +104,80 @@ public final class Content121 {
             }
             json.endArray();
             items();
-            // Later in M2: creative tabs, trades, mob effects, tags.
-            json.name("creative_tabs").beginArray().endArray();
-            json.name("mob_effects").beginArray().endArray();
+            creativeTabs();
+            mobEffects();
+            // Later in M2: villager trades.
             json.name("trades").beginArray().endArray();
-            json.name("tags").beginObject().name("block").beginObject().endObject().name("item").beginObject().endObject().endObject();
+            json.name("tags");
+            json.beginObject();
+            Tags121.Loaded tags = Tags121.load();
+            tags(json, "block", tags.blocks());
+            tags(json, "item", tags.items());
+            json.endObject();
             json.name("skipped_components");
             json.beginObject();
             for (var e : skipped.entrySet()) json.name(e.getKey()).value(e.getValue());
             json.endObject();
             json.endObject();
+        }
+
+        /**
+         * The mods' own effects (Farmer's Delight's Comfort and Nourishment): as Horizon's content
+         * declares one, `{"id", "category", "color"}`.
+         */
+        void mobEffects() throws IOException {
+            json.name("mob_effects");
+            json.beginArray();
+            for (net.minecraft.world.effect.MobEffect effect : BuiltInRegistries.MOB_EFFECT) {
+                ResourceLocation id = BuiltInRegistries.MOB_EFFECT.getKey(effect);
+                if (id == null || !ours(id)) continue;
+                json.beginObject();
+                json.name("id").value(id.toString());
+                json.name("category").value(effect.getCategory().name().toLowerCase(java.util.Locale.ROOT));
+                json.name("color").value(effect.getColor() & 0xFFFFFF);
+                json.endObject();
+            }
+            json.endArray();
+        }
+
+        void creativeTabs() throws IOException {
+            json.name("creative_tabs");
+            json.beginArray();
+            try {
+                net.minecraft.world.item.CreativeModeTabs.tryRebuildTabContents(
+                        net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS, false, Registries121.provider());
+            } catch (RuntimeException | LinkageError e) {
+                System.out.println("[horizon-platform121] the creative tabs' contents weren't made: " + e);
+            }
+            for (var tab : BuiltInRegistries.CREATIVE_MODE_TAB) {
+                ResourceLocation id = BuiltInRegistries.CREATIVE_MODE_TAB.getKey(tab);
+                if (id == null || !ours(id) || tab.getType() != net.minecraft.world.item.CreativeModeTab.Type.CATEGORY) continue;
+                java.util.Collection<net.minecraft.world.item.ItemStack> items;
+                String icon;
+                try {
+                    items = tab.getDisplayItems();
+                    icon = BuiltInRegistries.ITEM.getKey(tab.getIconItem().getItem()).toString();
+                } catch (RuntimeException | LinkageError e) {
+                    System.out.println("[horizon-platform121] the creative tab " + id + " couldn't be read: " + e);
+                    continue;
+                }
+                json.beginObject();
+                json.name("id").value(id.toString());
+                var title = tab.getDisplayName();
+                if (title.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents t) {
+                    json.name("title_key").value(t.getKey());
+                }
+                json.name("title").value(title.getString());
+                json.name("icon").value(icon);
+                json.name("items");
+                json.beginArray();
+                java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+                for (var stack : items) seen.add(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+                for (String item : seen) json.value(item);
+                json.endArray();
+                json.endObject();
+            }
+            json.endArray();
         }
 
         void blocks() throws IOException {
@@ -294,6 +358,19 @@ public final class Content121 {
                 }
                 json.endObject();
                 json.endObject();
+            }
+            json.endObject();
+        }
+
+        static void tags(JsonWriter json, String kind, java.util.Map<ResourceLocation, java.util.Collection<ResourceLocation>> tags)
+                throws IOException {
+            json.name(kind);
+            json.beginObject();
+            for (var e : new java.util.TreeMap<>(tags).entrySet()) {
+                json.name(e.getKey().toString());
+                json.beginArray();
+                for (ResourceLocation m : new TreeSet<>(e.getValue())) json.value(m.toString());
+                json.endArray();
             }
             json.endObject();
         }

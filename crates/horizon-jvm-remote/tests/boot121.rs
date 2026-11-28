@@ -196,6 +196,20 @@ fn the_content_facts_carry_items_as_their_default_components() {
     let pickaxe = &facts["items"]["minecraft:diamond_pickaxe"]["components"]["minecraft:tool"];
     assert_eq!(pickaxe["rules"][1]["blocks"], "#minecraft:mineable/pickaxe");
     assert_eq!(facts["skipped_components"], serde_json::json!({}));
+    // Tags as a server's data packs make them (vanilla's TagLoader, tags naming tags resolved):
+    // 1.21.1 has 11 planks (a mod such as Tech Reborn adds more), and the pickaxe mines stone.
+    assert_eq!(
+        facts["tags"]["item"]["minecraft:planks"]
+            .as_array()
+            .map(|a| a.len()),
+        Some(11)
+    );
+    assert!(
+        facts["tags"]["block"]["minecraft:mineable/pickaxe"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("minecraft:stone"))
+    );
     // Blocks as 1.20.1's facts have them.
     let stairs = &facts["blocks"]["minecraft:oak_stairs"];
     assert_eq!(stairs["states"].as_object().map(|s| s.len()), Some(80));
