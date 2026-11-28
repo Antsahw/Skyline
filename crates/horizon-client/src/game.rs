@@ -4590,6 +4590,8 @@ impl Game<'_> {
         self.tick_java120_effects();
         #[cfg(feature = "java-mods-120")]
         self.tick_java120_drawn();
+        #[cfg(feature = "java-mods-121")]
+        self.tick_java121_drawn();
         self.tick_first_level()
     }
     /// What the tick runs after the local player's own update: effects, the

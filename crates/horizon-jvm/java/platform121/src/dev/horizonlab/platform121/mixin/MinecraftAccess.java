@@ -36,4 +36,16 @@ public interface MinecraftAccess {
     @Mutable
     @Accessor("resourceManager")
     void horizon$setResourceManager(net.minecraft.server.packs.resources.ReloadableResourceManager manager);
+
+    @Mutable
+    @Accessor("blockColors")
+    void horizon$setBlockColors(net.minecraft.client.color.block.BlockColors colors);
+
+    @Mutable
+    @Accessor("modelManager")
+    void horizon$setModelManager(net.minecraft.client.resources.model.ModelManager manager);
+
+    @Mutable
+    @Accessor("blockRenderer")
+    void horizon$setBlockRenderer(net.minecraft.client.renderer.block.BlockRenderDispatcher renderer);
 }

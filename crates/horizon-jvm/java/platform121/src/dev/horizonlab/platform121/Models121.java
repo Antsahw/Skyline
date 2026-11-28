@@ -1,0 +1,227 @@
+package dev.horizonlab.platform121;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.client.renderer.block.BlockModelShaper;
+import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.client.resources.model.ModelBakery;
+import net.minecraft.client.resources.model.ModelResourceLocation;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.BlockAndTintGetter;
+import net.minecraft.world.level.ColorResolver;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.lighting.LevelLightEngine;
+import net.minecraft.world.level.material.FluidState;
+
+/**
+ * The 1.21.1 mods' blocks whose look is their code: a model a mod makes per position (a
+ * Fabric {@code BakedModel} that isn't a plain vanilla one), which Horizon can't draw from data.
+ *
+ * <p>The client's block models are baked as the client bakes them (ModelManager's loaders over
+ * Resources121's packs, Fabric's model loading plugins hooked into ModelBakery), with stand-in
+ * sprites (Sprites121.bakeSprite: each its own slot of UVs). A mod's state whose model is not a
+ * vanilla adapter is drawn by code: rendered at its position with Indigo's own block renderer, its
+ * world the mirror level, into a consumer that keeps the quads.
+ */
+final class Models121 {
+    private Models121() {}
+
+    private static Map<BlockState, BakedModel> models;
+    private static List<BlockState> drawnByCode;
+    private static Map<ModelResourceLocation, BakedModel> topLevel;
+
+    static synchronized Map<ModelResourceLocation, BakedModel> topLevel() {
+        bake();
+        return topLevel;
+    }
+
+    static synchronized Map<BlockState, BakedModel> baked() {
+        bake();
+        return models;
+    }
+
+    /** The mods' states drawn by code, as Horizon names states. */
+    static synchronized String[] drawnByCode() {
+        bake();
+        String[] out = new String[drawnByCode.size()];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(drawnByCode.get(i));
+        }
+        return out;
+    }
+
+    private static void bake() {
+        if (models != null) return;
+        var started = System.nanoTime();
+        var client = Screens121.minecraft();
+        var access = (dev.horizonlab.platform121.mixin.MinecraftAccess) client;
+        if (client.getBlockColors() == null) access.horizon$setBlockColors(Tints121.blockColors());
+        // A model asks the client's block renderer for its shaper as it bakes (Supplementaries'
+        // rope knot): one over a model cache that is filled when the baking is done.
+        var shaper = new BlockModelShaper(null);
+        if (client.getBlockRenderer() == null) {
+            access.horizon$setBlockRenderer(new net.minecraft.client.renderer.block.BlockRenderDispatcher(
+                    shaper, null, client.getBlockColors()));
+        }
+        var resources = Resources121.manager();
+        var executor = net.minecraft.Util.backgroundExecutor();
+        var blockModels = dev.horizonlab.platform121.mixin.ModelManagerAccess.horizon$loadBlockModels(resources, executor).join();
+        var blockStates = dev.horizonlab.platform121.mixin.ModelManagerAccess.horizon$loadBlockStates(resources, executor).join();
+        // Fabric's model loading: its plugins are prepared as a real reload prepares them, and its
+        // ModelBakery hooks read them here.
+        var plugins = net.fabricmc.fabric.impl.client.model.loading.ModelLoadingPluginManager.CURRENT_PLUGINS;
+        plugins.set(net.fabricmc.fabric.impl.client.model.loading.ModelLoadingPluginManager.preparePlugins(resources, executor).join());
+        ModelBakery bakery;
+        try {
+            bakery = new ModelBakery(client.getBlockColors(), net.minecraft.util.profiling.InactiveProfiler.INSTANCE,
+                    blockModels, blockStates);
+            bakery.bakeModels((location, material) -> Sprites121.bakeSprite(material));
+        } finally {
+            plugins.remove();
+        }
+        Map<ModelResourceLocation, BakedModel> baked = bakery.getBakedTopLevelModels();
+        topLevel = baked;
+        if (client.getModelManager() == null) {
+            var manager = Mirror121.make(net.minecraft.client.resources.model.ModelManager.class);
+            var manager2 = (dev.horizonlab.platform121.mixin.ModelManagerAccess) manager;
+            manager2.horizon$setBakedRegistry(baked);
+            manager2.horizon$setMissingModel(baked.get(ModelBakery.MISSING_MODEL_VARIANT));
+            access.horizon$setModelManager(manager);
+        }
+        models = new IdentityHashMap<>();
+        drawnByCode = new ArrayList<>();
+        for (var block : BuiltInRegistries.BLOCK) {
+            boolean mod = !"minecraft".equals(BuiltInRegistries.BLOCK.getKey(block).getNamespace());
+            for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+                BakedModel model = baked.get(BlockModelShaper.stateToModelLocation(state));
+                if (model == null) continue;
+                models.put(state, model);
+                if (mod && model instanceof net.fabricmc.fabric.api.renderer.v1.model.FabricBakedModel fabric
+                        && !fabric.isVanillaAdapter()) {
+                    drawnByCode.add(state);
+                }
+            }
+        }
+        shaper.replaceCache(models);
+        System.out.println("Models121: " + baked.size() + " models baked, " + drawnByCode.size()
+                + " state(s) drawn by code, in " + (System.nanoTime() - started) / 1_000_000 + " ms");
+    }
+
+    /**
+     * The quads of the block at `pos` of a mirror level, as its model draws it there: sprites (one a
+     * quad), corners (x y z u v, four a quad) and colours (one a corner). Empty when its model
+     * isn't one drawn by code.
+     */
+    static Object[] render(Level level, BlockPos pos) {
+        bake();
+        BlockState state = level.getBlockState(pos);
+        BakedModel model = models.get(state);
+        Capture capture = new Capture();
+        if (model != null) {
+            var context = new net.fabricmc.fabric.impl.client.indigo.renderer.render.BlockRenderContext();
+            var options = Screens121.minecraft().options;
+            // Horizon lights and shades the quads itself: they come without ambient occlusion.
+            Boolean ao = options == null ? null : options.ambientOcclusion().get();
+            if (options != null) options.ambientOcclusion().set(false);
+            try {
+                context.render(new View(level), model, state, pos, new PoseStack(), capture, false,
+                        RandomSource.create(), state.getSeed(pos), net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY);
+            } catch (RuntimeException | LinkageError e) {
+                Throwable cause = e;
+                while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
+                var at = cause.getStackTrace().length > 0 ? " at " + cause.getStackTrace()[0] : "";
+                System.out.println("Models121: the block at " + pos.toShortString() + " (" + state + ") didn't draw: " + cause + at);
+            } finally {
+                if (options != null && ao != null) options.ambientOcclusion().set(ao);
+            }
+        }
+        return capture.answer();
+    }
+
+    /** The world a block draws in: the mirror level's blocks, full light, no shading of its own. */
+    record View(Level level) implements BlockAndTintGetter {
+        @Override public float getShade(Direction side, boolean shade) { return 1.0f; }
+        @Override public LevelLightEngine getLightEngine() { return null; }
+        @Override public int getBrightness(LightLayer layer, BlockPos pos) { return 15; }
+        @Override public int getRawBrightness(BlockPos pos, int dark) { return 15; }
+        @Override public boolean canSeeSky(BlockPos pos) { return true; }
+        @Override public int getBlockTint(BlockPos pos, ColorResolver resolver) {
+            return resolver.getColor(level.getBiome(pos).value(), pos.getX(), pos.getZ());
+        }
+        @Override public BlockEntity getBlockEntity(BlockPos pos) { return level.getBlockEntity(pos); }
+        @Override public BlockState getBlockState(BlockPos pos) { return level.getBlockState(pos); }
+        @Override public FluidState getFluidState(BlockPos pos) { return level.getFluidState(pos); }
+        @Override public int getHeight() { return level.getHeight(); }
+        @Override public int getMinBuildHeight() { return level.getMinBuildHeight(); }
+    }
+
+    /** Keeps what is drawn: four corners a quad. */
+    private static final class Capture implements VertexConsumer {
+        final List<Double> corners = new ArrayList<>();
+        final List<Integer> colors = new ArrayList<>();
+        boolean open;
+        float x, y, z, u, v;
+        int color = -1;
+
+        private void close() {
+            if (!open) return;
+            corners.add((double) x);
+            corners.add((double) y);
+            corners.add((double) z);
+            corners.add((double) u);
+            corners.add((double) v);
+            colors.add(color);
+            open = false;
+            color = -1;
+        }
+
+        @Override public VertexConsumer addVertex(float x, float y, float z) {
+            close();
+            this.x = x; this.y = y; this.z = z;
+            open = true;
+            return this;
+        }
+        @Override public VertexConsumer setColor(int r, int g, int b, int a) { color = a << 24 | r << 16 | g << 8 | b; return this; }
+        @Override public VertexConsumer setUv(float u, float v) { this.u = u; this.v = v; return this; }
+        @Override public VertexConsumer setUv1(int u, int v) { return this; }
+        @Override public VertexConsumer setUv2(int u, int v) { return this; }
+        @Override public VertexConsumer setNormal(float x, float y, float z) { return this; }
+
+        /** {sprites (one a quad), corners (x y z u v, four a quad), colours (one a corner)}. */
+        Object[] answer() {
+            close();
+            int quads = colors.size() / 4;
+            String[] sprites = new String[quads];
+            double[] flat = new double[quads * 20];
+            int[] argb = new int[quads * 4];
+            for (int q = 0; q < quads; q++) {
+                double us = 0;
+                for (int c = 0; c < 4; c++) us += corners.get((q * 4 + c) * 5 + 3);
+                int slot = (int) Math.floor(us / 4);
+                var sprite = Sprites121.slot(slot);
+                sprites[q] = sprite == null ? "minecraft:missingno" : sprite.toString();
+                for (int c = 0; c < 4; c++) {
+                    int at = (q * 4 + c) * 5;
+                    flat[q * 20 + c * 5] = corners.get(at);
+                    flat[q * 20 + c * 5 + 1] = corners.get(at + 1);
+                    flat[q * 20 + c * 5 + 2] = corners.get(at + 2);
+                    flat[q * 20 + c * 5 + 3] = corners.get(at + 3) - slot;
+                    flat[q * 20 + c * 5 + 4] = corners.get(at + 4);
+                    argb[q * 4 + c] = colors.get(q * 4 + c);
+                }
+            }
+            return new Object[] {sprites, flat, argb};
+        }
+    }
+}

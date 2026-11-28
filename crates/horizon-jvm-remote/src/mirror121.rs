@@ -345,6 +345,52 @@ impl Runtime121 {
         .map(|_| ())
     }
 
+    /// The mods' block states whose look is their code (a model made per position), as Horizon
+    /// names states. The first call bakes the client's block models.
+    pub fn drawn_by_code(&mut self) -> Result<Vec<String>, String> {
+        let answers = self.call_answers("drawnByCode", &[])?;
+        match answers.first() {
+            Some(Value::Strs(states)) => Ok(states.clone()),
+            other => Err(format!("drawnByCode: answer 0 is {other:?}")),
+        }
+    }
+
+    /// The quads of the block at `pos` as its model draws it there, its block entity and
+    /// neighbours read from `world`.
+    pub fn render_block_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        pos: [i32; 3],
+    ) -> Result<Vec<crate::mirror120::CodeQuad>, String> {
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::I32(pos[0]),
+            Value::I32(pos[1]),
+            Value::I32(pos[2]),
+        ];
+        let (values, _) = self.in_world(world, "renderBlock", &args)?;
+        let (Some(Value::Strs(sprites)), Some(Value::F64s(corners)), Some(Value::I32s(colors))) =
+            (values.first(), values.get(1), values.get(2))
+        else {
+            return Err(format!("renderBlock: answers {values:?}"));
+        };
+        if corners.len() != sprites.len() * 20 || colors.len() != sprites.len() * 4 {
+            return Err("renderBlock: answers of different lengths".into());
+        }
+        Ok(sprites
+            .iter()
+            .enumerate()
+            .map(|(q, sprite)| crate::mirror120::CodeQuad {
+                sprite: sprite.clone(),
+                corners: std::array::from_fn(|c| {
+                    std::array::from_fn(|k| corners[q * 20 + c * 5 + k] as f32)
+                }),
+                colors: std::array::from_fn(|c| colors[q * 4 + c] as u32),
+            })
+            .collect())
+    }
+
     /// A payload Horizon's server half sent the player, for the receiver the mods' client half
     /// registered (`ClientPlayNetworking`). Whether one took it.
     pub fn client_packet(&mut self, channel: &str, body: &[u8]) -> Result<bool, String> {

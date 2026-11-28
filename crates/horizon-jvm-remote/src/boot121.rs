@@ -404,6 +404,14 @@ impl Runtime121 {
         .map(|answer| answer == "true")
     }
 
+    /// A command whose answers are all its values (no world behind it).
+    pub fn call_answers(&mut self, command: &str, args: &[Value]) -> Result<Vec<Value>, String> {
+        let mut handler = Phase1 {
+            log: self.inner.log.clone(),
+        };
+        self.inner.call_values(command, args, &mut handler)
+    }
+
     pub(crate) fn log(&self) -> Log {
         self.inner.log.clone()
     }

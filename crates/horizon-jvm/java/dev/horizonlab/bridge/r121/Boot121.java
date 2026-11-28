@@ -115,6 +115,8 @@ public final class Boot121 implements RemoteRuntime {
             case "menuClick":
             case "blockTints":
             case "biomeChanges":
+            case "drawnByCode":
+            case "renderBlock":
             case "lootAdded":
             case "spawnEggs":
             case "saveTicks":

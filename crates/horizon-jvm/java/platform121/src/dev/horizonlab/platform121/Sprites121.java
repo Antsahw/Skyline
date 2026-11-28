@@ -54,4 +54,45 @@ public final class Sprites121 {
     public static TextureAtlasSprite gui(ResourceLocation name) {
         return atlas(ResourceLocation.withDefaultNamespace("textures/atlas/gui.png")).apply(name);
     }
+
+    private static final Map<ResourceLocation, TextureAtlasSprite> SLOT_SPRITES = new HashMap<>();
+    private static final java.util.List<ResourceLocation> SLOTS = new java.util.ArrayList<>();
+    private static final Map<TextureAtlasSprite, ResourceLocation> NAMES = new java.util.IdentityHashMap<>();
+
+    /** The sprite of a slot (a U's whole part), or null. */
+    public static synchronized ResourceLocation slot(int slot) {
+        return slot >= 0 && slot < SLOTS.size() ? SLOTS.get(slot) : null;
+    }
+
+    /**
+     * A model's sprite for baking: each its own slot of a wide atlas (U from its index to the next,
+     * V 0 to 1), so a baked quad's UVs say which sprite it is drawn from and where in it.
+     */
+    public static synchronized TextureAtlasSprite bakeSprite(net.minecraft.client.resources.model.Material material) {
+        return SLOT_SPRITES.computeIfAbsent(material.texture(), n -> {
+            TextureAtlasSprite sprite = Mirror121.make(TextureAtlasSprite.class);
+            int slot = SLOTS.size();
+            SLOTS.add(n);
+            var access = (dev.horizonlab.platform121.mixin.TextureAtlasSpriteAccess) sprite;
+            access.horizon$setAtlas(material.atlasLocation());
+            access.horizon$setU0(slot);
+            access.horizon$setU1(slot + 1);
+            access.horizon$setV0(0);
+            access.horizon$setV1(1);
+            SpriteContents contents = Mirror121.make(SpriteContents.class);
+            var contentsAccess = (dev.horizonlab.platform121.mixin.SpriteContentsAccess) contents;
+            contentsAccess.horizon$setName(n);
+            contentsAccess.horizon$setWidth(16);
+            contentsAccess.horizon$setHeight(16);
+            access.horizon$setContents(contents);
+            NAMES.put(sprite, n);
+            return sprite;
+        });
+    }
+
+    /** The texture a stand-in sprite is drawn from (`ns:textures/path.png`), or null. */
+    public static synchronized String texture(TextureAtlasSprite sprite) {
+        ResourceLocation name = NAMES.get(sprite);
+        return name == null ? null : name.getNamespace() + ":textures/" + name.getPath() + ".png";
+    }
 }

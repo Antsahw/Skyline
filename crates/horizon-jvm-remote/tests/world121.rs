@@ -372,6 +372,18 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         .expect("the furnace has a screen");
     println!("furnace screen: {}", &furnace_frame[..furnace_frame.len().min(400)]);
     assert!(furnace_frame.contains("techreborn") || furnace_frame.contains("reborncore"), "{furnace_frame}");
+    // The client's block models bake, and the mods' states drawn by code are found.
+    let drawn = runtime.drawn_by_code().unwrap();
+    println!("drawn by code: {} state(s), e.g. {:?}", drawn.len(), drawn.first());
+    if let Some(state) = drawn.first() {
+        let id = state.split('[').next().unwrap().to_owned();
+        let world = Fake {
+            blocks: HashMap::from([((20, 64, 0), state.clone())]),
+            sounds: Default::default(),
+        };
+        let quads = runtime.render_block_in_world(&world, overworld, [20, 64, 0]).unwrap();
+        println!("{id}: {} quad(s)", quads.len());
+    }
     // A break: the mod's block goes as the game's destroyBlock runs it (onRemove), without error.
     runtime
         .before_break_in_world(

@@ -28,7 +28,7 @@ final class Tints121 {
     private static net.minecraft.client.color.block.BlockColors blockColors;
 
     /** The client's block colours, made once: Fabric fills them with the mods' providers as they are made. */
-    private static synchronized net.minecraft.client.color.block.BlockColors blockColors() {
+    static synchronized net.minecraft.client.color.block.BlockColors blockColors() {
         if (blockColors == null) blockColors = net.minecraft.client.color.block.BlockColors.createDefault();
         return blockColors;
     }

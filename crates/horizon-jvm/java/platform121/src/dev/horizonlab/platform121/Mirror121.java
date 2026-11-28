@@ -933,6 +933,21 @@ public final class Mirror121 {
         return new Object[] {Loot121.added()};
     }
 
+    /** The mods' block states drawn by code (Models121), baking the client's models first. */
+    public static Object[] drawnByCode() {
+        return new Object[] {Models121.drawnByCode()};
+    }
+
+    /** The quads of the block at a position, as its own model draws it there (Models121.render). */
+    public static Object[] renderBlock(String dimension, int x, int y, int z) {
+        begin0();
+        try {
+            return Models121.render(level(dimension), new BlockPos(x, y, z));
+        } finally {
+            finish();
+        }
+    }
+
     /** A payload for the mods' client half (Packets121.clientReceive): whether a receiver took it. */
     public static Object[] clientPacket(String channel, byte[] body) {
         try {

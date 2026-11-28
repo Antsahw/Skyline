@@ -30,7 +30,8 @@
     "TextureAtlasSpriteAccess",
     "SpriteContentsAccess",
     "MinecraftMixin",
-    "GuiSpriteManagerMixin"
+    "GuiSpriteManagerMixin",
+    "ModelManagerAccess"
   ],
   "injectors": {
     "defaultRequire": 1
