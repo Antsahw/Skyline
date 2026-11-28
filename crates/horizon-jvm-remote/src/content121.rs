@@ -16,12 +16,12 @@ use crate::boot121::Runtime121;
 use crate::wire::Value;
 use crate::content120::{
     BLOCK_TINTS, LOOT_ADDED, carried, creative_tabs, entries_crc, foods, biome_modifiers, item_tints, spawn_eggs, mob_effects, nested_jars,
-    trades, vanilla_as_in_26_3,
+    trades, vanilla_as_in_26_3, code_items,
 };
 use std::path::{Path, PathBuf};
 
 /// The version of what this module writes: bump it when the facts or the carry-over change.
-const FORMAT: u32 = 5;
+const FORMAT: u32 = 6;
 
 /// The stamp of a set of jars: their names, sizes and modification times, and [`FORMAT`]. The
 /// bridge's own platform jar is written again by every `build121.sh` run: by what is in it.
@@ -178,6 +178,24 @@ pub fn build(
             }
         }
         Err(e) => log(format!("1.21.1 mods' content: their biome changes were not read: {e}")),
+    }
+    // Their items drawn by code (shields, chests as items), as models made of flat elements.
+    let drawn = cache.join("code_items");
+    match runtime.call_with(
+        "codeItems",
+        &[Value::Str(drawn.to_string_lossy().into_owned())],
+    ) {
+        Ok(items) => {
+            let items = code_items(&items, &drawn, &carried(&work), &|l| {
+                log(format!("1.21.1 mods' content: {l}"))
+            });
+            if items > 0 {
+                log(format!(
+                    "1.21.1 mods' content: {items} item(s) drawn by their code, as models"
+                ));
+            }
+        }
+        Err(e) => log(format!("1.21.1 mods' content: their code-drawn items were not read: {e}")),
     }
     // The colours the mods tint their blocks and items with (Fabric's ColorProviderRegistry).
     match runtime.call_with("blockTints", &[]) {

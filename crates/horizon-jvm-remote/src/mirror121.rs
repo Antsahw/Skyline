@@ -391,6 +391,25 @@ impl Runtime121 {
             .collect())
     }
 
+    /// What the mods' block entities at `positions` (x, y, z each) look like as their renderers
+    /// draw them: JSON `{"x,y,z": [{"tex","o","v"}...]}` as the 1.20.1 runtime answers.
+    pub fn render_block_entities(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        positions: &[i32],
+    ) -> Result<String, String> {
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::I32s(positions.to_vec()),
+        ];
+        let (values, _) = self.in_world(world, "renderBlockEntities", &args)?;
+        match values.first() {
+            Some(Value::Str(json)) => Ok(json.clone()),
+            other => Err(format!("renderBlockEntities: answer 0 is {other:?}")),
+        }
+    }
+
     /// A payload Horizon's server half sent the player, for the receiver the mods' client half
     /// registered (`ClientPlayNetworking`). Whether one took it.
     pub fn client_packet(&mut self, channel: &str, body: &[u8]) -> Result<bool, String> {

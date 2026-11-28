@@ -4575,6 +4575,8 @@ impl Game<'_> {
         #[cfg(feature = "java-mods-121")]
         self.tick_java121_random();
         #[cfg(feature = "java-mods-121")]
+        self.tick_java121_block_renders();
+        #[cfg(feature = "java-mods-121")]
         self.tick_java121_commands();
         #[cfg(feature = "java-mods-120")]
         self.tell_java120_keys();
@@ -5574,6 +5576,8 @@ impl Game<'_> {
         self.java120_mob_geometry(camera, alpha, &mut out);
         #[cfg(feature = "java-mods-120")]
         self.java120_block_render_geometry(camera, &mut out);
+        #[cfg(feature = "java-mods-121")]
+        self.java121_block_render_geometry(camera, &mut out);
         self.mark_motion(out.len(), 0);
         for m in self.drawn_mobs() {
             // Blaze.isOnFire: a charged blaze burns.

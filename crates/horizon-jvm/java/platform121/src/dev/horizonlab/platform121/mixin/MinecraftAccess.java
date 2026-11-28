@@ -48,4 +48,16 @@ public interface MinecraftAccess {
     @Mutable
     @Accessor("blockRenderer")
     void horizon$setBlockRenderer(net.minecraft.client.renderer.block.BlockRenderDispatcher renderer);
+
+    @Mutable
+    @Accessor("itemRenderer")
+    void horizon$setItemRenderer(net.minecraft.client.renderer.entity.ItemRenderer renderer);
+
+    @Mutable
+    @Accessor("entityModels")
+    void horizon$setEntityModels(net.minecraft.client.model.geom.EntityModelSet models);
+
+    @Mutable
+    @Accessor("gameRenderer")
+    void horizon$setGameRenderer(net.minecraft.client.renderer.GameRenderer renderer);
 }

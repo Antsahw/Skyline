@@ -948,6 +948,21 @@ public final class Mirror121 {
         }
     }
 
+    /** The mods' items drawn by their code (Render121.drawItems): {json}, textures into `dir`. */
+    public static Object[] codeItems(String dir) {
+        return new Object[] {Render121.drawItems(java.nio.file.Path.of(dir))};
+    }
+
+    /** What the mods' block entities at `positions` look like (Render121.renderBlockEntities): {json}. */
+    public static Object[] renderBlockEntities(String dimension, int[] positions) {
+        begin0();
+        try {
+            return new Object[] {Render121.renderBlockEntities(level(dimension), positions)};
+        } finally {
+            finish();
+        }
+    }
+
     /** A payload for the mods' client half (Packets121.clientReceive): whether a receiver took it. */
     public static Object[] clientPacket(String channel, byte[] body) {
         try {

@@ -313,6 +313,8 @@ pub(in crate::game) fn use_block(
 mod screens;
 #[path = "java_mods_121/drawn.rs"]
 mod drawn;
+#[path = "java_mods_121/block_renders.rs"]
+pub(in crate::game) mod block_renders;
 
 impl super::Game<'_> {
     /// The player acting now right-clicks the block at `pos`: when the block or the held item is a

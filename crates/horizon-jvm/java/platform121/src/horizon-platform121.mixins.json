@@ -31,7 +31,8 @@
     "SpriteContentsAccess",
     "MinecraftMixin",
     "GuiSpriteManagerMixin",
-    "ModelManagerAccess"
+    "ModelManagerAccess",
+    "BlockEntityRenderersAccess"
   ],
   "injectors": {
     "defaultRequire": 1

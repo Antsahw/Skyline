@@ -10,6 +10,7 @@
 //! this crate's version, so a start with the same mods reads it back without starting Java.
 
 mod code;
+pub(crate) use code::code_items;
 
 use crate::boot120::Runtime120;
 use crate::wire::Value;

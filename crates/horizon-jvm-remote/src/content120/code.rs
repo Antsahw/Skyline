@@ -119,7 +119,7 @@ fn add_to_jar(jar: &Path, extra: &[(String, PathBuf)]) -> Result<usize, String> 
 /// through its parents. The textures are copied beside the mod's item textures
 /// (`item/horizon_code/<ns>/<path>`). A quad that is not a rectangle on one of the block's axes
 /// can't be an element and is left out. How many items.
-pub(super) fn code_items(
+pub(crate) fn code_items(
     drawn: &str,
     textures: &Path,
     carried: &[PathBuf],

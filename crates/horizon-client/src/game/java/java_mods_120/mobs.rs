@@ -134,7 +134,7 @@ struct Mob {
 }
 
 #[derive(Clone)]
-pub(super) struct Mesh {
+pub(in crate::game) struct Mesh {
     /// Its texture's key in the GUI atlas (`friendsandfoes:entity/moobloom/moobloom`).
     sprite: String,
     overlay: u32,
@@ -272,7 +272,7 @@ fn overlay_code(packed: u32) -> u32 {
 }
 
 /// Meshes as the runtime writes them (`[{"tex", "o", "v"}...]`).
-pub(super) fn parse_meshes(json: &Value) -> Vec<Mesh> {
+pub(in crate::game) fn parse_meshes(json: &Value) -> Vec<Mesh> {
     json.as_array()
         .into_iter()
         .flatten()
@@ -328,7 +328,7 @@ pub(super) fn lerp_meshes(from: &[Mesh], to: &[Mesh], t: f32) -> Option<Vec<Mesh
 
 /// `meshes` drawn with their origin at `at` (relative to the camera), lit by `light` (Horizon's
 /// sky << 4 | block), with the GUI atlas' sprites.
-pub(super) fn push_meshes(
+pub(in crate::game) fn push_meshes(
     atlas: &horizon_client::hud::HudAtlas,
     meshes: &[Mesh],
     at: glam::Vec3,

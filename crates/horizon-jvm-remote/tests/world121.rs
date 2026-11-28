@@ -384,6 +384,11 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         let quads = runtime.render_block_in_world(&world, overworld, [20, 64, 0]).unwrap();
         println!("{id}: {} quad(s)", quads.len());
     }
+    // The mods' block entity renderers draw what's at the positions (those with none are left out).
+    let drawn_entities = runtime
+        .render_block_entities(&world, overworld, &[0, 64, 0, 4, 64, 0])
+        .unwrap();
+    println!("block entity renderers: {}", &drawn_entities[..drawn_entities.len().min(300)]);
     // A break: the mod's block goes as the game's destroyBlock runs it (onRemove), without error.
     runtime
         .before_break_in_world(

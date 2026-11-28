@@ -1,0 +1,294 @@
+package dev.horizonlab.platform121;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.level.Level;
+
+/**
+ * What the 1.21.1 mods draw in code, as their own renderers draw it: a block entity (a sign's
+ * text, a cutting board's item) and an item whose model is a renderer (a shield, a chest as an
+ * item). Each is drawn once into a capture, quad by quad, with the texture of the render type it
+ * wrote into; Horizon draws those quads where the block or item is.
+ */
+final class Render121 {
+    private Render121() {}
+
+    private static Map<net.minecraft.world.level.block.entity.BlockEntityType<?>,
+            net.minecraft.client.renderer.blockentity.BlockEntityRenderer<?>> blockRenderers;
+    private static net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher blockDispatcher;
+    private static net.minecraft.client.Camera camera;
+    private static net.minecraft.client.renderer.entity.ItemRenderer items;
+    private static final Set<String> FAILED = new HashSet<>();
+    /** A texture's name in a render type's description: `ns:textures/....png`. */
+    private static final Pattern TEXTURE = Pattern.compile("([a-z0-9_.-]+:[a-z0-9_./-]+\\.png)");
+
+    private static synchronized void setUp() {
+        if (blockRenderers != null) return;
+        var client = Screens121.minecraft();
+        var access = (dev.horizonlab.platform121.mixin.MinecraftAccess) client;
+        var resources = Resources121.manager();
+        Models121.baked();
+        if (client.gameRenderer == null) {
+            access.horizon$setGameRenderer(Mirror121.make(net.minecraft.client.renderer.GameRenderer.class));
+        }
+        var models = new net.minecraft.client.model.geom.EntityModelSet();
+        models.onResourceManagerReload(resources);
+        if (client.getEntityModels() == null) access.horizon$setEntityModels(models);
+        var dispatcher = new net.minecraft.client.renderer.entity.EntityRenderDispatcher(
+                client, null, null, null, client.font, client.options, models);
+        dispatcher.camera = new net.minecraft.client.Camera();
+        var shaper = new net.minecraft.client.renderer.block.BlockModelShaper(null);
+        shaper.replaceCache(Models121.baked());
+        var blocks = new net.minecraft.client.renderer.block.BlockRenderDispatcher(shaper, null, client.getBlockColors());
+        var itemColors = net.minecraft.client.color.item.ItemColors.createDefault(client.getBlockColors());
+        var holder = new net.minecraft.client.renderer.entity.ItemRenderer[1];
+        blockDispatcher = new net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher(
+                client.font, models, () -> blocks, () -> holder[0], () -> dispatcher);
+        var withoutLevel = new net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer(blockDispatcher, models);
+        holder[0] = new net.minecraft.client.renderer.entity.ItemRenderer(client, null, client.getModelManager(), itemColors, withoutLevel);
+        holder[0].getItemModelShaper().rebuildCache();
+        if (client.getItemRenderer() == null) access.horizon$setItemRenderer(holder[0]);
+        camera = dispatcher.camera;
+        items = holder[0];
+        var context = new net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider.Context(
+                blockDispatcher, blocks, holder[0], dispatcher, models, client.font);
+        blockRenderers = new HashMap<>();
+        for (var entry : dev.horizonlab.platform121.mixin.BlockEntityRenderersAccess.horizon$providers().entrySet()) {
+            var id = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(entry.getKey());
+            if (id == null || "minecraft".equals(id.getNamespace())) continue;
+            try {
+                blockRenderers.put(entry.getKey(), entry.getValue().create(context));
+            } catch (RuntimeException | LinkageError e) {
+                System.out.println("Render121: the renderer of " + id + " can't be made: " + e);
+            }
+        }
+        System.out.println("Render121: " + blockRenderers.size() + " mod block entity renderer(s) made");
+    }
+
+    /**
+     * The mods' items whose model is their code (a model with parent `builtin/entity`), each drawn
+     * once by its own renderer with no display transform: JSON {item: [{"tex", "o", "v"}...]},
+     * positions in the model's block units. The textures drawn with are written into `dir`
+     * (`ns/path.png`) from the client's resources.
+     */
+    static String drawItems(java.nio.file.Path dir) {
+        setUp();
+        JsonObject out = new JsonObject();
+        Set<String> textures = new HashSet<>();
+        int custom = 0;
+        for (var item : BuiltInRegistries.ITEM) {
+            var id = BuiltInRegistries.ITEM.getKey(item);
+            if ("minecraft".equals(id.getNamespace())) continue;
+            var stack = new net.minecraft.world.item.ItemStack(item);
+            net.minecraft.client.resources.model.BakedModel model;
+            try {
+                model = items.getItemModelShaper().getItemModel(stack);
+            } catch (RuntimeException | LinkageError e) {
+                continue;
+            }
+            if (model == null || !model.isCustomRenderer()) continue;
+            custom++;
+            Capture capture = new Capture();
+            try {
+                items.render(stack, net.minecraft.world.item.ItemDisplayContext.NONE, false, new PoseStack(), capture,
+                        0xF000F0, net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY, model);
+            } catch (RuntimeException | LinkageError e) {
+                if (FAILED.add(id.toString())) System.out.println("Render121: the item " + id + " didn't draw: " + e);
+                continue;
+            }
+            JsonArray meshes = capture.meshes();
+            if (meshes.isEmpty()) {
+                if (FAILED.add(id.toString())) System.out.println("Render121: the item " + id + " drew nothing");
+                continue;
+            }
+            for (var mesh : meshes) textures.add(mesh.getAsJsonObject().get("tex").getAsString());
+            out.add(id.toString(), meshes);
+        }
+        System.out.println("Render121: " + custom + " mod item(s) drawn by their code, " + out.size() + " drew something");
+        if (textures.isEmpty()) return out.toString();
+        var resources = Resources121.manager();
+        for (String texture : textures) {
+            var location = net.minecraft.resources.ResourceLocation.tryParse(texture);
+            if (location == null) continue;
+            var resource = resources.getResource(location);
+            if (resource.isEmpty()) continue;
+            var to = dir.resolve(location.getNamespace()).resolve(location.getPath());
+            try (var in = resource.get().open()) {
+                java.nio.file.Files.createDirectories(to.getParent());
+                java.nio.file.Files.write(to, in.readAllBytes());
+            } catch (java.io.IOException e) {
+                System.out.println("Render121: the texture " + texture + " can't be written: " + e);
+            }
+        }
+        return out.toString();
+    }
+
+    /**
+     * What the mods' block entities at `positions` (x, y, z each) look like, as their own
+     * renderers draw them: JSON {"x,y,z": [{"tex", "o", "v"}...]}, positions relative to the
+     * block's corner; those with no renderer (or nothing drawn) left out.
+     */
+    static String renderBlockEntities(Level level, int[] positions) {
+        setUp();
+        JsonObject out = new JsonObject();
+        if (blockRenderers.isEmpty()) return out.toString();
+        blockDispatcher.prepare(level, camera, null);
+        for (int i = 0; i + 2 < positions.length; i += 3) {
+            var pos = new net.minecraft.core.BlockPos(positions[i], positions[i + 1], positions[i + 2]);
+            var entity = level.getBlockEntity(pos);
+            if (entity == null) continue;
+            @SuppressWarnings("unchecked")
+            var renderer = (net.minecraft.client.renderer.blockentity.BlockEntityRenderer<net.minecraft.world.level.block.entity.BlockEntity>)
+                    blockRenderers.get(entity.getType());
+            if (renderer == null) continue;
+            Capture capture = new Capture();
+            try {
+                renderer.render(entity, 1.0f, new PoseStack(), capture, 0xF000F0,
+                        net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY);
+            } catch (RuntimeException | LinkageError e) {
+                String type = String.valueOf(BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(entity.getType()));
+                if (FAILED.add(type)) {
+                    System.out.println("Render121: a " + type + " didn't draw: " + e);
+                    for (StackTraceElement at : e.getStackTrace()) {
+                        System.out.println("    at " + at);
+                        if (at.getClassName().startsWith("dev.horizonlab")) break;
+                    }
+                }
+                continue;
+            }
+            JsonArray meshes = capture.meshes();
+            if (!meshes.isEmpty()) out.add(pos.getX() + "," + pos.getY() + "," + pos.getZ(), meshes);
+        }
+        return out.toString();
+    }
+
+    /** A number as JSON, to four decimals. */
+    static void number(StringBuilder out, double value) {
+        long r = Math.round(value * 10000.0);
+        if (r < 0) {
+            out.append('-');
+            r = -r;
+        }
+        out.append(r / 10000);
+        long frac = r % 10000;
+        if (frac == 0) return;
+        out.append('.');
+        int digits = 4;
+        while (frac % 10 == 0) {
+            frac /= 10;
+            digits--;
+        }
+        String f = Long.toString(frac);
+        for (int i = f.length(); i < digits; i++) out.append('0');
+        out.append(f);
+    }
+
+    /** The buffers a renderer writes into: one mesh a texture. */
+    private static final class Capture implements MultiBufferSource {
+        final Map<String, Mesh> meshes = new LinkedHashMap<>();
+
+        @Override
+        public VertexConsumer getBuffer(RenderType type) {
+            Matcher m = TEXTURE.matcher(type.toString());
+            String texture = m.find() ? m.group(1) : "minecraft:textures/misc/white.png";
+            return meshes.computeIfAbsent(texture, t -> new Mesh());
+        }
+
+        JsonArray meshes() {
+            StringBuilder out = new StringBuilder();
+            meshes(out);
+            return com.google.gson.JsonParser.parseString(out.toString()).getAsJsonArray();
+        }
+
+        void meshes(StringBuilder out) {
+            // Quads written on an atlas (a block drawn in a renderer) go each to its own sprite's
+            // mesh: the stand-in sprites are slots of U (Sprites121), so a quad's U says which.
+            Map<String, Mesh> split = new LinkedHashMap<>();
+            for (var e : meshes.entrySet()) {
+                e.getValue().close();
+                if (!e.getKey().contains(":textures/atlas/")) {
+                    split.merge(e.getKey(), e.getValue(), (a, b) -> a);
+                    continue;
+                }
+                Mesh from = e.getValue();
+                for (int q = 0; q + 36 <= from.size; q += 36) {
+                    double us = 0;
+                    for (int c = 0; c < 4; c++) us += from.v[q + c * 9 + 3];
+                    int slot = (int) Math.floor(us / 4);
+                    var sprite = Sprites121.slot(slot);
+                    if (sprite == null) continue;
+                    String texture = sprite.getNamespace() + ":textures/" + sprite.getPath() + ".png";
+                    Mesh mesh = split.computeIfAbsent(texture, t -> new Mesh());
+                    mesh.overlay = from.overlay;
+                    for (int i = 0; i < 36; i++) mesh.add(i % 9 == 3 ? from.v[q + i] - slot : from.v[q + i]);
+                }
+            }
+            out.append('[');
+            boolean first = true;
+            for (var e : split.entrySet()) {
+                Mesh mesh = e.getValue();
+                if (mesh.size == 0) continue;
+                if (!first) out.append(',');
+                first = false;
+                out.append("{\"tex\":\"").append(e.getKey()).append("\",\"o\":").append(mesh.overlay).append(",\"v\":[");
+                for (int i = 0; i < mesh.size; i++) {
+                    if (i > 0) out.append(',');
+                    // The ninth of each vertex is its colour, a whole number.
+                    if (i % 9 == 8) out.append((long) mesh.v[i]);
+                    else number(out, mesh.v[i]);
+                }
+                out.append("]}");
+            }
+            out.append(']');
+        }
+    }
+
+    /** One texture's vertices, as written: a vertex ends when the next begins. */
+    private static final class Mesh implements VertexConsumer {
+        double[] v = new double[9 * 64];
+        int size;
+        boolean open;
+
+        void add(double value) {
+            if (size == v.length) v = java.util.Arrays.copyOf(v, size * 2);
+            v[size++] = value;
+        }
+
+        float x, y, z, u, vv, nx, ny, nz;
+        int color = -1;
+        int overlay;
+
+        void close() {
+            if (!open) return;
+            add(x); add(y); add(z); add(u); add(vv);
+            add(nx); add(ny); add(nz);
+            add(Integer.toUnsignedLong(color));
+            color = -1;
+            open = false;
+        }
+
+        @Override public VertexConsumer addVertex(float x, float y, float z) {
+            close();
+            this.x = x; this.y = y; this.z = z;
+            open = true;
+            return this;
+        }
+        @Override public VertexConsumer setColor(int r, int g, int b, int a) { color = a << 24 | r << 16 | g << 8 | b; return this; }
+        @Override public VertexConsumer setUv(float u, float v) { this.u = u; this.vv = v; return this; }
+        @Override public VertexConsumer setUv1(int u, int v) { overlay = v << 16 | u; return this; }
+        @Override public VertexConsumer setUv2(int u, int v) { return this; }
+        @Override public VertexConsumer setNormal(float x, float y, float z) { nx = x; ny = y; nz = z; return this; }
+    }
+}
