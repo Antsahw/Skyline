@@ -43,11 +43,42 @@ Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon
 
 ## Milestones
 
-| | What | State |
+Overall: about 35% (2026-11-28). Each milestone's share is a rough count of its items done.
+
+| | What | Done |
 |---|---|---|
-| M1 | Fabric 1.21.1 boots hidden in its own JVM, with Fabric API, a headless client and every mod's entrypoints, and reports | **done** |
-| M2 | Mods' content (blocks, items, recipes, tags) becomes Horizon content; the world is mirrored; mod blocks place, tick, keep block entity state | **started**: the content facts (below); carry-over, world mirror not yet |
-| M3 | Networking (`CustomPacketPayload`), screens, rendering; then NeoForge 1.21.1 as another child | not started |
+| M1 | Fabric 1.21.1 boots hidden in its own JVM and reports | 100% |
+| M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, real mods | 75% |
+| M3 | Horizon's game hooked to it: content, clicks, ticks, menus, items, payloads | 25% |
+| M4 | Mods' blocks and items look right: models, block entity renderers, tints | 0% |
+| M5 | Entities and mobs, fluids, worldgen, recipes and loot | 5% |
+| M6 | Screens: a menu's slots and a mod's screen shown and synced | 0% |
+| M7 | NeoForge 1.21.1 as another child | 0% |
+| M8 | A real pack played end to end; performance; the bugs that shows | 0% |
+
+### M2 (75%)
+- [x] carry-over of content, block/block entity mirror, server and data packs, players, game-mode use
+- [x] block/block entity ticks, menus and clicks, item and xp drops, payload networking, lifecycle events
+- [x] block states Horizon lacks (both ways)
+- [ ] mob entities in the mirror, entity reads/writes
+- [ ] fluids, redstone power, neighbour updates out to Horizon
+- [ ] sounds, particles, advancements, scoreboard, commands mods register
+- [ ] chunk generator stub (the last tolerated `SERVER_STARTED` listener)
+
+### M3 (25%)
+- [x] feature `java-mods-121`, content from the cache or made, runtime kept
+- [x] right-click on a mod's block or item (`java121_use_block`)
+- [ ] ticking the mods' block entities from the game loop (`tick_java121_block_entities`)
+- [ ] block break and place by a player (mods' `onRemove`, `setPlacedBy`), drops
+- [ ] `server_tick_in_world` each game tick; block ticks, random ticks
+- [ ] payloads: Horizon's players' packets to the runtime, and the runtime's to them
+- [ ] a game test of the whole path (needs a machine that builds the client)
+
+### M4 (0%) rendering: block/item models from the jars' assets, block entity renderers, colour tints
+### M5 (5%) entities and mobs (types known), fluids, features and structures, recipes, loot tables
+### M6 (0%) menus shown (slot sync, clicks back), mods' screens, tooltips
+### M7 (0%) the NeoForge child (`mods-java-neoforge-1.21.1/`), its own platform jar
+### M8 (0%) a real pack, performance, Java 25
 
 ## M1 status: Fabric 1.21.1 boots hidden in its own JVM (2026-11-28)
 
