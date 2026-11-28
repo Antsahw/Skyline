@@ -79,7 +79,7 @@ Overall: about 50% (2026-11-28). Each milestone's share is a rough count of its 
 - [x] random ticks of the mods' blocks near the player at vanilla's density (`tick_java121_random`; a wheat plant grows in the mirror test, reading Horizon's light through `Light121`)
 - [x] scheduled block and fluid ticks the mods ask for (`scheduleTick`): kept in the runtime (`Ticks121`), run when due on each `server_tick_in_world(world, game_time)` (a button's release in the mirror test); a mod block's `onPlace` runs when its code places it. Not saved across a runtime restart yet
 - [ ] payloads: Horizon's players' packets to the runtime, and the runtime's to them
-- [x] commands in the client: a player's line for a mod's command runs in the runtime as them, the tree is merged into Horizon's (`KEY_121`), what it said goes to their chat (shared with the 1.20.1 glue; untested here, the client doesn't build in this workspace)
+- [x] commands in the client: a player's line for a mod's command runs in the runtime as them, the tree is merged into Horizon's (`KEY_121`), what it said goes to their chat (shared with the 1.20.1 glue)
 - [ ] a game test of the whole path (needs a machine that builds the client)
 
 ### M4 (0%) rendering: block/item models from the jars' assets, block entity renderers, colour tints
@@ -274,5 +274,4 @@ beside `options.txt` (NeoForge's will be `mods-java-neoforge-1.21.1/`; the loade
 content mods like the 1.20.1 ones: from the cache when the jars are the ones it was made from (the
 runtime then boots beside the game's start), else made with the runtime, which then stays up. The
 runtime gets Horizon's block states (`States121`). Needs `fetch121.py`'s folder and `build121.sh`'s
-platform jar. A right-click on a 1.21.1 mod's block or with its item runs the mods' own `useItemOn` on Horizon's world (`java121_use_block`, after the 1.20.1 hook; the feature turns `java-mods-120` on for the shared world glue); what it set, dropped and did to the held stack lands. Their block entities and Fabric's server tick events run each game tick (`tick_java121`). Not yet: menus shown, payloads to the client half. (This module is type-checked
-against `horizon-jvm-remote`; the full client needs the audio headers this workspace lacks.)
+platform jar. A right-click on a 1.21.1 mod's block or with its item runs the mods' own `useItemOn` on Horizon's world (`java121_use_block`, after the 1.20.1 hook; the feature turns `java-mods-120` on for the shared world glue); what it set, dropped and did to the held stack lands. Their block entities and Fabric's server tick events run each game tick (`tick_java121`). Not yet: menus shown, payloads to the client half. (The client is type-checked with the feature on by `tools/java_bridge/check_client121.sh`, which stubs the audio and HID system libraries a build container lacks; a real build and a run still need a machine that has them.)

@@ -13,7 +13,6 @@
 use horizon_jvm_remote::boot120::{self, Fabric120, Side};
 use horizon_jvm_remote::boot121::{self, Runtime121};
 use horizon_jvm_remote::content121;
-use horizon_jvm_remote::mirror120::World120 as _;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -27,11 +26,6 @@ static RUNTIME: Mutex<Option<Runtime121>> = Mutex::new(None);
 
 /// The namespaces of the 1.21.1 mods' content.
 static NAMESPACES: RwLock<Option<HashSet<String>>> = RwLock::new(None);
-
-/// The runtime, once up (None while it boots or when it doesn't run).
-pub(in crate::game) fn runtime() -> &'static Mutex<Option<Runtime121>> {
-    &RUNTIME
-}
 
 /// Whether `id` ("ns:name") belongs to one of the 1.21.1 mods.
 pub(in crate::game) fn owns(id: &str) -> bool {
@@ -295,7 +289,7 @@ impl super::Game<'_> {
             creative,
         )?;
         let out = &used.outcome;
-        self.apply_java121(&dimension, &out);
+        self.apply_java121(&dimension, out);
         if let Some((kind, _)) = &used.menu {
             log::info!("1.21.1 mods: their menu {kind} opened (menus are not shown yet)");
         }
@@ -349,7 +343,7 @@ impl super::Game<'_> {
             }
         }
         let dimension = self.dim.id().to_owned();
-        let self_time = self.world.game_time as i64;
+        let self_time = self.world.game_time;
         let ticked = {
             let Ok(mut guard) = RUNTIME.try_lock() else {
                 return;
