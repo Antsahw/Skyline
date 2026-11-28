@@ -185,6 +185,10 @@ impl super::super::Game<'_> {
                     Err(e) => return Some(Err(e)),
                 }
             }
+            #[cfg(feature = "java-mods-121")]
+            if let Some(theirs) = super::super::java_mods_121::hud_ops(g, uuid, name, &state, size) {
+                ops.extend(theirs);
+            }
             Some(Ok(Value::Array(ops).to_string()))
         });
         let frame = match drawn.flatten() {

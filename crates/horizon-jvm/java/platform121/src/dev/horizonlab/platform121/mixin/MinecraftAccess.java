@@ -68,4 +68,8 @@ public interface MinecraftAccess {
     @Mutable
     @Accessor("entityRenderDispatcher")
     void horizon$setEntityRenderDispatcher(net.minecraft.client.renderer.entity.EntityRenderDispatcher dispatcher);
+
+    @Mutable
+    @Accessor("player")
+    void horizon$setPlayer(net.minecraft.client.player.LocalPlayer player);
 }

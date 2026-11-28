@@ -424,6 +424,13 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         }
     }
     println!("natural spawns that took: {naturally}");
+    // The mods' HUD: a frame is asked as a client draws one (what the mods' callbacks draw).
+    let state = r#"{"dimension":"minecraft:overworld","health":20.0,"max_health":20.0,"absorption":0.0,"food":18,"saturation":2.5,"exhaustion":0.0,"air":300,"xp_level":3,"xp_progress":0.5,"hurtable":true}"#;
+    let hud = runtime
+        .hud_frame_in_world(&world, "11111111-2222-3333-4444-555555555555", "Tester", state, 427, 240)
+        .unwrap();
+    println!("hud frame: {} chars, e.g. {}", hud.len(), &hud[..hud.len().min(160)]);
+    assert!(hud.starts_with('['));
     // They are saved and, the runtime cleared, come back.
     let saved = runtime.save_entities_in_world(&world, overworld).unwrap();
     assert!(!saved.is_empty());

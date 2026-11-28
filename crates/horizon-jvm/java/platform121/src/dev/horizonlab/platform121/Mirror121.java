@@ -98,6 +98,34 @@ public final class Mirror121 {
         }
     }
 
+    /**
+     * A stand-in of the client's own player that shares what the mirror player has (every field of
+     * Entity, LivingEntity and Player, copied): what a mod's HUD reads of `Minecraft.player`.
+     */
+    static net.minecraft.client.player.LocalPlayer clientPlayerLike(net.minecraft.server.level.ServerPlayer from,
+            net.minecraft.client.player.LocalPlayer to) {
+        if (to == null) to = make(net.minecraft.client.player.LocalPlayer.class);
+        var unsafe = unsafe();
+        for (Class<?> c : new Class<?>[] {net.minecraft.world.entity.Entity.class,
+                net.minecraft.world.entity.LivingEntity.class, net.minecraft.world.entity.player.Player.class}) {
+            for (Field f : c.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                long at = unsafe.objectFieldOffset(f);
+                Class<?> t = f.getType();
+                if (t == int.class) unsafe.putInt(to, at, unsafe.getInt(from, at));
+                else if (t == long.class) unsafe.putLong(to, at, unsafe.getLong(from, at));
+                else if (t == float.class) unsafe.putFloat(to, at, unsafe.getFloat(from, at));
+                else if (t == double.class) unsafe.putDouble(to, at, unsafe.getDouble(from, at));
+                else if (t == boolean.class) unsafe.putBoolean(to, at, unsafe.getBoolean(from, at));
+                else if (t == byte.class) unsafe.putByte(to, at, unsafe.getByte(from, at));
+                else if (t == short.class) unsafe.putShort(to, at, unsafe.getShort(from, at));
+                else if (t == char.class) unsafe.putChar(to, at, unsafe.getChar(from, at));
+                else unsafe.putObject(to, at, unsafe.getObject(from, at));
+            }
+        }
+        return to;
+    }
+
     @SuppressWarnings("unchecked")
     public static <T> T make(Class<T> type) {
         try {
@@ -182,6 +210,18 @@ public final class Mirror121 {
     public static List<net.minecraft.server.level.ServerPlayer> present(Level level) {
         synchronized (PRESENT) {
             return PRESENT.getOrDefault(level, List.of());
+        }
+    }
+
+    /** What the mods draw on `player`'s HUD at a `width`x`height` GUI (Hud121): operations as JSON. */
+    public static Object[] hud(String uuid, String name, String state, int width, int height) {
+        begin0();
+        try {
+            var player = player(uuid, name, level(com.google.gson.JsonParser.parseString(state).getAsJsonObject()
+                    .get("dimension").getAsString()));
+            return new Object[] {Hud121.frame(player, state, width, height)};
+        } finally {
+            finish();
         }
     }
 

@@ -43,7 +43,7 @@ Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon
 
 ## Milestones
 
-Overall: about 79% (2026-11-28). Each milestone's share is a rough count of its items done.
+Overall: about 80% (2026-11-28). Each milestone's share is a rough count of its items done.
 
 | | What | Done |
 |---|---|---|
@@ -52,7 +52,7 @@ Overall: about 79% (2026-11-28). Each milestone's share is a rough count of its 
 | M3 | Horizon's game hooked to it: content, clicks, random and scheduled ticks, break hooks, commands, items, payloads | 90% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 78% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 40% |
-| M6 | Screens: a menu's slots and a mod's screen shown and synced | 80% |
+| M6 | Screens: a menu's slots and a mod's screen shown and synced | 85% |
 | M7 | NeoForge 1.21.1 as another child | 0% |
 | M8 | A real pack played end to end; performance; the bugs that shows | 0% |
 
@@ -105,7 +105,7 @@ Overall: about 79% (2026-11-28). Each milestone's share is a rough count of its 
 - [x] Horizon's players are present in the mirror level while the mobs tick (`ServerLevel.players`: checkDespawn, goals that look for a player)
 - [ ] mobs' renderers (the entity model layers), projectiles
 - [ ] fluids, features and structures, recipes with the mods' types
-### M6 (80%) menus shown (slot sync, clicks back), mods' screens, tooltips
+### M6 (85%) menus shown (slot sync, clicks back), mods' screens, tooltips
 - [x] a recorder for `GuiGraphics` (`Graphics121`, `GuiGraphicsMixin`): fill, gradient, blit, GUI sprites (whole and part), text, items, decorations, tooltips, scissor
 - [x] a headless client (allocated `Minecraft`, measuring font, default options, no GL, no narrator)
 - [x] the screen of the player's open menu from `MenuScreens`' registry (vanilla's and the mods'), drawn per frame; tested with the stonecutter
@@ -115,7 +115,8 @@ Overall: about 79% (2026-11-28). Each milestone's share is a rough count of its 
 - [x] a real mod's screen checked in a frame: Farmer's Delight's cooking pot (its texture, the recipe book button, the empty-bowl slot sprite, labels); the recipe book itself is inert (no client player/recipe book here)
 - [x] a menu's block entity stays the same object while its menu is open (RebornCore's `stillValid` compares it)
 - [x] client resource reload: vanilla and the mods' client packs in a resource manager, the mods' Fabric reload listeners run (13 with the real mods), GUI sprites as named stand-ins; Tech Reborn's iron furnace screen draws with RebornCore's theme (its machine ticks first: Fabric's block-entity load event is fired too)
-- [ ] screens a mod opens itself (config screens), the HUD, key bindings
+- [x] the mods' HUD: Fabric's `HudRenderCallback` runs each tick with the player's numbers (a client player stand-in sharing the mirror player's fields), its drawing joins the 1.20.1 mods' frame to the player's game (`Hud121`, `java_mods_121::hud_ops`); with the real mods the callbacks run clean and draw nothing until a target/overlay is active
+- [ ] screens a mod opens itself (config screens), key bindings
 ### M7 (0%) the NeoForge child (`mods-java-neoforge-1.21.1/`), its own platform jar
 ### M8 (0%) a real pack, performance, Java 25
 

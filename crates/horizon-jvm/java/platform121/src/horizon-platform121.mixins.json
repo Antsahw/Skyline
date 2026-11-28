@@ -34,7 +34,8 @@
     "ModelManagerAccess",
     "BlockEntityRenderersAccess",
     "EntityRenderersAccess",
-    "ClientPlayNetworkingMixin"
+    "ClientPlayNetworkingMixin",
+    "PlayerLookupMixin"
   ],
   "injectors": {
     "defaultRequire": 1

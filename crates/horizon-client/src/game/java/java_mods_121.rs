@@ -31,6 +31,32 @@ fn ticks_path(root: &std::path::Path, dimension: &str) -> std::path::PathBuf {
     horizon_client::save::dimension_dir(root, dimension).join("data/skyline/ticks121.json")
 }
 
+/// What the 1.21.1 mods draw on a player's HUD this tick (the operations to add to the 1.20.1
+/// mods'), or None when the runtime is busy or draws nothing.
+pub(in crate::game) fn hud_ops(
+    game: &mut super::Game<'_>,
+    uuid: &str,
+    name: &str,
+    state: &str,
+    size: (i32, i32),
+) -> Option<Vec<serde_json::Value>> {
+    let mut guard = RUNTIME.try_lock().ok()?;
+    let runtime = guard.as_mut()?;
+    let frame = runtime
+        .hud_frame_in_world(&Level121(super::java_mods_120::Level(game)), uuid, name, state, size.0, size.1)
+        .map_err(|e| {
+            static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                log::warn!("1.21.1 mods: their HUD can't be drawn: {e}");
+            }
+        })
+        .ok()?;
+    match serde_json::from_str(&frame) {
+        Ok(serde_json::Value::Array(ops)) => Some(ops),
+        _ => None,
+    }
+}
+
 impl super::Game<'_> {
     /// The scheduled ticks the 1.21.1 mods wait on in this level, written with it.
     pub(in crate::game) fn save_java121_ticks(&mut self) {

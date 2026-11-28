@@ -609,6 +609,29 @@ impl Runtime121 {
         ))
     }
 
+    /// What the mods draw on `player`'s HUD at a `width`x`height` GUI: the frame's drawing
+    /// operations as JSON (`[...]`, empty when they draw nothing). `state` is as the 1.20.1
+    /// runtime's: the player as Horizon has them, a JSON object (with `dimension`).
+    pub fn hud_frame_in_world(
+        &mut self,
+        world: &dyn World120,
+        player: &str,
+        name: &str,
+        state: &str,
+        width: i32,
+        height: i32,
+    ) -> Result<String, String> {
+        let args = [
+            Value::Str(player.into()),
+            Value::Str(name.into()),
+            Value::Str(state.into()),
+            Value::I32(width),
+            Value::I32(height),
+        ];
+        let (values, _) = self.in_world(world, "hud", &args)?;
+        Ok(values.first().and_then(Value::as_str).unwrap_or("[]").to_owned())
+    }
+
     /// What the mods' entities in `dimension` look like this tick, as their renderers draw them:
     /// JSON `{id: [{"tex","o","v"}...]}` as the 1.20.1 runtime answers.
     pub fn render_entities_in_world(
