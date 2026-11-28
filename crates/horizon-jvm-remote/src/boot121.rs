@@ -110,23 +110,6 @@ pub fn java() -> std::path::PathBuf {
     find_java()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::choose_java;
-
-    #[test]
-    fn java_25_is_preferred_and_the_newest_of_21_to_24_is_next() {
-        assert_eq!(choose_java(&[17, 21, 25]), Some(25));
-        assert_eq!(choose_java(&[21, 25, 26]), Some(25));
-        assert_eq!(choose_java(&[17, 21, 22]), Some(22));
-        assert_eq!(choose_java(&[21]), Some(21));
-        // Only newer than 25: the oldest of them; only older than 21: none.
-        assert_eq!(choose_java(&[26, 27]), Some(26));
-        assert_eq!(choose_java(&[8, 17]), None);
-        assert_eq!(choose_java(&[]), None);
-    }
-}
-
 /// Starts the 1.21.1 runtime and boots it. `config.install` is the 1.21.1 folder of the cache.
 /// Returns the runtime and its report (JSON).
 pub fn start(config: &Fabric120) -> Result<(Runtime121, String), String> {
@@ -165,6 +148,7 @@ pub fn start(config: &Fabric120) -> Result<(Runtime121, String), String> {
             log: config.log.clone(),
             loader: Loader::Fabric,
         },
+        states: None,
     };
     let report = runtime.call("start")?;
     Ok((runtime, report))
@@ -173,9 +157,15 @@ pub fn start(config: &Fabric120) -> Result<(Runtime121, String), String> {
 /// A running 1.21.1 runtime.
 pub struct Runtime121 {
     inner: Runtime120,
+    pub(crate) states: Option<crate::states121::States121>,
 }
 
 impl Runtime121 {
+    /// The block states Horizon has: what the mods write is converted to them from now on.
+    pub fn set_states(&mut self, states: crate::states121::States121) {
+        self.states = Some(states);
+    }
+
     /// Runs a command in the runtime (`start`, `report`, `ping`) and returns its answer.
     pub fn call(&mut self, command: &str) -> Result<String, String> {
         self.call_with(command, &[])
@@ -432,5 +422,22 @@ impl Runtime121 {
     /// Says goodbye and waits for the process to end.
     pub fn stop(self) {
         self.inner.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::choose_java;
+
+    #[test]
+    fn java_25_is_preferred_and_the_newest_of_21_to_24_is_next() {
+        assert_eq!(choose_java(&[17, 21, 25]), Some(25));
+        assert_eq!(choose_java(&[21, 25, 26]), Some(25));
+        assert_eq!(choose_java(&[17, 21, 22]), Some(22));
+        assert_eq!(choose_java(&[21]), Some(21));
+        // Only newer than 25: the oldest of them; only older than 21: none.
+        assert_eq!(choose_java(&[26, 27]), Some(26));
+        assert_eq!(choose_java(&[8, 17]), None);
+        assert_eq!(choose_java(&[]), None);
     }
 }

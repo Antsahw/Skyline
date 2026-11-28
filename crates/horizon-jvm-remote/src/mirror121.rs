@@ -159,7 +159,12 @@ impl Runtime121 {
             log: self.log(),
         };
         let values = self.call_values_with(command, args, &mut handler)?;
-        Ok((values, handler.out))
+        let mut out = handler.out;
+        if let Some(states) = &self.states {
+            let log = self.log();
+            states.filter(&mut out, &mut |line: String| log(&line));
+        }
+        Ok((values, out))
     }
 
     /// Places a block state (by name) in Horizon's world through the level's own `setBlock`, as a

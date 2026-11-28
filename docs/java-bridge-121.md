@@ -223,3 +223,7 @@ level's chunk source holds only its saved-data storage (`SavedData`, in a folder
 now), so mods' world state works; a hollow `ChunkMap` (with a hollow `WorldGenContext`) is there too. One `SERVER_STARTED` listener of
 the 12-mod pack still reaches for the chunk generator (world generation, Horizon's); it is said and
 skipped.
+
+State names between the games: a 1.21.1 mod's block state that Horizon (26.3) lacks is read as its
+block's default state (or air for a block it lacks) in the child, and written back as the block alone
+(or dropped, said once) by `States121` (`Runtime121::set_states`, from the prepared `facts.json`).

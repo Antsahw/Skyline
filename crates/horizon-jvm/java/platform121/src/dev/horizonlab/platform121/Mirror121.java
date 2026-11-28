@@ -444,8 +444,12 @@ public final class Mirror121 {
         try {
             parsed = BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK.asLookup(), name, false).blockState();
         } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
-            if (UNKNOWN.add(name)) System.err.println("Mirror121: no block state " + name + ": " + e.getMessage());
-            parsed = Blocks.AIR.defaultBlockState();
+            // A property this game's block lacks: the block's default state; no block: air.
+            int bracket = name.indexOf('[');
+            var id = net.minecraft.resources.ResourceLocation.tryParse(bracket < 0 ? name : name.substring(0, bracket));
+            parsed = id != null && BuiltInRegistries.BLOCK.containsKey(id)
+                    ? BuiltInRegistries.BLOCK.get(id).defaultBlockState() : Blocks.AIR.defaultBlockState();
+            if (UNKNOWN.add(name)) System.err.println("Mirror121: no block state " + name + " (" + e.getMessage() + "), using " + name(parsed));
         }
         STATES.put(name, parsed);
         return parsed;
