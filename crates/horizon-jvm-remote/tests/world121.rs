@@ -201,6 +201,30 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
         due.set.iter().any(|s| s.state.contains("powered=false")),
         "{due:?}"
     );
+    // A menu's screen: a stonecutter opens, and its screen draws into the recorder.
+    let mut cutter = HashMap::new();
+    cutter.insert((3, 64, 3), "minecraft:stonecutter".to_string());
+    let cutter = Fake {
+        blocks: cutter,
+        sounds: Default::default(),
+    };
+    let player = "11111111-2222-3333-4444-555555555555";
+    let opened = runtime
+        .use_block_in_world(&cutter, (player, "Tester"), overworld, [3, 64, 3], "minecraft:air", 0, false)
+        .unwrap();
+    assert_eq!(opened.menu.as_ref().map(|m| m.0.as_str()), Some("minecraft:stonecutter"), "{opened:?}");
+    let frame = runtime
+        .screen_frame(&cutter, player, (320, 240), (100, 100))
+        .unwrap()
+        .expect("a screen for the stonecutter");
+    let ops: Vec<serde_json::Value> = serde_json::from_str(&frame).unwrap();
+    println!("{frame}");
+    assert!(
+        ops.iter().any(|o| o["op"] == "blit"
+            && o["texture"].as_str().is_some_and(|t| t.contains("stonecutter"))),
+        "{frame}"
+    );
+    assert!(ops.iter().any(|o| o["op"] == "text"), "{frame}");
     // A break event with no listener changes nothing.
     let broke = runtime
         .after_break_in_world(

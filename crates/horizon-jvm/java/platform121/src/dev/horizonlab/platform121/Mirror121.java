@@ -758,10 +758,28 @@ public final class Mirror121 {
         }
     }
 
+    static net.minecraft.network.chat.Component titleOf(net.minecraft.server.level.ServerPlayer player) {
+        return TITLES.get(player);
+    }
+
     private static final Map<net.minecraft.server.level.ServerPlayer, net.minecraft.network.chat.Component> TITLES = new java.util.IdentityHashMap<>();
 
     public static synchronized void menuTitle(net.minecraft.server.level.ServerPlayer player, net.minecraft.network.chat.Component title) {
         TITLES.put(player, title);
+    }
+
+    /**
+     * One frame of the screen of the menu a player has open, as Horizon's screen operations (JSON),
+     * the window `width` by `height` and the mouse at (`mouseX`, `mouseY`). "" when no screen is
+     * open (no menu, or its mod registered no screen).
+     */
+    public static Object[] screenFrame(String uuid, int width, int height, int mouseX, int mouseY) {
+        var player = PLAYERS.get(java.util.UUID.fromString(uuid));
+        if (player == null) return new Object[] {""};
+        begin0();
+        String frame = Screens121.frame(player, width, height, mouseX, mouseY);
+        finish();
+        return new Object[] {frame == null ? "" : frame};
     }
 
     /**

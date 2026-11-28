@@ -1,0 +1,23 @@
+package dev.horizonlab.platform121.mixin;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Mutable;
+import org.spongepowered.asm.mixin.gen.Accessor;
+
+/** The headless client: an allocated Minecraft with the few members a screen reads. */
+@Mixin(Minecraft.class)
+public interface MinecraftAccess {
+    @Accessor("instance")
+    static void horizon$setInstance(Minecraft minecraft) {
+        throw new AssertionError();
+    }
+
+    @Accessor("lastInputType")
+    void horizon$setLastInputType(net.minecraft.client.InputType type);
+
+    @Mutable
+    @Accessor("font")
+    void horizon$setFont(Font font);
+}

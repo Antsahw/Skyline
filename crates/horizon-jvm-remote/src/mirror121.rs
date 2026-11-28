@@ -402,6 +402,29 @@ impl Runtime121 {
         Ok((*result, said, outcome))
     }
 
+    /// One frame of the screen of the menu `player` has open, drawn at `size` with the mouse at
+    /// `mouse`: the operations Horizon's screen drawing reads, as JSON (`[{"op": ...}]`). None
+    /// when no screen is open (no menu, or its mod registered no screen for it).
+    pub fn screen_frame(
+        &mut self,
+        world: &dyn World120,
+        player: &str,
+        size: (i32, i32),
+        mouse: (i32, i32),
+    ) -> Result<Option<String>, String> {
+        let args = [
+            Value::Str(player.into()),
+            Value::I32(size.0),
+            Value::I32(size.1),
+            Value::I32(mouse.0),
+            Value::I32(mouse.1),
+        ];
+        match self.in_world(world, "screenFrame", &args)?.0.as_slice() {
+            [Value::Str(json)] => Ok((!json.is_empty()).then(|| json.clone())),
+            other => Err(format!("screenFrame: unexpected answer {other:?}")),
+        }
+    }
+
     /// The names of the commands the game and the mods registered.
     pub fn command_names(&mut self) -> Result<Vec<String>, String> {
         match self

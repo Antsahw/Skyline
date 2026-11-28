@@ -15,7 +15,15 @@
     "MinecraftServerMixin",
     "ServerLevelMixin",
     "ServerCommonPacketListenerMixin",
-    "LevelMixin"
+    "LevelMixin",
+    "GuiGraphicsAccess",
+    "MinecraftAccess",
+    "FontAccess",
+    "MenuScreensAccess",
+    "ScreenMixin",
+    "GuiGraphicsMixin",
+    "GlStateManagerMixin",
+    "RenderSystemMixin"
   ],
   "injectors": {
     "defaultRequire": 1
