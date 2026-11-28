@@ -1,0 +1,140 @@
+//! The 1.21.1 mods' blocks, items and assets as Horizon content (`docs/java-bridge-121.md`, M2),
+//! as [`crate::content120`] does for 1.20.1's: the running 1.21.1 runtime writes the oracle
+//! facts of what the mods register (platform121's `Content121`), and `horizon-port-pack`'s
+//! carry-over turns each jar into a folder content mod with them.
+//!
+//! What 1.21.1 changes for the carry-over: a jar's data is in 1.21's own folders (`recipe/`,
+//! `loot_table/`, `tags/item/`), so the 1.20.1 renaming step finds nothing to rename, and an
+//! item's numbers arrive as its default data components, which is the form 26.3 has.
+//!
+//! First slice: import, inventory, facts, carry, then what the facts give directly (creative
+//! tabs, effects, foods, trades). Not yet: what the 1.20.1 side asks the running game for (loot
+//! pools mods add, block and item tints, spawn eggs, items drawn by code, biome changes, runtime
+//! resource packs, world generation as a data pack): the 1.21.1 mirror has not got those calls.
+
+use crate::boot121::Runtime121;
+use crate::content120::{
+    carried, creative_tabs, entries_crc, foods, mob_effects, nested_jars, trades,
+    vanilla_as_in_26_3,
+};
+use std::path::{Path, PathBuf};
+
+/// The version of what this module writes: bump it when the facts or the carry-over change.
+const FORMAT: u32 = 1;
+
+/// The stamp of a set of jars: their names, sizes and modification times, and [`FORMAT`]. The
+/// bridge's own platform jar is written again by every `build121.sh` run: by what is in it.
+pub fn stamp(jars: &[PathBuf]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    FORMAT.hash(&mut hasher);
+    "1.21.1".hash(&mut hasher);
+    env!("CARGO_PKG_VERSION").hash(&mut hasher);
+    let mut sorted = jars.to_vec();
+    sorted.sort();
+    for jar in &sorted {
+        jar.file_name().hash(&mut hasher);
+        let platform = jar
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("platform121") && n.ends_with(".jar"));
+        if platform && let Some(entries) = entries_crc(jar) {
+            entries.hash(&mut hasher);
+            continue;
+        }
+        if let Ok(meta) = std::fs::metadata(jar) {
+            meta.len().hash(&mut hasher);
+            if let Ok(t) = meta.modified() {
+                t.hash(&mut hasher);
+            }
+        }
+    }
+    format!("{:016x}", hasher.finish())
+}
+
+/// The content mod folders built for `jars` under `cache` before, when their stamp matches.
+pub fn cached(jars: &[PathBuf], cache: &Path) -> Option<Vec<PathBuf>> {
+    if std::fs::read_to_string(cache.join("stamp")).ok()?.trim() != stamp(jars) {
+        return None;
+    }
+    Some(carried(&cache.join("work")))
+}
+
+/// Builds the content mods of `jars` into `cache` with the running 1.21.1 runtime (booted with
+/// these jars and the platform jar). `resources` is Horizon's prepared 26.3 folder
+/// (`.local/horizon-client/26.3`): with it, vanilla's blocks are matched to 26.3's states and the
+/// carry-over can use the game's own templates; without it the carry-over still runs, with
+/// the facts as the runtime wrote them. Returns the folders to load.
+pub fn build(
+    runtime: &mut Runtime121,
+    jars: &[PathBuf],
+    resources: Option<&Path>,
+    cache: &Path,
+    log: &dyn Fn(String),
+) -> Result<Vec<PathBuf>, String> {
+    let _ = std::fs::remove_dir_all(cache);
+    let work = cache.join("work");
+    // An instance folder as the porter imports one: the jars in mods/, the game and loader named.
+    let instance = cache.join("instance");
+    let mods = instance.join("mods");
+    std::fs::create_dir_all(&mods).map_err(|e| format!("{}: {e}", mods.display()))?;
+    for jar in jars {
+        let name = jar.file_name().ok_or("a jar without a name")?;
+        std::fs::copy(jar, mods.join(name)).map_err(|e| format!("{}: {e}", jar.display()))?;
+        let bytes = std::fs::read(jar).map_err(|e| format!("{}: {e}", jar.display()))?;
+        nested_jars(&bytes, &mods, 4);
+    }
+    let pack = serde_json::json!({
+        "components": [
+            {"uid": "net.minecraft", "version": crate::boot121::MINECRAFT},
+            {"uid": "net.fabricmc.fabric-loader", "version": "0.20.1"},
+        ]
+    });
+    std::fs::write(instance.join("mmc-pack.json"), pack.to_string())
+        .map_err(|e| format!("mmc-pack.json: {e}"))?;
+    let log_line = |line: String| log(format!("1.21.1 mods' content: {line}"));
+    horizon_port_pack::pipeline::import(&instance, &work, &log_line)?;
+    let records = horizon_port_pack::pipeline::inventory(&work, true, &log_line)?;
+    let facts = work.join("oracle/facts.json");
+    let namespaces = runtime.facts(&facts)?;
+    log(format!(
+        "1.21.1 mods' content: the mods register in {}",
+        if namespaces.is_empty() {
+            "no namespace of their own"
+        } else {
+            &namespaces
+        }
+    ));
+    if let Some(resources) = resources {
+        vanilla_as_in_26_3(&facts, resources)?;
+    }
+    // Every jar is carried: its assets and data under its own namespaces.
+    let all: Vec<String> = records.iter().map(|r| r.key.clone()).collect();
+    horizon_port_pack::pipeline::carry(&work, resources, &all, &log_line)?;
+    let facts_json: serde_json::Value = std::fs::read_to_string(&facts)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let effects = mob_effects(&facts_json, &carried(&work));
+    let eaten = foods(&facts_json, &carried(&work));
+    let traded = trades(&facts_json, &carried(&work));
+    if traded > 0 {
+        log(format!(
+            "1.21.1 mods' content: {traded} villager trade(s) of theirs"
+        ));
+    }
+    if effects + eaten > 0 {
+        log(format!(
+            "1.21.1 mods' content: {effects} effect(s) of their own, {eaten} food(s)"
+        ));
+    }
+    let tabs = creative_tabs(&facts, &carried(&work));
+    if tabs > 0 {
+        log(format!(
+            "1.21.1 mods' content: {tabs} creative tab(s) of their own"
+        ));
+    }
+    let _ = std::fs::remove_dir_all(&instance);
+    std::fs::write(cache.join("stamp"), stamp(jars)).map_err(|e| format!("stamp: {e}"))?;
+    Ok(carried(&work))
+}

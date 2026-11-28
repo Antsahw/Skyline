@@ -13,6 +13,7 @@ pub mod boot120;
 pub mod boot121;
 pub mod child;
 pub mod content120;
+pub mod content121;
 pub mod forge120;
 pub mod mirror120;
 pub mod peer;

@@ -154,3 +154,17 @@ bugs after.
    modifications.
 9. **NeoForge 1.21.1** as another child (`java-bridge-neoforge.md` is the 26.3 prototype's
    plan): the largest mod ecosystem for this version. Its loader's source is never read.
+
+
+## M2 progress: carry-over (content121)
+
+`horizon_jvm_remote::content121::build` mirrors `content120`: imports the jars, inventories them,
+has the running 1.21.1 runtime write the facts (platform121 `Content121`), then carries each jar
+into a Horizon content mod folder (creative tabs, effects, foods, trades from the facts).
+Run: `cargo run -p horizon-jvm-remote --example content121 -- MODS RESOURCES OUT`
+(RESOURCES may be a missing path: then the 26.3 vanilla matching is skipped).
+
+Real 12-mod pack (Farmer's Delight, TechReborn, Waystones, Supplementaries, Jade, ...):
+1791 blocks, 1136 items, 40+ carried folders with models, textures, blockstates, recipes
+and Horizon data. Not yet: the calls the 1.20.1 side asks the running game for (loot pools,
+tints, spawn eggs, runtime packs, worldgen), villager trades, and the world mirror.

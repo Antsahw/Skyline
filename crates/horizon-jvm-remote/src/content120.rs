@@ -78,7 +78,7 @@ fn is_platform(jar: &Path) -> bool {
 }
 
 /// The names and CRCs of `jar`'s entries, sorted: what is in it, whatever its time.
-fn entries_crc(jar: &Path) -> Option<Vec<(String, u32)>> {
+pub(crate) fn entries_crc(jar: &Path) -> Option<Vec<(String, u32)>> {
     let file = std::fs::File::open(jar).ok()?;
     let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file)).ok()?;
     let mut out = Vec::with_capacity(zip.len());
@@ -101,7 +101,7 @@ pub fn cached(jars: &[PathBuf], cache: &Path) -> Option<Vec<PathBuf>> {
 /// The folder content mods under a work folder (`mods/<key>/carry`), in key order. One with
 /// nothing in it but its manifest is left out: every nested jar is inventoried now, and Kotlin's
 /// standard library carries no blocks, items or textures to give the game.
-fn carried(work: &Path) -> Vec<PathBuf> {
+pub(crate) fn carried(work: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = std::fs::read_dir(work.join("mods"))
         .into_iter()
         .flatten()
@@ -171,7 +171,7 @@ fn mod_json(zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>) -> Option<serde_j
 /// that names itself a mod is written out, and every one is looked inside whether or not it is --
 /// a dependency container is not a mod with content, but it holds four that are.
 /// (horizon-jvm's `content.rs` does the same for 26.3's mods.)
-fn nested_jars(bytes: &[u8], mods: &Path, depth: u32) {
+pub(crate) fn nested_jars(bytes: &[u8], mods: &Path, depth: u32) {
     use std::io::Read;
     if depth == 0 {
         return;
@@ -208,7 +208,7 @@ fn nested_jars(bytes: &[u8], mods: &Path, depth: u32) {
 /// each in the carried mod that owns its namespace, so the creative menu has a tab per mod
 /// beside the 26.3 mods' and vanilla's. The title in English, from the mod's own language file
 /// when it is a translation key. How many were written.
-fn creative_tabs(facts: &Path, carried: &[PathBuf]) -> usize {
+pub(crate) fn creative_tabs(facts: &Path, carried: &[PathBuf]) -> usize {
     let Ok(text) = std::fs::read_to_string(facts) else {
         return 0;
     };
@@ -285,7 +285,7 @@ fn carrying<'a>(carried: &'a [PathBuf], ns: &str) -> Option<&'a PathBuf> {
 /// content effects (`data/<ns>/horizon/mob_effect/<path>.json`: a category and a colour), so
 /// Horizon has them: given by food and `/effect`, shown on the HUD with the mod's icon, saved.
 /// What each does runs in the runtime (`game/java_mods_120/effects.rs`). How many were written.
-fn mob_effects(facts: &serde_json::Value, carried: &[PathBuf]) -> usize {
+pub(crate) fn mob_effects(facts: &serde_json::Value, carried: &[PathBuf]) -> usize {
     let mut written = 0;
     for effect in facts["mob_effects"].as_array().into_iter().flatten() {
         let Some((ns, path)) = effect["id"].as_str().and_then(|id| id.split_once(':')) else {
@@ -351,7 +351,7 @@ fn consumable(consume: &serde_json::Value) -> (serde_json::Value, Option<serde_j
 
 /// Every food of the mods' eaten as in 1.20.1 ([`consumable`]): written over its carried item
 /// declaration's components. How many foods.
-fn foods(facts: &serde_json::Value, carried: &[PathBuf]) -> usize {
+pub(crate) fn foods(facts: &serde_json::Value, carried: &[PathBuf]) -> usize {
     let mut written = 0;
     for (id, item) in facts["items"].as_object().into_iter().flatten() {
         let Some(consume) = item.get("consume") else {
@@ -405,7 +405,7 @@ fn foods(facts: &serde_json::Value, carried: &[PathBuf]) -> usize {
 /// listing's offer, as 26.3's `villager_trade` has it) as data: each a `villager_trade` in the
 /// carried mod of the namespace it trades in, joined to its level's (or the wandering trader
 /// pool's) tag, which the trade sets draw from beside vanilla's. How many trades.
-fn trades(facts: &serde_json::Value, carried: &[PathBuf]) -> usize {
+pub(crate) fn trades(facts: &serde_json::Value, carried: &[PathBuf]) -> usize {
     use std::collections::BTreeMap;
     // The tags each carried mod adds to: (carry, set) -> trade ids.
     let mut tags: BTreeMap<(PathBuf, String), Vec<String>> = BTreeMap::new();
@@ -464,7 +464,7 @@ fn trades(facts: &serde_json::Value, carried: &[PathBuf]) -> usize {
 /// state 26.3 doesn't have (its heads gained `powered`) makes the game refuse every content mod.
 /// So a vanilla block 26.3 lacks, or whose property names changed, leaves the facts, and of the
 /// others only the states 26.3 has stay. 26.3's states come from the prepared `facts.json`.
-fn vanilla_as_in_26_3(facts: &Path, resources: &Path) -> Result<(), String> {
+pub(crate) fn vanilla_as_in_26_3(facts: &Path, resources: &Path) -> Result<(), String> {
     use serde_json::Value;
     use std::collections::{BTreeMap, BTreeSet};
     let read = |p: &Path| -> Result<Value, String> {
