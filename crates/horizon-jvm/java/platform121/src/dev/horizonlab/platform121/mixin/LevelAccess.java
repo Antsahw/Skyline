@@ -39,4 +39,8 @@ public interface LevelAccess {
     @Mutable
     @Accessor("damageSources")
     void horizon$setDamageSources(net.minecraft.world.damagesource.DamageSources sources);
+
+    @Mutable
+    @Accessor("levelData")
+    void horizon$setLevelData(net.minecraft.world.level.storage.WritableLevelData data);
 }

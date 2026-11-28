@@ -98,4 +98,15 @@ public abstract class LevelMixin {
     private void horizon$registries(CallbackInfoReturnable<net.minecraft.core.RegistryAccess> cir) {
         if (horizon$mirror()) cir.setReturnValue(Mirror121.registries());
     }
+
+    /** A mirror level has no level data: spawn is the origin. */
+    @Inject(method = "getSharedSpawnPos", at = @At("HEAD"), cancellable = true)
+    private void horizon$spawn(CallbackInfoReturnable<BlockPos> cir) {
+        if (horizon$mirror()) cir.setReturnValue(BlockPos.ZERO);
+    }
+
+    @Inject(method = "getSharedSpawnAngle", at = @At("HEAD"), cancellable = true)
+    private void horizon$spawnAngle(CallbackInfoReturnable<Float> cir) {
+        if (horizon$mirror()) cir.setReturnValue(0.0f);
+    }
 }

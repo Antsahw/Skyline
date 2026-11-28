@@ -24,6 +24,7 @@ final class Server121 {
     private static LayeredRegistryAccess<RegistryLayer> layers;
     private static ReloadableServerResources data;
     private static MultiPackResourceManager packs;
+    static net.minecraft.world.level.storage.PrimaryLevelData worldData;
 
     static synchronized DedicatedServer server() {
         if (server == null) setUp();
@@ -61,7 +62,22 @@ final class Server121 {
         var serverAccess = (MinecraftServerAccess) access;
         serverAccess.horizon$setRegistries(layers);
         setResources(access, resources());
+        worldData = new net.minecraft.world.level.storage.PrimaryLevelData(
+                new net.minecraft.world.level.LevelSettings("Horizon", net.minecraft.world.level.GameType.SURVIVAL, false,
+                        net.minecraft.world.Difficulty.NORMAL, true, new net.minecraft.world.level.GameRules(),
+                        net.minecraft.world.level.WorldDataConfiguration.DEFAULT),
+                new net.minecraft.world.level.levelgen.WorldOptions(0L, true, false),
+                net.minecraft.world.level.storage.PrimaryLevelData.SpecialWorldProperty.NONE,
+                com.mojang.serialization.Lifecycle.stable());
+        serverAccess.horizon$setWorldData(worldData);
+        serverAccess.horizon$setScoreboard(new net.minecraft.server.ServerScoreboard(access));
         serverAccess.horizon$setLevels(Mirror121.serverLevels());
+        var list = Mirror121.make(net.minecraft.server.dedicated.DedicatedPlayerList.class);
+        var listAccess = (dev.horizonlab.platform121.mixin.PlayerListAccess) list;
+        listAccess.horizon$setServer(access);
+        listAccess.horizon$setPlayers(new java.util.concurrent.CopyOnWriteArrayList<>());
+        listAccess.horizon$setPlayersByUUID(new java.util.concurrent.ConcurrentHashMap<>());
+        access.setPlayerList(list);
         server = access;
     }
 

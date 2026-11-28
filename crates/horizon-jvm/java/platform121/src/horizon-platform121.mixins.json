@@ -6,6 +6,11 @@
     "LevelAccess",
     "ServerLevelAccess",
     "MinecraftServerAccess",
+    "PlayerListAccess",
+    "PlayerListMixin",
+    "ServerPlayerMixin",
+    "MinecraftServerMixin",
+    "ServerLevelMixin",
     "LevelMixin"
   ],
   "injectors": {

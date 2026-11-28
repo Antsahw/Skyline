@@ -101,6 +101,7 @@ public final class Boot121 implements RemoteRuntime {
             // platform jar (platform121's Mirror121): milestones M2 and M3 of docs/java-bridge-121.md.
             case "blockAt":
             case "place":
+            case "useBlock":
             case "serverData":
             case "entityAt":
             case "setSlot":

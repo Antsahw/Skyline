@@ -17,4 +17,12 @@ public interface MinecraftServerAccess {
     @Mutable
     @Accessor("levels")
     void horizon$setLevels(java.util.Map<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, net.minecraft.server.level.ServerLevel> levels);
+
+    @Mutable
+    @Accessor("worldData")
+    void horizon$setWorldData(net.minecraft.world.level.storage.WorldData data);
+
+    @Mutable
+    @Accessor("scoreboard")
+    void horizon$setScoreboard(net.minecraft.server.ServerScoreboard scoreboard);
 }

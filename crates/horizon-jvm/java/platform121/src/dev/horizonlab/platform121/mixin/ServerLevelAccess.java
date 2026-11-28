@@ -11,4 +11,8 @@ public interface ServerLevelAccess {
     @Mutable
     @Accessor("server")
     void horizon$setServer(MinecraftServer server);
+
+    @Mutable
+    @Accessor("serverLevelData")
+    void horizon$setServerLevelData(net.minecraft.world.level.storage.ServerLevelData data);
 }

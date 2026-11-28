@@ -78,7 +78,7 @@ public final class Mirror121 {
     }
 
     @SuppressWarnings("unchecked")
-    static <T> T make(Class<T> type) {
+    public static <T> T make(Class<T> type) {
         try {
             return (T) unsafe().allocateInstance(type);
         } catch (InstantiationException e) {
@@ -107,6 +107,8 @@ public final class Mirror121 {
             access.horizon$setDimensionType(registries.registryOrThrow(Registries.DIMENSION_TYPE)
                     .getHolderOrThrow(BuiltinDimensionTypes.OVERWORLD));
             access.horizon$setRegistryAccess(registries);
+            access.horizon$setLevelData(Server121.worldData);
+            ((dev.horizonlab.platform121.mixin.ServerLevelAccess) level).horizon$setServerLevelData(Server121.worldData);
             access.horizon$setDamageSources(new net.minecraft.world.damagesource.DamageSources(registries));
             ((dev.horizonlab.platform121.mixin.ServerLevelAccess) level).horizon$setServer(Server121.server());
             SERVER_LEVELS.put(level.dimension(), level);
@@ -383,6 +385,49 @@ public final class Mirror121 {
         boolean tagged = state("minecraft:oak_planks").is(net.minecraft.tags.BlockTags.PLANKS);
         return new Object[] {"recipes=" + recipes + " fall=" + fall + " planks=" + tagged
                 + " biomes=" + level.registryAccess().registryOrThrow(Registries.BIOME).size()};
+    }
+
+    private static final Map<java.util.UUID, net.minecraft.server.level.ServerPlayer> PLAYERS = new HashMap<>();
+
+    /** Horizon's player as a mod's code sees one: a server player on this level, with no connection. */
+    static synchronized net.minecraft.server.level.ServerPlayer player(String uuid, String name, ServerLevel level) {
+        var id = java.util.UUID.fromString(uuid);
+        var player = PLAYERS.get(id);
+        if (player == null) {
+            player = new net.minecraft.server.level.ServerPlayer(Server121.server(), level,
+                    new com.mojang.authlib.GameProfile(id, name), net.minecraft.server.level.ClientInformation.createDefault());
+            PLAYERS.put(id, player);
+            Server121.server().getPlayerList().getPlayers().add(player);
+        }
+        if (player.level() != level) player.setServerLevel(level);
+        return player;
+    }
+
+    /**
+     * A player uses an item on a block, as vanilla's game mode does (a mod block's {@code use}
+     * and {@code useItemOn}): the result code (0 pass, 1 consumed, 2 consumed with a swing) and
+     * the held stack after it.
+     */
+    public static Object[] useBlock(String uuid, String name, String dimension, int x, int y, int z, int face,
+            double hx, double hy, double hz, int hand, String item, int count, boolean creative,
+            double px, double py, double pz, double yaw, double pitch) {
+        begin0();
+        ServerLevel level = level(dimension);
+        var player = player(uuid, name, level);
+        player.setPos(px, py, pz);
+        player.setYRot((float) yaw);
+        player.setXRot((float) pitch);
+        player.gameMode.changeGameModeForPlayer(creative ? net.minecraft.world.level.GameType.CREATIVE : net.minecraft.world.level.GameType.SURVIVAL);
+        var h = hand == 1 ? net.minecraft.world.InteractionHand.OFF_HAND : net.minecraft.world.InteractionHand.MAIN_HAND;
+        var stack = new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse(item)), count);
+        player.setItemInHand(h, stack);
+        var hit = new net.minecraft.world.phys.BlockHitResult(new net.minecraft.world.phys.Vec3(hx, hy, hz),
+                net.minecraft.core.Direction.from3DDataValue(face), new BlockPos(x, y, z), false);
+        var result = player.gameMode.useItemOn(player, level, stack, h, hit);
+        var after = player.getItemInHand(h);
+        finish();
+        int code = !result.consumesAction() ? 0 : result.shouldSwing() ? 2 : 1;
+        return new Object[] {code, BuiltInRegistries.ITEM.getKey(after.getItem()).toString(), after.getCount()};
     }
 
     private static void begin0() {

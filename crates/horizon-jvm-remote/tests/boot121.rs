@@ -278,5 +278,19 @@ fn a_mirror_level_places_and_reads_blocks_through_the_games_own_calls() {
         "{data}"
     );
     assert!(!data.contains("recipes=0 "), "{data}");
+    // A player's click, through vanilla's own game mode: a lever turns on, and the world is
+    // Horizon's, so the block read back is the one the player's use wrote.
+    let lever = "minecraft:lever[face=floor,facing=north,powered=false]";
+    assert!(runtime.place(overworld, [8, 64, 8], lever).unwrap());
+    let (code, _, _) = runtime
+        .use_block(overworld, [8, 64, 8], "minecraft:air", 0, false)
+        .unwrap();
+    assert!(code >= 1, "the lever consumed the click");
+    assert!(
+        runtime
+            .block_at(overworld, [8, 64, 8])
+            .unwrap()
+            .contains("powered=true")
+    );
     runtime.stop();
 }

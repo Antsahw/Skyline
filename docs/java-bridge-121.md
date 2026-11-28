@@ -180,4 +180,6 @@ Block entities too: one object per position per call, loaded from Horizon's NBT 
 when a mod changed them (tested with a chest). A hollow server (`Server121`) gives
 levels the registries as vanilla's WorldLoader makes them (worldgen and dimensions from the data packs,
 mods' included), the reloadable data (recipes, loot, tags bound, advancements) and `registryAccess()`.
-Next: players (`useBlock`), ticks, entities.
+A mirror player (a real `ServerPlayer` on the hollow server, no connection) uses items on
+blocks through vanilla's own game mode (`useBlock`; tested with a lever). Next: ticks, entities,
+menus/screens (M3).

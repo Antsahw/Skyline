@@ -278,6 +278,49 @@ impl Runtime121 {
         self.call_with("serverData", &[Value::Str(dimension.into())])
     }
 
+    /// A player uses an item on a block of a mirror level, through the game's own game mode: the
+    /// result (0 pass, 1 consumed, 2 consumed with a swing) and the stack held afterwards.
+    pub fn use_block(
+        &mut self,
+        dimension: &str,
+        at: [i32; 3],
+        item: &str,
+        count: i32,
+        creative: bool,
+    ) -> Result<(i32, String, i32), String> {
+        let mut handler = Phase1 {
+            log: self.inner.log.clone(),
+        };
+        let args = [
+            Value::Str("11111111-2222-3333-4444-555555555555".into()),
+            Value::Str("Tester".into()),
+            Value::Str(dimension.into()),
+            Value::I32(at[0]),
+            Value::I32(at[1]),
+            Value::I32(at[2]),
+            Value::I32(1),
+            Value::F64(at[0] as f64 + 0.5),
+            Value::F64(at[1] as f64 + 1.0),
+            Value::F64(at[2] as f64 + 0.5),
+            Value::I32(0),
+            Value::Str(item.into()),
+            Value::I32(count),
+            Value::Bool(creative),
+            Value::F64(at[0] as f64 + 0.5),
+            Value::F64(at[1] as f64 + 1.0),
+            Value::F64(at[2] as f64 + 2.5),
+            Value::F64(0.0),
+            Value::F64(0.0),
+        ];
+        let values = self.inner.call_values("useBlock", &args, &mut handler)?;
+        match values.as_slice() {
+            [Value::I32(code), Value::Str(item), Value::I32(count)] => {
+                Ok((*code, item.clone(), *count))
+            }
+            other => Err(format!("useBlock: unexpected answer {other:?}")),
+        }
+    }
+
     /// Says goodbye and waits for the process to end.
     pub fn stop(self) {
         self.inner.stop();
