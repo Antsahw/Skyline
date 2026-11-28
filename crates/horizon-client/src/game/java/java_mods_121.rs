@@ -450,6 +450,48 @@ impl super::Game<'_> {
     }
 }
 
+impl super::Game<'_> {
+    /// Horizon's explosion of `radius` takes the block at `pos`: a 1.21.1 mod's block is blown up
+    /// by its own code (its loot with the blast's radius, `wasExploded`), its drops landing as
+    /// items; true when it was one. Any other block is Horizon's to blow up (false).
+    pub(in crate::game) fn java121_exploded(&mut self, pos: [i32; 3], radius: f32, decay: bool) -> bool {
+        if self.remote.is_some() {
+            return false;
+        }
+        let name = super::java_mods_120::state_name(
+            self.pack.assets.registry,
+            self.world.block(pos[0], pos[1], pos[2]),
+        );
+        if !owns(&name) {
+            return false;
+        }
+        let dimension = self.dim.id().to_owned();
+        let blown = {
+            let mut guard = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(runtime) = guard.as_mut() else {
+                return false;
+            };
+            runtime.explode_block_in_world(
+                &Level121(super::java_mods_120::Level(self)),
+                &dimension,
+                pos,
+                radius,
+                decay,
+            )
+        };
+        match blown {
+            Ok((took, out)) => {
+                self.apply_java121(&dimension, &out);
+                took
+            }
+            Err(e) => {
+                log::warn!("1.21.1 mods: blowing up {name} failed: {e}");
+                false
+            }
+        }
+    }
+}
+
 /// 1.21.1's data version (what its mods write items and block entities in).
 const DATA_VERSION_121: i32 = 3955;
 

@@ -363,6 +363,28 @@ impl Runtime121 {
         Ok(outcome)
     }
 
+    /// Horizon's explosion of `radius` takes the mod's block at `at`: its own code drops what it
+    /// drops and removes it. Whether it took one, and what it did.
+    pub fn explode_block_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        at: [i32; 3],
+        radius: f32,
+        decay: bool,
+    ) -> Result<(bool, Outcome), String> {
+        let args = [
+            Value::Str(dimension.into()),
+            Value::I32(at[0]),
+            Value::I32(at[1]),
+            Value::I32(at[2]),
+            Value::F64(f64::from(radius)),
+            Value::Bool(decay),
+        ];
+        let (values, outcome) = self.in_world(world, "explodeBlock", &args)?;
+        Ok((matches!(values.as_slice(), [Value::Str(s)] if s == "1"), outcome))
+    }
+
     /// A player broke the block at `at` (it was `state`; Horizon removed it already): Fabric's
     /// `PlayerBlockBreakEvents.AFTER` for the mods listening; what they did.
     pub fn after_break_in_world(

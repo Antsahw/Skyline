@@ -713,6 +713,57 @@ public final class Mirror121 {
         return new Object[] {"true"};
     }
 
+    /**
+     * Horizon's explosion of `radius` takes the mod's block at (x, y, z): its own code drops what it
+     * drops (the loot with the blast's radius, {@code spawnAfterBreak}) and removes it, then
+     * {@code wasExploded}. {"1"} when the block was taken, {"0"} when there was nothing to take.
+     */
+    public static Object[] explodeBlock(String dimension, int x, int y, int z, double radius, boolean decay) {
+        begin0();
+        try {
+            ServerLevel level = level(dimension);
+            BlockPos pos = new BlockPos(x, y, z);
+            BlockState state = blockState(level, pos);
+            if (state.isAir()) return new Object[] {"0"};
+            var interaction = decay
+                    ? net.minecraft.world.level.Explosion.BlockInteraction.DESTROY_WITH_DECAY
+                    : net.minecraft.world.level.Explosion.BlockInteraction.DESTROY;
+            var explosion = new net.minecraft.world.level.Explosion(level, null, null, null,
+                    x + 0.5, y + 0.5, z + 0.5, (float) radius, false, interaction,
+                    net.minecraft.core.particles.ParticleTypes.EXPLOSION,
+                    net.minecraft.core.particles.ParticleTypes.EXPLOSION_EMITTER,
+                    net.minecraft.sounds.SoundEvents.GENERIC_EXPLODE);
+            if (state.getBlock().dropFromExplosion(explosion)) {
+                var entity = state.hasBlockEntity() ? level.getBlockEntity(pos) : null;
+                var params = new net.minecraft.world.level.storage.loot.LootParams.Builder(level)
+                        .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.ORIGIN,
+                                net.minecraft.world.phys.Vec3.atCenterOf(pos))
+                        .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.TOOL,
+                                net.minecraft.world.item.ItemStack.EMPTY)
+                        .withOptionalParameter(
+                                net.minecraft.world.level.storage.loot.parameters.LootContextParams.BLOCK_ENTITY,
+                                entity);
+                if (decay) {
+                    params.withParameter(
+                            net.minecraft.world.level.storage.loot.parameters.LootContextParams.EXPLOSION_RADIUS,
+                            (float) radius);
+                }
+                state.spawnAfterBreak(level, pos, net.minecraft.world.item.ItemStack.EMPTY, false);
+                for (var drop : state.getDrops(params)) {
+                    net.minecraft.world.level.block.Block.popResource(level, pos, drop);
+                }
+            }
+            level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
+            state.getBlock().wasExploded(level, pos, explosion);
+            return new Object[] {"1"};
+        } catch (RuntimeException | LinkageError e) {
+            System.err.println("Mirror121: blowing up the block at " + x + " " + y + " " + z + " failed: " + e);
+            return new Object[] {"0"};
+        } finally {
+            finish();
+        }
+    }
+
     /** The names of the commands the game and the mods registered, space separated. */
     public static Object[] commandNames() {
         var names = new java.util.TreeSet<String>();

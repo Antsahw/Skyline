@@ -297,6 +297,19 @@ fn real_mods_blocks_place_open_menus_and_tick() {
             .any(|e| e.snbt.contains("farmersdelight:cooking_pot")),
         "{outcome:?}"
     );
+    // A blast takes the mod's stove by the stove's own code: it goes, and drops itself.
+    let (took, blast) = runtime
+        .explode_block_in_world(&world, overworld, [8, 64, 0], 3.0, false)
+        .unwrap();
+    assert!(took, "{blast:?}");
+    assert!(
+        blast.set.iter().any(|s| s.pos == [8, 64, 0] && s.state.contains("air")),
+        "{blast:?}"
+    );
+    assert!(
+        blast.spawned.iter().any(|i| i.snbt.contains("farmersdelight:stove")),
+        "{blast:?}"
+    );
     // The click opens the pot's own menu, its title from the mod.
     let used = runtime
         .use_block_in_world(

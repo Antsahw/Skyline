@@ -1859,6 +1859,18 @@ impl Game<'_> {
             self.level_set(pos, self.world.air)?;
             return Ok(true);
         }
+        #[cfg(feature = "java-mods-121")]
+        if !is_tnt
+            && self.java121_exploded(
+                pos,
+                radius,
+                interaction == BlockInteraction::DestroyWithDecay,
+            )
+        {
+            self.pending.clear(pos);
+            self.level_set(pos, self.world.air)?;
+            return Ok(true);
+        }
         // Block.dropFromExplosion (only TntBlock refuses), or what the
         // block's parts answer: it gates spawnAfterBreak and the loot.
         let drops = self

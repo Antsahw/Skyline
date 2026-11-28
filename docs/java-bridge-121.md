@@ -43,13 +43,13 @@ Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon
 
 ## Milestones
 
-Overall: about 63% (2026-11-28). Each milestone's share is a rough count of its items done.
+Overall: about 64% (2026-11-28). Each milestone's share is a rough count of its items done.
 
 | | What | Done |
 |---|---|---|
 | M1 | Fabric 1.21.1 boots hidden in its own JVM and reports | 100% |
 | M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, commands, real mods | 88% |
-| M3 | Horizon's game hooked to it: content, clicks, random and scheduled ticks, break hooks, commands, items, payloads | 79% |
+| M3 | Horizon's game hooked to it: content, clicks, random and scheduled ticks, break hooks, commands, items, payloads | 83% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 48% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 5% |
 | M6 | Screens: a menu's slots and a mod's screen shown and synced | 72% |
@@ -67,7 +67,7 @@ Overall: about 63% (2026-11-28). Each milestone's share is a rough count of its 
 - [ ] advancements, scoreboard
 - [ ] chunk generator stub (the last tolerated `SERVER_STARTED` listener)
 
-### M3 (79%)
+### M3 (83%)
 - [x] feature `java-mods-121`, content from the cache or made, runtime kept
 - [x] right-click on a mod's block or item (`java121_use_block`)
 - [x] ticking the mods' block entities and the server tick events from the game loop (`tick_java121`)
@@ -75,7 +75,8 @@ Overall: about 63% (2026-11-28). Each milestone's share is a rough count of its 
 - [x] items and block entities cross in 1.21.1's form: drops read at data version 3955 and brought up (`stack_from_121`); vanilla block entities go to the mods as 26.3 writes them, not 1.20.1's (`Level121`; component names 26.3 renamed are not mapped back yet)
 - [x] recipes of vanilla types carry as 26.3 reads them (the mods' own recipe types need their runtime: M5)
 - [x] a mod block's own going before Horizon removes it (`playerWillDestroy`, `onRemove`: a container drops what it holds; `java121_before_break`); placing runs through the mods' own `useItemOn`
-- [ ] explosions, pistons and fluids moving the mods' blocks (their `onRemove` too)
+- [x] explosions take the mods' blocks by their own code (loot with the blast radius, wasExploded)
+- [ ] pistons and fluids moving the mods' blocks (their `onRemove` too)
 - [x] random ticks of the mods' blocks near the player at vanilla's density (`tick_java121_random`; a wheat plant grows in the mirror test, reading Horizon's light through `Light121`)
 - [x] scheduled block and fluid ticks the mods ask for (`scheduleTick`): kept in the runtime (`Ticks121`), run when due on each `server_tick_in_world(world, game_time)` (a button's release in the mirror test); a mod block's `onPlace` runs when its code places it. Not saved across a runtime restart yet
 - [x] payloads: the runtime's packets reach the mods' client half in the child JVM (ClientPlayNetworking receivers); Horizon's own client packets to the runtime already worked
