@@ -91,4 +91,48 @@ final class Packets121 {
             public void disconnect(Component reason) {}
         };
     }
+
+    /**
+     * A payload Horizon's server half sent the player, for the mods' client half in this JVM: decoded
+     * with the S2C codec and given to the receiver the mod registered with ClientPlayNetworking.
+     * Answers whether one took it.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static boolean clientReceive(String channel, byte[] body) {
+        ResourceLocation id = ResourceLocation.parse(channel);
+        var handler = (net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.PlayPayloadHandler)
+                net.fabricmc.fabric.impl.networking.client.ClientNetworkingImpl.PLAY.getHandler(id);
+        var registered = PayloadTypeRegistryImpl.PLAY_S2C.get(id);
+        if (handler == null || registered == null) return false;
+        var buf = new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(body), Server121.registries());
+        CustomPacketPayload payload = (CustomPacketPayload) ((net.minecraft.network.codec.StreamCodec) registered.codec()).decode(buf);
+        handler.receive(payload, new net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.Context() {
+            @Override
+            public net.minecraft.client.Minecraft client() {
+                return Screens121.minecraft();
+            }
+
+            @Override
+            public net.minecraft.client.player.LocalPlayer player() {
+                return null;
+            }
+
+            @Override
+            public PacketSender responseSender() {
+                return new PacketSender() {
+                    @Override
+                    public Packet<?> createPacket(CustomPacketPayload p) {
+                        return ServerNetworkingImpl.createS2CPacket(p);
+                    }
+
+                    @Override
+                    public void sendPacket(Packet<?> packet, PacketSendListener listener) {}
+
+                    @Override
+                    public void disconnect(Component reason) {}
+                };
+            }
+        });
+        return true;
+    }
 }

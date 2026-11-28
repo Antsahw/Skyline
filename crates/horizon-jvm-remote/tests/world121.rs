@@ -421,6 +421,9 @@ fn a_mods_payloads_go_both_ways() {
             .packets
             .is_empty()
     );
+    // What the server sent the player reaches the mods' client half: its receiver takes it.
+    assert!(runtime.client_packet("hello121:echo", &[4, b't', b'i', b'c', b'k']).unwrap());
+    assert!(!runtime.client_packet("hello121:nobody", &[0]).unwrap());
     // A channel nobody registered is not taken.
     let (taken, _) = runtime
         .receive_packet_in_world(

@@ -329,6 +329,16 @@ impl Runtime121 {
         }
     }
 
+    /// A payload Horizon's server half sent the player, for the receiver the mods' client half
+    /// registered (`ClientPlayNetworking`). Whether one took it.
+    pub fn client_packet(&mut self, channel: &str, body: &[u8]) -> Result<bool, String> {
+        let answer = self.call_with(
+            "clientPacket",
+            &[Value::Str(channel.into()), Value::Bytes(body.to_vec())],
+        )?;
+        Ok(answer == "true")
+    }
+
     /// A player is about to break the block at `at` (Horizon removes it right after): the mod
     /// block's own going (`playerWillDestroy`, `onRemove`: a container drops what it holds); what
     /// it did.

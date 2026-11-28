@@ -24,6 +24,10 @@ pub(in crate::game) const DIR: &str = "mods-java-fabric-1.21.1";
 /// The running 1.21.1 runtime, once booted.
 static RUNTIME: Mutex<Option<Runtime121>> = Mutex::new(None);
 
+/// Payloads the mods sent players, waiting for the next tick to reach the mods' client half (the
+/// runtime is locked while a call's outcome is applied).
+static PENDING_PACKETS: Mutex<Vec<horizon_jvm_remote::mirror121::Packet121>> = Mutex::new(Vec::new());
+
 /// The namespaces of the 1.21.1 mods' content.
 static NAMESPACES: RwLock<Option<HashSet<String>>> = RwLock::new(None);
 
@@ -370,6 +374,12 @@ impl super::Game<'_> {
             let Some(runtime) = guard.as_mut() else {
                 return;
             };
+            let waiting = std::mem::take(&mut *PENDING_PACKETS.lock().unwrap_or_else(|e| e.into_inner()));
+            for packet in waiting {
+                if let Err(e) = runtime.client_packet(&packet.channel, &packet.body) {
+                    log::warn!("1.21.1 mods: a payload {} didn't reach their client half: {e}", packet.channel);
+                }
+            }
             let world = Level121(super::java_mods_120::Level(self));
             let mut outcomes = Vec::new();
             if !positions.is_empty() {
@@ -518,6 +528,12 @@ impl super::Game<'_> {
     /// What a call in the 1.21.1 mods' world left for Horizon: blocks, block entities, then the
     /// items they dropped (read as 1.21.1 writes them).
     fn apply_java121(&mut self, dimension: &str, out: &horizon_jvm_remote::mirror121::Outcome) {
+        if !out.packets.is_empty() {
+            PENDING_PACKETS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .extend(out.packets.iter().cloned());
+        }
         self.apply_java120(dimension, &out.set, &out.block_entities, &[]);
         for item in &out.spawned {
             if item.dimension != dimension {

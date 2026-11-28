@@ -796,6 +796,16 @@ public final class Mirror121 {
         return new Object[] {Tints121.blocks()};
     }
 
+    /** A payload for the mods' client half (Packets121.clientReceive): whether a receiver took it. */
+    public static Object[] clientPacket(String channel, byte[] body) {
+        try {
+            return new Object[] {String.valueOf(Packets121.clientReceive(channel, body))};
+        } catch (RuntimeException | LinkageError e) {
+            System.out.println("Mirror121: a client receiver of " + channel + " failed: " + e);
+            return new Object[] {"false"};
+        }
+    }
+
     /** The mods' biome modifications as data (Worldgen121.biomeChanges). */
     public static Object[] biomeChanges() {
         return new Object[] {Worldgen121.biomeChanges()};
