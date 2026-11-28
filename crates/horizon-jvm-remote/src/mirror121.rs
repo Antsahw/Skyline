@@ -21,6 +21,9 @@ pub struct Outcome {
     /// The payloads mods sent players (`ServerPlayNetworking.send`), for Horizon to deliver to
     /// their client halves.
     pub packets: Vec<Packet121>,
+    /// The payloads the mods' client half sent (`ClientPlayNetworking.send`), for Horizon to give
+    /// the receivers of the server half (`player` is empty: whoever's client half it is).
+    pub server_packets: Vec<Packet121>,
 }
 
 /// A custom payload a mod sent a player: its channel id and the bytes of the payload as the mod's
@@ -155,6 +158,14 @@ impl Handler for InWorld<'_> {
                     motion: [0.0; 3],
                     snbt: String::new(),
                     experience: u32::try_from(int(&args, 4)?).unwrap_or(0),
+                }),
+                "serverPacket" => self.out.server_packets.push(Packet121 {
+                    player: String::new(),
+                    channel: text(&args, 1)?.to_owned(),
+                    body: match args.get(2) {
+                        Some(Value::Bytes(b)) => b.clone(),
+                        other => return Err(format!("argument 2: bytes expected, not {other:?}")),
+                    },
                 }),
                 "packet" => self.out.packets.push(Packet121 {
                     player: text(&args, 0)?.to_owned(),
@@ -412,12 +423,18 @@ impl Runtime121 {
 
     /// A payload Horizon's server half sent the player, for the receiver the mods' client half
     /// registered (`ClientPlayNetworking`). Whether one took it.
-    pub fn client_packet(&mut self, channel: &str, body: &[u8]) -> Result<bool, String> {
-        let answer = self.call_with(
-            "clientPacket",
-            &[Value::Str(channel.into()), Value::Bytes(body.to_vec())],
-        )?;
-        Ok(answer == "true")
+    pub fn client_packet(
+        &mut self,
+        world: &dyn World120,
+        channel: &str,
+        body: &[u8],
+    ) -> Result<(bool, Outcome), String> {
+        let args = [Value::Str(channel.into()), Value::Bytes(body.to_vec())];
+        let (values, outcome) = self.in_world(world, "clientPacket", &args)?;
+        match values.as_slice() {
+            [Value::Str(taken)] => Ok((taken == "true", outcome)),
+            other => Err(format!("clientPacket: unexpected answer {other:?}")),
+        }
     }
 
     /// A player is about to break the block at `at` (Horizon removes it right after): the mod

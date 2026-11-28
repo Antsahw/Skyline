@@ -93,6 +93,25 @@ final class Packets121 {
     }
 
     /**
+     * A payload a mod's client half sends (ClientPlayNetworking.send): encoded with its C2S codec
+     * and said as a `serverPacket` event, for Horizon to give the server half's receiver.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static void clientSend(CustomPacketPayload payload) {
+        ResourceLocation id = payload.type().id();
+        var registered = PayloadTypeRegistryImpl.PLAY_C2S.get(id);
+        if (registered == null) {
+            System.err.println("Mirror121: a payload " + id + " was sent with no C2S type registered");
+            return;
+        }
+        var buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), Server121.registries());
+        ((net.minecraft.network.codec.StreamCodec) registered.codec()).encode(buf, payload);
+        byte[] body = new byte[buf.readableBytes()];
+        buf.readBytes(body);
+        Mirror121.emit("serverPacket", new Object[] {"", id.toString(), body});
+    }
+
+    /**
      * A payload Horizon's server half sent the player, for the mods' client half in this JVM: decoded
      * with the S2C codec and given to the receiver the mod registered with ClientPlayNetworking.
      * Answers whether one took it.

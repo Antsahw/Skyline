@@ -32,7 +32,8 @@
     "MinecraftMixin",
     "GuiSpriteManagerMixin",
     "ModelManagerAccess",
-    "BlockEntityRenderersAccess"
+    "BlockEntityRenderersAccess",
+    "ClientPlayNetworkingMixin"
   ],
   "injectors": {
     "defaultRequire": 1

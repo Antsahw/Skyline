@@ -74,6 +74,8 @@ impl super::Game<'_> {
 /// Payloads the mods sent players, waiting for the next tick to reach the mods' client half (the
 /// runtime is locked while a call's outcome is applied).
 static PENDING_PACKETS: Mutex<Vec<horizon_jvm_remote::mirror121::Packet121>> = Mutex::new(Vec::new());
+/// What the mods' client half sent the server (`ClientPlayNetworking.send`), for their receivers.
+static PENDING_SERVER_PACKETS: Mutex<Vec<horizon_jvm_remote::mirror121::Packet121>> = Mutex::new(Vec::new());
 
 /// The namespaces of the 1.21.1 mods' content.
 static NAMESPACES: RwLock<Option<HashSet<String>>> = RwLock::new(None);
@@ -419,6 +421,8 @@ impl super::Game<'_> {
             }
         }
         let dimension = self.dim.id().to_owned();
+        let actor = self.java120_actor();
+        let actor_name = self.acting_player_name().to_owned();
         let self_time = self.world.game_time;
         let ticked = {
             let Ok(mut guard) = RUNTIME.try_lock() else {
@@ -439,14 +443,31 @@ impl super::Game<'_> {
                 }
             }
             drop(loaded);
-            let waiting = std::mem::take(&mut *PENDING_PACKETS.lock().unwrap_or_else(|e| e.into_inner()));
-            for packet in waiting {
-                if let Err(e) = runtime.client_packet(&packet.channel, &packet.body) {
-                    log::warn!("1.21.1 mods: a payload {} didn't reach their client half: {e}", packet.channel);
-                }
-            }
             let world = Level121(super::java_mods_120::Level(self));
             let mut outcomes = Vec::new();
+            let waiting = std::mem::take(&mut *PENDING_PACKETS.lock().unwrap_or_else(|e| e.into_inner()));
+            for packet in waiting {
+                match runtime.client_packet(&world, &packet.channel, &packet.body) {
+                    // What the client half did (it may send the server something back).
+                    Ok((_, out)) => outcomes.push(Ok(out)),
+                    Err(e) => log::warn!("1.21.1 mods: a payload {} didn't reach their client half: {e}", packet.channel),
+                }
+            }
+            // What their client half sent the server since: their receivers run now.
+            let sent = std::mem::take(&mut *PENDING_SERVER_PACKETS.lock().unwrap_or_else(|e| e.into_inner()));
+            for packet in sent {
+                match runtime.receive_packet_in_world(
+                    &world,
+                    (&actor, &actor_name),
+                    &dimension,
+                    &packet.channel,
+                    &packet.body,
+                ) {
+                    Ok((true, out)) => outcomes.push(Ok(out)),
+                    Ok((false, _)) => log::warn!("1.21.1 mods: no receiver took the payload {}", packet.channel),
+                    Err(e) => log::warn!("1.21.1 mods: the payload {} failed: {e}", packet.channel),
+                }
+            }
             if !positions.is_empty() {
                 outcomes.push(
                     runtime
@@ -635,6 +656,12 @@ impl super::Game<'_> {
     /// What a call in the 1.21.1 mods' world left for Horizon: blocks, block entities, then the
     /// items they dropped (read as 1.21.1 writes them).
     fn apply_java121(&mut self, dimension: &str, out: &horizon_jvm_remote::mirror121::Outcome) {
+        if !out.server_packets.is_empty() {
+            PENDING_SERVER_PACKETS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .extend(out.server_packets.iter().cloned());
+        }
         if !out.packets.is_empty() {
             PENDING_PACKETS
                 .lock()

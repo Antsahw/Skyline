@@ -948,6 +948,11 @@ public final class Mirror121 {
         }
     }
 
+    /** A payload the mods' client half sends (the mixin on ClientPlayNetworking.send). */
+    public static void clientSend(net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) {
+        Packets121.clientSend(payload);
+    }
+
     /** The mods' items drawn by their code (Render121.drawItems): {json}, textures into `dir`. */
     public static Object[] codeItems(String dir) {
         return new Object[] {Render121.drawItems(java.nio.file.Path.of(dir))};
@@ -965,11 +970,14 @@ public final class Mirror121 {
 
     /** A payload for the mods' client half (Packets121.clientReceive): whether a receiver took it. */
     public static Object[] clientPacket(String channel, byte[] body) {
+        begin0();
         try {
             return new Object[] {String.valueOf(Packets121.clientReceive(channel, body))};
         } catch (RuntimeException | LinkageError e) {
             System.out.println("Mirror121: a client receiver of " + channel + " failed: " + e);
             return new Object[] {"false"};
+        } finally {
+            finish();
         }
     }
 

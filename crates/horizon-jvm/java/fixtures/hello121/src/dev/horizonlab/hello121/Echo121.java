@@ -37,7 +37,12 @@ public final class Echo121 {
         PayloadTypeRegistry.playC2S().register(Echo.TYPE, Echo.CODEC);
         PayloadTypeRegistry.playS2C().register(Echo.TYPE, Echo.CODEC);
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(Echo.TYPE,
-                (echo, context) -> System.out.println("hello121 client got " + echo.text()));
+                (echo, context) -> {
+                    System.out.println("hello121 client got " + echo.text());
+                    if (echo.text().equals("tick")) {
+                        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new Echo("reply"));
+                    }
+                });
         ServerPlayNetworking.registerGlobalReceiver(Echo.TYPE,
                 (echo, context) -> ServerPlayNetworking.send(context.player(), new Echo("echo:" + echo.text())));
     }
