@@ -71,6 +71,17 @@ struct InWorld<'a> {
     log: crate::child::Log,
 }
 
+/// A call that reads nothing of Horizon's world (the commands' names).
+struct NoWorld;
+
+impl Handler for NoWorld {
+    fn call(&mut self, _: &mut Peer, method: &str, _: Vec<Value>) -> Result<Vec<Value>, String> {
+        Err(format!("Horizon has no {method} here"))
+    }
+
+    fn event(&mut self, _: &mut Peer, _: &str, _: Vec<Value>) {}
+}
+
 impl Handler for InWorld<'_> {
     fn call(&mut self, _: &mut Peer, method: &str, args: Vec<Value>) -> Result<Vec<Value>, String> {
         let dimension = text(&args, 0)?;
@@ -324,6 +335,66 @@ impl Runtime121 {
         ];
         let (_, outcome) = self.in_world(world, "afterBreak", &args)?;
         Ok(outcome)
+    }
+
+    /// Runs a command (no slash) as a player at `at`, with the commands the game and the mods
+    /// registered: its result (0 for a failure), what it said to the player (as JSON texts), and
+    /// what it did.
+    pub fn command_in_world(
+        &mut self,
+        world: &dyn World120,
+        player: (&str, &str),
+        dimension: &str,
+        at: [f64; 3],
+        permission: i32,
+        command: &str,
+    ) -> Result<(i32, Vec<String>, Outcome), String> {
+        let args = [
+            Value::Str(player.0.into()),
+            Value::Str(player.1.into()),
+            Value::Str(dimension.into()),
+            Value::F64(at[0]),
+            Value::F64(at[1]),
+            Value::F64(at[2]),
+            Value::I32(permission),
+            Value::Str(command.into()),
+        ];
+        let (values, outcome) = self.in_world(world, "command", &args)?;
+        let Some((Value::I32(result), said)) = values.split_first() else {
+            return Err(format!("command: unexpected answer {values:?}"));
+        };
+        let said = said
+            .iter()
+            .filter_map(|v| match v {
+                Value::Str(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect();
+        Ok((*result, said, outcome))
+    }
+
+    /// The names of the commands the game and the mods registered.
+    pub fn command_names(&mut self) -> Result<Vec<String>, String> {
+        match self
+            .call_values_with("commandNames", &[], &mut NoWorld)?
+            .as_slice()
+        {
+            [Value::Str(names)] => Ok(names.split_whitespace().map(str::to_owned).collect()),
+            other => Err(format!("commandNames: unexpected answer {other:?}")),
+        }
+    }
+
+    /// `names` as a root of the data generator's commands report (the form Horizon's command
+    /// tree is in), their mods' own argument types as greedy strings.
+    pub fn command_tree(&mut self, names: &[String]) -> Result<serde_json::Value, String> {
+        let args = [Value::Str(names.join(" "))];
+        match self
+            .call_values_with("commandTree", &args, &mut NoWorld)?
+            .as_slice()
+        {
+            [Value::Str(json)] => serde_json::from_str(json).map_err(|e| e.to_string()),
+            other => Err(format!("commandTree: unexpected answer {other:?}")),
+        }
     }
 
     /// One server tick in Horizon's world: Fabric's start and end tick events of the server and its

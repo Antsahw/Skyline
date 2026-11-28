@@ -1,0 +1,25 @@
+package dev.horizonlab.platform121.mixin;
+
+import net.minecraft.server.level.ServerChunkCache;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+/**
+ * The only chunk caches in this runtime are the mirror levels' hollow ones (Mirror121): chunks are
+ * Horizon's, so a position is always "there" for a mod that asks (a command, a feature), and no
+ * chunk object is ever handed out.
+ */
+@Mixin(ServerChunkCache.class)
+public abstract class ServerChunkCacheMixin {
+    @Inject(method = "hasChunk", at = @At("HEAD"), cancellable = true)
+    private void horizon$hasChunk(int x, int z, CallbackInfoReturnable<Boolean> cir) {
+        cir.setReturnValue(true);
+    }
+
+    @Inject(method = "getChunkNow", at = @At("HEAD"), cancellable = true)
+    private void horizon$chunkNow(int x, int z, CallbackInfoReturnable<net.minecraft.world.level.chunk.LevelChunk> cir) {
+        cir.setReturnValue(null);
+    }
+}

@@ -43,12 +43,12 @@ Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon
 
 ## Milestones
 
-Overall: about 41% (2026-11-28). Each milestone's share is a rough count of its items done.
+Overall: about 43% (2026-11-28). Each milestone's share is a rough count of its items done.
 
 | | What | Done |
 |---|---|---|
 | M1 | Fabric 1.21.1 boots hidden in its own JVM and reports | 100% |
-| M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, real mods | 80% |
+| M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, commands, real mods | 83% |
 | M3 | Horizon's game hooked to it: content, clicks, ticks, menus, items, payloads | 50% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 0% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 5% |
@@ -56,14 +56,15 @@ Overall: about 41% (2026-11-28). Each milestone's share is a rough count of its 
 | M7 | NeoForge 1.21.1 as another child | 0% |
 | M8 | A real pack played end to end; performance; the bugs that shows | 0% |
 
-### M2 (80%)
+### M2 (83%)
 - [x] carry-over of content, block/block entity mirror, server and data packs, players, game-mode use
 - [x] block/block entity ticks, menus and clicks, item and xp drops, payload networking, lifecycle events
 - [x] block states Horizon lacks (both ways)
 - [ ] mob entities in the mirror, entity reads/writes
 - [ ] fluids, redstone power, neighbour updates out to Horizon
 - [x] sounds and particles the mods' code plays (the lever's click reaches Horizon's `play_sound`)
-- [ ] advancements, scoreboard, commands mods register
+- [x] commands: the game's and the mods' run as a player in Horizon's world (`command_in_world`: result, what it said, what it did); their names and tree (`command_names`, `command_tree`) for Horizon's command tree; a hollow chunk cache answers `hasChunk`
+- [ ] advancements, scoreboard
 - [ ] chunk generator stub (the last tolerated `SERVER_STARTED` listener)
 
 ### M3 (50%)
@@ -76,6 +77,7 @@ Overall: about 41% (2026-11-28). Each milestone's share is a rough count of its 
 - [ ] the mods' own break and place hooks (`onRemove`, `setPlacedBy`) and their drops
 - [ ] block ticks and random ticks
 - [ ] payloads: Horizon's players' packets to the runtime, and the runtime's to them
+- [ ] commands in the client: a player's line for a mod's command, the tree merged into Horizon's, what it said shown in chat
 - [ ] a game test of the whole path (needs a machine that builds the client)
 
 ### M4 (0%) rendering: block/item models from the jars' assets, block entity renderers, colour tints

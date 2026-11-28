@@ -605,6 +605,111 @@ public final class Mirror121 {
         emit("particles", new Object[] {dimension(level), text, x, y, z, count, dx, dy, dz, speed});
     }
 
+    /**
+     * Runs a command (without the slash) as a player at a position, with the commands the game and
+     * the mods registered. Answers the command's result (0 for a failure), then what it said to the
+     * player as JSON texts, one per element.
+     */
+    public static Object[] command(String uuid, String name, String dimension, double x, double y, double z,
+            int permission, String command) {
+        begin0();
+        ServerLevel level = level(dimension);
+        var player = player(uuid, name, level);
+        var said = new java.util.ArrayList<String>();
+        var source = new net.minecraft.commands.CommandSource() {
+            @Override public void sendSystemMessage(net.minecraft.network.chat.Component text) {
+                said.add(net.minecraft.network.chat.Component.Serializer.toJson(text, Registries121.provider()));
+            }
+            @Override public boolean acceptsSuccess() { return true; }
+            @Override public boolean acceptsFailure() { return true; }
+            @Override public boolean shouldInformAdmins() { return false; }
+        };
+        var stack = new net.minecraft.commands.CommandSourceStack(source, new net.minecraft.world.phys.Vec3(x, y, z),
+                net.minecraft.world.phys.Vec2.ZERO, level, permission, name,
+                net.minecraft.network.chat.Component.literal(name), Server121.server(), player);
+        int result = 0;
+        try {
+            result = Server121.server().getCommands().getDispatcher().execute(command, stack);
+        } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
+            said.add(net.minecraft.network.chat.Component.Serializer.toJson(
+                    net.minecraft.network.chat.Component.literal(e.getMessage()).withStyle(net.minecraft.ChatFormatting.RED),
+                    Registries121.provider()));
+        }
+        finish();
+        var out = new Object[1 + said.size()];
+        out[0] = result;
+        for (int i = 0; i < said.size(); i++) out[1 + i] = said.get(i);
+        return out;
+    }
+
+    /** The names of the commands the game and the mods registered, space separated. */
+    public static Object[] commandNames() {
+        var names = new java.util.TreeSet<String>();
+        Server121.server().getCommands().getDispatcher().getRoot().getChildren().forEach(n -> names.add(n.getName()));
+        return new Object[] {String.join(" ", names)};
+    }
+
+    /**
+     * These commands as a root of the data generator's commands report, the form Horizon's command
+     * tree is in ({@code {"type": "root", "children": {...}}}). An argument of a mod's own type is
+     * sent as a greedy string: the player's game still parses the line, and the command checks it
+     * when it runs.
+     */
+    public static Object[] commandTree(String names) {
+        var dispatcher = Server121.server().getCommands().getDispatcher();
+        var root = new com.google.gson.JsonObject();
+        root.addProperty("type", "root");
+        var children = new com.google.gson.JsonObject();
+        for (String name : names.split(" ")) {
+            var node = dispatcher.getRoot().getChild(name);
+            if (node == null) continue;
+            try {
+                var json = net.minecraft.commands.synchronization.ArgumentUtils.serializeNodeToJson(dispatcher, node);
+                vanillaParsers(json);
+                children.add(name, json);
+            } catch (Throwable t) {
+                System.err.println("Mirror121: command /" + name + " can't be sent to the players: " + t);
+                children.add(name, anyArguments());
+            }
+        }
+        root.add("children", children);
+        return new Object[] {root.toString()};
+    }
+
+    private static com.google.gson.JsonObject anyArguments() {
+        var literal = new com.google.gson.JsonObject();
+        literal.addProperty("type", "literal");
+        literal.addProperty("executable", true);
+        var argument = new com.google.gson.JsonObject();
+        argument.addProperty("type", "argument");
+        argument.addProperty("parser", "brigadier:string");
+        var properties = new com.google.gson.JsonObject();
+        properties.addProperty("type", "greedy");
+        argument.add("properties", properties);
+        argument.addProperty("executable", true);
+        var children = new com.google.gson.JsonObject();
+        children.add("arguments", argument);
+        literal.add("children", children);
+        return literal;
+    }
+
+    private static void vanillaParsers(com.google.gson.JsonObject node) {
+        if (node.has("parser")) {
+            String parser = node.get("parser").getAsString();
+            if (!parser.startsWith("minecraft:") && !parser.startsWith("brigadier:")) {
+                node.addProperty("parser", "brigadier:string");
+                var properties = new com.google.gson.JsonObject();
+                properties.addProperty("type", "greedy");
+                node.add("properties", properties);
+            }
+        }
+        if (node.has("children")) {
+            for (var entry : node.getAsJsonObject("children").entrySet()) {
+                vanillaParsers(entry.getValue().getAsJsonObject());
+            }
+        }
+    }
+
     private static final Map<net.minecraft.server.level.ServerPlayer, net.minecraft.network.chat.Component> TITLES = new java.util.IdentityHashMap<>();
 
     public static synchronized void menuTitle(net.minecraft.server.level.ServerPlayer player, net.minecraft.network.chat.Component title) {

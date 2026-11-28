@@ -103,6 +103,38 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
     assert!(used.outcome.set[0].state.contains("powered=true"));
     // The lever's click is a sound for Horizon to play.
     assert_eq!(*world.sounds.borrow(), ["minecraft:block.lever.click"]);
+    // The game's own commands run in Horizon's world: a command's blocks and words come back.
+    let (result, said, ran) = runtime
+        .command_in_world(
+            &world,
+            ("11111111-2222-3333-4444-555555555555", "Tester"),
+            overworld,
+            [0.0, 64.0, 0.0],
+            4,
+            "setblock 3 70 3 minecraft:stone",
+        )
+        .unwrap();
+    assert_eq!(result, 1, "{said:?}");
+    assert_eq!(ran.set.len(), 1, "{ran:?}");
+    assert_eq!(ran.set[0].pos, [3, 70, 3]);
+    let (failed, said, _) = runtime
+        .command_in_world(
+            &world,
+            ("11111111-2222-3333-4444-555555555555", "Tester"),
+            overworld,
+            [0.0, 64.0, 0.0],
+            4,
+            "nonsense",
+        )
+        .unwrap();
+    assert_eq!(failed, 0);
+    assert!(!said.is_empty());
+    // The command tree Horizon merges into its own.
+    let names = runtime.command_names().unwrap();
+    assert!(names.iter().any(|n| n == "setblock"), "{names:?}");
+    let tree = runtime.command_tree(&["setblock".to_string()]).unwrap();
+    assert_eq!(tree["type"], "root");
+    assert!(tree["children"]["setblock"].is_object(), "{tree}");
     // A break event with no listener changes nothing.
     let broke = runtime
         .after_break_in_world(

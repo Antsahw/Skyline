@@ -103,6 +103,9 @@ public final class Boot121 implements RemoteRuntime {
             case "place":
             case "useBlock":
             case "afterBreak":
+            case "command":
+            case "commandNames":
+            case "commandTree":
             case "serverTick":
             case "receivePacket":
             case "takeEvents":
