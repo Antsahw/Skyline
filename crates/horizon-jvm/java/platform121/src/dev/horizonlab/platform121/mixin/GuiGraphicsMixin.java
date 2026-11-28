@@ -226,6 +226,14 @@ public abstract class GuiGraphicsMixin {
         }
     }
 
+    /** Whether a point is inside the clip: a widget asks to know whether it is hovered. */
+    @Inject(method = "containsPointInScissor(II)Z", at = @At("HEAD"), cancellable = true)
+    private void horizon$inScissor(int x, int y, CallbackInfoReturnable<Boolean> cir) {
+        if (Graphics121.current() != null) {
+            cir.setReturnValue(true);
+        }
+    }
+
     @Inject(method = "enableScissor(IIII)V", at = @At("HEAD"), cancellable = true)
     private void horizon$scissor(int x0, int y0, int x1, int y1, CallbackInfo ci) {
         Graphics121 to = Graphics121.current();

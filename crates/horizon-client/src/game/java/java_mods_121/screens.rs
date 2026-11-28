@@ -99,6 +99,20 @@ impl super::super::Game<'_> {
             Some(Some(Ok(frame))) => frame,
             Some(Some(Err(e))) => {
                 failed_once("drawing", &e);
+                // The screen can't be shown: its menu closes, so the player is not left in a
+                // menu they cannot see.
+                if let Ok(mut guard) = RUNTIME.lock() {
+                    if let Some(runtime) = guard.as_mut() {
+                        let _ = self.as_guest(conn, |g| {
+                            runtime.screen_input(
+                                &Level121(super::super::java_mods_120::Level(g)),
+                                &uuid,
+                                "[]",
+                                r#"{"kind": "close"}"#,
+                            )
+                        });
+                    }
+                }
                 None
             }
         };

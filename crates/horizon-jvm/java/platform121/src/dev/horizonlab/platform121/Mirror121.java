@@ -59,6 +59,16 @@ public final class Mirror121 {
     private static final Map<Level, Map<Long, BlockState>> READS = new java.util.IdentityHashMap<>();
 
     /** This call's block entities, per level, by packed position: one object per position. */
+    private record Held(Level level, long key, BlockEntity entity) {}
+
+    /** The block entity each player's open menu was opened on, kept across calls. */
+    private static final Map<java.util.UUID, Held> HELD = new HashMap<>();
+
+    /** A player's menu closed: its block entity is Horizon's again at the next call. */
+    static synchronized void release(java.util.UUID player) {
+        HELD.remove(player);
+    }
+
     private static final Map<Level, Map<Long, BlockEntity>> ENTITIES = new java.util.IdentityHashMap<>();
     /** Positions this call asked Horizon about and found nothing at. */
     private static final Map<Level, Set<Long>> NO_ENTITY = new java.util.IdentityHashMap<>();
@@ -235,6 +245,16 @@ public final class Mirror121 {
             WRITES.clear();
             ENTITIES.clear();
             ENTITY_NBT.clear();
+            // The block entity an open menu was made for stays the same object: a machine's
+            // menu is valid only while its block entity is the level's (RebornCore's checks).
+            for (var held : HELD.values()) {
+                ENTITIES.computeIfAbsent(held.level(), l -> new HashMap<>()).put(held.key(), held.entity());
+                try {
+                    ENTITY_NBT.put(held.entity(), held.entity().saveWithFullMetadata(Registries121.provider()).toString());
+                } catch (RuntimeException e) {
+                    // Emitted again at the call's end, as any block entity not seen before.
+                }
+            }
         }
         READS.clear();
         NO_ENTITY.clear();
@@ -581,6 +601,9 @@ public final class Mirror121 {
         if (player.containerMenu != menuBefore && player.containerMenu != player.inventoryMenu) {
             var type = player.containerMenu.getType();
             menu = String.valueOf(BuiltInRegistries.MENU.getKey(type));
+            var made = ENTITIES.get(level);
+            var onBlock = made == null ? null : made.get(key(new BlockPos(x, y, z)));
+            if (onBlock != null) HELD.put(player.getUUID(), new Held(level, key(new BlockPos(x, y, z)), onBlock));
             var named = TITLES.get(player);
             title = named == null ? "" : net.minecraft.network.chat.Component.Serializer.toJson(named, Registries121.provider());
         }

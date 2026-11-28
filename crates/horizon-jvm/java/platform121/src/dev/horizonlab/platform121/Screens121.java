@@ -25,6 +25,8 @@ public final class Screens121 {
         return graphics;
     }
 
+    private static final java.util.Set<String> NO_SCREEN = new java.util.HashSet<>();
+
     private static net.minecraft.client.Minecraft minecraft;
 
     /** The client: allocated, never constructed. Its font measures and nothing else. */
@@ -183,7 +185,14 @@ public final class Screens121 {
             return screen != null;
         }
         Object constructor = dev.horizonlab.platform121.mixin.MenuScreensAccess.horizon$screens().get(menu.getType());
-        if (constructor == null) return false;
+        if (constructor == null) {
+            if (NO_SCREEN.add(String.valueOf(net.minecraft.core.registries.BuiltInRegistries.MENU.getKey(menu.getType())))) {
+                System.out.println("Screens121: no screen registered for "
+                        + net.minecraft.core.registries.BuiltInRegistries.MENU.getKey(menu.getType()) + " ("
+                        + dev.horizonlab.platform121.mixin.MenuScreensAccess.horizon$screens().size() + " screens are)");
+            }
+            return false;
+        }
         var title = java.util.Objects.requireNonNullElse(Mirror121.titleOf(player), net.minecraft.network.chat.Component.empty());
         try {
             var screen = (net.minecraft.client.gui.screens.Screen) constructorOf(constructor)
@@ -200,26 +209,41 @@ public final class Screens121 {
         }
     }
 
-    /** The method that makes a screen from a menu: the one abstract method taking three arguments. */
+    /** The method that makes a screen from a menu: the method taking any menu, the inventory and the title. */
     private static java.lang.reflect.Method constructorOf(Object constructor) {
         for (Class<?> type = constructor.getClass(); type != null; type = type.getSuperclass()) {
             for (Class<?> each : type.getInterfaces()) {
                 for (var method : each.getMethods()) {
-                    if (java.lang.reflect.Modifier.isAbstract(method.getModifiers())
-                            && method.getParameterCount() == 3) {
+                    var types = method.getParameterTypes();
+                    // The one taking any menu: abstract on vanilla's interface, a default bridge
+                    // on a mod's own that narrows the menu's type (Tech Reborn's GuiFactory).
+                    if (types.length == 3 && types[0] == net.minecraft.world.inventory.AbstractContainerMenu.class
+                            && types[1] == net.minecraft.world.entity.player.Inventory.class
+                            && types[2] == net.minecraft.network.chat.Component.class) {
                         method.setAccessible(true);
                         return method;
                     }
                 }
             }
         }
-        throw new IllegalStateException("no screen constructor on " + constructor.getClass());
+        StringBuilder shapes = new StringBuilder();
+        for (Class<?> type = constructor.getClass(); type != null; type = type.getSuperclass()) {
+            for (Class<?> each : type.getInterfaces()) {
+                for (var method : each.getMethods()) {
+                    shapes.append(' ').append(each.getName()).append('.').append(method.getName())
+                            .append(java.util.Arrays.toString(method.getParameterTypes()));
+                }
+            }
+        }
+        throw new IllegalStateException("no screen constructor on " + constructor.getClass() + ":" + shapes);
     }
 
     /** One frame of `player`'s open screen as Horizon's screen operations (JSON), or null. */
     public static String frame(ServerPlayer player, int width, int height, int mouseX, int mouseY) {
         var menu = player.containerMenu;
         if (menu != null && menu != player.inventoryMenu && !menu.stillValid(player)) {
+            System.out.println("Screens121: " + net.minecraft.core.registries.BuiltInRegistries.MENU.getKey(menu.getType())
+                    + " is no longer valid for " + player.getName().getString() + " at " + player.position());
             close(player);
             return null;
         }
@@ -239,6 +263,7 @@ public final class Screens121 {
      * carried on the cursor goes back into the inventory.
      */
     public static void close(ServerPlayer player) {
+        Mirror121.release(player.getUUID());
         SCREENS.remove(player.getUUID());
         MADE_FOR.remove(player.getUUID());
         if (player.containerMenu != null && player.containerMenu != player.inventoryMenu) {

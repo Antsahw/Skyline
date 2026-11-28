@@ -25,7 +25,11 @@
     "GlStateManagerMixin",
     "RenderSystemMixin",
     "InputConstantsMixin",
-    "AbstractContainerScreenMixin"
+    "AbstractContainerScreenMixin",
+    "RecipeBookComponentMixin",
+    "TextureAtlasSpriteAccess",
+    "SpriteContentsAccess",
+    "MinecraftMixin"
   ],
   "injectors": {
     "defaultRequire": 1

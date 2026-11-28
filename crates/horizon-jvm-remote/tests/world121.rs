@@ -314,6 +314,32 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         .clone()
         .unwrap_or_else(|| panic!("the pot opened a menu: {used:?}"));
     assert_eq!(menu.0, "farmersdelight:cooking_pot");
+    // And the mod's own screen draws it: its texture, in the frame.
+    let none = horizon_jvm_remote::mirror120::inventory_json(&[]);
+    let frame = runtime
+        .screen_frame(&world, "11111111-2222-3333-4444-555555555555", &none, [0.5, 65.0, 2.5], (427, 240), (10, 10))
+        .unwrap()
+        .expect("the pot has a screen");
+    println!("pot screen: {frame}");
+    assert!(frame.contains("farmersdelight"), "{frame}");
+    // Tech Reborn's iron furnace opens its menu too; its screen needs RebornCore's theme, a
+    // client resource the headless client does not reload yet (docs/java-bridge-121.md, M6).
+    let furnace_used = runtime
+        .use_block_in_world(
+            &world,
+            ("11111111-2222-3333-4444-555555555555", "Tester"),
+            overworld,
+            [4, 64, 0],
+            "minecraft:air",
+            0,
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        furnace_used.menu.as_ref().map(|m| m.0.as_str()),
+        Some("techreborn:iron_furnace"),
+        "{furnace_used:?}"
+    );
     // Tech Reborn's iron furnace and Farmer's Delight's stove tick without failing.
     for (state, at) in [(furnace, [4, 64, 0]), (stove, [8, 64, 0])] {
         let (ticked, _) = runtime
