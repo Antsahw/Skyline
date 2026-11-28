@@ -240,7 +240,7 @@ public final class Mirror121 {
         BlockState state = read.get(k);
         if (state == null) {
             Object[] answer = call.apply("blockState", new Object[] {dimension(level), pos.getX(), pos.getY(), pos.getZ()});
-            state = answer == null || answer.length == 0 ? Blocks.AIR.defaultBlockState() : state((String) answer[0]);
+            state = answer == null || answer.length == 0 || !(answer[0] instanceof String name) ? Blocks.AIR.defaultBlockState() : state(name);
             read.put(k, state);
         }
         return state;

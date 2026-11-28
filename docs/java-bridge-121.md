@@ -186,3 +186,13 @@ blocks' own tickers (`tickBlockEntities`; a furnace with ore and coal lights its
 (`tickBlocks`; a lit lamp switches off). A click that opens a menu reports its type and title
 (a chest: `minecraft:generic_9x3`), for Horizon's screen. Clicks inside the open menu run through vanilla's `clicked` (a shift-click moves a chest's diamonds out). Items a mod drops (`addFreshEntity`) and experience become `spawnItem`/`spawnXp` events for Horizon (the stack as the game saves it, components included). Next: mob entities,
 then M3 (networking, rendering).
+
+## M2 progress: Horizon's side of the mirror
+
+`mirror121.rs`: while the runtime runs a call in the world it asks Horizon for the blocks and block
+entities it reads (`World120`, the same trait as 1.20.1's) and tells it what the mods did, returned
+as an `Outcome` (blocks set, block entities changed, items and experience dropped).
+`place_in_world`, `use_block_in_world` (with the menu it opened) and `tick_block_entities_in_world`
+are tested against a fake world (`tests/world121.rs`): a click on Horizon's lever comes back as a
+`setBlock ... powered=true`. Still to do on Horizon's side: converting 26.3's state names to
+1.21.1's and back, and calling these from the game loop.

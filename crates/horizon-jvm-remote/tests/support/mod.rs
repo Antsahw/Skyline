@@ -86,3 +86,31 @@ pub fn config(name: &str, args: &[&str]) -> Option<(Config, Lines)> {
 }
 
 pub use child::spawn;
+
+/// The bridge's `remote` and `r121` classes, compiled into the target folder.
+pub fn bridge_classes_121(name: &str) -> Option<PathBuf> {
+    let home = java_home()?;
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("bridge121-classes-{name}"));
+    let _ = std::fs::remove_dir_all(&out);
+    let mut sources = Vec::new();
+    for dir in ["remote", "r121"] {
+        let dir = manifest
+            .join("../horizon-jvm/java/dev/horizonlab/bridge")
+            .join(dir);
+        for entry in std::fs::read_dir(dir).ok()? {
+            let path = entry.ok()?.path();
+            if path.extension().is_some_and(|e| e == "java") {
+                sources.push(path);
+            }
+        }
+    }
+    let status = std::process::Command::new(home.join("bin/javac"))
+        .args(["--release", "17", "-proc:none", "-nowarn", "-d"])
+        .arg(&out)
+        .args(&sources)
+        .status()
+        .ok()?;
+    assert!(status.success(), "javac failed");
+    Some(out)
+}

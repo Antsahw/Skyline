@@ -1,0 +1,237 @@
+//! Horizon's side of the 1.21.1 world mirror (docs/java-bridge-121.md, M2): while the runtime
+//! runs a call in the world (a block placed, a block used, block entities ticked) it asks
+//! Horizon for the blocks and block entities it reads ([`World120`], the same trait as 1.20.1's:
+//! the answers are by block state name), and tells it what the mods' code did (blocks set, block
+//! entities changed, items dropped), which comes back as an [`Outcome`] for Horizon to apply.
+//!
+//! The names of states are 1.21.1's (`BlockStateParser`'s spelling); 26.3's are Horizon's own to
+//! convert, as they are for 1.20.1.
+
+use crate::boot121::Runtime121;
+use crate::mirror120::{SetBlock, SetBlockEntity, SpawnItem, World120};
+use crate::peer::{Handler, Peer};
+use crate::wire::Value;
+
+/// What the mods' code did during a call, in order, for Horizon to apply.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Outcome {
+    pub set: Vec<SetBlock>,
+    pub block_entities: Vec<SetBlockEntity>,
+    pub spawned: Vec<SpawnItem>,
+}
+
+/// A player's use of an item on a block: the game's result and what the call did.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Used121 {
+    /// 0 passed (Horizon may try the item's own use), 1 consumed, 2 consumed with the arm swung.
+    pub result: i32,
+    /// The held item after, and its count.
+    pub item: String,
+    pub count: i32,
+    /// The menu the click opened (its type, its title as JSON), if one.
+    pub menu: Option<(String, String)>,
+    pub outcome: Outcome,
+}
+
+fn int(args: &[Value], i: usize) -> Result<i32, String> {
+    match args.get(i) {
+        Some(Value::I32(v)) => Ok(*v),
+        other => Err(format!("argument {i}: an int expected, not {other:?}")),
+    }
+}
+
+fn float(args: &[Value], i: usize) -> Result<f64, String> {
+    match args.get(i) {
+        Some(Value::F64(v)) => Ok(*v),
+        other => Err(format!("argument {i}: a double expected, not {other:?}")),
+    }
+}
+
+fn text(args: &[Value], i: usize) -> Result<&str, String> {
+    args.get(i)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("argument {i}: text expected"))
+}
+
+struct InWorld<'a> {
+    world: &'a dyn World120,
+    out: Outcome,
+    log: crate::child::Log,
+}
+
+impl Handler for InWorld<'_> {
+    fn call(&mut self, _: &mut Peer, method: &str, args: Vec<Value>) -> Result<Vec<Value>, String> {
+        let dimension = text(&args, 0)?;
+        match method {
+            "blockState" => {
+                let (x, y, z) = (int(&args, 1)?, int(&args, 2)?, int(&args, 3)?);
+                Ok(vec![
+                    self.world
+                        .block_state(dimension, x, y, z)
+                        .map_or(Value::Null, Value::Str),
+                ])
+            }
+            "blockEntity" => {
+                let (x, y, z) = (int(&args, 1)?, int(&args, 2)?, int(&args, 3)?);
+                Ok(vec![
+                    self.world
+                        .block_entity(dimension, x, y, z)
+                        .map_or(Value::Null, Value::Str),
+                ])
+            }
+            _ => Err(format!("Horizon has no {method} for 1.21.1 mods yet")),
+        }
+    }
+
+    fn event(&mut self, _: &mut Peer, method: &str, args: Vec<Value>) {
+        let parsed: Result<(), String> = (|| {
+            match method {
+                "log" => {
+                    if let Some(line) = args.first().and_then(Value::as_str) {
+                        (self.log)(&format!("[fabric-1.21.1] {line}"));
+                    }
+                }
+                "setBlock" => self.out.set.push(SetBlock {
+                    dimension: text(&args, 0)?.to_owned(),
+                    pos: [int(&args, 1)?, int(&args, 2)?, int(&args, 3)?],
+                    state: text(&args, 4)?.to_owned(),
+                    flags: int(&args, 5)?,
+                }),
+                "setBlockEntity" => self.out.block_entities.push(SetBlockEntity {
+                    dimension: text(&args, 0)?.to_owned(),
+                    pos: [int(&args, 1)?, int(&args, 2)?, int(&args, 3)?],
+                    snbt: text(&args, 4)?.to_owned(),
+                }),
+                "spawnItem" => self.out.spawned.push(SpawnItem {
+                    dimension: text(&args, 0)?.to_owned(),
+                    pos: [float(&args, 1)?, float(&args, 2)?, float(&args, 3)?],
+                    motion: [float(&args, 4)?, float(&args, 5)?, float(&args, 6)?],
+                    snbt: text(&args, 7)?.to_owned(),
+                    experience: 0,
+                }),
+                "spawnXp" => self.out.spawned.push(SpawnItem {
+                    dimension: text(&args, 0)?.to_owned(),
+                    pos: [float(&args, 1)?, float(&args, 2)?, float(&args, 3)?],
+                    motion: [0.0; 3],
+                    snbt: String::new(),
+                    experience: u32::try_from(int(&args, 4)?).unwrap_or(0),
+                }),
+                _ => {}
+            }
+            Ok(())
+        })();
+        if let Err(e) = parsed {
+            (self.log)(&format!("[fabric-1.21.1] a {method} unread: {e}"));
+        }
+    }
+}
+
+impl Runtime121 {
+    fn in_world(
+        &mut self,
+        world: &dyn World120,
+        command: &str,
+        args: &[Value],
+    ) -> Result<(Vec<Value>, Outcome), String> {
+        let mut handler = InWorld {
+            world,
+            out: Outcome::default(),
+            log: self.log(),
+        };
+        let values = self.call_values_with(command, args, &mut handler)?;
+        Ok((values, handler.out))
+    }
+
+    /// Places a block state (by name) in Horizon's world through the level's own `setBlock`, as a
+    /// mod's code does; whether it changed, and what the call did.
+    pub fn place_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        at: [i32; 3],
+        state: &str,
+    ) -> Result<(bool, Outcome), String> {
+        let args = [
+            Value::Str(dimension.into()),
+            Value::I32(at[0]),
+            Value::I32(at[1]),
+            Value::I32(at[2]),
+            Value::Str(state.into()),
+        ];
+        let (values, outcome) = self.in_world(world, "place", &args)?;
+        match values.as_slice() {
+            [Value::Str(changed)] => Ok((changed == "true", outcome)),
+            other => Err(format!("place: unexpected answer {other:?}")),
+        }
+    }
+
+    /// One tick of the block entities at `positions` in Horizon's world, with their blocks' own
+    /// tickers; how many were ticked, and what the ticks did.
+    pub fn tick_block_entities_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        positions: &[[i32; 3]],
+    ) -> Result<(i32, Outcome), String> {
+        let flat: Vec<i32> = positions.iter().flatten().copied().collect();
+        let args = [Value::Str(dimension.into()), Value::I32s(flat)];
+        let (values, outcome) = self.in_world(world, "tickBlockEntities", &args)?;
+        match values.as_slice() {
+            [Value::I32(n)] => Ok((*n, outcome)),
+            other => Err(format!("tickBlockEntities: unexpected answer {other:?}")),
+        }
+    }
+
+    /// A player uses `item` on the block at `at` (its top face) in Horizon's world, through the
+    /// game's own game mode; the result, the menu it opened, and what the call did.
+    #[allow(clippy::too_many_arguments)]
+    pub fn use_block_in_world(
+        &mut self,
+        world: &dyn World120,
+        player: (&str, &str),
+        dimension: &str,
+        at: [i32; 3],
+        item: &str,
+        count: i32,
+        creative: bool,
+    ) -> Result<Used121, String> {
+        let args = [
+            Value::Str(player.0.into()),
+            Value::Str(player.1.into()),
+            Value::Str(dimension.into()),
+            Value::I32(at[0]),
+            Value::I32(at[1]),
+            Value::I32(at[2]),
+            Value::I32(1),
+            Value::F64(f64::from(at[0]) + 0.5),
+            Value::F64(f64::from(at[1]) + 1.0),
+            Value::F64(f64::from(at[2]) + 0.5),
+            Value::I32(0),
+            Value::Str(item.into()),
+            Value::I32(count),
+            Value::Bool(creative),
+            Value::F64(f64::from(at[0]) + 0.5),
+            Value::F64(f64::from(at[1]) + 1.0),
+            Value::F64(f64::from(at[2]) + 2.5),
+            Value::F64(0.0),
+            Value::F64(0.0),
+        ];
+        let (values, outcome) = self.in_world(world, "useBlock", &args)?;
+        match values.as_slice() {
+            [
+                Value::I32(result),
+                Value::Str(item),
+                Value::I32(count),
+                Value::Str(menu),
+                Value::Str(title),
+            ] => Ok(Used121 {
+                result: *result,
+                item: item.clone(),
+                count: *count,
+                menu: (!menu.is_empty()).then(|| (menu.clone(), title.clone())),
+                outcome,
+            }),
+            other => Err(format!("useBlock: unexpected answer {other:?}")),
+        }
+    }
+}

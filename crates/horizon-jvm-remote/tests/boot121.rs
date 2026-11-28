@@ -12,34 +12,6 @@ use horizon_jvm_remote::boot121;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// The bridge's `remote` and `r121` classes, compiled into the target folder.
-fn bridge_classes(name: &str) -> Option<PathBuf> {
-    let home = support::java_home()?;
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("bridge121-classes-{name}"));
-    let _ = std::fs::remove_dir_all(&out);
-    let mut sources = Vec::new();
-    for dir in ["remote", "r121"] {
-        let dir = manifest
-            .join("../horizon-jvm/java/dev/horizonlab/bridge")
-            .join(dir);
-        for entry in std::fs::read_dir(dir).ok()? {
-            let path = entry.ok()?.path();
-            if path.extension().is_some_and(|e| e == "java") {
-                sources.push(path);
-            }
-        }
-    }
-    let status = std::process::Command::new(home.join("bin/javac"))
-        .args(["--release", "17", "-proc:none", "-nowarn", "-d"])
-        .arg(&out)
-        .args(&sources)
-        .status()
-        .ok()?;
-    assert!(status.success(), "javac failed");
-    Some(out)
-}
-
 /// fetch120.py's folder for 1.21.1, or `None` (and a note) without one.
 fn cache() -> Option<PathBuf> {
     let cache = std::env::var_os("HORIZON_121_CACHE")
@@ -82,7 +54,7 @@ fn config(cache: PathBuf, bridge: PathBuf, game: PathBuf, lines: Lines) -> Fabri
 #[test]
 fn fabric_1_21_1_boots_in_its_own_jvm_and_reports() {
     let Some(cache) = cache() else { return };
-    let Some(bridge) = bridge_classes("boots") else {
+    let Some(bridge) = support::bridge_classes_121("boots") else {
         eprintln!("no JDK (skipping)");
         return;
     };
@@ -160,7 +132,7 @@ fn the_content_facts_carry_items_as_their_default_components() {
     let Some(platform) = platform(&cache) else {
         return;
     };
-    let Some(bridge) = bridge_classes("facts") else {
+    let Some(bridge) = support::bridge_classes_121("facts") else {
         return;
     };
     let game = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("game121-facts");
@@ -223,7 +195,7 @@ fn a_mirror_level_places_and_reads_blocks_through_the_games_own_calls() {
     let Some(platform) = platform(&cache) else {
         return;
     };
-    let Some(bridge) = bridge_classes("mirror") else {
+    let Some(bridge) = support::bridge_classes_121("mirror") else {
         return;
     };
     let game = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("game121-mirror");

@@ -414,6 +414,21 @@ impl Runtime121 {
         .map(|answer| answer == "true")
     }
 
+    pub(crate) fn log(&self) -> Log {
+        self.inner.log.clone()
+    }
+
+    /// A command with Horizon's own handler answering the runtime's calls and taking its events
+    /// (the mirror's: [`crate::mirror121`]); the answer's values.
+    pub(crate) fn call_values_with(
+        &mut self,
+        command: &str,
+        args: &[Value],
+        handler: &mut dyn Handler,
+    ) -> Result<Vec<Value>, String> {
+        self.inner.call_values(command, args, handler)
+    }
+
     /// Says goodbye and waits for the process to end.
     pub fn stop(self) {
         self.inner.stop();
