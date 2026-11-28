@@ -63,6 +63,12 @@ final class Render121 {
                 client.font, models, () -> blocks, () -> holder[0], () -> dispatcher);
         if (client.getBlockEntityRenderDispatcher() == null) access.horizon$setBlockEntityRenderDispatcher(blockDispatcher);
         var withoutLevel = new net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer(blockDispatcher, models);
+        try {
+            // Fills its skull models (the reload listener it is, run once).
+            withoutLevel.onResourceManagerReload(Resources121.manager());
+        } catch (RuntimeException | LinkageError e) {
+            System.out.println("Render121: the item renderer's own models didn't load: " + e);
+        }
         holder[0] = new net.minecraft.client.renderer.entity.ItemRenderer(client, null, client.getModelManager(), itemColors, withoutLevel);
         holder[0].getItemModelShaper().rebuildCache();
         if (client.getItemRenderer() == null) access.horizon$setItemRenderer(holder[0]);
@@ -125,7 +131,14 @@ final class Render121 {
                 items.render(stack, net.minecraft.world.item.ItemDisplayContext.NONE, false, new PoseStack(), capture,
                         0xF000F0, net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY, model);
             } catch (RuntimeException | LinkageError e) {
-                if (FAILED.add(id.toString())) System.out.println("Render121: the item " + id + " didn't draw: " + e);
+                if (FAILED.add(id.toString())) {
+                    System.out.println("Render121: the item " + id + " didn't draw: " + e);
+                    int shown = 0;
+                    for (StackTraceElement at : e.getStackTrace()) {
+                        System.out.println("    at " + at);
+                        if (++shown >= 6) break;
+                    }
+                }
                 continue;
             }
             JsonArray meshes = capture.meshes();

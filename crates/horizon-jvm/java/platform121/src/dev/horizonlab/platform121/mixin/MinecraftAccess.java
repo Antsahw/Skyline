@@ -42,6 +42,10 @@ public interface MinecraftAccess {
     void horizon$setBlockColors(net.minecraft.client.color.block.BlockColors colors);
 
     @Mutable
+    @Accessor("timer")
+    void horizon$setTimer(net.minecraft.client.DeltaTracker.Timer timer);
+
+    @Mutable
     @Accessor("modelManager")
     void horizon$setModelManager(net.minecraft.client.resources.model.ModelManager manager);
 

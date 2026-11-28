@@ -91,8 +91,8 @@ Overall: about 80% (2026-11-28). Each milestone's share is a rough count of its 
 - [x] biome changes (Fabric BiomeModifications to NeoForge biome modifiers; 24 from the real mods)
 - [x] spawn eggs drawn as 1.21.1 draws them (1 from the real mods); loot pools the mods add in code (121 from the real mods)
 - [x] the client's block models bake (70553 with the real mods, 3 s) and the states drawn by code are found (4992: Supplementaries' blackboard, signs, ropes); blocks with a block entity are drawn by Indigo into quads for the mesher (`Models121`, `java_mods_121/drawn.rs`)
-- [x] items drawn by code (`Render121.drawItems`: ItemRenderer over the baked models, 20 of 27 from the real mods, as flat-element models via the 1.20.1 carry-over) and block entity renderers (`Render121.renderBlockEntities`, 47 mod renderers made; client glue `java_mods_121/block_renders.rs`, channel `horizon:java121_block_renders`)
-- [ ] code-drawn blocks without a block entity; 7 items still fail (Supplementaries' jar, blackboard, heads: client stand-ins missing: model manager lookups, delta tracker, skull models)
+- [x] items drawn by code (`Render121.drawItems`: ItemRenderer over the baked models, 23 of 27 from the real mods, as flat-element models via the 1.20.1 carry-over) and block entity renderers (`Render121.renderBlockEntities`, 47 mod renderers made; client glue `java_mods_121/block_renders.rs`, channel `horizon:java121_block_renders`)
+- [ ] code-drawn blocks without a block entity; 4 items still fail (Supplementaries: blackboard, lunch basket, altimeter, confetti popper: special models that do not bake without their sprites)
 - [ ] a block entity renderer drawn in a frame with a real block entity (tested only that they're made)
 - [ ] looks right in the game: needs a GPU machine (Anthony's laptop) to check
 ### M5 (40%) entities and mobs (types known), fluids, features and structures, recipes, loot tables

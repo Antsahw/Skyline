@@ -98,6 +98,19 @@ final class Models121 {
             manager2.horizon$setBakedRegistry(baked);
             manager2.horizon$setMissingModel(baked.get(ModelBakery.MISSING_MODEL_VARIANT));
             access.horizon$setModelManager(manager);
+            // Moonlight keeps its own handle on the client's model manager (ClientHelper.getModel).
+            try {
+                var helper = Class.forName("net.mehvahdjukaar.moonlight.api.platform.platform.ClientHelperImpl");
+                for (var field : helper.getDeclaredFields()) {
+                    if (field.getType() == net.minecraft.client.resources.model.ModelManager.class
+                            && java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                        field.setAccessible(true);
+                        field.set(null, manager);
+                    }
+                }
+            } catch (ReflectiveOperationException | LinkageError e) {
+                // Moonlight isn't among the mods.
+            }
         }
         models = new IdentityHashMap<>();
         drawnByCode = new ArrayList<>();

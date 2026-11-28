@@ -88,6 +88,9 @@ public final class Screens121 {
         // A pointer: Horizon's screens are clicked, so nothing is focused by keyboard.
         ((dev.horizonlab.platform121.mixin.MinecraftAccess) client)
                 .horizon$setLastInputType(net.minecraft.client.InputType.MOUSE);
+        // The frame timer a mod reads partial ticks from (Minecraft.getTimer): one tick of 50 ms, paused.
+        var timer = new net.minecraft.client.DeltaTracker.Timer(20.0f, 0L, f -> f);
+        ((dev.horizonlab.platform121.mixin.MinecraftAccess) client).horizon$setTimer(timer);
         options(client);
         minecraft = client;
         return client;
