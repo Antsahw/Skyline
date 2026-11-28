@@ -107,7 +107,14 @@ public abstract class GuiGraphicsMixin {
     private void horizon$tintedBlit(ResourceLocation texture, int x0, int x1, int y0, int y1, int z,
             float u0, float u1, float v0, float v1, float r, float g, float b, float alpha,
             CallbackInfo ci) {
-        horizon$blit(texture, x0, x1, y0, y1, z, u0, u1, v0, v1, ci);
+        Graphics121 to = Graphics121.current();
+        if (to != null) {
+            int[] a = horizon$at(x0, y0), c = horizon$at(x1, y1);
+            int argb = (Math.round(alpha * 255) << 24) | (Math.round(r * 255) << 16)
+                    | (Math.round(g * 255) << 8) | Math.round(b * 255);
+            to.blitUv(texture, a[0], a[1], c[0] - a[0], c[1] - a[1], u0, v0, u1, v1, argb);
+            ci.cancel();
+        }
     }
 
     /**

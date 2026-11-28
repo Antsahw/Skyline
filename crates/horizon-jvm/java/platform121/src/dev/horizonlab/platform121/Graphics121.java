@@ -73,6 +73,12 @@ public final class Graphics121 {
     /** A part of a texture, the corners already fractions of it. */
     public void blitUv(ResourceLocation texture, int x, int y, int width, int height,
             float u0, float v0, float u1, float v1) {
+        blitUv(texture, x, y, width, height, u0, v0, u1, v1, -1);
+    }
+
+    /** The same, tinted (ARGB; -1 is none). */
+    public void blitUv(ResourceLocation texture, int x, int y, int width, int height,
+            float u0, float v0, float u1, float v1, int tint) {
         if (texture == null) return;
         JsonObject o = op("blit");
         o.addProperty("texture", texture.toString());
@@ -81,6 +87,7 @@ public final class Graphics121 {
         o.addProperty("v0", v0);
         o.addProperty("u1", u1);
         o.addProperty("v1", v1);
+        if (tint != -1) o.addProperty("color", tint);
     }
 
     /** A sprite's scaling from its .mcmeta: {kind (0 stretch, 1 nine slice, 2 tile), w, h, l, t, r, b}. */

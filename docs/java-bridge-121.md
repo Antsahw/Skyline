@@ -52,7 +52,7 @@ Overall: about 80% (2026-11-28). Each milestone's share is a rough count of its 
 | M3 | Horizon's game hooked to it: content, clicks, random and scheduled ticks, break hooks, commands, items, payloads | 90% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 78% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 40% |
-| M6 | Screens: a menu's slots and a mod's screen shown and synced | 88% |
+| M6 | Screens: a menu's slots and a mod's screen shown and synced | 90% |
 | M7 | NeoForge 1.21.1 as another child | 0% |
 | M8 | A real pack played end to end; performance; the bugs that shows | 0% |
 
@@ -111,7 +111,7 @@ Overall: about 80% (2026-11-28). Each milestone's share is a rough count of its 
 - [x] the screen of the player's open menu from `MenuScreens`' registry (vanilla's and the mods'), drawn per frame; tested with the stonecutter
 - [x] input: press, release, drag, move, scroll, key, char, close; a slot click runs on the server's menu; the 36 inventory slots go both ways (tested: shift-click into the stonecutter)
 - [x] the client shows it (`java_mods_121/screens.rs`, sharing the 1.20.1 glue's input translation and the 26.3 drawing code)
-- [x] nine-sliced and tiled GUI sprites follow their .mcmeta (`Graphics121.sprite`); [ ] tinted blits lose the tint
+- [x] nine-sliced and tiled GUI sprites follow their .mcmeta (`Graphics121.sprite`); tinted blits carry their tint (sprites drawn under `RenderSystem` shader colour: not yet)
 - [x] a real mod's screen checked in a frame: Farmer's Delight's cooking pot (its texture, the recipe book button, the empty-bowl slot sprite, labels); the recipe book itself is inert (no client player/recipe book here)
 - [x] a menu's block entity stays the same object while its menu is open (RebornCore's `stillValid` compares it)
 - [x] client resource reload: vanilla and the mods' client packs in a resource manager, the mods' Fabric reload listeners run (13 with the real mods), GUI sprites as named stand-ins; Tech Reborn's iron furnace screen draws with RebornCore's theme (its machine ticks first: Fabric's block-entity load event is fired too)
