@@ -13,6 +13,7 @@
 use horizon_jvm_remote::boot120::{self, Fabric120, Side};
 use horizon_jvm_remote::boot121::{self, Runtime121};
 use horizon_jvm_remote::content121;
+use horizon_jvm_remote::mirror120::World120 as _;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -284,7 +285,7 @@ impl super::Game<'_> {
         let name = self.acting_player_name().to_owned();
         let creative = self.mode == horizon_client::command::args::GameMode::Creative;
         let used = use_block(
-            &super::java_mods_120::Level(self),
+            &Level121(super::java_mods_120::Level(self)),
             (&actor, &name),
             &dimension,
             pos,
@@ -294,7 +295,7 @@ impl super::Game<'_> {
             creative,
         )?;
         let out = &used.outcome;
-        self.apply_java120(&dimension, &out.set, &out.block_entities, &out.spawned);
+        self.apply_java121(&dimension, &out);
         if let Some((kind, _)) = &used.menu {
             log::info!("1.21.1 mods: their menu {kind} opened (menus are not shown yet)");
         }
@@ -355,7 +356,7 @@ impl super::Game<'_> {
             let Some(runtime) = guard.as_mut() else {
                 return;
             };
-            let world = super::java_mods_120::Level(self);
+            let world = Level121(super::java_mods_120::Level(self));
             let mut outcomes = Vec::new();
             if !positions.is_empty() {
                 outcomes.push(
@@ -370,7 +371,7 @@ impl super::Game<'_> {
         for outcome in ticked {
             match outcome {
                 Ok(out) => {
-                    self.apply_java120(&dimension, &out.set, &out.block_entities, &out.spawned);
+                    self.apply_java121(&dimension, &out);
                 }
                 Err(e) => tick_failed_once(&e),
             }
@@ -410,7 +411,7 @@ impl super::Game<'_> {
                 return;
             };
             runtime.after_break_in_world(
-                &super::java_mods_120::Level(self),
+                &Level121(super::java_mods_120::Level(self)),
                 (&actor, &name),
                 &dimension,
                 pos,
@@ -419,8 +420,103 @@ impl super::Game<'_> {
             )
         };
         match broke {
-            Ok(out) => self.apply_java120(&dimension, &out.set, &out.block_entities, &out.spawned),
+            Ok(out) => self.apply_java121(&dimension, &out),
             Err(e) => log::warn!("1.21.1 mods: after breaking {state}: {e}"),
+        }
+    }
+}
+
+/// 1.21.1's data version (what its mods write items and block entities in).
+const DATA_VERSION_121: i32 = 3955;
+
+/// Horizon's level as the 1.21.1 mods read it: the 1.20.1 glue's, except that vanilla block
+/// entities keep their stacks as 26.3 writes them (`{id, count, components}`, which 1.21.1 reads
+/// too) and don't go down to 1.20.1's `Count`/`tag`.
+pub(in crate::game) struct Level121<'a, 'g>(pub(in crate::game) super::java_mods_120::Level<'a, 'g>);
+
+impl horizon_jvm_remote::mirror120::World120 for Level121<'_, '_> {
+    fn block_state(&self, d: &str, x: i32, y: i32, z: i32) -> Option<String> {
+        self.0.block_state(d, x, y, z)
+    }
+
+    fn block_entity(&self, dimension: &str, x: i32, y: i32, z: i32) -> Option<String> {
+        let game = (self.0).0;
+        if dimension != game.dim.id() || !game.world.loaded(x, z) {
+            return None;
+        }
+        let mut tag = game.block_entity_nbt([x, y, z])?;
+        if let horizon_core::nbt::Tag::Compound(c) = &mut tag {
+            c.remove(&"keepPacked".into());
+        }
+        Some(horizon_world::snbt_text::to_snbt(&tag))
+    }
+
+    fn play_sound(&self, sound: &horizon_jvm_remote::mirror120::PlayedSound) {
+        self.0.play_sound(sound)
+    }
+
+    fn send_particles(&self, particles: &horizon_jvm_remote::mirror120::SentParticles) {
+        self.0.send_particles(particles)
+    }
+
+    fn spawn_entity(&self, dimension: &str, snbt: &str) {
+        self.0.spawn_entity(dimension, snbt)
+    }
+
+    fn tell(&self, player: &str, json: &str, overlay: bool) {
+        self.0.tell(player, json, overlay)
+    }
+
+    fn height(&self, dimension: &str, heightmap: &str, x: i32, z: i32) -> Option<i32> {
+        self.0.height(dimension, heightmap, x, z)
+    }
+
+    fn light(&self, dimension: &str, x: i32, y: i32, z: i32) -> Option<u8> {
+        self.0.light(dimension, x, y, z)
+    }
+}
+
+/// A stack a 1.21.1 mod wrote (`ItemStack.save`: `{id, count, components}`), brought up to the
+/// game's data version.
+fn stack_from_121(snbt: &str) -> Option<horizon_client::items::ItemStack> {
+    use horizon_world::datafix::{self, schema::Ty};
+    let (mut tag, _) = match horizon_core::nbt::parse_snbt(snbt) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            log::warn!("1.21.1 mods: a dropped item was not read: {e}");
+            return None;
+        }
+    };
+    datafix::update(
+        Ty::ItemStack,
+        &mut tag,
+        DATA_VERSION_121,
+        horizon_core::version::DATA_VERSION,
+    );
+    let stack = horizon_client::save::item_from_nbt(&tag);
+    if stack.is_none() {
+        log::warn!("1.21.1 mods: a dropped item was not understood: {snbt}");
+    }
+    stack
+}
+
+impl super::Game<'_> {
+    /// What a call in the 1.21.1 mods' world left for Horizon: blocks, block entities, then the
+    /// items they dropped (read as 1.21.1 writes them).
+    fn apply_java121(&mut self, dimension: &str, out: &horizon_jvm_remote::mirror121::Outcome) {
+        self.apply_java120(dimension, &out.set, &out.block_entities, &[]);
+        for item in &out.spawned {
+            if item.dimension != dimension {
+                continue;
+            }
+            if item.experience > 0 {
+                self.spawn_orbs(item.pos, item.experience);
+                continue;
+            }
+            if let Some(stack) = stack_from_121(&item.snbt) {
+                // `ItemEntity.setDefaultPickUpDelay`: 10 ticks before anyone can pick it up.
+                self.spawn_item(stack, item.pos, item.motion, 10);
+            }
         }
     }
 }
