@@ -81,6 +81,26 @@ chambers' trial spawner and vault (1.21) exist. `tests/boot121.rs` asserts these
 - The Rust side reuses `boot120`'s types (`Fabric120`, `Runtime120`); they should be renamed
   to something version-neutral when the shared parts move.
 
+## M2 groundwork (read from the jars, nothing run)
+
+A pack of 12 common 1.21.1 Fabric mods (Waystones, Balm, Farmer's Delight Refabricated,
+Supplementaries + Moonlight, Tech Reborn + RebornCore, Jade, AppleSkin, Cloth Config, Mod Menu,
+Placeholder API) was read statically:
+
+- **Datapack folders are singular** in 1.21.1 (`recipe/`, `loot_table/`, `advancement/`, tags under
+  `tags/<kind>/`); 1.20.1 used `recipes/`, `loot_tables/`. `horizon-port-pack`'s `jar.rs` already
+  counts both spellings, and `legacy120.rs` is the 1.20.1 -> 26.3 renaming step. A 1.21.1
+  carry-over needs only the formats that changed after 1.21.1, so it should be thinner than
+  `legacy120`; not yet written.
+- **Every mod here has a `main` and a `client` entrypoint** and 1 to 2 Mixin configs; Tech Reborn
+  alone ships ~2600 recipes. Most also declare optional JEI/REI/EMI/Jade entrypoints, which the
+  runtime ignores unless that API is present.
+- **Needed next:** `platform121` (`Content121`: the facts of what mods register) built against
+  1.21.1's Mojang names like `platform120`, and the first boot of this pack to see what fails.
+
+**Blocked:** booting the pack runs third-party mod code, which the session's permission check
+refused twice; it needs the owner's explicit go-ahead.
+
 ## What common mods need (roadmap, 1.21.1)
 
 What a pack of common mods (Create-likes, tech, food, storage, worldgen) asks of the bridge,
