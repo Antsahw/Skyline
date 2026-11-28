@@ -157,3 +157,61 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     }
     runtime.stop();
 }
+
+/// Payload networking (M3): a mod's receiver gets what the client half sends, and what it sends
+/// back comes out as a packet for Horizon to deliver. Uses the `hello121` fixture mod, built by
+/// `tools/java_bridge/build121_mod.sh` (skipped when that can't run).
+#[test]
+fn a_mods_payloads_go_both_ways() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest.join("../..");
+    let mods = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mods121-fixture");
+    let _ = std::fs::remove_dir_all(&mods);
+    std::fs::create_dir_all(&mods).unwrap();
+    let built = std::process::Command::new(root.join("tools/java_bridge/build121_mod.sh"))
+        .arg(root.join("crates/horizon-jvm/java/fixtures/hello121"))
+        .arg(mods.join("hello121.jar"))
+        .output();
+    if !built.as_ref().is_ok_and(|o| o.status.success()) {
+        eprintln!("the fixture mod can't be built (skipping)");
+        return;
+    }
+    let Some(mut runtime) = boot("net", Some(mods)) else {
+        return;
+    };
+    let world = Fake {
+        blocks: HashMap::new(),
+    };
+    // The payload's body as the mod's codec writes it: a length-prefixed string.
+    let text = "hi";
+    let mut body = vec![text.len() as u8];
+    body.extend_from_slice(text.as_bytes());
+    let (taken, outcome) = runtime
+        .receive_packet_in_world(
+            &world,
+            ("11111111-2222-3333-4444-555555555555", "Tester"),
+            "minecraft:overworld",
+            "hello121:echo",
+            &body,
+        )
+        .unwrap();
+    assert!(taken);
+    assert_eq!(outcome.packets.len(), 1, "{outcome:?}");
+    assert_eq!(outcome.packets[0].channel, "hello121:echo");
+    assert_eq!(
+        outcome.packets[0].body,
+        [7, b'e', b'c', b'h', b'o', b':', b'h', b'i']
+    );
+    // A channel nobody registered is not taken.
+    let (taken, _) = runtime
+        .receive_packet_in_world(
+            &world,
+            ("11111111-2222-3333-4444-555555555555", "Tester"),
+            "minecraft:overworld",
+            "nobody:there",
+            &[],
+        )
+        .unwrap();
+    assert!(!taken);
+    runtime.stop();
+}

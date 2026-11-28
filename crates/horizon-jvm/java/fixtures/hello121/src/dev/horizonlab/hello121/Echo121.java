@@ -1,0 +1,31 @@
+package dev.horizonlab.hello121;
+
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
+
+/** A payload a client sends and the server echoes back, as mods' networking does. */
+public final class Echo121 {
+    private Echo121() {}
+
+    public record Echo(String text) implements CustomPacketPayload {
+        public static final Type<Echo> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("hello121", "echo"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Echo> CODEC =
+                StreamCodec.of((buf, echo) -> buf.writeUtf(echo.text()), buf -> new Echo(buf.readUtf()));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public static void register() {
+        PayloadTypeRegistry.playC2S().register(Echo.TYPE, Echo.CODEC);
+        PayloadTypeRegistry.playS2C().register(Echo.TYPE, Echo.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(Echo.TYPE,
+                (echo, context) -> ServerPlayNetworking.send(context.player(), new Echo("echo:" + echo.text())));
+    }
+}

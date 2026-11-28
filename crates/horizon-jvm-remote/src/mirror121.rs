@@ -18,6 +18,18 @@ pub struct Outcome {
     pub set: Vec<SetBlock>,
     pub block_entities: Vec<SetBlockEntity>,
     pub spawned: Vec<SpawnItem>,
+    /// The payloads mods sent players (`ServerPlayNetworking.send`), for Horizon to deliver to
+    /// their client halves.
+    pub packets: Vec<Packet121>,
+}
+
+/// A custom payload a mod sent a player: its channel id and the bytes of the payload as the mod's
+/// codec writes them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Packet121 {
+    pub player: String,
+    pub channel: String,
+    pub body: Vec<u8>,
 }
 
 /// A player's use of an item on a block: the game's result and what the call did.
@@ -115,6 +127,14 @@ impl Handler for InWorld<'_> {
                     motion: [0.0; 3],
                     snbt: String::new(),
                     experience: u32::try_from(int(&args, 4)?).unwrap_or(0),
+                }),
+                "packet" => self.out.packets.push(Packet121 {
+                    player: text(&args, 0)?.to_owned(),
+                    channel: text(&args, 1)?.to_owned(),
+                    body: match args.get(2) {
+                        Some(Value::Bytes(b)) => b.clone(),
+                        other => return Err(format!("argument 2: bytes expected, not {other:?}")),
+                    },
                 }),
                 _ => {}
             }
@@ -232,6 +252,31 @@ impl Runtime121 {
                 outcome,
             }),
             other => Err(format!("useBlock: unexpected answer {other:?}")),
+        }
+    }
+
+    /// A payload the player's client half sent the server (`channel` and the payload's bytes as
+    /// the mod's codec reads them), given to the receiver the mod registered. Whether one took
+    /// it, and what the receiver did (its answers are in `outcome.packets`).
+    pub fn receive_packet_in_world(
+        &mut self,
+        world: &dyn World120,
+        player: (&str, &str),
+        dimension: &str,
+        channel: &str,
+        body: &[u8],
+    ) -> Result<(bool, Outcome), String> {
+        let args = [
+            Value::Str(player.0.into()),
+            Value::Str(player.1.into()),
+            Value::Str(dimension.into()),
+            Value::Str(channel.into()),
+            Value::Bytes(body.to_vec()),
+        ];
+        let (values, outcome) = self.in_world(world, "receivePacket", &args)?;
+        match values.as_slice() {
+            [Value::Str(taken)] => Ok((taken == "true", outcome)),
+            other => Err(format!("receivePacket: unexpected answer {other:?}")),
         }
     }
 }

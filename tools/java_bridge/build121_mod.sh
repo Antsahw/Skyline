@@ -21,7 +21,8 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 JAVAC=("$JAVA_HOME/bin/javac" -proc:none -nowarn -encoding UTF-8 --release 21)
 "${JAVAC[@]}" -cp "$REMAPPER" -d "$TMP/tool" $(find "$ROOT/crates/horizon-jvm/java/platform120/build" -name '*.java')
 REMAP=("$JAVA_HOME/bin/java" -Xmx3G -cp "$TMP/tool:$REMAPPER" dev.horizonlab.build120.Remap120)
-"${JAVAC[@]}" -cp "$NAMED:$LIBS:$LOADER" -d "$TMP/classes" $(find "$SRC/src" -name '*.java')
+API=$(for j in "$DEV"/fabric-api-named/*.jar; do [ -f "$j" ] && printf '%s:' "$j"; done || true)
+"${JAVAC[@]}" -cp "$NAMED:$LIBS:$LOADER:$API" -d "$TMP/classes" $(find "$SRC/src" -name '*.java')
 cp "$SRC/fabric.mod.json" "$TMP/classes/"
 [ -d "$SRC/assets" ] && cp -r "$SRC/assets" "$TMP/classes/"
 [ -d "$SRC/data" ] && cp -r "$SRC/data" "$TMP/classes/"

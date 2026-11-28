@@ -98,6 +98,24 @@ public final class Mirror121 {
     private static final java.util.List<String> EMITTED = new java.util.ArrayList<>();
 
     /** An event for Horizon, applied after the call. */
+    /** A packet a mod sent a mirror player (Packets121). */
+    public static void sentToPlayer(net.minecraft.server.level.ServerPlayer player, net.minecraft.network.protocol.Packet<?> packet) {
+        Packets121.sent(player, packet);
+    }
+
+    /**
+     * A payload the player's client half sent the server, given to the mod's receiver. Whether
+     * one took it; what the receiver did goes back as every call's does.
+     */
+    public static Object[] receivePacket(String uuid, String name, String dimension, String channel, byte[] body) {
+        begin0();
+        var level = level(dimension);
+        var player = player(uuid, name, level);
+        boolean taken = Packets121.receive(player, channel, body);
+        finish();
+        return new Object[] {String.valueOf(taken)};
+    }
+
     static synchronized void emit(String name, Object[] args) {
         if (standalone) EMITTED.add(name + java.util.Arrays.toString(args));
         else if (event != null) event.accept(name, args);

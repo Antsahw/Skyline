@@ -204,3 +204,13 @@ are tested against a fake world (`tests/world121.rs`): a click on Horizon's leve
 opens the mod's own menu (`farmersdelight:cooking_pot`), and Tech Reborn's iron furnace and Farmer's
 Delight's stove tick. The mods' own data registries (Fabric API `DynamicRegistries`, e.g.
 Moonlight's map markers) are loaded with the data packs.
+
+## M3 progress: payload networking
+
+`Packets121`: what a mod sends a mirror player through Fabric API (`ServerPlayNetworking.send`) is
+taken as a `packet` event (channel id, payload bytes as the mod's codec writes them) in
+`Outcome::packets` for Horizon to deliver to the real client; what the client half sends
+(`receive_packet_in_world`) is decoded with the mod's C2S codec and handed to its registered
+receiver. Tested with the `hello121` fixture (built by `build121_mod.sh`, which now compiles
+against the Fabric API networking modules): an echo payload goes both ways. Next: Horizon's client
+half sending/receiving these on 1.21.1's channels, menus' slot sync, rendering.

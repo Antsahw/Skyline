@@ -28,10 +28,11 @@ public final class Hello121 implements ModInitializer {
                 new Block(BlockBehaviour.Properties.of().strength(2.0f).lightLevel(state -> 12).sound(SoundType.AMETHYST)));
         Registry.register(BuiltInRegistries.ITEM, id("glow_block"), new BlockItem(glow, new Item.Properties()));
         FoodProperties bun = new FoodProperties.Builder().nutrition(5).saturationModifier(0.6f).alwaysEdible()
-                .effect(() -> new MobEffectInstance(MobEffects.REGENERATION, 100), 0.5f).build();
+                .effect(new MobEffectInstance(MobEffects.REGENERATION, 100), 0.5f).build();
         Registry.register(BuiltInRegistries.ITEM, id("honey_bun"), new Item(new Item.Properties().food(bun).rarity(Rarity.UNCOMMON)));
         Registry.register(BuiltInRegistries.ITEM, id("hello_pickaxe"), new PickaxeItem(Tiers.IRON,
                 new Item.Properties().attributes(PickaxeItem.createAttributes(Tiers.IRON, 1.0f, -2.8f))));
+        Echo121.register();
         System.out.println("[hello121] registered glow_block, honey_bun, hello_pickaxe");
     }
 }
