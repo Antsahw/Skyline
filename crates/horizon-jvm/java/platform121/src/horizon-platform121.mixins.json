@@ -6,6 +6,7 @@
     "LevelAccess",
     "ServerLevelAccess",
     "ServerChunkCacheAccess",
+    "ChunkMapAccess",
     "MinecraftServerAccess",
     "PlayerListAccess",
     "PlayerListMixin",

@@ -208,6 +208,7 @@ public final class Mirror121 {
             serverLevel.horizon$setPlayers(new java.util.ArrayList<>());
             serverLevel.horizon$setNavigatingMobs(new it.unimi.dsi.fastutil.objects.ObjectOpenHashSet<>());
             serverLevel.horizon$setCustomSpawners(java.util.List.of());
+            serverLevel.horizon$setRandomSequences(new net.minecraft.world.RandomSequences(0L));
             serverLevel.horizon$setSleepStatus(new net.minecraft.server.players.SleepStatus());
             // Chunks are Horizon's, but a level's saved data (SavedData: a mod's world state) lives
             // in the chunk source's data storage; kept in a folder of the run's, for now.
@@ -216,6 +217,10 @@ public final class Mirror121 {
             chunkAccess.horizon$setLevel(level);
             chunkAccess.horizon$setDataStorage(new net.minecraft.world.level.storage.DimensionDataStorage(
                     dataFolder(d).toFile(), net.minecraft.util.datafix.DataFixers.getDataFixer(), Server121.registries()));
+            var map = make(net.minecraft.server.level.ChunkMap.class);
+            ((dev.horizonlab.platform121.mixin.ChunkMapAccess) map)
+                    .horizon$setWorldGenContext(make(net.minecraft.world.level.chunk.status.WorldGenContext.class));
+            chunkAccess.horizon$setChunkMap(map);
             serverLevel.horizon$setChunkSource(chunks);
             SERVER_LEVELS.put(level.dimension(), level);
             Server121.levelLoaded(level);

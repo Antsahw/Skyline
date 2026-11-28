@@ -49,6 +49,10 @@ public interface ServerLevelAccess {
     void horizon$setSleepStatus(net.minecraft.server.players.SleepStatus value);
 
     @Mutable
+    @Accessor("randomSequences")
+    void horizon$setRandomSequences(net.minecraft.world.RandomSequences value);
+
+    @Mutable
     @Accessor("chunkSource")
     void horizon$setChunkSource(net.minecraft.server.level.ServerChunkCache value);
 }

@@ -220,5 +220,6 @@ for each level and `SERVER_STARTED` after the first, `ServerPlayConnectionEvents
 first appears (the fixture's welcome packet), and `serverTick` fires the start/end tick events of
 the server and its levels (`server_tick_in_world`). A listener that throws is said and skipped. A
 level's chunk source holds only its saved-data storage (`SavedData`, in a folder of the run's for
-now), so mods' world state works; one `SERVER_STARTED` listener of the 12-mod pack still wants the
-chunk map (`ChunkMap`), which is next to look at.
+now), so mods' world state works; a hollow `ChunkMap` (with a hollow `WorldGenContext`) is there too. One `SERVER_STARTED` listener of
+the 12-mod pack still reaches for the chunk generator (world generation, Horizon's); it is said and
+skipped.
