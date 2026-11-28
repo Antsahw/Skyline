@@ -196,3 +196,11 @@ as an `Outcome` (blocks set, block entities changed, items and experience droppe
 are tested against a fake world (`tests/world121.rs`): a click on Horizon's lever comes back as a
 `setBlock ... powered=true`. Still to do on Horizon's side: converting 26.3's state names to
 1.21.1's and back, and calling these from the game loop.
+
+### Real mods in the mirror (checked)
+
+`HORIZON_121_MODS=/tmp/mods121 cargo test -p horizon-jvm-remote --test world121 real_mods`: with the
+12-mod pack, Farmer's Delight's cooking pot places with its block entity (sent to Horizon), its click
+opens the mod's own menu (`farmersdelight:cooking_pot`), and Tech Reborn's iron furnace and Farmer's
+Delight's stove tick. The mods' own data registries (Fabric API `DynamicRegistries`, e.g.
+Moonlight's map markers) are loaded with the data packs.

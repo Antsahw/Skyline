@@ -46,7 +46,7 @@ final class Server121 {
         var access = Mirror121.make(DedicatedServer.class);
         layers = RegistryLayer.createRegistryAccess();
         var worldgen = net.minecraft.resources.RegistryDataLoader.load(packs,
-                layers.getAccessForLoading(RegistryLayer.WORLDGEN), net.minecraft.resources.RegistryDataLoader.WORLDGEN_REGISTRIES);
+                layers.getAccessForLoading(RegistryLayer.WORLDGEN), worldgenRegistries());
         layers = layers.replaceFrom(RegistryLayer.WORLDGEN, worldgen);
         var dimensions = net.minecraft.resources.RegistryDataLoader.load(packs,
                 layers.getAccessForLoading(RegistryLayer.DIMENSIONS), net.minecraft.resources.RegistryDataLoader.DIMENSION_REGISTRIES);
@@ -79,6 +79,37 @@ final class Server121 {
         listAccess.horizon$setPlayersByUUID(new java.util.concurrent.ConcurrentHashMap<>());
         access.setPlayerList(list);
         server = access;
+    }
+
+    /**
+     * Vanilla's worldgen registries and the mods' own: a mod registers a data-driven registry
+     * through Fabric API's DynamicRegistries after the game's list is made, so they are added
+     * here (found by reflection: Fabric's class, not part of the platform's compile classpath).
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static java.util.List<net.minecraft.resources.RegistryDataLoader.RegistryData<?>> worldgenRegistries() {
+        var all = new java.util.ArrayList<net.minecraft.resources.RegistryDataLoader.RegistryData<?>>(
+                net.minecraft.resources.RegistryDataLoader.WORLDGEN_REGISTRIES);
+        try {
+            var fabric = (java.util.List<net.minecraft.resources.RegistryDataLoader.RegistryData<?>>) Class
+                    .forName("net.fabricmc.fabric.impl.registry.sync.DynamicRegistriesImpl")
+                    .getMethod("getDynamicRegistries").invoke(null);
+            var keys = new java.util.HashSet<Object>();
+            for (var data : all) keys.add(keyOf(data));
+            for (var data : fabric) if (keys.add(keyOf(data))) all.add(data);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            System.out.println("[horizon-platform121] the mods' data registries can't be listed: " + e);
+        }
+        return all;
+    }
+
+    /** A RegistryData's key (its record's first component: names are the runtime's). */
+    private static Object keyOf(Object data) {
+        try {
+            return data.getClass().getRecordComponents()[0].getAccessor().invoke(data);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**

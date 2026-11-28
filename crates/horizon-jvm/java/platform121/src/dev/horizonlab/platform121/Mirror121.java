@@ -420,7 +420,9 @@ public final class Mirror121 {
     /** Places a state by name through Level.setBlock, as a mod's code does; answers whether it changed. */
     public static Object[] place(String dimension, int x, int y, int z, String state) {
         begin0();
-        return new Object[] {String.valueOf(level(dimension).setBlock(new BlockPos(x, y, z), state(state), 3))};
+        boolean changed = level(dimension).setBlock(new BlockPos(x, y, z), state(state), 3);
+        finish();
+        return new Object[] {String.valueOf(changed)};
     }
 
     /** The block entity at a position as NBT text ("" for none), as it would go back to Horizon. */
