@@ -43,12 +43,12 @@ Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon
 
 ## Milestones
 
-Overall: about 40% (2026-11-28). Each milestone's share is a rough count of its items done.
+Overall: about 41% (2026-11-28). Each milestone's share is a rough count of its items done.
 
 | | What | Done |
 |---|---|---|
 | M1 | Fabric 1.21.1 boots hidden in its own JVM and reports | 100% |
-| M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, real mods | 75% |
+| M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, real mods | 80% |
 | M3 | Horizon's game hooked to it: content, clicks, ticks, menus, items, payloads | 50% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 0% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 5% |
@@ -56,13 +56,14 @@ Overall: about 40% (2026-11-28). Each milestone's share is a rough count of its 
 | M7 | NeoForge 1.21.1 as another child | 0% |
 | M8 | A real pack played end to end; performance; the bugs that shows | 0% |
 
-### M2 (75%)
+### M2 (80%)
 - [x] carry-over of content, block/block entity mirror, server and data packs, players, game-mode use
 - [x] block/block entity ticks, menus and clicks, item and xp drops, payload networking, lifecycle events
 - [x] block states Horizon lacks (both ways)
 - [ ] mob entities in the mirror, entity reads/writes
 - [ ] fluids, redstone power, neighbour updates out to Horizon
-- [ ] sounds, particles, advancements, scoreboard, commands mods register
+- [x] sounds and particles the mods' code plays (the lever's click reaches Horizon's `play_sound`)
+- [ ] advancements, scoreboard, commands mods register
 - [ ] chunk generator stub (the last tolerated `SERVER_STARTED` listener)
 
 ### M3 (50%)

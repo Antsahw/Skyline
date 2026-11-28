@@ -18,7 +18,10 @@ public abstract class ServerLevelMixin {
     private void horizon$sound(net.minecraft.world.entity.player.Player except, double x, double y, double z,
             net.minecraft.core.Holder<net.minecraft.sounds.SoundEvent> sound, net.minecraft.sounds.SoundSource source,
             float volume, float pitch, long seed, CallbackInfo ci) {
-        if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) ci.cancel();
+        if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) {
+            dev.horizonlab.platform121.Mirror121.sound((ServerLevel) (Object) this, x, y, z, sound, source, volume, pitch);
+            ci.cancel();
+        }
     }
 
     @Inject(method = "playSeededSound(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/entity/Entity;Lnet/minecraft/core/Holder;Lnet/minecraft/sounds/SoundSource;FFJ)V",
@@ -26,7 +29,21 @@ public abstract class ServerLevelMixin {
     private void horizon$entitySound(net.minecraft.world.entity.player.Player except, net.minecraft.world.entity.Entity entity,
             net.minecraft.core.Holder<net.minecraft.sounds.SoundEvent> sound, net.minecraft.sounds.SoundSource source,
             float volume, float pitch, long seed, CallbackInfo ci) {
-        if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) ci.cancel();
+        if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) {
+            dev.horizonlab.platform121.Mirror121.sound((ServerLevel) (Object) this, entity.getX(), entity.getY(), entity.getZ(),
+                    sound, source, volume, pitch);
+            ci.cancel();
+        }
+    }
+
+    /** Particles a mod sends its players (a pot's steam, a mob's hearts): Horizon sends them. */
+    @Inject(method = "sendParticles(Lnet/minecraft/core/particles/ParticleOptions;DDDIDDDD)I", at = @At("HEAD"), cancellable = true)
+    private void horizon$particles(net.minecraft.core.particles.ParticleOptions options, double x, double y, double z,
+            int count, double dx, double dy, double dz, double speed, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Integer> cir) {
+        if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) {
+            dev.horizonlab.platform121.Mirror121.particles((ServerLevel) (Object) this, options, x, y, z, count, dx, dy, dz, speed);
+            cir.setReturnValue(0);
+        }
     }
 
     @Inject(method = "levelEvent", at = @At("HEAD"), cancellable = true)

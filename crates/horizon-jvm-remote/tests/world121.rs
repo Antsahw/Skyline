@@ -13,11 +13,16 @@ use std::sync::Arc;
 
 struct Fake {
     blocks: HashMap<(i32, i32, i32), String>,
+    sounds: std::cell::RefCell<Vec<String>>,
 }
 
 impl World120 for Fake {
     fn block_state(&self, _: &str, x: i32, y: i32, z: i32) -> Option<String> {
         self.blocks.get(&(x, y, z)).cloned()
+    }
+
+    fn play_sound(&self, sound: &horizon_jvm_remote::mirror120::PlayedSound) {
+        self.sounds.borrow_mut().push(sound.sound.clone());
     }
 }
 
@@ -68,7 +73,10 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
         (1, 64, 1),
         "minecraft:lever[face=floor,facing=north,powered=false]".to_string(),
     );
-    let world = Fake { blocks };
+    let world = Fake {
+        blocks,
+        sounds: Default::default(),
+    };
     let overworld = "minecraft:overworld";
     // A write is an event for Horizon, not a change the runtime keeps.
     let (changed, outcome) = runtime
@@ -93,6 +101,8 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
     assert!(used.result >= 1, "{used:?}");
     assert_eq!(used.outcome.set.len(), 1, "{used:?}");
     assert!(used.outcome.set[0].state.contains("powered=true"));
+    // The lever's click is a sound for Horizon to play.
+    assert_eq!(*world.sounds.borrow(), ["minecraft:block.lever.click"]);
     // A break event with no listener changes nothing.
     let broke = runtime
         .after_break_in_world(
@@ -129,6 +139,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
             ((4, 64, 0), furnace.to_string()),
             ((8, 64, 0), stove.to_string()),
         ]),
+        sounds: Default::default(),
     };
     let overworld = "minecraft:overworld";
     let (changed, outcome) = runtime
@@ -193,6 +204,7 @@ fn a_mods_payloads_go_both_ways() {
     };
     let world = Fake {
         blocks: HashMap::new(),
+        sounds: Default::default(),
     };
     // The payload's body as the mod's codec writes it: a length-prefixed string.
     let text = "hi";

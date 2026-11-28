@@ -581,6 +581,30 @@ public final class Mirror121 {
         return new Object[] {"true"};
     }
 
+    /** A sound the mods' code played in a level: to Horizon, which plays it for the players near, by name. */
+    public static void sound(Level level, double x, double y, double z,
+            net.minecraft.core.Holder<net.minecraft.sounds.SoundEvent> sound,
+            net.minecraft.sounds.SoundSource source, float volume, float pitch) {
+        String id = sound.unwrapKey().map(k -> k.location().toString())
+                .orElseGet(() -> sound.value().getLocation().toString());
+        emit("sound", new Object[] {dimension(level), x, y, z, id, source.ordinal(), (double) volume, (double) pitch});
+    }
+
+    /**
+     * Particles the mods' code sent its players: to Horizon, as the type's id, and for block, item
+     * and dust particles with the parameter the type has (a block state's name, an item's id).
+     */
+    public static void particles(Level level, net.minecraft.core.particles.ParticleOptions options,
+            double x, double y, double z, int count, double dx, double dy, double dz, double speed) {
+        String text = String.valueOf(BuiltInRegistries.PARTICLE_TYPE.getKey(options.getType()));
+        if (options instanceof net.minecraft.core.particles.BlockParticleOption block) {
+            text += " " + name(block.getState());
+        } else if (options instanceof net.minecraft.core.particles.ItemParticleOption item) {
+            text += " " + BuiltInRegistries.ITEM.getKey(item.getItem().getItem());
+        }
+        emit("particles", new Object[] {dimension(level), text, x, y, z, count, dx, dy, dz, speed});
+    }
+
     private static final Map<net.minecraft.server.level.ServerPlayer, net.minecraft.network.chat.Component> TITLES = new java.util.IdentityHashMap<>();
 
     public static synchronized void menuTitle(net.minecraft.server.level.ServerPlayer player, net.minecraft.network.chat.Component title) {

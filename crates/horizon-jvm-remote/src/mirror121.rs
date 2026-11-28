@@ -8,7 +8,7 @@
 //! convert, as they are for 1.20.1.
 
 use crate::boot121::Runtime121;
-use crate::mirror120::{SetBlock, SetBlockEntity, SpawnItem, World120};
+use crate::mirror120::{PlayedSound, SentParticles, SetBlock, SetBlockEntity, SpawnItem, World120};
 use crate::peer::{Handler, Peer};
 use crate::wire::Value;
 
@@ -135,6 +135,22 @@ impl Handler for InWorld<'_> {
                         Some(Value::Bytes(b)) => b.clone(),
                         other => return Err(format!("argument 2: bytes expected, not {other:?}")),
                     },
+                }),
+                "sound" => self.world.play_sound(&PlayedSound {
+                    dimension: text(&args, 0)?.to_owned(),
+                    pos: [float(&args, 1)?, float(&args, 2)?, float(&args, 3)?],
+                    sound: text(&args, 4)?.to_owned(),
+                    source: int(&args, 5)?,
+                    volume: float(&args, 6)? as f32,
+                    pitch: float(&args, 7)? as f32,
+                }),
+                "particles" => self.world.send_particles(&SentParticles {
+                    dimension: text(&args, 0)?.to_owned(),
+                    options: text(&args, 1)?.to_owned(),
+                    pos: [float(&args, 2)?, float(&args, 3)?, float(&args, 4)?],
+                    count: int(&args, 5)?,
+                    spread: [float(&args, 6)?, float(&args, 7)?, float(&args, 8)?],
+                    speed: float(&args, 9)?,
                 }),
                 _ => {}
             }
