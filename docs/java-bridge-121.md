@@ -46,7 +46,7 @@ Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon
 | | What | State |
 |---|---|---|
 | M1 | Fabric 1.21.1 boots hidden in its own JVM, with Fabric API, a headless client and every mod's entrypoints, and reports | **done** |
-| M2 | Mods' content (blocks, items, recipes, tags) becomes Horizon content; the world is mirrored; mod blocks place, tick, keep block entity state | not started |
+| M2 | Mods' content (blocks, items, recipes, tags) becomes Horizon content; the world is mirrored; mod blocks place, tick, keep block entity state | **started**: the content facts (below); carry-over, world mirror not yet |
 | M3 | Networking (`CustomPacketPayload`), screens, rendering; then NeoForge 1.21.1 as another child | not started |
 
 ## M1 status: Fabric 1.21.1 boots hidden in its own JVM (2026-11-28)
@@ -81,6 +81,28 @@ chambers' trial spawner and vault (1.21) exist. `tests/boot121.rs` asserts these
 - The Rust side reuses `boot120`'s types (`Fabric120`, `Runtime120`); they should be renamed
   to something version-neutral when the shared parts move.
 
+## M2 status: the content facts (2026-11-28)
+
+`platform121` (`java/platform121/`, built by `tools/java_bridge/build121.sh` against Mojang's
+1.21.1 jar remapped to Mojang's names, then back to intermediary, as `build120.sh` does) holds
+`Content121`: the oracle facts `horizon-port-pack`'s carry-over reads, in the schema
+`Content120` writes. **Blocks** are read as 1.20.1's are. **Items** are 1.21.1's advantage: an
+item's numbers are its *default data components* (`Item.components()`), so each is encoded with
+its own codec (`TypedDataComponent.encodeValue`) instead of being rebuilt from getters.
+Vanilla's diamond sword comes out with `max_damage` 1561 and its attack-damage and speed
+modifiers, the golden apple with its food effects, a pickaxe with its `tool` rules.
+
+- **Trap:** a `tool` component's block sets are `HolderSet`s of the *built-in* registries. Encoded
+  against `VanillaRegistries.createLookup()` they are "not valid in current registry set"; the
+  codec has to be driven with `RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY)`
+  (dynamic registries, e.g. enchantments, fall back to the lookup). The test checks 0 skipped.
+- `tests/boot121.rs` boots vanilla through Rust and the socket, writes the facts and checks the
+  values above (`-Dhorizon.facts.vanilla_items=true` adds vanilla's items so a mod-free run has
+  something to check).
+- **Not in the facts yet:** tags (they need the data packs loaded: `Tags120`'s counterpart),
+  creative tabs, villager trades, mob effects, armour layers. **Not done at all:** the Rust
+  carry-over for 1.21.1 jars (`content121.rs`), the world mirror, any mod beyond Fabric API.
+
 ## M2 groundwork (read from the jars, nothing run)
 
 A pack of 12 common 1.21.1 Fabric mods (Waystones, Balm, Farmer's Delight Refabricated,
@@ -95,8 +117,8 @@ Placeholder API) was read statically:
 - **Every mod here has a `main` and a `client` entrypoint** and 1 to 2 Mixin configs; Tech Reborn
   alone ships ~2600 recipes. Most also declare optional JEI/REI/EMI/Jade entrypoints, which the
   runtime ignores unless that API is present.
-- **Needed next:** `platform121` (`Content121`: the facts of what mods register) built against
-  1.21.1's Mojang names like `platform120`, and the first boot of this pack to see what fails.
+- **Needed next:** the first boot of this pack to see what fails (blocked, below), tags and
+  creative tabs in the facts, and the 1.21.1 carry-over.
 
 **Blocked:** booting the pack runs third-party mod code, which the session's permission check
 refused twice; it needs the owner's explicit go-ahead.

@@ -104,10 +104,22 @@ pub struct Runtime121 {
 impl Runtime121 {
     /// Runs a command in the runtime (`start`, `report`, `ping`) and returns its answer.
     pub fn call(&mut self, command: &str) -> Result<String, String> {
+        self.call_with(command, &[])
+    }
+
+    /// Writes the mods' content facts (the schema `horizon-port-pack`'s oracle reads) to `out`,
+    /// with the platform jar's `Content121` (`tools/java_bridge/build121.sh`, in
+    /// [`Fabric120::platform`]); returns the mods' namespaces, comma separated.
+    pub fn facts(&mut self, out: &std::path::Path) -> Result<String, String> {
+        self.call_with("facts", &[Value::Str(out.to_string_lossy().into_owned())])
+    }
+
+    /// A command with arguments.
+    pub fn call_with(&mut self, command: &str, args: &[Value]) -> Result<String, String> {
         let mut handler = Phase1 {
             log: self.inner.log.clone(),
         };
-        let values = self.inner.call_values(command, &[], &mut handler)?;
+        let values = self.inner.call_values(command, args, &mut handler)?;
         values
             .first()
             .and_then(Value::as_str)

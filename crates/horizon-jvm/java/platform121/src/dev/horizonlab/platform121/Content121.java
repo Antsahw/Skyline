@@ -1,0 +1,315 @@
+package dev.horizonlab.platform121;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.stream.JsonWriter;
+import com.mojang.serialization.JsonOps;
+import java.io.IOException;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Set;
+import java.util.TreeSet;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.component.TypedDataComponent;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockSetType;
+import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.block.state.properties.WoodType;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+/**
+ * The 1.21.1 mods' blocks and items, for Horizon's content (docs/java-bridge-121.md, M2): the
+ * oracle facts horizon-port-pack's carry-over reads (oracle.rs), the schema
+ * {@code Content120} writes, from 1.21.1's registries in the bridge's 1.21.1 runtime.
+ *
+ * <p>Blocks are read as 1.20.1's are. Items are where 1.21.1 helps: an item's numbers are its
+ * default data components ({@code Item.components()}), which is the form the schema already
+ * has, so they are encoded with the components' own codecs instead of being rebuilt from
+ * getters. A component whose codec needs what is not there yet (a registry bound later) is left
+ * out and counted in {@code skipped_components}.
+ *
+ * <p>Not yet: tags (they need the data packs loaded: {@code Tags120}'s counterpart), creative
+ * tabs, villager trades, mob effects, tool and armour facts beyond what the components say.
+ */
+public final class Content121 {
+    private Content121() {}
+
+    /** Namespaces that are no mod's content: vanilla, the loaders', conventions, Horizon's. */
+    private static final Set<String> NOT_CONTENT = Set.of("minecraft", "c", "horizon", "fabric", "neoforge", "forge");
+
+    private static final boolean VANILLA_ITEMS = Boolean.getBoolean("horizon.facts.vanilla_items");
+
+    /** Writes the facts to {@code out}; the mods' namespaces it found, comma separated. */
+    public static String exportFacts(String out) throws IOException {
+        Set<String> namespaces = new TreeSet<>();
+        for (ResourceLocation id : BuiltInRegistries.BLOCK.keySet()) namespaces.add(id.getNamespace());
+        for (ResourceLocation id : BuiltInRegistries.ITEM.keySet()) namespaces.add(id.getNamespace());
+        namespaces.removeAll(NOT_CONTENT);
+        Path path = Path.of(out);
+        if (path.getParent() != null) Files.createDirectories(path.getParent());
+        try (Writer w = Files.newBufferedWriter(path, StandardCharsets.UTF_8); JsonWriter json = new JsonWriter(w)) {
+            new Export(namespaces, json).run();
+        }
+        return String.join(",", namespaces);
+    }
+
+    private static final class Export {
+        final Set<String> namespaces;
+        final JsonWriter json;
+        final Gson gson = new Gson();
+        /** Components whose codec could not encode a default value, by type id. */
+        final java.util.Map<String, Integer> skipped = new java.util.TreeMap<>();
+
+        Export(Set<String> namespaces, JsonWriter json) {
+            this.namespaces = namespaces;
+            this.json = json;
+        }
+
+        boolean ours(ResourceLocation id) {
+            return namespaces.contains(id.getNamespace());
+        }
+
+        void run() throws IOException {
+            json.beginObject();
+            json.name("schema").value(1);
+            json.name("minecraft").value("1.21.1");
+            json.name("namespaces");
+            json.beginArray();
+            for (String n : namespaces) json.value(n);
+            json.endArray();
+            json.name("tools");
+            json.beginArray();
+            json.endArray();
+            blocks();
+            json.name("vanilla_items");
+            json.beginArray();
+            for (Item item : BuiltInRegistries.ITEM) {
+                ResourceLocation id = BuiltInRegistries.ITEM.getKey(item);
+                if (id.getNamespace().equals("minecraft")) json.value(id.toString());
+            }
+            json.endArray();
+            items();
+            // Later in M2: creative tabs, trades, mob effects, tags.
+            json.name("creative_tabs").beginArray().endArray();
+            json.name("mob_effects").beginArray().endArray();
+            json.name("trades").beginArray().endArray();
+            json.name("tags").beginObject().name("block").beginObject().endObject().name("item").beginObject().endObject().endObject();
+            json.name("skipped_components");
+            json.beginObject();
+            for (var e : skipped.entrySet()) json.name(e.getKey()).value(e.getValue());
+            json.endObject();
+            json.endObject();
+        }
+
+        void blocks() throws IOException {
+            json.name("blocks");
+            json.beginObject();
+            for (Block block : BuiltInRegistries.BLOCK) {
+                ResourceLocation id = BuiltInRegistries.BLOCK.getKey(block);
+                if (!ours(id) && !id.getNamespace().equals("minecraft")) continue;
+                json.name(id.toString());
+                json.beginObject();
+                json.name("class");
+                json.beginArray();
+                for (Class<?> c = block.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    json.value(Names.mojang(c));
+                }
+                json.endArray();
+                json.name("properties");
+                json.beginObject();
+                for (Property<?> p : block.getStateDefinition().getProperties()) {
+                    json.name(p.getName());
+                    json.beginArray();
+                    for (Object v : p.getPossibleValues()) json.value(name(p, v));
+                    json.endArray();
+                }
+                json.endObject();
+                json.name("default").value(stateKey(block.defaultBlockState()));
+                json.name("item").value(BuiltInRegistries.ITEM.getKey(block.asItem()).toString());
+                json.name("explosion_resistance").value(block.getExplosionResistance());
+                json.name("friction").value(block.getFriction());
+                json.name("speed_factor").value(block.getSpeedFactor());
+                json.name("jump_factor").value(block.getJumpFactor());
+                blockSetType(block);
+                json.name("states");
+                json.beginObject();
+                for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+                    json.name(stateKey(state));
+                    json.beginObject();
+                    json.name("hardness").value(state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
+                    json.name("emission").value(state.getLightEmission());
+                    json.name("requires_tool").value(state.requiresCorrectToolForDrops());
+                    json.name("random_ticks").value(state.isRandomlyTicking());
+                    json.name("can_occlude").value(state.canOcclude());
+                    if (state.getRenderShape() == RenderShape.INVISIBLE) json.name("invisible").value(true);
+                    json.name("replaceable").value(state.canBeReplaced());
+                    var color = state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+                    json.name("map_color").value(color.col);
+                    json.name("map_color_id").value(color.id);
+                    sound(state.getSoundType());
+                    json.name("outline");
+                    boxes(state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
+                    json.name("collision");
+                    boxes(state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
+                    // The faces it hides beside it (Block.shouldRenderFace): none when it can't occlude.
+                    json.name("occlusion");
+                    boxes(state.canOcclude() ? state.getOcclusionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) : Shapes.empty());
+                    json.endObject();
+                }
+                json.endObject();
+                json.endObject();
+            }
+            json.endObject();
+        }
+
+        /** The BlockSetType (doors, trapdoors, buttons, plates) and WoodType (fence gates) a block keeps. */
+        void blockSetType(Block block) throws IOException {
+            String setType = null, woodType = null;
+            Boolean byHand = null;
+            for (Class<?> c = block.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (var f : c.getDeclaredFields()) {
+                    try {
+                        if (f.getType() == BlockSetType.class && setType == null) {
+                            f.setAccessible(true);
+                            var t = (BlockSetType) f.get(block);
+                            if (t != null) {
+                                setType = t.name();
+                                byHand = t.canOpenByHand();
+                            }
+                        } else if (f.getType() == WoodType.class && woodType == null) {
+                            f.setAccessible(true);
+                            var t = (WoodType) f.get(block);
+                            if (t != null) woodType = t.name();
+                        }
+                    } catch (ReflectiveOperationException | RuntimeException e) {
+                        // Not readable: left out.
+                    }
+                }
+            }
+            if (setType != null) {
+                json.name("block_set_type");
+                json.beginObject();
+                json.name("name").value(setType);
+                json.name("can_open_by_hand").value(byHand);
+                json.endObject();
+            }
+            if (woodType != null) json.name("wood_type").value(woodType);
+        }
+
+        void sound(SoundType s) throws IOException {
+            json.name("sound");
+            json.beginObject();
+            json.name("volume").value(s.getVolume());
+            json.name("pitch").value(s.getPitch());
+            event("break", s.getBreakSound());
+            event("step", s.getStepSound());
+            event("place", s.getPlaceSound());
+            event("hit", s.getHitSound());
+            event("fall", s.getFallSound());
+            json.endObject();
+        }
+
+        void event(String name, SoundEvent e) throws IOException {
+            json.name(name).value(e.getLocation().toString());
+        }
+
+        void boxes(VoxelShape shape) throws IOException {
+            json.beginArray();
+            for (AABB b : shape.toAabbs()) {
+                json.beginArray();
+                json.value(b.minX).value(b.minY).value(b.minZ).value(b.maxX).value(b.maxY).value(b.maxZ);
+                json.endArray();
+            }
+            json.endArray();
+        }
+
+        void items() throws IOException {
+            json.name("items");
+            json.beginObject();
+            // The codecs of some components name dynamic registries (enchantments, damage types):
+            // vanilla's, from the code that makes them.
+            var lookup = net.minecraft.data.registries.VanillaRegistries.createLookup();
+            RegistryOps<JsonElement> ops = RegistryOps.create(JsonOps.INSTANCE, lookup);
+            // The built-in registries themselves: the holder sets of a tool's blocks belong to
+            // them, and are "not valid" in another registry set.
+            RegistryOps<JsonElement> builtIn = RegistryOps.create(JsonOps.INSTANCE,
+                    net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY));
+            for (Item item : BuiltInRegistries.ITEM) {
+                ResourceLocation id = BuiltInRegistries.ITEM.getKey(item);
+                // -Dhorizon.facts.vanilla_items=true: vanilla's items too (the tests check the
+                // component encoding against vanilla's known values, with no mod loaded).
+                if (!ours(id) && !(VANILLA_ITEMS && id.getNamespace().equals("minecraft"))) continue;
+                json.name(id.toString());
+                json.beginObject();
+                json.name("class").value(Names.mojang(item.getClass()));
+                // The vanilla class it is one of: what it is played as when its own class isn't vanilla's.
+                Class<?> vanilla = item.getClass();
+                while (vanilla != null && !vanilla.getName().startsWith("net.minecraft.")) vanilla = vanilla.getSuperclass();
+                if (vanilla != null && vanilla != item.getClass()) json.name("vanilla_class").value(Names.mojang(vanilla));
+                json.name("max_stack_size").value(item.getDefaultMaxStackSize());
+                var rarity = item.components().get(DataComponents.RARITY);
+                json.name("rarity").value(rarity == null ? "common" : rarity.name().toLowerCase(java.util.Locale.ROOT));
+                if (item instanceof BlockItem bi) {
+                    json.name("block").value(BuiltInRegistries.BLOCK.getKey(bi.getBlock()).toString());
+                }
+                json.name("enchantment_value").value(item.getEnchantmentValue());
+                // The item's own numbers as its default components, in the components' own JSON.
+                json.name("components");
+                json.beginObject();
+                for (TypedDataComponent<?> typed : item.components()) {
+                    ResourceLocation type = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(typed.type());
+                    if (type == null) continue;
+                    try {
+                        var result = typed.encodeValue(builtIn);
+                        if (result.result().isEmpty()) result = typed.encodeValue(ops);
+                        var encoded = result.result();
+                        if (encoded.isEmpty()) {
+                            skipped.merge(type.toString(), 1, Integer::sum);
+                            if (System.getProperty("horizon.facts.debug") != null) {
+                                System.out.println("[horizon-platform121] " + id + " " + type + ": "
+                                        + result.error().map(e -> e.message()).orElse("?"));
+                            }
+                            continue;
+                        }
+                        json.name(type.toString());
+                        gson.toJson(encoded.get(), json);
+                    } catch (RuntimeException | LinkageError e) {
+                        skipped.merge(type.toString(), 1, Integer::sum);
+                    }
+                }
+                json.endObject();
+                json.endObject();
+            }
+            json.endObject();
+        }
+
+        static String stateKey(BlockState state) {
+            StringBuilder b = new StringBuilder();
+            for (Property<?> p : state.getProperties()) {
+                if (b.length() > 0) b.append(',');
+                b.append(p.getName()).append('=').append(name(p, state.getValue(p)));
+            }
+            return b.toString();
+        }
+
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        static String name(Property p, Object v) {
+            return p.getName((Comparable) v);
+        }
+    }
+}

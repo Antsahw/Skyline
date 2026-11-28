@@ -139,3 +139,65 @@ fn fabric_1_21_1_boots_in_its_own_jvm_and_reports() {
             .any(|l| l.contains("Fabric 1.21.1 ready"))
     );
 }
+
+/// `build121.sh`'s platform jar, or `None` (and a note) without one.
+fn platform(cache: &Path) -> Option<PathBuf> {
+    let jar = cache.join("horizon/platform121.jar");
+    if !jar.exists() {
+        eprintln!(
+            "no {}: run tools/java_bridge/build121.sh (skipping)",
+            jar.display()
+        );
+        return None;
+    }
+    Some(jar)
+}
+
+/// An item's numbers are its default data components in 1.21.1: the facts carry them in the
+/// components' own JSON, read from a running game, with vanilla's items for a mod-free check.
+#[test]
+fn the_content_facts_carry_items_as_their_default_components() {
+    let Some(cache) = cache() else { return };
+    let Some(platform) = platform(&cache) else {
+        return;
+    };
+    let Some(bridge) = bridge_classes() else {
+        return;
+    };
+    let game = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("game121-facts");
+    let _ = std::fs::remove_dir_all(game.join("mods"));
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+    let lines: Lines = Arc::default();
+    let mut config = config(cache, bridge, game.clone(), lines);
+    config.platform = Some(platform);
+    // Vanilla's items too, so there is something to check without a mod.
+    config.jvm_args = vec!["-Dhorizon.facts.vanilla_items=true".into()];
+    let (mut runtime, _) = match boot121::start(&config) {
+        Ok(started) => started,
+        Err(e) if e.contains("needs Java 21") => return,
+        Err(e) => panic!("1.21.1 boots: {e}"),
+    };
+    let out = game.join("facts.json");
+    runtime.facts(&out).expect("the facts are written");
+    runtime.stop();
+    let facts: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(facts["minecraft"], "1.21.1");
+    let sword = &facts["items"]["minecraft:diamond_sword"]["components"];
+    assert_eq!(sword["minecraft:max_damage"], 1561);
+    assert_eq!(
+        sword["minecraft:attribute_modifiers"]["modifiers"][0]["amount"],
+        6.0
+    );
+    let apple = &facts["items"]["minecraft:golden_apple"]["components"];
+    assert_eq!(apple["minecraft:food"]["nutrition"], 4);
+    assert_eq!(apple["minecraft:rarity"], "rare");
+    // A tool's block sets are tags: the codec of the component only encodes them against the
+    // built-in registries (against another registry set they are "not valid").
+    let pickaxe = &facts["items"]["minecraft:diamond_pickaxe"]["components"]["minecraft:tool"];
+    assert_eq!(pickaxe["rules"][1]["blocks"], "#minecraft:mineable/pickaxe");
+    assert_eq!(facts["skipped_components"], serde_json::json!({}));
+    // Blocks as 1.20.1's facts have them.
+    let stairs = &facts["blocks"]["minecraft:oak_stairs"];
+    assert_eq!(stairs["states"].as_object().map(|s| s.len()), Some(80));
+}

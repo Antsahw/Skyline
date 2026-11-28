@@ -27,8 +27,18 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 GAME=${GAME:-$(mktemp -d)}
 mkdir -p "$GAME/mods"
 [ -n "${1:-}" ] && cp "$1"/*.jar "$GAME/mods/"
+MODS_ADD=()
+ls "$GAME/mods" | grep -q '^fabric-api-' || MODS_ADD+=("$(field fabric_api)")
+# FACTS=FILE: with build121.sh's platform121.jar, also write the content facts (the oracle
+# horizon-port-pack's carry-over reads) to FILE.
+EXTRA=()
+if [ -n "${FACTS:-}" ]; then
+  PLATFORM=$CACHE/horizon/platform121.jar
+  [ -f "$PLATFORM" ] || { echo "run tools/java_bridge/build121.sh first"; exit 1; }
+  MODS_ADD+=("$PLATFORM"); EXTRA=(--facts "$(realpath -m "$FACTS")")
+fi
 ADD=()
-ls "$GAME/mods" | grep -q '^fabric-api-' || ADD=(--add-mods "$(field fabric_api)")
+[ ${#MODS_ADD[@]} -gt 0 ] && ADD=(--add-mods "$(IFS=:; echo "${MODS_ADD[*]}")")
 # What 1.21.1's libraries need from a newer Java (horizon-jvm-remote's boot121.rs does the same).
 MAJOR=$("$JAVA_HOME/bin/java" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.specification.version = //p')
 OPTS=()
@@ -37,7 +47,7 @@ OPTS=()
 echo "game folder: $GAME, Java $MAJOR"
 cd "$GAME"
 "$JAVA_HOME/bin/java" -Xmx${XMX:-3G} "${OPTS[@]}" -cp "$TMP/boot:$CP" dev.horizonlab.bridge.r121.Boot121 \
-  --report "$REPORT" --game-jar "$(field game_jar)" --mappings "$(field mojang_mappings)" \
+  "${EXTRA[@]}" --report "$REPORT" --game-jar "$(field game_jar)" --mappings "$(field mojang_mappings)" \
   --game-dir "$GAME" "${ADD[@]}"
 python3 -I - "$REPORT" <<'PY'
 import json, sys
