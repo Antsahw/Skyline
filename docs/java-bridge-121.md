@@ -214,3 +214,11 @@ taken as a `packet` event (channel id, payload bytes as the mod's codec writes t
 receiver. Tested with the `hello121` fixture (built by `build121_mod.sh`, which now compiles
 against the Fabric API networking modules): an echo payload goes both ways. Next: Horizon's client
 half sending/receiving these on 1.21.1's channels, menus' slot sync, rendering.
+
+Fabric's lifecycle events fire as a server's would: `SERVER_STARTING` when the server is made, `LOAD`
+for each level and `SERVER_STARTED` after the first, `ServerPlayConnectionEvents.JOIN` when a player
+first appears (the fixture's welcome packet), and `serverTick` fires the start/end tick events of
+the server and its levels (`server_tick_in_world`). A listener that throws is said and skipped. A
+level's chunk source holds only its saved-data storage (`SavedData`, in a folder of the run's for
+now), so mods' world state works; one `SERVER_STARTED` listener of the 12-mod pack still wants the
+chunk map (`ChunkMap`), which is next to look at.

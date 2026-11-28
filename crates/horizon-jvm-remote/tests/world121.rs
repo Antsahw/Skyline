@@ -196,11 +196,27 @@ fn a_mods_payloads_go_both_ways() {
         )
         .unwrap();
     assert!(taken);
-    assert_eq!(outcome.packets.len(), 1, "{outcome:?}");
+    // The player joined the server as a player does: the mod's JOIN listener welcomed them, then
+    // its receiver echoed what they sent.
+    assert_eq!(outcome.packets.len(), 2, "{outcome:?}");
     assert_eq!(outcome.packets[0].channel, "hello121:echo");
+    assert_eq!(outcome.packets[0].body[1..], *b"joined:Tester");
+    assert_eq!(outcome.packets[1].channel, "hello121:echo");
     assert_eq!(
-        outcome.packets[0].body,
+        outcome.packets[1].body,
         [7, b'e', b'c', b'h', b'o', b':', b'h', b'i']
+    );
+    // Fabric's tick events fire from a server tick: the mod's END_SERVER_TICK listener sends the
+    // players a packet on the first one only.
+    let first = runtime.server_tick_in_world(&world).unwrap();
+    assert_eq!(first.packets.len(), 1, "{first:?}");
+    assert_eq!(first.packets[0].body[1..], *b"tick");
+    assert!(
+        runtime
+            .server_tick_in_world(&world)
+            .unwrap()
+            .packets
+            .is_empty()
     );
     // A channel nobody registered is not taken.
     let (taken, _) = runtime

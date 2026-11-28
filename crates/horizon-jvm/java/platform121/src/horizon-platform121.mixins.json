@@ -5,6 +5,7 @@
   "mixins": [
     "LevelAccess",
     "ServerLevelAccess",
+    "ServerChunkCacheAccess",
     "MinecraftServerAccess",
     "PlayerListAccess",
     "PlayerListMixin",

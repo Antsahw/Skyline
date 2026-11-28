@@ -22,7 +22,18 @@ public final class Echo121 {
         }
     }
 
+    private static int ticks;
+
     public static void register() {
+        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+                sender.sendPacket(new Echo("joined:" + handler.getPlayer().getGameProfile().getName())));
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (++ticks == 1) {
+                for (var player : server.getPlayerList().getPlayers()) {
+                    ServerPlayNetworking.send(player, new Echo("tick"));
+                }
+            }
+        });
         PayloadTypeRegistry.playC2S().register(Echo.TYPE, Echo.CODEC);
         PayloadTypeRegistry.playS2C().register(Echo.TYPE, Echo.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(Echo.TYPE,

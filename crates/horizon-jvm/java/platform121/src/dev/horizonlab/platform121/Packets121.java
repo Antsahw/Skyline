@@ -68,22 +68,27 @@ final class Packets121 {
 
             @Override
             public PacketSender responseSender() {
-                return new PacketSender() {
-                    @Override
-                    public Packet<?> createPacket(CustomPacketPayload payload) {
-                        return ServerNetworkingImpl.createS2CPacket(payload);
-                    }
-
-                    @Override
-                    public void sendPacket(Packet<?> packet, PacketSendListener listener) {
-                        player.connection.send(packet);
-                    }
-
-                    @Override
-                    public void disconnect(Component reason) {}
-                };
+                return sender(player);
             }
         });
         return true;
+    }
+
+    /** The sender a mod's handler answers through: the player's connection (swallowed into events). */
+    static PacketSender sender(ServerPlayer player) {
+        return new PacketSender() {
+            @Override
+            public Packet<?> createPacket(CustomPacketPayload payload) {
+                return ServerNetworkingImpl.createS2CPacket(payload);
+            }
+
+            @Override
+            public void sendPacket(Packet<?> packet, PacketSendListener listener) {
+                player.connection.send(packet);
+            }
+
+            @Override
+            public void disconnect(Component reason) {}
+        };
     }
 }

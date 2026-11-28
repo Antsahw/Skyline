@@ -26,6 +26,29 @@ final class Server121 {
     private static MultiPackResourceManager packs;
     static net.minecraft.world.level.storage.PrimaryLevelData worldData;
 
+    private static boolean started;
+
+    /**
+     * Fires a Fabric event: a listener that throws (one that wants a chunk source or a save
+     * folder this server has not got yet) is said and left, so a mod's setup cannot stop the world.
+     */
+    static void fire(String what, Runnable event) {
+        try {
+            event.run();
+        } catch (RuntimeException | LinkageError e) {
+            System.err.println("Mirror121: a listener of " + what + " failed: " + e);
+        }
+    }
+
+    /** A level of the server loaded: Fabric's world load event, then (once) the server started. */
+    static void levelLoaded(net.minecraft.server.level.ServerLevel level) {
+        fire("world load", () -> net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents.LOAD.invoker().onWorldLoad(server, level));
+        if (!started) {
+            started = true;
+            fire("server started", () -> net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.invoker().onServerStarted(server));
+        }
+    }
+
     static synchronized DedicatedServer server() {
         if (server == null) setUp();
         return server;
@@ -79,6 +102,7 @@ final class Server121 {
         listAccess.horizon$setPlayersByUUID(new java.util.concurrent.ConcurrentHashMap<>());
         access.setPlayerList(list);
         server = access;
+        fire("server starting", () -> net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTING.invoker().onServerStarting(server));
     }
 
     /**

@@ -279,4 +279,11 @@ impl Runtime121 {
             other => Err(format!("receivePacket: unexpected answer {other:?}")),
         }
     }
+
+    /// One server tick in Horizon's world: Fabric's start and end tick events of the server and its
+    /// levels, for mods that count ticks or do per-tick work; what they did.
+    pub fn server_tick_in_world(&mut self, world: &dyn World120) -> Result<Outcome, String> {
+        let (_, outcome) = self.in_world(world, "serverTick", &[])?;
+        Ok(outcome)
+    }
 }

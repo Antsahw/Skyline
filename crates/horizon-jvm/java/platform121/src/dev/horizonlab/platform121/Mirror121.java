@@ -67,6 +67,16 @@ public final class Mirror121 {
     /** The position whose old block is being told it is going (its block entity stays readable). */
     private static long removing = Long.MIN_VALUE;
 
+    private static java.nio.file.Path dataFolder(String dimension) {
+        try {
+            var folder = java.nio.file.Files.createTempDirectory("horizon-saved-data-" + dimension.replace(':', '_') + "-");
+            folder.toFile().deleteOnExit();
+            return folder;
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static sun.misc.Unsafe unsafe() {
         try {
             Field f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
@@ -199,7 +209,16 @@ public final class Mirror121 {
             serverLevel.horizon$setNavigatingMobs(new it.unimi.dsi.fastutil.objects.ObjectOpenHashSet<>());
             serverLevel.horizon$setCustomSpawners(java.util.List.of());
             serverLevel.horizon$setSleepStatus(new net.minecraft.server.players.SleepStatus());
+            // Chunks are Horizon's, but a level's saved data (SavedData: a mod's world state) lives
+            // in the chunk source's data storage; kept in a folder of the run's, for now.
+            var chunks = make(net.minecraft.server.level.ServerChunkCache.class);
+            var chunkAccess = (dev.horizonlab.platform121.mixin.ServerChunkCacheAccess) chunks;
+            chunkAccess.horizon$setLevel(level);
+            chunkAccess.horizon$setDataStorage(new net.minecraft.world.level.storage.DimensionDataStorage(
+                    dataFolder(d).toFile(), net.minecraft.util.datafix.DataFixers.getDataFixer(), Server121.registries()));
+            serverLevel.horizon$setChunkSource(chunks);
             SERVER_LEVELS.put(level.dimension(), level);
+            Server121.levelLoaded(level);
             MIRRORS.add(level);
             return level;
         });
@@ -488,6 +507,10 @@ public final class Mirror121 {
             player.connection = listener;
             PLAYERS.put(id, player);
             Server121.server().getPlayerList().getPlayers().add(player);
+            // As a player who joined: mods' JOIN listeners (a welcome packet, per-player state).
+            var joined = player;
+            Server121.fire("player join", () -> net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.invoker()
+                    .onPlayReady(joined.connection, Packets121.sender(joined), Server121.server()));
         }
         if (player.level() != level) player.setServerLevel(level);
         return player;
@@ -557,6 +580,23 @@ public final class Mirror121 {
             out.add(stack.isEmpty() ? "" : BuiltInRegistries.ITEM.getKey(stack.getItem()) + "x" + stack.getCount());
         }
         return new Object[] {out.toString()};
+    }
+
+    /**
+     * One server tick: Fabric's tick events, as the game's own loop fires them (start and end of
+     * the server's tick, and of each level's), for mods that count ticks or run per-tick work.
+     */
+    public static Object[] serverTick() {
+        begin0();
+        var server = Server121.server();
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.START_SERVER_TICK.invoker().onStartTick(server);
+        for (var level : new java.util.ArrayList<>(SERVER_LEVELS.values())) {
+            net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.START_WORLD_TICK.invoker().onStartTick(level);
+            net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_WORLD_TICK.invoker().onEndTick(level);
+        }
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(server);
+        finish();
+        return new Object[] {String.valueOf(SERVER_LEVELS.size())};
     }
 
     private static final Set<String> TICK_FAILED = new HashSet<>();
