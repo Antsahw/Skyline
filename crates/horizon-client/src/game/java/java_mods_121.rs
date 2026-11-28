@@ -349,6 +349,7 @@ impl super::Game<'_> {
             }
         }
         let dimension = self.dim.id().to_owned();
+        let self_time = self.world.game_time as i64;
         let ticked = {
             let Ok(mut guard) = RUNTIME.try_lock() else {
                 return;
@@ -365,7 +366,7 @@ impl super::Game<'_> {
                         .map(|(_, out)| out),
                 );
             }
-            outcomes.push(runtime.server_tick_in_world(&world));
+            outcomes.push(runtime.server_tick_in_world(&world, self_time));
             outcomes
         };
         for outcome in ticked {

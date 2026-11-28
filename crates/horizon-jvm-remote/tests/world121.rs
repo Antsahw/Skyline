@@ -73,6 +73,10 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
         (1, 64, 1),
         "minecraft:lever[face=floor,facing=north,powered=false]".to_string(),
     );
+    blocks.insert(
+        (2, 64, 2),
+        "minecraft:stone_button[face=floor,facing=north,powered=false]".to_string(),
+    );
     blocks.insert((5, 64, 5), "minecraft:farmland[moisture=7]".to_string());
     blocks.insert((5, 65, 5), "minecraft:wheat[age=0]".to_string());
     let world = Fake {
@@ -159,6 +163,44 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
         }
     }
     assert!(grown, "wheat never grew");
+    // A scheduled tick: pressing a button asks for one 20 ticks on, which runs when due and
+    // lets the button out again.
+    runtime.server_tick_in_world(&world, 100).unwrap();
+    let pressed = runtime
+        .use_block_in_world(
+            &world,
+            ("11111111-2222-3333-4444-555555555555", "Tester"),
+            overworld,
+            [2, 64, 2],
+            "minecraft:air",
+            0,
+            false,
+        )
+        .unwrap();
+    assert!(
+        pressed
+            .outcome
+            .set
+            .iter()
+            .any(|s| s.state.contains("powered=true")),
+        "{pressed:?}"
+    );
+    let mut held = HashMap::new();
+    held.insert(
+        (2, 64, 2),
+        "minecraft:stone_button[face=floor,facing=north,powered=true]".to_string(),
+    );
+    let held = Fake {
+        blocks: held,
+        sounds: Default::default(),
+    };
+    let early = runtime.server_tick_in_world(&held, 110).unwrap();
+    assert!(early.set.is_empty(), "{early:?}");
+    let due = runtime.server_tick_in_world(&held, 121).unwrap();
+    assert!(
+        due.set.iter().any(|s| s.state.contains("powered=false")),
+        "{due:?}"
+    );
     // A break event with no listener changes nothing.
     let broke = runtime
         .after_break_in_world(
@@ -288,12 +330,12 @@ fn a_mods_payloads_go_both_ways() {
     );
     // Fabric's tick events fire from a server tick: the mod's END_SERVER_TICK listener sends the
     // players a packet on the first one only.
-    let first = runtime.server_tick_in_world(&world).unwrap();
+    let first = runtime.server_tick_in_world(&world, 1).unwrap();
     assert_eq!(first.packets.len(), 1, "{first:?}");
     assert_eq!(first.packets[0].body[1..], *b"tick");
     assert!(
         runtime
-            .server_tick_in_world(&world)
+            .server_tick_in_world(&world, 2)
             .unwrap()
             .packets
             .is_empty()

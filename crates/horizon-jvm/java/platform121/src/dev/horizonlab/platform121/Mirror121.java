@@ -201,8 +201,8 @@ public final class Mirror121 {
             ((dev.horizonlab.platform121.mixin.ServerLevelAccess) level).horizon$setServer(Server121.server());
             // Ticks mods schedule are kept (Horizon runs them: tickBlocks), not run here.
             var serverLevel = (dev.horizonlab.platform121.mixin.ServerLevelAccess) level;
-            serverLevel.horizon$setBlockTicks(new net.minecraft.world.ticks.LevelTicks<>(pos -> true, () -> net.minecraft.util.profiling.InactiveProfiler.INSTANCE));
-            serverLevel.horizon$setFluidTicks(new net.minecraft.world.ticks.LevelTicks<>(pos -> true, () -> net.minecraft.util.profiling.InactiveProfiler.INSTANCE));
+            serverLevel.horizon$setBlockTicks(new Ticks121<>());
+            serverLevel.horizon$setFluidTicks(new Ticks121<>());
             serverLevel.horizon$setBlockEvents(new it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet<>());
             serverLevel.horizon$setBlockEventsToReschedule(new java.util.ArrayList<>(64));
             serverLevel.horizon$setPlayers(new java.util.ArrayList<>());
@@ -320,6 +320,15 @@ public final class Mirror121 {
                 System.err.println("Mirror121: the block at " + pos.toShortString() + " (" + before + ") failed as it went: " + e);
             } finally {
                 removing = Long.MIN_VALUE;
+            }
+        }
+        // The new block hears it is there, as vanilla's LevelChunk.setBlockState tells it (a mod's
+        // block schedules its ticks here). Only a mod's block, as above.
+        if (!state.isAir() && !"minecraft".equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace())) {
+            try {
+                state.onPlace(level, pos, before, (flags & 64) != 0);
+            } catch (RuntimeException | LinkageError e) {
+                System.err.println("Mirror121: the block at " + pos.toShortString() + " (" + state + ") failed as it came: " + e);
             }
         }
         // The block entity the new block has: a chunk makes it with the block, a mirror level has none.
@@ -755,17 +764,47 @@ public final class Mirror121 {
      * One server tick: Fabric's tick events, as the game's own loop fires them (start and end of
      * the server's tick, and of each level's), for mods that count ticks or run per-tick work.
      */
-    public static Object[] serverTick() {
+    public static Object[] serverTick(long gameTime) {
         begin0();
         var server = Server121.server();
+        Server121.worldData.setGameTime(gameTime);
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.START_SERVER_TICK.invoker().onStartTick(server);
         for (var level : new java.util.ArrayList<>(SERVER_LEVELS.values())) {
             net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.START_WORLD_TICK.invoker().onStartTick(level);
+            runDueTicks(level, gameTime);
             net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_WORLD_TICK.invoker().onEndTick(level);
         }
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(server);
         finish();
         return new Object[] {String.valueOf(SERVER_LEVELS.size())};
+    }
+
+    /**
+     * The block and fluid ticks the mods' code asked for ({@code scheduleTick}) that are due: run as
+     * the server level runs its own each tick, on Horizon's blocks.
+     */
+    private static void runDueTicks(ServerLevel level, long gameTime) {
+        level.getBlockTicks().tick(gameTime, 65536, (pos, block) -> {
+            BlockState state = blockState(level, pos);
+            if (state.is(block) && !TICK_FAILED.contains("block:" + BuiltInRegistries.BLOCK.getKey(block))) {
+                try {
+                    state.tick(level, pos, level.random);
+                } catch (RuntimeException | LinkageError e) {
+                    if (TICK_FAILED.add("block:" + BuiltInRegistries.BLOCK.getKey(block)))
+                        System.err.println("Mirror121: the scheduled tick of " + BuiltInRegistries.BLOCK.getKey(block) + " failed, and is left out from now on: " + e);
+                }
+            }
+        });
+        level.getFluidTicks().tick(gameTime, 65536, (pos, fluid) -> {
+            var state = blockState(level, pos).getFluidState();
+            if (state.is(fluid)) {
+                try {
+                    state.tick(level, pos);
+                } catch (RuntimeException | LinkageError e) {
+                    System.err.println("Mirror121: the scheduled tick of fluid " + BuiltInRegistries.FLUID.getKey(fluid) + " failed: " + e);
+                }
+            }
+        });
     }
 
     private static final Set<String> TICK_FAILED = new HashSet<>();

@@ -426,9 +426,13 @@ impl Runtime121 {
     }
 
     /// One server tick in Horizon's world: Fabric's start and end tick events of the server and its
-    /// levels, for mods that count ticks or do per-tick work; what they did.
-    pub fn server_tick_in_world(&mut self, world: &dyn World120) -> Result<Outcome, String> {
-        let (_, outcome) = self.in_world(world, "serverTick", &[])?;
+    /// levels, and the block and fluid ticks the mods scheduled that are due at `game_time`; what they did.
+    pub fn server_tick_in_world(
+        &mut self,
+        world: &dyn World120,
+        game_time: i64,
+    ) -> Result<Outcome, String> {
+        let (_, outcome) = self.in_world(world, "serverTick", &[Value::I64(game_time)])?;
         Ok(outcome)
     }
 }
