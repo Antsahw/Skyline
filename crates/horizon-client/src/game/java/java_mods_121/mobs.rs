@@ -61,6 +61,7 @@ impl Game<'_> {
             return (last.clone(), !last.is_empty());
         }
         let dimension = self.dim.id().to_owned();
+        let players = self.java120_players_here();
         let answer = {
             let Ok(mut guard) = RUNTIME.try_lock() else {
                 return (last.clone(), !last.is_empty());
@@ -71,7 +72,7 @@ impl Game<'_> {
             let world = Level121(super::super::java_mods_120::Level(self));
             self.java121_bring_mobs(runtime, &world, &dimension);
             runtime
-                .tick_entities_in_world(&world, &dimension)
+                .tick_entities_in_world(&world, &dimension, &players)
                 .and_then(|(entities, out)| {
                     let looks = if entities.is_empty() {
                         String::from("{}")

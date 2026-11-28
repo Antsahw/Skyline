@@ -459,9 +459,15 @@ impl Runtime121 {
         &mut self,
         world: &dyn World120,
         dimension: &str,
+        players: &[crate::mirror120::PlayerHere],
     ) -> Result<(Vec<crate::mirror120::ModEntity>, Outcome), String> {
-        let (values, outcome) =
-            self.in_world(world, "tickEntities", &[Value::Str(dimension.into())])?;
+        let args = [
+            Value::Str(dimension.into()),
+            Value::Strs(players.iter().map(|p| p.uuid.clone()).collect()),
+            Value::Strs(players.iter().map(|p| p.name.clone()).collect()),
+            Value::F64s(players.iter().flat_map(|p| p.pos).collect()),
+        ];
+        let (values, outcome) = self.in_world(world, "tickEntities", &args)?;
         let (Some(Value::F64s(numbers)), Some(Value::Strs(kinds)), Some(Value::Strs(categories))) =
             (values.first(), values.get(1), values.get(2))
         else {

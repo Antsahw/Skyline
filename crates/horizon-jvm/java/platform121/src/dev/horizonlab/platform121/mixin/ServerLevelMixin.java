@@ -105,4 +105,12 @@ public abstract class ServerLevelMixin {
             org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
         if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) cir.setReturnValue(true);
     }
+
+    /** A mirror level's players are Horizon's in it this tick (Mirror121.tickEntities). */
+    @Inject(method = "players", at = @At("HEAD"), cancellable = true)
+    private void horizon$players(org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<java.util.List<net.minecraft.server.level.ServerPlayer>> cir) {
+        if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) {
+            cir.setReturnValue(dev.horizonlab.platform121.Mirror121.present((ServerLevel) (Object) this));
+        }
+    }
 }

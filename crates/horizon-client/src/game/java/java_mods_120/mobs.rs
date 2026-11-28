@@ -657,7 +657,7 @@ impl Game<'_> {
 
     /// The server half: the players in this level, for the mods' mobs to see (despawning far
     /// from them, following them).
-    fn java120_players_here(&self) -> Vec<horizon_jvm_remote::mirror120::PlayerHere> {
+    pub(in crate::game) fn java120_players_here(&self) -> Vec<horizon_jvm_remote::mirror120::PlayerHere> {
         self.lan
             .iter()
             .flat_map(|h| {

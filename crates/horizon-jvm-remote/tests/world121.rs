@@ -404,7 +404,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     assert!(made > 0);
     let mut last = Vec::new();
     for _ in 0..5 {
-        last = runtime.tick_entities_in_world(&world, overworld).unwrap().0;
+        last = runtime.tick_entities_in_world(&world, overworld, &[]).unwrap().0;
     }
     println!("entities after 5 ticks: {}, e.g. {:?}", last.len(), last.first().map(|e| (&e.kind, e.pos, e.health)));
     assert!(last.len() <= made && !last.is_empty());
@@ -428,11 +428,11 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     let saved = runtime.save_entities_in_world(&world, overworld).unwrap();
     assert!(!saved.is_empty());
     runtime.clear_entities_in_world().unwrap();
-    assert!(runtime.tick_entities_in_world(&world, overworld).unwrap().0.is_empty());
+    assert!(runtime.tick_entities_in_world(&world, overworld, &[]).unwrap().0.is_empty());
     let back = runtime.load_entities_in_world(&world, overworld, &saved).unwrap();
     println!("entities saved {} back {back}", saved.len());
     assert!(back > 0);
-    let last = runtime.tick_entities_in_world(&world, overworld).unwrap().0;
+    let last = runtime.tick_entities_in_world(&world, overworld, &[]).unwrap().0;
     // A player hits a living one of them: its health falls.
     if let Some(mob) = last.iter().find(|e| e.health.is_some()) {
         let before = mob.health.unwrap();
@@ -452,7 +452,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
             )
             .unwrap();
         assert_eq!(hit.result, 2);
-        let after = runtime.tick_entities_in_world(&world, overworld).unwrap().0;
+        let after = runtime.tick_entities_in_world(&world, overworld, &[]).unwrap().0;
         let now = after.iter().find(|e| e.id == mob.id).and_then(|e| e.health);
         println!("{} health {before} -> {now:?}", mob.kind);
         assert!(now.is_none_or(|h| h < before), "{before} -> {now:?}");

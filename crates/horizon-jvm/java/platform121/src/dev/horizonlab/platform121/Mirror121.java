@@ -4,6 +4,7 @@ import dev.horizonlab.platform121.mixin.LevelAccess;
 import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
@@ -174,6 +175,16 @@ public final class Mirror121 {
         }
     }
 
+    /** Each level's players this tick (tickEntities), as ServerLevel.players gives them. */
+    private static final Map<Level, List<net.minecraft.server.level.ServerPlayer>> PRESENT = new java.util.IdentityHashMap<>();
+
+    /** ServerLevel.players of a mirror level (ServerLevelMixin). */
+    public static List<net.minecraft.server.level.ServerPlayer> present(Level level) {
+        synchronized (PRESENT) {
+            return PRESENT.getOrDefault(level, List.of());
+        }
+    }
+
     /** The mods' entities of `dimension` as 1.21.1 saves them (SNBT, each with its type's id). */
     public static Object[] saveEntities(String dimension) {
         begin0();
@@ -254,10 +265,21 @@ public final class Mirror121 {
     }
 
     /** A tick of the mods' entities in `dimension` and where they are after (Entities121.snapshot). */
-    public static Object[] tickEntities(String dimension) {
+    public static Object[] tickEntities(String dimension, String[] uuids, String[] names, double[] at) {
         begin0();
         try {
             ServerLevel level = level(dimension);
+            // Horizon's players in this level, where they stand: what a mob's checkDespawn and its
+            // goals (a golem looking for a player, a cow following wheat) ask the level for.
+            List<net.minecraft.server.level.ServerPlayer> here = new java.util.ArrayList<>();
+            for (int i = 0; i < uuids.length && i * 3 + 2 < at.length; i++) {
+                var player = player(uuids[i], names[i], level);
+                player.setPos(at[i * 3], at[i * 3 + 1], at[i * 3 + 2]);
+                here.add(player);
+            }
+            synchronized (PRESENT) {
+                PRESENT.put(level, here);
+            }
             Entities121.tick(level);
             return Entities121.snapshot(level);
         } finally {
