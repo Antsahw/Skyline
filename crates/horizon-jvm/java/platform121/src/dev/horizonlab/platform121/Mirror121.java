@@ -90,6 +90,10 @@ public final class Mirror121 {
         return Server121.registries();
     }
 
+    public static net.minecraft.world.level.entity.LevelEntityGetter<net.minecraft.world.entity.Entity> noEntities() {
+        return NoEntities121.INSTANCE;
+    }
+
     public static boolean isMirror(Level level) {
         return MIRRORS.contains(level);
     }
@@ -111,6 +115,16 @@ public final class Mirror121 {
             ((dev.horizonlab.platform121.mixin.ServerLevelAccess) level).horizon$setServerLevelData(Server121.worldData);
             access.horizon$setDamageSources(new net.minecraft.world.damagesource.DamageSources(registries));
             ((dev.horizonlab.platform121.mixin.ServerLevelAccess) level).horizon$setServer(Server121.server());
+            // Ticks mods schedule are kept (Horizon runs them: tickBlocks), not run here.
+            var serverLevel = (dev.horizonlab.platform121.mixin.ServerLevelAccess) level;
+            serverLevel.horizon$setBlockTicks(new net.minecraft.world.ticks.LevelTicks<>(pos -> true, () -> net.minecraft.util.profiling.InactiveProfiler.INSTANCE));
+            serverLevel.horizon$setFluidTicks(new net.minecraft.world.ticks.LevelTicks<>(pos -> true, () -> net.minecraft.util.profiling.InactiveProfiler.INSTANCE));
+            serverLevel.horizon$setBlockEvents(new it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet<>());
+            serverLevel.horizon$setBlockEventsToReschedule(new java.util.ArrayList<>(64));
+            serverLevel.horizon$setPlayers(new java.util.ArrayList<>());
+            serverLevel.horizon$setNavigatingMobs(new it.unimi.dsi.fastutil.objects.ObjectOpenHashSet<>());
+            serverLevel.horizon$setCustomSpawners(java.util.List.of());
+            serverLevel.horizon$setSleepStatus(new net.minecraft.server.players.SleepStatus());
             SERVER_LEVELS.put(level.dimension(), level);
             MIRRORS.add(level);
             return level;
@@ -396,6 +410,10 @@ public final class Mirror121 {
         if (player == null) {
             player = new net.minecraft.server.level.ServerPlayer(Server121.server(), level,
                     new com.mojang.authlib.GameProfile(id, name), net.minecraft.server.level.ClientInformation.createDefault());
+            // A packet listener that swallows what is sent to it (ServerCommonPacketListenerMixin).
+            var listener = make(net.minecraft.server.network.ServerGamePacketListenerImpl.class);
+            listener.player = player;
+            player.connection = listener;
             PLAYERS.put(id, player);
             Server121.server().getPlayerList().getPlayers().add(player);
         }
@@ -423,11 +441,29 @@ public final class Mirror121 {
         player.setItemInHand(h, stack);
         var hit = new net.minecraft.world.phys.BlockHitResult(new net.minecraft.world.phys.Vec3(hx, hy, hz),
                 net.minecraft.core.Direction.from3DDataValue(face), new BlockPos(x, y, z), false);
+        var menuBefore = player.containerMenu;
+        TITLES.remove(player);
         var result = player.gameMode.useItemOn(player, level, stack, h, hit);
         var after = player.getItemInHand(h);
         finish();
         int code = !result.consumesAction() ? 0 : result.shouldSwing() ? 2 : 1;
-        return new Object[] {code, BuiltInRegistries.ITEM.getKey(after.getItem()).toString(), after.getCount()};
+        // A menu the click opened (a chest, a machine): its type and title, for Horizon to show its
+        // screen. Empty when none did.
+        String menu = "";
+        String title = "";
+        if (player.containerMenu != menuBefore && player.containerMenu != player.inventoryMenu) {
+            var type = player.containerMenu.getType();
+            menu = String.valueOf(BuiltInRegistries.MENU.getKey(type));
+            var named = TITLES.get(player);
+            title = named == null ? "" : net.minecraft.network.chat.Component.Serializer.toJson(named, Registries121.provider());
+        }
+        return new Object[] {code, BuiltInRegistries.ITEM.getKey(after.getItem()).toString(), after.getCount(), menu, title};
+    }
+
+    private static final Map<net.minecraft.server.level.ServerPlayer, net.minecraft.network.chat.Component> TITLES = new java.util.IdentityHashMap<>();
+
+    public static synchronized void menuTitle(net.minecraft.server.level.ServerPlayer player, net.minecraft.network.chat.Component title) {
+        TITLES.put(player, title);
     }
 
     private static final Set<String> TICK_FAILED = new HashSet<>();
@@ -455,6 +491,38 @@ public final class Mirror121 {
             if (ticker == null) continue;
             try {
                 ticker.tick(level, pos, blockState(level, pos), entity);
+                ticked++;
+            } catch (RuntimeException | LinkageError e) {
+                if (TICK_FAILED.add(kind)) System.err.println("Mirror121: the tick of " + kind + " failed, and is left out from now on: " + e);
+            }
+        }
+        finish();
+        return new Object[] {ticked};
+    }
+
+    /**
+     * Block ticks at {@code positions} (x, y, z each): {@code random} 0 runs the scheduled tick
+     * ({@code BlockState.tick}, what a block asked for with scheduleTick), 1 the random tick
+     * ({@code randomTick}: crops growing, leaves decaying). A block whose tick throws is said
+     * once and left out. How many ran.
+     */
+    public static Object[] tickBlocks(String dimension, int[] positions, int random) {
+        begin0();
+        ServerLevel level = level(dimension);
+        int ticked = 0;
+        for (int i = 0; i + 2 < positions.length; i += 3) {
+            BlockPos pos = new BlockPos(positions[i], positions[i + 1], positions[i + 2]);
+            BlockState state = blockState(level, pos);
+            if (state.isAir()) continue;
+            String kind = "block:" + BuiltInRegistries.BLOCK.getKey(state.getBlock());
+            if (TICK_FAILED.contains(kind)) continue;
+            try {
+                if (random == 1) {
+                    if (!state.isRandomlyTicking()) continue;
+                    state.randomTick(level, pos, level.random);
+                } else {
+                    state.tick(level, pos, level.random);
+                }
                 ticked++;
             } catch (RuntimeException | LinkageError e) {
                 if (TICK_FAILED.add(kind)) System.err.println("Mirror121: the tick of " + kind + " failed, and is left out from now on: " + e);

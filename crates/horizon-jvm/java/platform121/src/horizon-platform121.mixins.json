@@ -11,6 +11,7 @@
     "ServerPlayerMixin",
     "MinecraftServerMixin",
     "ServerLevelMixin",
+    "ServerCommonPacketListenerMixin",
     "LevelMixin"
   ],
   "injectors": {

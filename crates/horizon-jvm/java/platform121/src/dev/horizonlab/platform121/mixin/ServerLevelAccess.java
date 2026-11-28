@@ -15,4 +15,36 @@ public interface ServerLevelAccess {
     @Mutable
     @Accessor("serverLevelData")
     void horizon$setServerLevelData(net.minecraft.world.level.storage.ServerLevelData data);
+
+    @Mutable
+    @Accessor("blockTicks")
+    void horizon$setBlockTicks(net.minecraft.world.ticks.LevelTicks<net.minecraft.world.level.block.Block> value);
+
+    @Mutable
+    @Accessor("fluidTicks")
+    void horizon$setFluidTicks(net.minecraft.world.ticks.LevelTicks<net.minecraft.world.level.material.Fluid> value);
+
+    @Mutable
+    @Accessor("blockEvents")
+    void horizon$setBlockEvents(it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet<net.minecraft.world.level.BlockEventData> value);
+
+    @Mutable
+    @Accessor("blockEventsToReschedule")
+    void horizon$setBlockEventsToReschedule(java.util.List<net.minecraft.world.level.BlockEventData> value);
+
+    @Mutable
+    @Accessor("players")
+    void horizon$setPlayers(java.util.List<net.minecraft.server.level.ServerPlayer> value);
+
+    @Mutable
+    @Accessor("navigatingMobs")
+    void horizon$setNavigatingMobs(java.util.Set<net.minecraft.world.entity.Mob> value);
+
+    @Mutable
+    @Accessor("customSpawners")
+    void horizon$setCustomSpawners(java.util.List<net.minecraft.world.level.CustomSpawner> value);
+
+    @Mutable
+    @Accessor("sleepStatus")
+    void horizon$setSleepStatus(net.minecraft.server.players.SleepStatus value);
 }

@@ -279,7 +279,8 @@ impl Runtime121 {
     }
 
     /// A player uses an item on a block of a mirror level, through the game's own game mode: the
-    /// result (0 pass, 1 consumed, 2 consumed with a swing) and the stack held afterwards.
+    /// result (0 pass, 1 consumed, 2 consumed with a swing), the stack held afterwards, and the
+    /// menu the click opened (its type and its title as JSON; empty when none).
     pub fn use_block(
         &mut self,
         dimension: &str,
@@ -287,7 +288,7 @@ impl Runtime121 {
         item: &str,
         count: i32,
         creative: bool,
-    ) -> Result<(i32, String, i32), String> {
+    ) -> Result<(i32, String, i32, String, String), String> {
         let mut handler = Phase1 {
             log: self.inner.log.clone(),
         };
@@ -314,9 +315,13 @@ impl Runtime121 {
         ];
         let values = self.inner.call_values("useBlock", &args, &mut handler)?;
         match values.as_slice() {
-            [Value::I32(code), Value::Str(item), Value::I32(count)] => {
-                Ok((*code, item.clone(), *count))
-            }
+            [
+                Value::I32(code),
+                Value::Str(item),
+                Value::I32(count),
+                Value::Str(menu),
+                Value::Str(title),
+            ] => Ok((*code, item.clone(), *count, menu.clone(), title.clone())),
             other => Err(format!("useBlock: unexpected answer {other:?}")),
         }
     }
@@ -339,6 +344,30 @@ impl Runtime121 {
         match values.as_slice() {
             [Value::I32(n)] => Ok(*n),
             other => Err(format!("tickBlockEntities: unexpected answer {other:?}")),
+        }
+    }
+
+    /// Block ticks at `positions` of a mirror level: `random` false runs the scheduled tick a
+    /// block asked for, true the random tick; how many ran.
+    pub fn tick_blocks(
+        &mut self,
+        dimension: &str,
+        positions: &[[i32; 3]],
+        random: bool,
+    ) -> Result<i32, String> {
+        let mut handler = Phase1 {
+            log: self.inner.log.clone(),
+        };
+        let flat: Vec<i32> = positions.iter().flatten().copied().collect();
+        let args = [
+            Value::Str(dimension.into()),
+            Value::I32s(flat),
+            Value::I32(random as i32),
+        ];
+        let values = self.inner.call_values("tickBlocks", &args, &mut handler)?;
+        match values.as_slice() {
+            [Value::I32(n)] => Ok(*n),
+            other => Err(format!("tickBlocks: unexpected answer {other:?}")),
         }
     }
 

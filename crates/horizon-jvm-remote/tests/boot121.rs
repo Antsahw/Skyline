@@ -282,7 +282,7 @@ fn a_mirror_level_places_and_reads_blocks_through_the_games_own_calls() {
     // Horizon's, so the block read back is the one the player's use wrote.
     let lever = "minecraft:lever[face=floor,facing=north,powered=false]";
     assert!(runtime.place(overworld, [8, 64, 8], lever).unwrap());
-    let (code, _, _) = runtime
+    let (code, _, _, _, _) = runtime
         .use_block(overworld, [8, 64, 8], "minecraft:air", 0, false)
         .unwrap();
     assert!(code >= 1, "the lever consumed the click");
@@ -318,5 +318,41 @@ fn a_mirror_level_places_and_reads_blocks_through_the_games_own_calls() {
             .unwrap()
             .contains("lit=true")
     );
+    // A scheduled block tick: a lit lamp with no power switches itself off when its tick runs.
+    assert!(
+        runtime
+            .place(overworld, [16, 64, 16], "minecraft:redstone_lamp[lit=true]")
+            .unwrap()
+    );
+    assert_eq!(
+        runtime
+            .tick_blocks(overworld, &[[16, 64, 16]], false)
+            .unwrap(),
+        1
+    );
+    assert!(
+        runtime
+            .block_at(overworld, [16, 64, 16])
+            .unwrap()
+            .contains("lit=false")
+    );
+    // Random ticks only reach blocks that take them (stone does not).
+    assert!(
+        runtime
+            .place(overworld, [17, 64, 16], "minecraft:stone")
+            .unwrap()
+    );
+    assert_eq!(
+        runtime
+            .tick_blocks(overworld, &[[17, 64, 16]], true)
+            .unwrap(),
+        0
+    );
+    // A click that opens a menu (a chest): its type and title come back for Horizon's screen.
+    let (_, _, _, menu, title) = runtime
+        .use_block(overworld, [5, 64, 5], "minecraft:air", 0, false)
+        .unwrap();
+    assert_eq!(menu, "minecraft:generic_9x3");
+    assert!(title.contains("container.chest"), "{title}");
     runtime.stop();
 }

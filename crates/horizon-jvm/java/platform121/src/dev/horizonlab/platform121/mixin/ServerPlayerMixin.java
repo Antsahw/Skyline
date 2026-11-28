@@ -15,4 +15,13 @@ public abstract class ServerPlayerMixin {
             org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<net.minecraft.core.BlockPos> cir) {
         cir.setReturnValue(pos);
     }
+
+    /** The title of the menu a player is given: what the menu's provider calls it, kept for Horizon's screen. */
+    @Inject(method = "openMenu", at = @At("HEAD"))
+    private void horizon$title(net.minecraft.world.MenuProvider provider,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<java.util.OptionalInt> cir) {
+        if (provider != null) {
+            dev.horizonlab.platform121.Mirror121.menuTitle((ServerPlayer) (Object) this, provider.getDisplayName());
+        }
+    }
 }
