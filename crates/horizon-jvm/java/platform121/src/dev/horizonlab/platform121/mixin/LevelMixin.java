@@ -64,4 +64,32 @@ public abstract class LevelMixin {
     private void horizon$outputSignal(BlockPos pos, net.minecraft.world.level.block.Block block, CallbackInfo ci) {
         if (horizon$mirror()) ci.cancel();
     }
+
+    /** Block entities are Horizon's too: loaded from its NBT, one object per call. */
+    @Inject(method = "getBlockEntity", at = @At("HEAD"), cancellable = true)
+    private void horizon$blockEntity(BlockPos pos, CallbackInfoReturnable<net.minecraft.world.level.block.entity.BlockEntity> cir) {
+        if (horizon$mirror()) cir.setReturnValue(Mirror121.blockEntity((Level) (Object) this, pos));
+    }
+
+    /** setChanged: vanilla marks a chunk unsaved; what changed goes to Horizon when the call ends. */
+    @Inject(method = "blockEntityChanged", at = @At("HEAD"), cancellable = true)
+    private void horizon$blockEntityChanged(BlockPos pos, CallbackInfo ci) {
+        if (horizon$mirror()) ci.cancel();
+    }
+
+    @Inject(method = "setBlockEntity", at = @At("HEAD"), cancellable = true)
+    private void horizon$setBlockEntity(net.minecraft.world.level.block.entity.BlockEntity entity, CallbackInfo ci) {
+        if (horizon$mirror()) {
+            Mirror121.addBlockEntity((Level) (Object) this, entity);
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "removeBlockEntity", at = @At("HEAD"), cancellable = true)
+    private void horizon$removeBlockEntity(BlockPos pos, CallbackInfo ci) {
+        if (horizon$mirror()) {
+            Mirror121.removeBlockEntity((Level) (Object) this, pos);
+            ci.cancel();
+        }
+    }
 }

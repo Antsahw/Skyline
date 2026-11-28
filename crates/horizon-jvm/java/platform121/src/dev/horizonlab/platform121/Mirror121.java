@@ -17,6 +17,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 
@@ -50,6 +51,15 @@ public final class Mirror121 {
     /** This call's writes, per level, by packed position (and standalone's blocks). */
     private static final Map<Level, Map<Long, BlockState>> WRITES = new java.util.IdentityHashMap<>();
     private static final Map<Level, Map<Long, BlockState>> READS = new java.util.IdentityHashMap<>();
+
+    /** This call's block entities, per level, by packed position: one object per position. */
+    private static final Map<Level, Map<Long, BlockEntity>> ENTITIES = new java.util.IdentityHashMap<>();
+    /** Positions this call asked Horizon about and found nothing at. */
+    private static final Map<Level, Set<Long>> NO_ENTITY = new java.util.IdentityHashMap<>();
+    /** What each block entity held when it was made, as this side writes it: only a change goes back. */
+    private static final Map<BlockEntity, String> ENTITY_NBT = new java.util.IdentityHashMap<>();
+    /** The position whose old block is being told it is going (its block entity stays readable). */
+    private static long removing = Long.MIN_VALUE;
 
     private static sun.misc.Unsafe unsafe() {
         try {
@@ -92,8 +102,39 @@ public final class Mirror121 {
 
     /** A call's start: what the last call read and wrote is forgotten (Horizon holds it now). */
     public static synchronized void begin() {
-        if (!standalone) WRITES.clear();
+        if (!standalone) {
+            WRITES.clear();
+            ENTITIES.clear();
+            ENTITY_NBT.clear();
+        }
         READS.clear();
+        NO_ENTITY.clear();
+    }
+
+    /**
+     * The call is over: every block entity a mod changed goes back to Horizon (a mod's own type
+     * as opaque NBT), compared as this side writes them.
+     */
+    public static synchronized void finish() {
+        for (var level : ENTITIES.entrySet()) {
+            String dimension = dimension(level.getKey());
+            for (var made : level.getValue().entrySet()) {
+                BlockEntity entity = made.getValue();
+                String now;
+                try {
+                    now = entity.saveWithFullMetadata(Registries121.provider()).toString();
+                } catch (RuntimeException e) {
+                    System.err.println("Mirror121: a block entity didn't save: " + e);
+                    continue;
+                }
+                if (now.equals(ENTITY_NBT.get(entity))) continue;
+                BlockPos pos = BlockPos.of(made.getKey());
+                if (!standalone && event != null) {
+                    event.accept("setBlockEntity", new Object[] {dimension, pos.getX(), pos.getY(), pos.getZ(), now});
+                }
+                ENTITY_NBT.put(entity, now);
+            }
+        }
     }
 
     static String dimension(Level level) {
@@ -125,11 +166,123 @@ public final class Mirror121 {
         if (level.isOutsideBuildHeight(pos)) return false;
         BlockState before = blockState(level, pos);
         if (before == state) return false;
-        WRITES.computeIfAbsent(level, l -> new HashMap<>()).put(key(pos), state);
+        long key = key(pos);
+        WRITES.computeIfAbsent(level, l -> new HashMap<>()).put(key, state);
         if (!standalone && event != null) {
             event.accept("setBlock", new Object[] {dimension(level), pos.getX(), pos.getY(), pos.getZ(), name(state), flags});
         }
+        // The old block hears it is going, as vanilla's LevelChunk.setBlockState tells it: a mod's
+        // container drops what it holds. Only a mod's block: Horizon runs vanilla's removal itself.
+        if (!before.isAir() && !"minecraft".equals(BuiltInRegistries.BLOCK.getKey(before.getBlock()).getNamespace())) {
+            removing = key;
+            try {
+                before.onRemove(level, pos, state, (flags & 64) != 0);
+            } catch (RuntimeException | LinkageError e) {
+                System.err.println("Mirror121: the block at " + pos.toShortString() + " (" + before + ") failed as it went: " + e);
+            } finally {
+                removing = Long.MIN_VALUE;
+            }
+        }
+        // The block entity the new block has: a chunk makes it with the block, a mirror level has none.
+        if (state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock block) {
+            BlockEntity had = ENTITIES.getOrDefault(level, Map.of()).get(key);
+            if (had != null && had.getType().isValid(state)) return true;
+            BlockEntity entity = block.newBlockEntity(pos.immutable(), state);
+            if (entity != null) {
+                entity.setLevel(level);
+                keep(level, key, entity, "");
+                return true;
+            }
+        }
+        Map<Long, BlockEntity> made = ENTITIES.get(level);
+        if (made != null) {
+            BlockEntity gone = made.remove(key);
+            if (gone != null) ENTITY_NBT.remove(gone);
+        }
         return true;
+    }
+
+    /**
+     * Level.getBlockEntity of a mirror level: this call's, else Horizon's, loaded as a chunk loads
+     * it (so a mod's own type is made by its own code from its own NBT). Null where there is none.
+     */
+    public static synchronized BlockEntity blockEntity(Level level, BlockPos pos) {
+        long key = key(pos);
+        Map<Long, BlockEntity> made = ENTITIES.get(level);
+        BlockEntity known = made == null ? null : made.get(key);
+        if (known != null && key == removing) return known;
+        if (known != null) {
+            BlockState now = blockState(level, pos);
+            if (known.getType().isValid(now)) {
+                if (known.getBlockState() != now) known.setBlockState(now);
+                return known;
+            }
+            made.remove(key);
+            ENTITY_NBT.remove(known);
+        }
+        Set<Long> none = NO_ENTITY.get(level);
+        if (none != null && none.contains(key)) return null;
+        if (level.isOutsideBuildHeight(pos)) return null;
+        String snbt = null;
+        if (!standalone && call != null) {
+            Object[] answer = call.apply("blockEntity", new Object[] {dimension(level), pos.getX(), pos.getY(), pos.getZ()});
+            snbt = answer != null && answer.length > 0 && answer[0] instanceof String s ? s : null;
+        }
+        BlockEntity entity = snbt == null ? null : load(level, pos, snbt);
+        if (entity == null && snbt == null) {
+            // A mod's block that has one where Horizon has none (placed by a command or a
+            // structure): made here, and sent with what the call changed.
+            BlockState state = blockState(level, pos);
+            if (state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock block
+                    && (standalone || !"minecraft".equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace()))) {
+                BlockEntity fresh = block.newBlockEntity(pos.immutable(), state);
+                if (fresh != null) {
+                    addBlockEntity(level, fresh);
+                    return fresh;
+                }
+            }
+        }
+        if (entity == null) {
+            NO_ENTITY.computeIfAbsent(level, l -> new HashSet<>()).add(key);
+            return null;
+        }
+        keep(level, key, entity, entity.saveWithFullMetadata(Registries121.provider()).toString());
+        return entity;
+    }
+
+    private static BlockEntity load(Level level, BlockPos pos, String snbt) {
+        try {
+            var tag = net.minecraft.nbt.TagParser.parseTag(snbt);
+            BlockEntity entity = BlockEntity.loadStatic(pos.immutable(), blockState(level, pos), tag, Registries121.provider());
+            if (entity != null) entity.setLevel(level);
+            return entity;
+        } catch (Exception e) {
+            System.err.println("Mirror121: the block entity at " + pos.toShortString() + " didn't load: " + e);
+            return null;
+        }
+    }
+
+    /** Level.setBlockEntity: a mod's own, for this call and for Horizon when it ends. */
+    public static synchronized void addBlockEntity(Level level, BlockEntity entity) {
+        entity.setLevel(level);
+        keep(level, entity.getBlockPos().asLong(), entity, "");
+    }
+
+    /** Level.removeBlockEntity: gone for the rest of this call. */
+    public static synchronized void removeBlockEntity(Level level, BlockPos pos) {
+        Map<Long, BlockEntity> made = ENTITIES.get(level);
+        if (made != null) {
+            BlockEntity gone = made.remove(pos.asLong());
+            if (gone != null) ENTITY_NBT.remove(gone);
+        }
+        NO_ENTITY.computeIfAbsent(level, l -> new HashSet<>()).add(pos.asLong());
+    }
+
+    private static void keep(Level level, long key, BlockEntity entity, String nbt) {
+        ENTITIES.computeIfAbsent(level, l -> new HashMap<>()).put(key, entity);
+        ENTITY_NBT.put(entity, nbt);
+        Set<Long> none = NO_ENTITY.get(level);
+        if (none != null) none.remove(key);
     }
 
     /** A state's name as Horizon's calls carry it: {@code minecraft:oak_stairs[facing=north]}. */
@@ -185,6 +338,25 @@ public final class Mirror121 {
     public static Object[] place(String dimension, int x, int y, int z, String state) {
         begin0();
         return new Object[] {String.valueOf(level(dimension).setBlock(new BlockPos(x, y, z), state(state), 3))};
+    }
+
+    /** The block entity at a position as NBT text ("" for none), as it would go back to Horizon. */
+    public static Object[] entityAt(String dimension, int x, int y, int z) {
+        begin0();
+        BlockEntity entity = level(dimension).getBlockEntity(new BlockPos(x, y, z));
+        return new Object[] {entity == null ? "" : entity.saveWithFullMetadata(Registries121.provider()).toString()};
+    }
+
+    /** Puts a stack into slot {@code slot} of the container block entity at a position, as a mod's code does. */
+    public static Object[] setSlot(String dimension, int x, int y, int z, int slot, String item, int count) {
+        begin0();
+        var entity = level(dimension).getBlockEntity(new BlockPos(x, y, z));
+        if (!(entity instanceof net.minecraft.world.Container container)) return new Object[] {"false"};
+        var id = ResourceLocation.parse(item);
+        container.setItem(slot, new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.get(id), count));
+        entity.setChanged();
+        finish();
+        return new Object[] {"true"};
     }
 
     private static void begin0() {

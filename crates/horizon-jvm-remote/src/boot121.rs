@@ -236,6 +236,43 @@ impl Runtime121 {
         .map(|answer| answer == "true")
     }
 
+    /// The block entity at a position as NBT text (empty for none).
+    pub fn entity_at(&mut self, dimension: &str, at: [i32; 3]) -> Result<String, String> {
+        self.call_with(
+            "entityAt",
+            &[
+                Value::Str(dimension.into()),
+                Value::I32(at[0]),
+                Value::I32(at[1]),
+                Value::I32(at[2]),
+            ],
+        )
+    }
+
+    /// Puts a stack into a container block entity's slot with the game's own `setItem`.
+    pub fn set_slot(
+        &mut self,
+        dimension: &str,
+        at: [i32; 3],
+        slot: i32,
+        item: &str,
+        count: i32,
+    ) -> Result<bool, String> {
+        self.call_with(
+            "setSlot",
+            &[
+                Value::Str(dimension.into()),
+                Value::I32(at[0]),
+                Value::I32(at[1]),
+                Value::I32(at[2]),
+                Value::I32(slot),
+                Value::Str(item.into()),
+                Value::I32(count),
+            ],
+        )
+        .map(|answer| answer == "true")
+    }
+
     /// Says goodbye and waits for the process to end.
     pub fn stop(self) {
         self.inner.stop();

@@ -250,5 +250,26 @@ fn a_mirror_level_places_and_reads_blocks_through_the_games_own_calls() {
     assert!(!runtime.place(overworld, [1, 64, 2], stairs).unwrap());
     // Out of the build range: nothing is placed.
     assert!(!runtime.place(overworld, [0, 4000, 0], stairs).unwrap());
+    // A container block gets its block entity with the block (as a chunk makes it); what a
+    // mod's code puts in it is what Horizon would be sent.
+    let chest = "minecraft:chest[facing=north,type=single,waterlogged=false]";
+    assert!(runtime.place(overworld, [5, 64, 5], chest).unwrap());
+    assert!(
+        runtime
+            .entity_at(overworld, [5, 64, 5])
+            .unwrap()
+            .contains("minecraft:chest")
+    );
+    assert!(
+        runtime
+            .set_slot(overworld, [5, 64, 5], 3, "minecraft:diamond", 7)
+            .unwrap()
+    );
+    let nbt = runtime.entity_at(overworld, [5, 64, 5]).unwrap();
+    assert!(
+        nbt.contains("minecraft:diamond") && nbt.contains("Slot:3b"),
+        "{nbt}"
+    );
+    assert_eq!(runtime.entity_at(overworld, [6, 64, 5]).unwrap(), "");
     runtime.stop();
 }

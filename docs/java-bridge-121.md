@@ -175,4 +175,7 @@ platform121's `Mirror121` makes a hollow `ServerLevel` (no server, no chunks) wh
 Horizon's: `LevelMixin` sends `getBlockState`, `getFluidState`, `setBlock` and `isLoaded` to it
 (reads ask Horizon, writes become `setBlock` events, a call reads its own writes), and cancels
 neighbour updates (Horizon's to run). Tested through the game's own `Level.setBlock`.
-Next: block entities, a server and players (`useBlock`), ticks, registries from data packs, entities.
+Block entities too: one object per position per call, loaded from Horizon's NBT with the game's own
+`BlockEntity.loadStatic`, made with the block as a chunk makes them, and sent back at the call's end
+when a mod changed them (tested with a chest). Next: a server and players (`useBlock`), ticks,
+registries from data packs, entities.
