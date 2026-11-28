@@ -1195,16 +1195,23 @@ public final class Mirror121 {
     }
 
     /** A payload for the mods' client half (Packets121.clientReceive): whether a receiver took it. */
-    public static Object[] clientPacket(String channel, byte[] body) {
+    public static Object[] clientPacket(String uuid, String channel, byte[] body) {
         begin0();
         try {
+            Screens121.clientFor(PLAYERS.get(java.util.UUID.fromString(uuid)));
             return new Object[] {String.valueOf(Packets121.clientReceive(channel, body))};
         } catch (RuntimeException | LinkageError e) {
             System.out.println("Mirror121: a client receiver of " + channel + " failed: " + e);
             return new Object[] {"false"};
         } finally {
+            Screens121.clientFor(null);
             finish();
         }
+    }
+
+    /** The players a mod opened a screen for (a payload's, a key's) since the last call. */
+    public static Object[] openedScreens() {
+        return new Object[] {String.join(",", Screens121.takeOpened())};
     }
 
     /** The mods' biome modifications as data (Worldgen121.biomeChanges). */

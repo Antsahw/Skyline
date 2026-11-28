@@ -16,6 +16,49 @@ public final class Screens121 {
     private static final java.util.Map<java.util.UUID, net.minecraft.world.inventory.AbstractContainerMenu> MADE_FOR =
             new java.util.HashMap<>();
 
+    /** The screens mods open on their own (no menu behind them), by player. */
+    private static final java.util.Map<java.util.UUID, net.minecraft.client.gui.screens.Screen> FREE =
+            new java.util.HashMap<>();
+    /** Players whose game should now be shown a free screen. */
+    private static final java.util.List<String> OPENED = new java.util.ArrayList<>();
+    /** The player the client half is running for now (a payload's, a key's, an input's). */
+    private static ServerPlayer clientFor;
+
+    static void clientFor(ServerPlayer player) {
+        clientFor = player;
+    }
+
+    /** {@code Minecraft.setScreen}: a mod opened (or, with null, closed) a screen for the player it runs for. */
+    public static void setFree(net.minecraft.client.gui.screens.Screen screen) {
+        ServerPlayer player = clientFor != null ? clientFor : acting;
+        if (player == null) return;
+        var id = player.getUUID();
+        if (screen == null) {
+            FREE.remove(id);
+            SCREENS.remove(id);
+            if (acting != null) closeAsked = true;
+            return;
+        }
+        try {
+            screen.init(minecraft(), 427, 240);
+        } catch (RuntimeException | LinkageError e) {
+            System.out.println("Screens121: " + screen.getClass().getName() + " couldn't be laid out: " + e);
+            e.printStackTrace(System.out);
+            return;
+        }
+        FREE.put(id, screen);
+        SCREENS.put(id, screen);
+        MADE_FOR.put(id, player.containerMenu);
+        OPENED.add(id.toString());
+    }
+
+    /** The players a screen was opened for since the last call (their games are shown it). */
+    static String[] takeOpened() {
+        var out = OPENED.toArray(new String[0]);
+        OPENED.clear();
+        return out;
+    }
+
     /** A GuiGraphics that records: allocated, its calls taken before they read its state. */
     static GuiGraphics recorder() {
         GuiGraphics graphics = Mirror121.make(GuiGraphics.class);
@@ -112,12 +155,14 @@ public final class Screens121 {
             return false;
         }
         var screen = SCREENS.get(player.getUUID());
-        if (screen == null || MADE_FOR.get(player.getUUID()) != player.containerMenu) {
+        boolean free = FREE.containsKey(player.getUUID());
+        if (screen == null || (!free && MADE_FOR.get(player.getUUID()) != player.containerMenu)) {
             return player.containerMenu != null && player.containerMenu != player.inventoryMenu;
         }
         double x = num(o, "x"), y = num(o, "y");
         int button = (int) num(o, "button");
         acting = player;
+        clientFor = player;
         heldMods = (int) num(o, "mods");
         closeAsked = false;
         try {
@@ -138,9 +183,11 @@ public final class Screens121 {
             }
         } finally {
             acting = null;
+            clientFor = null;
             heldMods = 0;
         }
-        if (closeAsked || MADE_FOR.get(player.getUUID()) != player.containerMenu) {
+        boolean stillFree = FREE.containsKey(player.getUUID());
+        if (closeAsked || (!stillFree && MADE_FOR.get(player.getUUID()) != player.containerMenu)) {
             close(player);
             return false;
         }
@@ -171,6 +218,11 @@ public final class Screens121 {
      * False when they have no menu open or its mod registered no screen for it.
      */
     public static boolean open(ServerPlayer player, int width, int height) {
+        var free = FREE.get(player.getUUID());
+        if (free != null) {
+            if (free.width != width || free.height != height) free.resize(minecraft(), width, height);
+            return true;
+        }
         var menu = player.containerMenu;
         if (menu == null || menu == player.inventoryMenu) {
             MADE_FOR.remove(player.getUUID());
@@ -247,7 +299,7 @@ public final class Screens121 {
     /** One frame of `player`'s open screen as Horizon's screen operations (JSON), or null. */
     public static String frame(ServerPlayer player, int width, int height, int mouseX, int mouseY) {
         var menu = player.containerMenu;
-        if (menu != null && menu != player.inventoryMenu && !menu.stillValid(player)) {
+        if (!FREE.containsKey(player.getUUID()) && menu != null && menu != player.inventoryMenu && !menu.stillValid(player)) {
             System.out.println("Screens121: " + net.minecraft.core.registries.BuiltInRegistries.MENU.getKey(menu.getType())
                     + " is no longer valid for " + player.getName().getString() + " at " + player.position());
             close(player);
@@ -270,6 +322,7 @@ public final class Screens121 {
      */
     public static void close(ServerPlayer player) {
         Mirror121.release(player.getUUID());
+        FREE.remove(player.getUUID());
         SCREENS.remove(player.getUUID());
         MADE_FOR.remove(player.getUUID());
         if (player.containerMenu != null && player.containerMenu != player.inventoryMenu) {

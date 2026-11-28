@@ -23,6 +23,10 @@ impl super::super::Game<'_> {
         let Some(conn) = self.lan_acting else {
             return;
         };
+        self.open_java121_screen_for(conn, uuid, kind);
+    }
+
+    fn open_java121_screen_for(&mut self, conn: u32, uuid: &str, kind: &str) {
         log::debug!("1.21.1 mods: {kind} opened for {uuid}: its screen goes to connection {conn}");
         open(|screens| {
             let size = screens.get(&conn).map(|s| s.size).unwrap_or(FIRST_SIZE);
@@ -45,6 +49,19 @@ impl super::super::Game<'_> {
     pub(in crate::game) fn tick_java121_screens(&mut self) {
         if self.remote.is_some() || self.lan.is_none() {
             return;
+        }
+        // Screens the mods opened themselves (a payload's, a key's): shown to that player's game.
+        for uuid in super::opened_screens(self) {
+            let conn = self
+                .hub_host()
+                .hub
+                .guests
+                .iter()
+                .find(|g| super::super::java_mods_120::uuid_string(g.uuid) == uuid)
+                .map(|g| g.conn);
+            if let Some(conn) = conn {
+                self.open_java121_screen_for(conn, &uuid, "a screen");
+            }
         }
         let conns: Vec<u32> = open(|screens| {
             screens

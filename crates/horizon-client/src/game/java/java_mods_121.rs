@@ -57,6 +57,19 @@ pub(in crate::game) fn hud_ops(
     }
 }
 
+/// The players the mods opened a screen for themselves since the last call.
+pub(in crate::game) fn opened_screens(game: &mut super::Game<'_>) -> Vec<String> {
+    let Ok(mut guard) = RUNTIME.try_lock() else {
+        return Vec::new();
+    };
+    let Some(runtime) = guard.as_mut() else {
+        return Vec::new();
+    };
+    runtime
+        .opened_screens_in_world(&Level121(super::java_mods_120::Level(game)))
+        .unwrap_or_default()
+}
+
 /// The keys (GLFW's codes) the 1.21.1 mods bind; empty while the runtime is busy or down.
 pub(in crate::game) fn mod_keys(game: &mut super::Game<'_>) -> Vec<i32> {
     let Ok(mut guard) = RUNTIME.try_lock() else {
@@ -502,7 +515,7 @@ impl super::Game<'_> {
             let mut outcomes = Vec::new();
             let waiting = std::mem::take(&mut *PENDING_PACKETS.lock().unwrap_or_else(|e| e.into_inner()));
             for packet in waiting {
-                match runtime.client_packet(&world, &packet.channel, &packet.body) {
+                match runtime.client_packet(&world, &packet.player, &packet.channel, &packet.body) {
                     // What the client half did (it may send the server something back).
                     Ok((_, out)) => outcomes.push(Ok(out)),
                     Err(e) => log::warn!("1.21.1 mods: a payload {} didn't reach their client half: {e}", packet.channel),

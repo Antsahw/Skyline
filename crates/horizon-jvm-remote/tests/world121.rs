@@ -546,14 +546,24 @@ fn a_mods_payloads_go_both_ways() {
     );
     // What the server sent the player reaches the mods' client half: its receiver takes it.
     let (taken, from_client) = runtime
-        .client_packet(&world, "hello121:echo", &[4, b't', b'i', b'c', b'k'])
+        .client_packet(&world, "11111111-2222-3333-4444-555555555555", "hello121:echo", &[4, b't', b'i', b'c', b'k'])
         .unwrap();
     assert!(taken);
     // The client half answered the tick by sending the server a payload of its own.
     assert_eq!(from_client.server_packets.len(), 1, "{from_client:?}");
     assert_eq!(from_client.server_packets[0].channel, "hello121:echo");
     assert_eq!(from_client.server_packets[0].body[1..], *b"reply");
-    assert!(!runtime.client_packet(&world, "hello121:nobody", &[0]).unwrap().0);
+    assert!(!runtime.client_packet(&world, "11111111-2222-3333-4444-555555555555", "hello121:nobody", &[0]).unwrap().0);
+    // A screen the client half opens itself (a config screen) is drawn and closes as one.
+    let me = "11111111-2222-3333-4444-555555555555";
+    assert!(runtime.client_packet(&world, me, "hello121:echo", &[6, b's', b'c', b'r', b'e', b'e', b'n']).unwrap().0);
+    assert_eq!(runtime.opened_screens_in_world(&world).unwrap(), [me]);
+    let panel = runtime.screen_frame(&world, me, "[]", [0.0; 3], (427, 240), (-1, -1)).unwrap().unwrap();
+    println!("free screen: {panel}");
+    assert!(panel.contains("\"fill\""), "{panel}");
+    let esc = runtime.screen_input(&world, me, "[]", r#"{"kind":"key","key":256,"scancode":1}"#).unwrap();
+    assert!(!esc.open, "Escape closes it");
+    assert!(runtime.screen_frame(&world, me, "[]", [0.0; 3], (427, 240), (-1, -1)).unwrap().is_none());
     // A channel nobody registered is not taken.
     let (taken, _) = runtime
         .receive_packet_in_world(

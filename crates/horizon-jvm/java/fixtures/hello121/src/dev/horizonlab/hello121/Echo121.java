@@ -22,6 +22,19 @@ public final class Echo121 {
         }
     }
 
+    /** A screen a client receiver opens itself (as a config screen is): one red box. */
+    public static final class Panel extends net.minecraft.client.gui.screens.Screen {
+        Panel() {
+            super(net.minecraft.network.chat.Component.literal("Panel"));
+        }
+
+        @Override
+        public void render(net.minecraft.client.gui.GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+            graphics.fill(10, 10, 60, 40, 0xFFCC2222);
+            graphics.drawString(this.font, "hello121 panel", 12, 20, 0xFFFFFF);
+        }
+    }
+
     private static int ticks;
 
     public static void register() {
@@ -39,6 +52,9 @@ public final class Echo121 {
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(Echo.TYPE,
                 (echo, context) -> {
                     System.out.println("hello121 client got " + echo.text());
+                    if (echo.text().equals("screen")) {
+                        net.minecraft.client.Minecraft.getInstance().setScreen(new Panel());
+                    }
                     if (echo.text().equals("tick")) {
                         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new Echo("reply"));
                     }

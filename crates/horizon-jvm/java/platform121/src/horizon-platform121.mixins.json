@@ -18,6 +18,7 @@
     "LevelMixin",
     "GuiGraphicsAccess",
     "MinecraftAccess",
+    "MinecraftScreenMixin",
     "FontAccess",
     "MenuScreensAccess",
     "ScreenMixin",

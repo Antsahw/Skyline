@@ -83,12 +83,14 @@ final class Keys121 {
             if (clicks != null) {
                 for (int key : clicks) KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(key));
             }
+            Screens121.clientFor(player);
             try {
                 net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.START_CLIENT_TICK.invoker().onStartTick(minecraft);
                 net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.invoker().onEndTick(minecraft);
             } catch (RuntimeException | LinkageError e) {
                 System.out.println("Keys121: a client tick failed: " + e);
             }
+            Screens121.clientFor(null);
             KeyMapping.releaseAll();
         }
     }

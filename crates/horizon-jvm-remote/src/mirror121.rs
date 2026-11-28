@@ -632,6 +632,19 @@ impl Runtime121 {
         Ok(values.first().and_then(Value::as_str).unwrap_or("[]").to_owned())
     }
 
+    /// The players the mods opened a screen for themselves (a payload, a key) since the last call.
+    pub fn opened_screens_in_world(&mut self, world: &dyn World120) -> Result<Vec<String>, String> {
+        let (values, _) = self.in_world(world, "openedScreens", &[])?;
+        Ok(values
+            .first()
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// The keys (GLFW's codes) the 1.21.1 mods bind.
     pub fn mod_keys_in_world(&mut self, world: &dyn World120) -> Result<Vec<i32>, String> {
         let (values, _) = self.in_world(world, "modKeys", &[])?;
@@ -678,10 +691,11 @@ impl Runtime121 {
     pub fn client_packet(
         &mut self,
         world: &dyn World120,
+        player: &str,
         channel: &str,
         body: &[u8],
     ) -> Result<(bool, Outcome), String> {
-        let args = [Value::Str(channel.into()), Value::Bytes(body.to_vec())];
+        let args = [Value::Str(player.into()), Value::Str(channel.into()), Value::Bytes(body.to_vec())];
         let (values, outcome) = self.in_world(world, "clientPacket", &args)?;
         match values.as_slice() {
             [Value::Str(taken)] => Ok((taken == "true", outcome)),
