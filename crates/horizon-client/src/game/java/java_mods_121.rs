@@ -241,11 +241,14 @@ pub(in crate::game) fn use_block(
     }
 }
 
+#[path = "java_mods_121/screens.rs"]
+mod screens;
+
 impl super::Game<'_> {
     /// The player acting now right-clicks the block at `pos`: when the block or the held item is a
     /// 1.21.1 mod's, the mods' code runs it (vanilla 1.21.1's useItemOn) on this world, and what it
     /// set, dropped and did to the held stack lands here. Some(swing) when it was used; None to
-    /// let the game go on. A menu it opens is not shown yet.
+    /// let the game go on. A menu it opens has its screen shown (screens.rs).
     pub(in crate::game) fn java121_use_block(
         &mut self,
         pos: [i32; 3],
@@ -291,7 +294,8 @@ impl super::Game<'_> {
         let out = &used.outcome;
         self.apply_java121(&dimension, out);
         if let Some((kind, _)) = &used.menu {
-            log::info!("1.21.1 mods: their menu {kind} opened (menus are not shown yet)");
+            // A menu opened (a machine, a chest): its screen goes to the player's game.
+            self.java121_opened(&actor, kind);
         }
         // The held stack as the mods' code left it (worn, used up, turned into another).
         if (used.item.as_str(), used.count) != (item.as_str(), count) {

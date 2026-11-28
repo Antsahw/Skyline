@@ -21,25 +21,27 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 /// A 1.20.1 mod's screen open on a player's game.
-struct Open {
+pub(in crate::game) struct Open {
     /// The player, as the runtime knows them (`UUID.toString()`).
-    uuid: String,
+    pub(in crate::game) uuid: String,
     /// The GUI size their game lays the screen out in, as it last said.
-    size: (i32, i32),
+    pub(in crate::game) size: (i32, i32),
     /// Where their mouse is, in that GUI.
-    mouse: (i32, i32),
+    pub(in crate::game) mouse: (i32, i32),
     /// The mouse button held down (GLFW's), for a move to be a drag.
-    held: Option<i32>,
+    pub(in crate::game) held: Option<i32>,
     /// The frame last sent: an unchanged one is not sent again.
-    sent: Option<String>,
+    pub(in crate::game) sent: Option<String>,
     /// The runtime whose mod opened it: its frames and input go there.
-    loader: horizon_jvm_remote::boot120::Loader,
+    pub(in crate::game) loader: horizon_jvm_remote::boot120::Loader,
+    /// A 1.21.1 mod's screen (java_mods_121/screens.rs takes its frames and input).
+    pub(in crate::game) is121: bool,
 }
 
 /// The screens open now, by the player's connection.
 static OPEN: Mutex<Option<HashMap<u32, Open>>> = Mutex::new(None);
 
-fn open<R>(f: impl FnOnce(&mut HashMap<u32, Open>) -> R) -> R {
+pub(in crate::game) fn open<R>(f: impl FnOnce(&mut HashMap<u32, Open>) -> R) -> R {
     let mut guard = OPEN.lock().unwrap_or_else(|e| e.into_inner());
     f(guard.get_or_insert_with(HashMap::new))
 }
@@ -54,7 +56,7 @@ pub(super) fn forget(conn: u32) {
 
 /// The GUI a screen is laid out in before the player's game has said its own: a 1280x720
 /// window at GUI scale 3, which the next frame corrects.
-const FIRST_SIZE: (i32, i32) = (427, 240);
+pub(in crate::game) const FIRST_SIZE: (i32, i32) = (427, 240);
 
 /// GLFW's modifier bits (1 shift, 2 control, 4 alt) from the SDL ones the game sends.
 fn glfw_mods(sdl: i64) -> i32 {
@@ -133,7 +135,7 @@ pub(super) fn glfw_key(sdl: i64) -> i32 {
 /// `Runtime120::screen_input`), with what the screen keeps between inputs (where the mouse is,
 /// which button is down) brought up to date. None for input that needs no call (the screen's
 /// size, a move with no button down: the next frame carries those).
-fn for_runtime(input: &Value, screen: &mut Open) -> Option<Value> {
+pub(in crate::game) fn for_runtime(input: &Value, screen: &mut Open) -> Option<Value> {
     let num = |key: &str| input.get(key).and_then(Value::as_f64).unwrap_or(0.0);
     let kind = input
         .get("kind")
@@ -181,7 +183,7 @@ fn for_runtime(input: &Value, screen: &mut Open) -> Option<Value> {
 
 /// Said once: a screen that failed to draw or to take input. It closes, and a mod whose screen
 /// fails once fails every time.
-fn failed_once(what: &str, e: &str) {
+pub(in crate::game) fn failed_once(what: &str, e: &str) {
     static SAID: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
     if said
@@ -193,7 +195,7 @@ fn failed_once(what: &str, e: &str) {
 }
 
 /// A player's main inventory as the runtime takes it.
-fn inventory_json(inventory: &[Option<horizon_client::items::ItemStack>]) -> String {
+pub(in crate::game) fn inventory_json(inventory: &[Option<horizon_client::items::ItemStack>]) -> String {
     let slots: Vec<Option<(&str, i32, i32)>> = inventory
         .iter()
         .take(36)
@@ -205,7 +207,7 @@ fn inventory_json(inventory: &[Option<horizon_client::items::ItemStack>]) -> Str
     horizon_jvm_remote::mirror120::inventory_json(&slots)
 }
 
-fn send(host: &LanHost, conn: u32, frame: String) {
+pub(in crate::game) fn send(host: &LanHost, conn: u32, frame: String) {
     host.hub.send_to(
         conn,
         &C::CustomPayload(horizon_protocol::packets::configuration::CustomPayload {
@@ -216,7 +218,7 @@ fn send(host: &LanHost, conn: u32, frame: String) {
 }
 
 /// Tells the player's game its screen closed.
-fn send_close(host: &LanHost, conn: u32) {
+pub(in crate::game) fn send_close(host: &LanHost, conn: u32) {
     send(
         host,
         conn,
@@ -249,6 +251,7 @@ impl super::super::Game<'_> {
                     held: None,
                     sent: None,
                     loader: super::current(),
+                    is121: false,
                 },
             )
         });
@@ -259,7 +262,9 @@ impl super::super::Game<'_> {
         if self.remote.is_some() {
             return;
         }
-        let conns: Vec<u32> = open(|screens| screens.keys().copied().collect());
+        let conns: Vec<u32> = open(|screens| {
+            screens.iter().filter(|(_, s)| !s.is121).map(|(c, _)| *c).collect()
+        });
         if conns.is_empty() {
             return;
         }
@@ -374,7 +379,7 @@ impl super::super::Game<'_> {
             return false;
         }
         let Some((uuid, call, loader)) = open(|screens| {
-            let screen = screens.get_mut(&conn)?;
+            let screen = screens.get_mut(&conn).filter(|s| !s.is121)?;
             Some((
                 screen.uuid.clone(),
                 for_runtime(&input, screen),
@@ -464,6 +469,7 @@ mod tests {
             held: None,
             sent: None,
             loader: horizon_jvm_remote::boot120::Loader::Fabric,
+            is121: false,
         };
         let press = for_runtime(
             &json!({"kind": "press", "x": 10, "y": 20, "button": 3, "mods": 3}),

@@ -1628,7 +1628,7 @@ pub(in crate::game) mod items;
 #[path = "java_mods_120/keys.rs"]
 mod keys;
 #[path = "java_mods_120/screens.rs"]
-mod screens;
+pub(in crate::game) mod screens;
 #[path = "java_mods_120/ticks.rs"]
 mod ticks;
 #[path = "java_mods_120/tooltips.rs"]

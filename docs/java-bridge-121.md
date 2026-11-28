@@ -43,7 +43,7 @@ Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon
 
 ## Milestones
 
-Overall: about 50% (2026-11-28). Each milestone's share is a rough count of its items done.
+Overall: about 57% (2026-11-28). Each milestone's share is a rough count of its items done.
 
 | | What | Done |
 |---|---|---|
@@ -52,7 +52,7 @@ Overall: about 50% (2026-11-28). Each milestone's share is a rough count of its 
 | M3 | Horizon's game hooked to it: content, clicks, random and scheduled ticks, break hooks, commands, items, payloads | 73% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 0% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 5% |
-| M6 | Screens: a menu's slots and a mod's screen shown and synced | 0% |
+| M6 | Screens: a menu's slots and a mod's screen shown and synced | 65% |
 | M7 | NeoForge 1.21.1 as another child | 0% |
 | M8 | A real pack played end to end; performance; the bugs that shows | 0% |
 
@@ -84,7 +84,15 @@ Overall: about 50% (2026-11-28). Each milestone's share is a rough count of its 
 
 ### M4 (0%) rendering: block/item models from the jars' assets, block entity renderers, colour tints
 ### M5 (5%) entities and mobs (types known), fluids, features and structures, recipes, loot tables
-### M6 (0%) menus shown (slot sync, clicks back), mods' screens, tooltips
+### M6 (65%) menus shown (slot sync, clicks back), mods' screens, tooltips
+- [x] a recorder for `GuiGraphics` (`Graphics121`, `GuiGraphicsMixin`): fill, gradient, blit, GUI sprites (whole and part), text, items, decorations, tooltips, scissor
+- [x] a headless client (allocated `Minecraft`, measuring font, default options, no GL, no narrator)
+- [x] the screen of the player's open menu from `MenuScreens`' registry (vanilla's and the mods'), drawn per frame; tested with the stonecutter
+- [x] input: press, release, drag, move, scroll, key, char, close; a slot click runs on the server's menu; the 36 inventory slots go both ways (tested: shift-click into the stonecutter)
+- [x] the client shows it (`java_mods_121/screens.rs`, sharing the 1.20.1 glue's input translation and the 26.3 drawing code)
+- [ ] nine-sliced and tiled GUI sprites are drawn whole (stretched); tinted blits lose the tint
+- [ ] a real mod's screen (Tech Reborn's machines, Farmer's Delight's pot) checked in a frame
+- [ ] screens a mod opens itself (config screens), the HUD, key bindings
 ### M7 (0%) the NeoForge child (`mods-java-neoforge-1.21.1/`), its own platform jar
 ### M8 (0%) a real pack, performance, Java 25
 
