@@ -1634,4 +1634,4 @@ mod ticks;
 #[path = "java_mods_120/tooltips.rs"]
 pub(in crate::game) mod tooltips;
 #[path = "java_mods_120/worldgen.rs"]
-mod worldgen;
+pub(in crate::game) mod worldgen;

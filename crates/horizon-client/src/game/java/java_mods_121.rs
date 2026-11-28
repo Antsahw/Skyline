@@ -512,6 +512,14 @@ impl super::Game<'_> {
             }
             drop(loaded);
             let world = Level121(super::java_mods_120::Level(self));
+            // Once the runtime is up: the mods' recipes of their own types, for recipe viewers.
+            static RECIPES_LISTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !RECIPES_LISTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                match runtime.mod_recipes_in_world(&world) {
+                    Ok(json) => super::java_mods_120::worldgen::add_recipes_121(&json),
+                    Err(e) => log::warn!("1.21.1 mods: their recipes can't be listed: {e}"),
+                }
+            }
             let mut outcomes = Vec::new();
             let waiting = std::mem::take(&mut *PENDING_PACKETS.lock().unwrap_or_else(|e| e.into_inner()));
             for packet in waiting {

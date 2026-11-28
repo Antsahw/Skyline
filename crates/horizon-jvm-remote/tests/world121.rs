@@ -431,6 +431,11 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         .unwrap();
     println!("hud frame: {} chars, e.g. {}", hud.len(), &hud[..hud.len().min(160)]);
     assert!(hud.starts_with('['));
+    // The mods' recipes of their own types are listed for the recipe viewers.
+    let recipes = runtime.mod_recipes_in_world(&world).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&recipes).unwrap();
+    println!("mod recipes: {}", parsed.as_array().map_or(0, Vec::len));
+    assert!(parsed.as_array().is_some_and(|r| !r.is_empty()), "no recipes of the mods' own types");
     // Their key bindings (the modded ones) are listed, and a press is taken.
     let keys = runtime.mod_keys_in_world(&world).unwrap();
     println!("mod keys: {keys:?}");

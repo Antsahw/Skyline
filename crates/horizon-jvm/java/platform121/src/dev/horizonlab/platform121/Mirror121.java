@@ -1209,6 +1209,16 @@ public final class Mirror121 {
         }
     }
 
+    /** The mods' recipes of their own types, as JSON (Recipes121). */
+    public static Object[] modRecipes() {
+        begin0();
+        try {
+            return new Object[] {Recipes121.list()};
+        } finally {
+            finish();
+        }
+    }
+
     /** The players a mod opened a screen for (a payload's, a key's) since the last call. */
     public static Object[] openedScreens() {
         return new Object[] {String.join(",", Screens121.takeOpened())};

@@ -632,6 +632,15 @@ impl Runtime121 {
         Ok(values.first().and_then(Value::as_str).unwrap_or("[]").to_owned())
     }
 
+    /// The mods' recipes of their own types, as JSON (see `Runtime120::mod_recipes`).
+    pub fn mod_recipes_in_world(&mut self, world: &dyn World120) -> Result<String, String> {
+        let (values, _) = self.in_world(world, "modRecipes", &[])?;
+        match values.first() {
+            Some(Value::Str(json)) => Ok(json.clone()),
+            other => Err(format!("modRecipes: answer 0 is {other:?}")),
+        }
+    }
+
     /// The players the mods opened a screen for themselves (a payload, a key) since the last call.
     pub fn opened_screens_in_world(&mut self, world: &dyn World120) -> Result<Vec<String>, String> {
         let (values, _) = self.in_world(world, "openedScreens", &[])?;

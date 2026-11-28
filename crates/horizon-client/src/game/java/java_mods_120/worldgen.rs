@@ -391,6 +391,23 @@ mod tests {
     }
 }
 
+/// The 1.21.1 runtime's own-typed recipes (its `modRecipes` answer), added beside the 1.20.1
+/// runtimes' for the recipe viewers.
+pub(in crate::game) fn add_recipes_121(json: &str) {
+    let recipes = foreign_recipes(json);
+    if recipes.is_empty() {
+        return;
+    }
+    log::info!(
+        "1.21.1 mods: {} recipe(s) of their own types for recipe viewers",
+        recipes.len()
+    );
+    let mut installed = INSTALLED.lock().unwrap_or_else(|e| e.into_inner());
+    let all = installed.get_or_insert_with(Installed::default);
+    all.recipes.extend(recipes);
+    horizon_client::mod_list::set_foreign_recipes(all.recipes.clone());
+}
+
 /// The runtime's `modRecipes` answer as recipes; anything unreadable is left out.
 fn foreign_recipes(json: &str) -> Vec<horizon_client::mod_list::ForeignRecipe> {
     let Ok(serde_json::Value::Array(all)) = serde_json::from_str::<serde_json::Value>(json) else {
