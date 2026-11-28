@@ -200,6 +200,49 @@ public final class Mirror121 {
         return new Object[] {"true"};
     }
 
+    /**
+     * A natural spawn of one of the mods' types where Horizon's spawner picked it from a biome's
+     * list: the type's and the mob's own checks (NaturalSpawner.spawnCategoryForPosition's), then
+     * in. `distance` is the squared distance to the nearest player. {width, height, max cluster}
+     * of what spawned, or {} when nothing did.
+     */
+    public static Object[] spawnNatural(String dimension, String type, double x, double y, double z, double yaw, double distance) {
+        begin0();
+        try {
+            ServerLevel level = level(dimension);
+            var entityType = net.minecraft.world.entity.EntityType.byString(type).orElse(null);
+            if (entityType == null) return new Object[0];
+            var category = entityType.getCategory();
+            BlockPos pos = BlockPos.containing(x, y, z);
+            int despawn = category.getDespawnDistance();
+            var natural = net.minecraft.world.entity.MobSpawnType.NATURAL;
+            if (category == net.minecraft.world.entity.MobCategory.MISC
+                    || !entityType.canSpawnFarFromPlayer() && distance > (double) despawn * despawn
+                    || !entityType.canSummon()
+                    || !net.minecraft.world.entity.SpawnPlacements.getPlacementType(entityType)
+                            .isSpawnPositionOk(level, pos, entityType)
+                    || !net.minecraft.world.entity.SpawnPlacements.checkSpawnRules(entityType, level, natural, pos, level.getRandom())
+                    || !level.noCollision(entityType.getSpawnAABB(x, y, z))) {
+                return new Object[0];
+            }
+            if (!(entityType.create(level) instanceof net.minecraft.world.entity.Mob mob)) return new Object[0];
+            mob.moveTo(x, y, z, (float) yaw, 0.0F);
+            if (distance > (double) despawn * despawn && mob.removeWhenFarAway(distance)
+                    || !mob.checkSpawnRules(level, natural)
+                    || !mob.checkSpawnObstruction(level)) {
+                return new Object[0];
+            }
+            mob.finalizeSpawn(level, new net.minecraft.world.DifficultyInstance(net.minecraft.world.Difficulty.NORMAL, level.getDayTime(), 0L, 0.0f), natural, null);
+            if (!Entities121.add(level, mob)) return new Object[0];
+            return new Object[] {(double) mob.getBbWidth(), (double) mob.getBbHeight(), mob.getMaxSpawnClusterSize()};
+        } catch (RuntimeException | LinkageError e) {
+            System.out.println("Mirror121: a " + type + " didn't spawn: " + e);
+            return new Object[0];
+        } finally {
+            finish();
+        }
+    }
+
     /** What the mods' entities in `dimension` look like this tick (Render121.renderEntities), as JSON. */
     public static Object[] renderEntities(String dimension) {
         begin0();

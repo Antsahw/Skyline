@@ -413,6 +413,17 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     let drawn = parsed.as_object().unwrap().values().filter(|m| m.as_array().is_some_and(|a| !a.is_empty())).count();
     println!("entities drawn: {drawn} of {}", last.len());
     assert!(drawn > 0, "{}", &looks[..looks.len().min(300)]);
+    // A natural spawn is asked of the runtime for each type; the call itself must not fail.
+    let mut naturally = 0;
+    for kind in kinds.iter().take(40) {
+        let (spawned, _) = runtime
+            .spawn_natural_in_world(&world, overworld, kind, [30.5, 65.0, 30.5], 0.0, 100.0)
+            .unwrap();
+        if spawned.is_some() {
+            naturally += 1;
+        }
+    }
+    println!("natural spawns that took: {naturally}");
     // They are saved and, the runtime cleared, come back.
     let saved = runtime.save_entities_in_world(&world, overworld).unwrap();
     assert!(!saved.is_empty());

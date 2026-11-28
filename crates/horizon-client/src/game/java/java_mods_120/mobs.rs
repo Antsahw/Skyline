@@ -692,6 +692,10 @@ impl Game<'_> {
         yaw: f32,
         distance: f64,
     ) -> Option<(Aabb, u32)> {
+        #[cfg(feature = "java-mods-121")]
+        if super::super::java_mods_121::mobs::theirs(kind) {
+            return self.java121_spawn_natural(kind, pos, yaw, distance);
+        }
         let dimension = self.dim.id().to_owned();
         let _route = super::route_id(kind);
         let made = {

@@ -569,6 +569,40 @@ impl Runtime121 {
         self.call_with("clearEntities", &[]).map(|_| ())
     }
 
+    /// A natural spawn of one of the mods' types where Horizon's spawner picked it (the type's and
+    /// the mob's own checks, then in); `distance` is the squared distance to the nearest player.
+    /// What spawned, or `None`.
+    pub fn spawn_natural_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        kind: &str,
+        pos: [f64; 3],
+        yaw: f32,
+        distance: f64,
+    ) -> Result<(Option<crate::mirror120::NaturalSpawn>, Outcome), String> {
+        let args = [
+            Value::Str(dimension.into()),
+            Value::Str(kind.into()),
+            Value::F64(pos[0]),
+            Value::F64(pos[1]),
+            Value::F64(pos[2]),
+            Value::F64(f64::from(yaw)),
+            Value::F64(distance),
+        ];
+        let (values, outcome) = self.in_world(world, "spawnNatural", &args)?;
+        Ok((
+            match values.as_slice() {
+                [Value::F64(w), Value::F64(h), Value::I32(max), ..] => Some(crate::mirror120::NaturalSpawn {
+                    size: [*w as f32, *h as f32],
+                    max_cluster: u32::try_from(*max).unwrap_or(4),
+                }),
+                _ => None,
+            },
+            outcome,
+        ))
+    }
+
     /// What the mods' entities in `dimension` look like this tick, as their renderers draw them:
     /// JSON `{id: [{"tex","o","v"}...]}` as the 1.20.1 runtime answers.
     pub fn render_entities_in_world(

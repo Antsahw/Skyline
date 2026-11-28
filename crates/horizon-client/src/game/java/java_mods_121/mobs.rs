@@ -225,6 +225,52 @@ impl Game<'_> {
         }
     }
 
+    /// The server half of a natural spawn of one of the 1.21.1 mods' types, where Horizon's
+    /// spawner picked it (`NaturalLevel::foreign_spawn`): the box it spawned in and how many
+    /// may come together. None when `kind` isn't theirs or nothing spawned.
+    pub(in crate::game) fn java121_spawn_natural(
+        &self,
+        kind: &str,
+        pos: [f64; 3],
+        yaw: f32,
+        distance: f64,
+    ) -> Option<(horizon_core::geometry::Aabb, u32)> {
+        if !theirs(kind) {
+            return None;
+        }
+        let dimension = self.dim.id().to_owned();
+        let made = {
+            let Ok(mut guard) = RUNTIME.try_lock() else {
+                return None;
+            };
+            let runtime = guard.as_mut()?;
+            runtime.spawn_natural_in_world(
+                &Level121(super::super::java_mods_120::Level(self)),
+                &dimension,
+                kind,
+                pos,
+                yaw,
+                distance,
+            )
+        };
+        let made = match made {
+            Ok((made, _)) => made?,
+            Err(e) => {
+                tick_failed_once(&e);
+                return None;
+            }
+        };
+        *LAST_COUNT.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        let half = f64::from(made.size[0]) / 2.0;
+        Some((
+            horizon_core::geometry::Aabb::new(
+                horizon_core::geometry::Vec3::new(pos[0] - half, pos[1], pos[2] - half),
+                horizon_core::geometry::Vec3::new(pos[0] + half, pos[1] + f64::from(made.size[1]), pos[2] + half),
+            ),
+            made.max_cluster,
+        ))
+    }
+
     /// The server half: a connection's player attacks (`used` None) or uses one of the 1.21.1
     /// mods' entities. False when `id` isn't theirs, for Horizon to go on; else it was handled
     /// here: nothing for a spectator or from out of reach, else the mods' code runs it.
