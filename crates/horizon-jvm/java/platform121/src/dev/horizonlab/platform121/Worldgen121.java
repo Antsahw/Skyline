@@ -28,7 +28,7 @@ import net.minecraft.world.level.levelgen.placement.PlacedFeature;
  * {@code BiomeModifications} applied to the runtime's registries, each biome's feature and spawn
  * lists compared with what they were (the same data shape as 1.20.1's Worldgen120).
  */
-final class Worldgen121 {
+public final class Worldgen121 {
     private Worldgen121() {}
 
     private static String changes;
@@ -119,6 +119,71 @@ final class Worldgen121 {
         out.add("configured", configuredJson);
         out.add("spawns", spawnsAdded);
         return out.toString();
+    }
+
+    /** The mods' placed features: those of a namespace not vanilla's. */
+    static String[] modFeatures() {
+        Registry<PlacedFeature> placed = Server121.registries().registryOrThrow(Registries.PLACED_FEATURE);
+        return placed.keySet().stream()
+                .filter(id -> !"minecraft".equals(id.getNamespace()))
+                .map(Object::toString)
+                .sorted()
+                .toArray(String[]::new);
+    }
+
+    /** The biome registry (the mirror's). */
+    public static net.minecraft.core.Registry<Biome> biomes() {
+        return Server121.registries().registryOrThrow(Registries.BIOME);
+    }
+
+    private static volatile boolean placing;
+
+    /** Whether a feature is being placed for Horizon now (its biome has already said yes). */
+    public static boolean placing() {
+        return placing;
+    }
+    private static Generator121 generator;
+
+    /** The generator features are placed with (made on first use). */
+    public static synchronized net.minecraft.world.level.chunk.ChunkGenerator generator() {
+        if (generator == null) {
+            generator = new Generator121(Server121.registries().registryOrThrow(Registries.BIOME)
+                    .getHolderOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS));
+        }
+        return generator;
+    }
+    private static final Set<String> FAILED_ONCE = new java.util.HashSet<>();
+
+    /**
+     * Places a mod's placed feature where vanilla's {@code ChunkGenerator.applyBiomeDecoration}
+     * would: its random seeded as there (the chunk's decoration seed, then the feature's index
+     * and step), then {@code PlacedFeature.placeWithBiomeCheck} on the level, whose blocks,
+     * heights and biomes are the chunks Horizon is decorating.
+     */
+    static boolean place(net.minecraft.server.level.ServerLevel level, String id, long worldSeed,
+            int chunkX, int chunkZ, int index, int step, net.minecraft.core.BlockPos origin) {
+        biomeChanges();
+        RegistryAccess registries = Server121.registries();
+        PlacedFeature feature = registries.registryOrThrow(Registries.PLACED_FEATURE).get(ResourceLocation.parse(id));
+        if (feature == null) return false;
+        generator();
+        var random = new net.minecraft.world.level.levelgen.WorldgenRandom(
+                new net.minecraft.world.level.levelgen.XoroshiroRandomSource(
+                        net.minecraft.world.level.levelgen.RandomSupport.generateUniqueSeed()));
+        long seed = random.setDecorationSeed(worldSeed, chunkX << 4, chunkZ << 4);
+        random.setFeatureSeed(seed, index, step);
+        placing = true;
+        try {
+            return feature.placeWithBiomeCheck(level, generator, random, origin);
+        } catch (RuntimeException | LinkageError e) {
+            System.out.println("Worldgen121: feature " + id + " failed at " + origin.toShortString() + ": " + e);
+            if (FAILED_ONCE.add(id.replaceAll("[a-z_]*:", "").replaceAll("_.*", ""))) {
+                for (int i = 0; i < Math.min(8, e.getStackTrace().length); i++) System.out.println("    at " + e.getStackTrace()[i]);
+            }
+            return false;
+        } finally {
+            placing = false;
+        }
     }
 
     private static Map<String, ResourceKey<Biome>> keys(Map<ResourceKey<Biome>, ?> map) {

@@ -26,6 +26,28 @@ impl World120 for Fake {
     }
 }
 
+/// Flat ground: grass at y 63, stone under it, air above, plains everywhere (a generating chunk).
+struct Flat;
+
+impl World120 for Flat {
+    fn block_state(&self, _: &str, _: i32, y: i32, _: i32) -> Option<String> {
+        Some(match y {
+            ..=62 => "minecraft:stone",
+            63 => "minecraft:grass_block[snowy=false]",
+            _ => "minecraft:air",
+        }
+        .to_string())
+    }
+
+    fn height(&self, _: &str, _: &str, _: i32, _: i32) -> Option<i32> {
+        Some(64)
+    }
+
+    fn biome(&self, _: &str, _: i32, _: i32, _: i32) -> Option<String> {
+        Some("minecraft:plains".to_string())
+    }
+}
+
 fn boot(name: &str, mods: Option<PathBuf>) -> Option<horizon_jvm_remote::boot121::Runtime121> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -436,6 +458,35 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     let parsed: serde_json::Value = serde_json::from_str(&recipes).unwrap();
     println!("mod recipes: {}", parsed.as_array().map_or(0, Vec::len));
     assert!(parsed.as_array().is_some_and(|r| !r.is_empty()), "no recipes of the mods' own types");
+    // The mods' own placed features are listed, and one places with the mods' own code on flat
+    // ground (heights and biomes from Horizon).
+    let features = runtime.mod_features_in_world(&world).unwrap();
+    println!("mod features: {}", features.len());
+    assert!(!features.is_empty());
+    let flat = Flat;
+    let mut placed_any = 0;
+    let mut blocks_set = 0;
+    for (n, feature) in features.iter().enumerate() {
+        let place = horizon_jvm_remote::mirror120::PlaceFeature {
+            dimension: "minecraft:overworld".into(),
+            feature: feature.clone(),
+            world_seed: 1234,
+            chunk: [0, 0],
+            index: n as i32,
+            step: 9,
+            origin: [8, 64, 8],
+        };
+        let (placed, out) = runtime.place_feature_in_world(&flat, &place).unwrap();
+        if placed {
+            placed_any += 1;
+            blocks_set += out.set.len();
+            if placed_any <= 3 {
+                println!("placed {feature}: {} blocks, e.g. {:?}", out.set.len(), out.set.first());
+            }
+        }
+    }
+    println!("features that placed: {placed_any} of {} ({blocks_set} blocks)", features.len());
+    assert!(placed_any > 0, "no mod feature placed on flat ground");
     // Their key bindings (the modded ones) are listed, and a press is taken.
     let keys = runtime.mod_keys_in_world(&world).unwrap();
     println!("mod keys: {keys:?}");

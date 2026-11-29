@@ -29,6 +29,12 @@ public abstract class ServerChunkCacheMixin {
                 ((dev.horizonlab.platform121.mixin.ServerChunkCacheAccess) this).horizon$getLevel()));
     }
 
+    /** The generator a mod's feature filters ask the chunk source for (cave filters read its bottom). */
+    @Inject(method = "getGenerator", at = @At("HEAD"), cancellable = true)
+    private void horizon$generator(CallbackInfoReturnable<net.minecraft.world.level.chunk.ChunkGenerator> cir) {
+        cir.setReturnValue(dev.horizonlab.platform121.Worldgen121.generator());
+    }
+
     /** Nobody watches a mirror level's chunks: what would be sent to those who do is Horizon's. */
     @Inject(method = "broadcast", at = @At("HEAD"), cancellable = true)
     private void horizon$broadcast(net.minecraft.world.entity.Entity entity, net.minecraft.network.protocol.Packet<?> packet,

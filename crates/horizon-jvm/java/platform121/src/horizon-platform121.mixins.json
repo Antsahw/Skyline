@@ -19,6 +19,8 @@
     "GuiGraphicsAccess",
     "MinecraftAccess",
     "MinecraftScreenMixin",
+    "BiomeGenerationSettingsMixin",
+    "BulkSectionAccessMixin",
     "FontAccess",
     "MenuScreensAccess",
     "ScreenMixin",

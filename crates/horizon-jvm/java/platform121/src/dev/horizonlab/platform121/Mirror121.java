@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.core.Holder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -532,6 +533,32 @@ public final class Mirror121 {
             read.put(k, state);
         }
         return state;
+    }
+
+    /** A heightmap's height at a column as Horizon says it (the level's bottom where it doesn't). */
+    public static synchronized int height(Level level, net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z) {
+        if (standalone) return level.getMinBuildHeight();
+        Object[] answer = call.apply("height", new Object[] {dimension(level), type.name(), x, z});
+        return answer != null && answer.length > 0 && answer[0] instanceof Integer i ? i : level.getMinBuildHeight();
+    }
+
+    private static final Map<String, Holder<net.minecraft.world.level.biome.Biome>> BIOMES = new HashMap<>();
+
+    /** The biome at a position (block coordinates) as Horizon says it (plains where it doesn't). */
+    public static synchronized Holder<net.minecraft.world.level.biome.Biome> biome(Level level, int x, int y, int z) {
+        var registry = Server121.registries().registryOrThrow(net.minecraft.core.registries.Registries.BIOME);
+        String id = "minecraft:plains";
+        if (!standalone) {
+            Object[] answer = call.apply("biome", new Object[] {dimension(level), x, y, z});
+            if (answer != null && answer.length > 0 && answer[0] instanceof String s) id = s;
+        }
+        return BIOMES.computeIfAbsent(id, name -> {
+            var key = ResourceLocation.tryParse(name);
+            var found = key == null ? java.util.Optional.<Holder.Reference<net.minecraft.world.level.biome.Biome>>empty()
+                    : registry.getHolder(key);
+            return found.<Holder<net.minecraft.world.level.biome.Biome>>map(h -> h)
+                    .orElseGet(() -> registry.getHolderOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS));
+        });
     }
 
     /** The light at a position as Horizon says it (sky << 4 | block); full sky light where it doesn't. */
@@ -1205,6 +1232,24 @@ public final class Mirror121 {
             return new Object[] {"false"};
         } finally {
             Screens121.clientFor(null);
+            finish();
+        }
+    }
+
+    /** The mods' placed features, which Horizon's generator asks this side to place. */
+    public static Object[] modFeatures() {
+        return new Object[] {Worldgen121.modFeatures()};
+    }
+
+    /** A mod's placed feature in the chunks Horizon is decorating (Worldgen121.place). */
+    public static Object[] placeFeature(String dimension, String feature, long worldSeed, int chunkX, int chunkZ,
+            int index, int step, int x, int y, int z) {
+        begin0();
+        try {
+            boolean placed = Worldgen121.place(level(dimension), feature, worldSeed, chunkX, chunkZ, index, step,
+                    new BlockPos(x, y, z));
+            return new Object[] {String.valueOf(placed)};
+        } finally {
             finish();
         }
     }

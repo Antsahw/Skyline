@@ -114,6 +114,23 @@ impl Handler for InWorld<'_> {
                 let light = self.world.light(dimension, x, y, z).unwrap_or(0xF0);
                 Ok(vec![Value::I32(i32::from(light))])
             }
+            "height" => {
+                let heightmap = text(&args, 1)?;
+                let (x, z) = (int(&args, 2)?, int(&args, 3)?);
+                Ok(vec![
+                    self.world
+                        .height(dimension, heightmap, x, z)
+                        .map_or(Value::Null, Value::I32),
+                ])
+            }
+            "biome" => {
+                let (x, y, z) = (int(&args, 1)?, int(&args, 2)?, int(&args, 3)?);
+                Ok(vec![
+                    self.world
+                        .biome(dimension, x, y, z)
+                        .map_or(Value::Null, Value::Str),
+                ])
+            }
             "blockEntity" => {
                 let (x, y, z) = (int(&args, 1)?, int(&args, 2)?, int(&args, 3)?);
                 Ok(vec![
@@ -630,6 +647,41 @@ impl Runtime121 {
         ];
         let (values, _) = self.in_world(world, "hud", &args)?;
         Ok(values.first().and_then(Value::as_str).unwrap_or("[]").to_owned())
+    }
+
+    /// The mods' placed features (not vanilla's), which Horizon's generator hands to this side.
+    pub fn mod_features_in_world(&mut self, world: &dyn World120) -> Result<Vec<String>, String> {
+        let (values, _) = self.in_world(world, "modFeatures", &[])?;
+        match values.first() {
+            Some(Value::Strs(ids)) => Ok(ids.clone()),
+            other => Err(format!("modFeatures: answer 0 is {other:?}")),
+        }
+    }
+
+    /// Places a mod's placed feature in the chunks Horizon is decorating, as vanilla's
+    /// `applyBiomeDecoration` would; whether it placed anything, and the blocks it set.
+    pub fn place_feature_in_world(
+        &mut self,
+        world: &dyn World120,
+        place: &crate::mirror120::PlaceFeature,
+    ) -> Result<(bool, Outcome), String> {
+        let args = [
+            Value::Str(place.dimension.clone()),
+            Value::Str(place.feature.clone()),
+            Value::I64(place.world_seed),
+            Value::I32(place.chunk[0]),
+            Value::I32(place.chunk[1]),
+            Value::I32(place.index),
+            Value::I32(place.step),
+            Value::I32(place.origin[0]),
+            Value::I32(place.origin[1]),
+            Value::I32(place.origin[2]),
+        ];
+        let (values, outcome) = self.in_world(world, "placeFeature", &args)?;
+        match values.as_slice() {
+            [Value::Str(placed)] => Ok((placed == "true", outcome)),
+            other => Err(format!("placeFeature: unexpected answer {other:?}")),
+        }
     }
 
     /// The mods' recipes of their own types, as JSON (see `Runtime120::mod_recipes`).

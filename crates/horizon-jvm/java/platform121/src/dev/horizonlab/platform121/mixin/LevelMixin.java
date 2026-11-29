@@ -37,6 +37,24 @@ public abstract class LevelMixin {
         if (horizon$mirror()) cir.setReturnValue(Mirror121.setBlock((Level) (Object) this, pos, state, flags));
     }
 
+    /** A column's height, as Horizon's heightmaps say it (a feature's placement asks). */
+    @Inject(method = "getHeight(Lnet/minecraft/world/level/levelgen/Heightmap$Types;II)I",
+            at = @At("HEAD"), cancellable = true)
+    private void horizon$height(net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z,
+            CallbackInfoReturnable<Integer> cir) {
+        if (horizon$mirror()) cir.setReturnValue(Mirror121.height((Level) (Object) this, type, x, z));
+    }
+
+    /** The biome manager (never made here): over this level, whose biomes are Horizon's. */
+    @Inject(method = "getBiomeManager", at = @At("HEAD"), cancellable = true)
+    private void horizon$biomes(CallbackInfoReturnable<net.minecraft.world.level.biome.BiomeManager> cir) {
+        if (horizon$mirror()) {
+            Level level = (Level) (Object) this;
+            cir.setReturnValue(new net.minecraft.world.level.biome.BiomeManager(
+                    (qx, qy, qz) -> Mirror121.biome(level, qx << 2, qy << 2, qz << 2), 0L));
+        }
+    }
+
     @Inject(method = "isLoaded", at = @At("HEAD"), cancellable = true)
     private void horizon$isLoaded(BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
         if (horizon$mirror()) cir.setReturnValue(!((Level) (Object) this).isOutsideBuildHeight(pos));
