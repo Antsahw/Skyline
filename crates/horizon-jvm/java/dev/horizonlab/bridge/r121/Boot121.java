@@ -158,6 +158,7 @@ public final class Boot121 implements RemoteRuntime {
             case "serverData":
             case "entityAt":
             case "setSlot":
+            case "breakBlock":
                 return mirror(method, args);
             case "standalone":
                 // Tests: the mirror keeps its own blocks, no Horizon behind it.
