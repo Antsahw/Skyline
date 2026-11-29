@@ -225,8 +225,18 @@ impl super::super::Game<'_> {
             };
             let dimension = g.dim.id().to_owned();
             g.apply_java121(&dimension, &done.outcome);
+            if !done.slots.is_empty() {
+                log::info!(
+                    "1.21.1 screen: {call} changed inventory slot(s) {:?}",
+                    done.slots
+                        .iter()
+                        .map(|(i, s)| format!("{i}={}", s.as_deref().map_or("empty", |s| s.get(..80).unwrap_or(s))))
+                        .collect::<Vec<_>>()
+                );
+            }
             for (slot, stack) in &done.slots {
                 let Some(place) = g.inventory.get_mut(*slot) else {
+                    log::warn!("1.21.1 screen: inventory slot {slot} is not Horizon's; its stack is lost");
                     continue;
                 };
                 match stack {
@@ -235,6 +245,8 @@ impl super::super::Game<'_> {
                     Some(snbt) => {
                         if let Some(stack) = stack_from_121(snbt) {
                             *place = Some(stack);
+                        } else {
+                            log::warn!("1.21.1 screen: slot {slot}'s stack was not read: {snbt}");
                         }
                     }
                 }
