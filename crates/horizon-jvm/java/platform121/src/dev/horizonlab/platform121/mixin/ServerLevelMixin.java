@@ -117,4 +117,17 @@ public abstract class ServerLevelMixin {
     }
 
 
+
+    /**
+     * A block's change told to those watching it and to the mobs pathing over it
+     * (sendBlockUpdated: a cooking pot's contents, a machine's state): a mirror level has neither
+     * (its chunk map and path cache are never made, and it threw, taking the click or the tick
+     * with it); Horizon tells its own players and mobs.
+     */
+    @org.spongepowered.asm.mixin.injection.Inject(method = "sendBlockUpdated", at = @org.spongepowered.asm.mixin.injection.At("HEAD"), cancellable = true)
+    private void horizon$sendBlockUpdated(net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.state.BlockState old,
+            net.minecraft.world.level.block.state.BlockState now, int flags,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) ci.cancel();
+    }
 }
