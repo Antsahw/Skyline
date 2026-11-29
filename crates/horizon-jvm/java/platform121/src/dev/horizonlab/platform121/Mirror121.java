@@ -307,6 +307,55 @@ public final class Mirror121 {
         }
     }
 
+    /**
+     * A mod's mob spawned with the chunk (the column x, z of chunk chunkX, chunkZ) as it is generated, of a
+     * type Horizon picked from the biome's creatures: the surface there, its placement and rules, room
+     * for its box, then the mob's own checks and finalizeSpawn as a chunk-generation spawn. {"true"} when one spawned.
+     */
+    public static Object[] spawnGenerated(String dimension, String type, int x, int z, int chunkX, int chunkZ, double yaw) {
+        begin0();
+        try {
+            ServerLevel level = level(dimension);
+            var entityType = net.minecraft.world.entity.EntityType.byString(type).orElse(null);
+            if (entityType == null || !entityType.canSummon()) return new Object[] {"false"};
+            var placement = net.minecraft.world.entity.SpawnPlacements.getPlacementType(entityType);
+            // NaturalSpawner.getTopNonCollidingPos (private): the surface of the type's heightmap.
+            BlockPos pos = new BlockPos(x, level.getHeight(net.minecraft.world.entity.SpawnPlacements.getHeightmapType(entityType), x, z), z);
+            if (level.dimensionType().hasCeiling()) {
+                do {
+                    pos = pos.below();
+                } while (blockState(level, pos).isAir());
+                do {
+                    pos = pos.below();
+                } while (!blockState(level, pos).isAir() && pos.getY() > level.getMinBuildHeight());
+            }
+            if (placement == net.minecraft.world.entity.SpawnPlacementTypes.ON_GROUND) {
+                var below = pos.below();
+                if (blockState(level, below).isPathfindable(net.minecraft.world.level.pathfinder.PathComputationType.LAND)) pos = below;
+            }
+            if (!placement.isSpawnPositionOk(level, pos, entityType)) return new Object[] {"false"};
+            float width = entityType.getWidth();
+            double fx = net.minecraft.util.Mth.clamp(x, (chunkX << 4) + width, (chunkX << 4) + 16.0 - width);
+            double fz = net.minecraft.util.Mth.clamp(z, (chunkZ << 4) + width, (chunkZ << 4) + 16.0 - width);
+            var reason = net.minecraft.world.entity.MobSpawnType.CHUNK_GENERATION;
+            if (!level.noCollision(entityType.getSpawnAABB(fx, pos.getY(), fz))
+                    || !net.minecraft.world.entity.SpawnPlacements.checkSpawnRules(entityType, level, reason,
+                            BlockPos.containing(fx, pos.getY(), fz), level.getRandom())) {
+                return new Object[] {"false"};
+            }
+            if (!(entityType.create(level) instanceof net.minecraft.world.entity.Mob mob)) return new Object[] {"false"};
+            mob.moveTo(fx, pos.getY(), fz, (float) yaw, 0.0F);
+            if (!mob.checkSpawnRules(level, reason) || !mob.checkSpawnObstruction(level)) return new Object[] {"false"};
+            mob.finalizeSpawn(level, new net.minecraft.world.DifficultyInstance(net.minecraft.world.Difficulty.NORMAL, level.getDayTime(), 0L, 0.0f), reason, null);
+            return new Object[] {String.valueOf(Entities121.add(level, mob))};
+        } catch (RuntimeException | LinkageError e) {
+            System.out.println("Mirror121: a " + type + " didn't spawn with its chunk: " + e);
+            return new Object[] {"false"};
+        } finally {
+            finish();
+        }
+    }
+
     /** What the mods' entities in `dimension` look like this tick (Render121.renderEntities), as JSON. */
     public static Object[] renderEntities(String dimension) {
         begin0();

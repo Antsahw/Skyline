@@ -736,6 +736,10 @@ impl Game<'_> {
         chunk: (i32, i32),
         yaw: f32,
     ) -> bool {
+        #[cfg(feature = "java-mods-121")]
+        if super::super::java_mods_121::mobs::theirs(kind) {
+            return self.java121_spawn_generated(kind, column, chunk, yaw);
+        }
         let dimension = self.dim.id().to_owned();
         if super::tracing() {
             log::info!("1.20.1 mods (trace): a chunk-generation spawn of {kind} at {column:?}");

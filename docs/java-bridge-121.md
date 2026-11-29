@@ -51,7 +51,7 @@ Overall: about 87% (2026-11-29). Each milestone's share is a rough count of its 
 | M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, commands, real mods | 90% |
 | M3 | Horizon's game hooked to it: content, clicks, random and scheduled ticks, break hooks, commands, items, payloads | 90% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 90% |
-| M5 | Entities and mobs, fluids, worldgen, recipes and loot | 76% |
+| M5 | Entities and mobs, fluids, worldgen, recipes and loot | 80% |
 | M6 | Screens: a menu's slots and a mod's screen shown and synced | 96% |
 | M7 | NeoForge 1.21.1 as another child | 8% |
 | M8 | A real pack played end to end; performance; the bugs that shows | 0% |
@@ -96,13 +96,13 @@ Overall: about 87% (2026-11-29). Each milestone's share is a rough count of its 
 - [x] code-drawn blocks without a block entity render through the same path (tested alone in a world: 14 kinds drawn by code, 0 fail, 10 give quads; the other 4 are empty without their block entity or neighbours)
 - [ ] a block entity renderer drawn in a frame with a real block entity (tested only that they're made)
 - [ ] looks right in the game: needs a GPU machine (Anthony's laptop) to check
-### M5 (76%) entities and mobs (types known), fluids, features and structures, recipes, loot tables
+### M5 (80%) entities and mobs (types known), fluids, features and structures, recipes, loot tables
 - [x] the mods' entity types listed (18 from the real mods); a mirror level holds the mods' entities (`Entities121`): they spawn as /summon makes them (finalizeSpawn), tick through their own code on Horizon's blocks (collisions read the level, the broadcasts and raids are stubbed), and are told as numbers (position, rotation, box, health). Tested: 18 spawn from the real mods, they fall and tick
 - [x] the mods' entities drawn by their own renderers (`Render121.renderEntities`: 13 of 15 from the real mods draw), `/summon` of their types, and the server half's tick sends them with the 1.20.1 mobs' message (`java_mods_121/mobs.rs`), which the window draws
 - [x] a player's attack or use on a mod's mob runs the game's own `attack` / `interactOn` in the runtime (`entityAction`, `java121_entity_action`; tested: a hat stand breaks), its drops land as items
 - [x] the mobs are saved with the level (`entities121.json`) and brought back before its first tick (tested: 14 saved, 15 back with passengers)
 - [x] natural spawns of the mods' types where Horizon's spawner picks them from a biome's list (`spawnNatural`: the type's and the mob's own checks; 1 of 18 took on the test's flat spot)
-- [ ] chunk-generation spawns, spawn eggs on the ground
+- [x] chunk-generation spawns of the mods' types (`spawnGenerated`, `java121_spawn_generated`: surface, placement, rules, chunk-generation `finalizeSpawn`; 1 type took on the test's flat spot, as the natural spawns); [ ] spawn eggs on the ground
 - [x] Horizon's players are present in the mirror level while the mobs tick (`ServerLevel.players`: checkDespawn, goals that look for a player)
 - [x] the mods' mobs' renderers (18 of 18 renderers are made, 15 of 15 living entities draw, model layers included); [ ] projectiles in flight (3 of the 18 types are not alive after 5 ticks in the test: they are projectiles that need a shooter or target)
 - [x] the mods' recipes of their own types listed for the recipe viewers (`Recipes121`: 1755 from the real mods, with station, time, experience, container; `java_mods_121::tick_java121` adds them beside the 1.20.1 runtimes')

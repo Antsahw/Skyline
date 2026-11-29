@@ -626,6 +626,29 @@ impl Runtime121 {
         ))
     }
 
+    /// A mod's mob spawned with its chunk as Horizon generates it: whether one spawned.
+    pub fn spawn_generated_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        kind: &str,
+        column: [i32; 2],
+        chunk: (i32, i32),
+        yaw: f32,
+    ) -> Result<(bool, Outcome), String> {
+        let args = [
+            Value::Str(dimension.into()),
+            Value::Str(kind.into()),
+            Value::I32(column[0]),
+            Value::I32(column[1]),
+            Value::I32(chunk.0),
+            Value::I32(chunk.1),
+            Value::F64(f64::from(yaw)),
+        ];
+        let (values, outcome) = self.in_world(world, "spawnGenerated", &args)?;
+        Ok((matches!(values.first(), Some(Value::Str(b)) if b == "true"), outcome))
+    }
+
     /// What the mods draw on `player`'s HUD at a `width`x`height` GUI: the frame's drawing
     /// operations as JSON (`[...]`, empty when they draw nothing). `state` is as the 1.20.1
     /// runtime's: the player as Horizon has them, a JSON object (with `dimension`).

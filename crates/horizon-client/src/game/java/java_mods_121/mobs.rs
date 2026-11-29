@@ -272,6 +272,48 @@ impl Game<'_> {
         ))
     }
 
+    /// The server half of a chunk-generation spawn of one of the 1.21.1 mods' types
+    /// (`NaturalLevel::foreign_generation_spawn`): whether one spawned.
+    pub(in crate::game) fn java121_spawn_generated(
+        &self,
+        kind: &str,
+        column: [i32; 2],
+        chunk: (i32, i32),
+        yaw: f32,
+    ) -> bool {
+        if !theirs(kind) {
+            return false;
+        }
+        let dimension = self.dim.id().to_owned();
+        let made = {
+            let Ok(mut guard) = RUNTIME.try_lock() else {
+                return false;
+            };
+            let Some(runtime) = guard.as_mut() else {
+                return false;
+            };
+            runtime.spawn_generated_in_world(
+                &Level121(super::super::java_mods_120::Level(self)),
+                &dimension,
+                kind,
+                column,
+                chunk,
+                yaw,
+            )
+        };
+        match made {
+            Ok((true, _)) => {
+                *LAST_COUNT.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+                true
+            }
+            Ok(_) => false,
+            Err(e) => {
+                tick_failed_once(&e);
+                false
+            }
+        }
+    }
+
     /// The server half: a connection's player attacks (`used` None) or uses one of the 1.21.1
     /// mods' entities. False when `id` isn't theirs, for Horizon to go on; else it was handled
     /// here: nothing for a spectator or from out of reach, else the mods' code runs it.

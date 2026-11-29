@@ -479,6 +479,17 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         }
     }
     println!("natural spawns that took: {naturally}");
+    let mut with_chunk = 0;
+    for kind in kinds.iter().take(40) {
+        let (spawned, _) = runtime
+            .spawn_generated_in_world(&world, overworld, kind, [40, 40], (2, 2), 0.0)
+            .unwrap();
+        if spawned {
+            with_chunk += 1;
+        }
+    }
+    println!("chunk-generation spawns that took: {with_chunk}");
+    assert!(with_chunk > 0);
     // The mods' HUD: a frame is asked as a client draws one (what the mods' callbacks draw).
     let state = r#"{"dimension":"minecraft:overworld","health":20.0,"max_health":20.0,"absorption":0.0,"food":18,"saturation":2.5,"exhaustion":0.0,"air":300,"xp_level":3,"xp_progress":0.5,"hurtable":true}"#;
     let hud = runtime
