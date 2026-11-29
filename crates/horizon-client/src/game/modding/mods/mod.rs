@@ -1060,12 +1060,26 @@ fn with_java_content(root: &std::path::Path, sources: &ModsState) -> Option<Mods
             })
         })
         .collect();
+    // Each runtime is a JVM of its own, so a library both ship (Balm for Forge 1.20.1 and for Fabric
+    // 1.21.1) is no clash between them; Horizon's mod list holds an id once, the first one's.
+    let mut seen: std::collections::HashSet<String> =
+        selected.iter().map(|s| s.package.manifest.id.clone()).collect();
     for path in paths {
         match horizon_mod_package::Package::read(path) {
-            Ok(package) => selected.push(horizon_mod_package::selection::SelectedPackage {
-                path: path.clone(),
-                package,
-            }),
+            Ok(package) => {
+                if !seen.insert(package.manifest.id.clone()) {
+                    log::info!(
+                        "Java mods: {} shares its id {:?} with another runtime's mod: left out",
+                        path.display(),
+                        package.manifest.id
+                    );
+                    continue;
+                }
+                selected.push(horizon_mod_package::selection::SelectedPackage {
+                    path: path.clone(),
+                    package,
+                })
+            }
             Err(e) => log::warn!("Java mods: their content {} is left out: {e}", path.display()),
         }
         if !with.dev.contains(path) {
