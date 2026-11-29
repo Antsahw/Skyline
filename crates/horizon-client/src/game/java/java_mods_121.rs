@@ -1274,6 +1274,7 @@ impl super::Game<'_> {
         }
         Some(goes)
     }
+}
 
 impl super::Game<'_> {
     /// The player acting now is about to break the block at `pos`: when it is a 1.21.1 mod's, its
