@@ -1265,9 +1265,10 @@ impl Game<'_> {
         self.sync_dialog_ids(&sync);
         log::info!(
             "LAN hub: {} items in the server's registries, {} in the window's ({}; item data at {})",
-            sync.builtin.len("minecraft:item"),
+            sync.builtin.registries.get("minecraft:item").map_or(0, |i| i.names.len()),
             super::villager_client::builtin_registries(&self.options.resources)
-                .map_or(0, |b| b.len("minecraft:item")),
+                .and_then(|b| b.registries.get("minecraft:item").map(|i| i.names.len()))
+                .unwrap_or(0),
             self.options.resources.display(),
             self.res.core.item_data.root().display()
         );

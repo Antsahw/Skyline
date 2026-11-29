@@ -486,7 +486,7 @@ impl SyncData {
         log::info!(
             "server data: registries of {} ({} items)",
             resources.display(),
-            builtin.len("minecraft:item")
+            builtin.registries.get("minecraft:item").map_or(0, |i| i.names.len())
         );
         let root: PathBuf = resources.join("data/minecraft");
         let mut registries = Vec::new();
