@@ -141,9 +141,16 @@ public final class HorizonWorldgen {
             if (generator == null) return false;
             levelHooks(level, dimension, seed);
             List<String> mods = modded(level, generator);
+            // This runtime's structures (its mods'): another runtime's (a 1.21.1 mod's galleon)
+            // isn't this server's to make, and claiming it made this server generate the whole
+            // dimension, with its own biomes: Terralith's never generated.
+            Set<String> known = new java.util.HashSet<>();
+            level.registryAccess().lookupOrThrow(Registries.STRUCTURE).listElementIds()
+                    .forEach(key -> known.add(String.valueOf(key)));
             for (String cannot : horizonCannot == null ? new String[0] : horizonCannot) {
                 String[] parts = cannot.split(" ", 2);
                 String structure = parts[0];
+                if (known.stream().noneMatch(key -> key.endsWith(" / " + structure + "]"))) continue;
                 String namespace = structure.contains(":") ? structure.substring(0, structure.indexOf(':')) : structure;
                 Natives.log("Java mods: " + dimension + " has " + structure + " (" + (parts.length > 1 ? parts[1] : "?")
                         + "), a structure Horizon's generator can't make");
