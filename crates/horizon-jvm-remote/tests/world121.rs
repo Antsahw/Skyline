@@ -406,6 +406,27 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         let quads = runtime.render_block_in_world(&world, overworld, [20, 64, 0]).unwrap();
         println!("{id}: {} quad(s)", quads.len());
     }
+    // Every kind of block drawn by code, alone in the world with no block entity: how many give quads.
+    let mut seen = std::collections::HashSet::new();
+    let (mut tried, mut with_quads, mut failed) = (0, 0, 0);
+    for state in &drawn {
+        let id = state.split('[').next().unwrap().to_owned();
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let alone = Fake { blocks: HashMap::from([((20, 64, 0), state.clone())]), sounds: Default::default() };
+        tried += 1;
+        match runtime.render_block_in_world(&alone, overworld, [20, 64, 0]) {
+            Ok(q) if !q.is_empty() => with_quads += 1,
+            Ok(_) => {}
+            Err(e) => {
+                failed += 1;
+                println!("code-drawn {id}: {e}");
+            }
+        }
+    }
+    println!("code-drawn blocks alone: {tried} kinds, {with_quads} with quads, {failed} failed");
+    assert_eq!(failed, 0);
     // The mods' block entity renderers draw what's at the positions (those with none are left out).
     let drawn_entities = runtime
         .render_block_entities(&world, overworld, &[0, 64, 0, 4, 64, 0])
