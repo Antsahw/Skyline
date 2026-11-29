@@ -544,6 +544,13 @@ impl super::Game<'_> {
             creative,
         )?;
         let out = &used.outcome;
+        log::info!(
+            "1.21.1 mods: click on {clicked} at {pos:?} with {item} x{count}: result {}, {} block(s) set, now holding {} x{}",
+            used.result,
+            out.set.len(),
+            used.item,
+            used.count
+        );
         self.apply_java121(&dimension, out);
         if let Some((kind, _)) = &used.menu {
             // A menu opened (a machine, a chest): its screen goes to the player's game.
