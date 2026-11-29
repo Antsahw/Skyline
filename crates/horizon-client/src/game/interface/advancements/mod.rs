@@ -488,7 +488,7 @@ impl Game<'_> {
                 Some(Ok(tree)) => tree,
                 _ => {
                     let overlay = self.pack_files();
-                    Tree::shared(&self.options.resources.join("data"), &overlay)
+                    Tree::shared(&self.res.core.item_data.root().join("data"), &overlay)
                 }
             };
             self.adv.tree = tree;
@@ -524,7 +524,7 @@ impl Game<'_> {
         if !self.adv.tree.list.is_empty() || self.adv.pending_tree.is_some() {
             return;
         }
-        let data = self.options.resources.join("data");
+        let data = self.res.core.item_data.root().join("data");
         // The world's packs' advancements go over the game's own, and a
         // native mod's contributed files are already among them: the tables
         // were built for this open (`stage_world_tables`), so the hook is

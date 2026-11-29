@@ -624,7 +624,10 @@ impl Game<'_> {
         }
         // The window's own recipes as it loaded them (`load_world_rest`): the content mods'
         // files live in the data changes over the root, not in the root.
-        let root = &self.options.resources;
+        // The content root when Java mods add content (their recipes and tags are there), as
+        // the world's tables read; `--resources` holds vanilla's alone, so the book numbered
+        // none of Tech Reborn's recipes and showed none of them.
+        let root = &self.res.core.item_data.root().to_path_buf();
         let files = super::world_rest::content_files(&self.pack.data_changes);
         let built = (|| -> horizon_items::Result<_> {
             let inventory = horizon_mod_package::enabled::EnabledMods::read(root)?;
