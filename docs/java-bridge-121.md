@@ -43,7 +43,7 @@ Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon
 
 ## Milestones
 
-Overall: about 80% (2026-11-28). Each milestone's share is a rough count of its items done.
+Overall: about 87% (2026-11-29). Each milestone's share is a rough count of its items done.
 
 | | What | Done |
 |---|---|---|
@@ -122,7 +122,9 @@ Overall: about 80% (2026-11-28). Each milestone's share is a rough count of its 
 - [x] key bindings: the mods' Fabric key mappings (`Keys121`, `KeyMappingAccess`) are listed (7 with the real mods) and told to the player's game with the 1.20.1 ones; a press sets and clicks the mapping, then each server tick a client tick runs for that player (Fabric's `ClientTickEvents`), so a mod's key reaches its server half
 - [x] screens a mod opens itself (`Minecraft.setScreen` from a payload receiver or a key tick: `MinecraftScreenMixin`, `Screens121.setFree`): shown on that player's game, drawn and given input like a menu's, Escape closes; tested with a fixture panel. [ ] Nothing opens Mod Menu / Cloth Config screens yet (no key; needs a trigger)
 ### M7 (0%) the NeoForge child (`mods-java-neoforge-1.21.1/`), its own platform jar
+- [ ] blocked in the cloud workspace: NeoForge's installer and libraries come from maven.neoforged.net, which the workspace's network allowlist refuses (403). Needs the installer files on a machine with access (Anthony's), or the host allowed. Plan stays as in item 9 above; loader source is never read (LGPL).
 ### M8 (0%) a real pack, performance, Java 25
+- [ ] blocked in the cloud workspace: no JDK 25 (only 21) and no source for one that the allowlist lets through; a real pack and a GPU need Anthony's machine. The 1.21.1 child itself runs on Java 21 (what 1.21.1 needs).
 
 ## M1 status: Fabric 1.21.1 boots hidden in its own JVM (2026-11-28)
 
