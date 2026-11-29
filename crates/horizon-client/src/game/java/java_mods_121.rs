@@ -336,7 +336,15 @@ fn start(dir: &Path, home: &Path) -> Result<(Runtime121, String), String> {
 
 fn keep(mut runtime: Runtime121, resources: &Path) {
     match horizon_jvm_remote::states121::States121::from_facts(resources) {
-        Ok(states) => runtime.set_states(states),
+        Ok(mut states) => {
+            // The mods' blocks too (the resources' facts are vanilla's): else every one of them
+            // reads as "Horizon has no block" and the mods' worldgen and ticks place nothing.
+            match states.add_mods(&home().join("content/work/oracle/facts.json")) {
+                Ok(n) => log::info!("1.21.1 mods: {n} block(s) of theirs known to Horizon"),
+                Err(e) => log::warn!("1.21.1 mods: their blocks are not known: {e}"),
+            }
+            runtime.set_states(states)
+        }
         Err(e) => log::warn!("1.21.1 mods: Horizon's block states are not known: {e}"),
     }
     log::info!("1.21.1 mods: their code runs");

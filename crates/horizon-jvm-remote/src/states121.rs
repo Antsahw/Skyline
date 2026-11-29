@@ -61,6 +61,38 @@ impl States121 {
         Ok(Self { blocks })
     }
 
+    /// The mods' blocks as the content build's oracle facts (`work/oracle/facts.json`) hold them:
+    /// the content mods carried over make these blocks in Horizon too, with the same states.
+    /// Vanilla's (`minecraft:`) are left to `from_facts`.
+    pub fn add_mods(&mut self, oracle_facts: &Path) -> Result<usize, String> {
+        let text = std::fs::read_to_string(oracle_facts)
+            .map_err(|e| format!("{}: {e}", oracle_facts.display()))?;
+        let facts: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| format!("{}: {e}", oracle_facts.display()))?;
+        let mut added = 0;
+        for (id, block) in facts["blocks"].as_object().into_iter().flatten() {
+            if id.starts_with("minecraft:") {
+                continue;
+            }
+            let entry = self.blocks.entry(id.clone()).or_default();
+            match block.get("states").and_then(serde_json::Value::as_object) {
+                Some(states) if !states.is_empty() => {
+                    for key in states.keys() {
+                        let mut parts: Vec<&str> =
+                            key.split(',').filter(|p| !p.is_empty()).collect();
+                        parts.sort_unstable();
+                        entry.insert(parts.join(","));
+                    }
+                }
+                _ => {
+                    entry.insert(String::new());
+                }
+            }
+            added += 1;
+        }
+        Ok(added)
+    }
+
     #[cfg(test)]
     fn of(list: &[(&str, &[&str])]) -> Self {
         Self {

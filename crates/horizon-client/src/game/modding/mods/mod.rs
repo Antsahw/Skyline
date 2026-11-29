@@ -1605,12 +1605,29 @@ fn runtime_sections() -> Vec<horizon_client::mod_list::RuntimeMods> {
             mods: jar_mods(&jars),
         });
     }
+    // Fabric 1.21.1's (`mods-java-fabric-1.21.1/`).
+    #[cfg(feature = "java-mods-121")]
+    {
+        let dir = Game::options_path().with_file_name(super::java_mods_121::DIR);
+        let mut jars: Vec<_> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "jar"))
+            .collect();
+        jars.sort();
+        sections.push(horizon_client::mod_list::RuntimeMods {
+            title: "horizon.mods.runtime.fabric_1_21_1".into(),
+            mods: jar_mods(&jars),
+        });
+    }
     sections.retain(|s| !s.mods.is_empty());
     sections
 }
 
 #[cfg_attr(
-    not(any(feature = "java-mods", feature = "java-mods-120")),
+    not(any(feature = "java-mods", feature = "java-mods-120", feature = "java-mods-121")),
     allow(dead_code)
 )]
 /// The Fabric mods in `jars`, by their `fabric.mod.json` (`Name 1.0`), in name order; a jar
