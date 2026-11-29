@@ -1291,7 +1291,16 @@ impl Game<'_> {
         stack: &Option<horizon_protocol::item::Stack>,
     ) -> Option<ItemStack> {
         let s = stack.as_ref()?;
-        let out = self.lan.as_ref()?.hub.stack_from_network(s);
+        let hub = &self.lan.as_ref()?.hub;
+        let mut out = hub.stack_from_network(s);
+        if out.count == 0 && s.count > 0 {
+            // An id past the server's item registry: the window wrote it with the registries
+            // of the content root it plays with (the Java mods' items included), so read it
+            // with those.
+            if let Some(builtin) = super::super::villager_client::builtin_registries(&self.options.resources) {
+                out = horizon_client::item_sync::from_network(s, &builtin, &hub.sync_data().dynamic);
+            }
+        }
         (out.count > 0 && &*out.item != "minecraft:air").then_some(out)
     }
 

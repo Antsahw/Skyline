@@ -1263,6 +1263,14 @@ impl Game<'_> {
             sync = Arc::new(world_sync);
         }
         self.sync_dialog_ids(&sync);
+        log::info!(
+            "LAN hub: {} items in the server's registries, {} in the window's ({}; item data at {})",
+            sync.builtin.len("minecraft:item"),
+            super::villager_client::builtin_registries(&self.options.resources)
+                .map_or(0, |b| b.len("minecraft:item")),
+            self.options.resources.display(),
+            self.res.core.item_data.root().display()
+        );
         // The table the world plays with (`world_biomes!`): a world with
         // biome data packs sends their ids past the built-in list, as the
         // encoder's `SectionCoder` expects.
