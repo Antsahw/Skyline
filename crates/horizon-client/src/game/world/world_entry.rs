@@ -330,7 +330,15 @@ impl Game<'_> {
         let mut recipes = Recipes::from_resolved(root, &items, &overlay, &sources)?;
         // The content mods' recipes, which these files may lack (a server thread's pack holds
         // the game's own data only): kept under the world's packs.
+        let before = recipes.crafting.len();
         recipes.adopt_missing(self.res.recipes());
+        log::info!(
+            "world recipes: {} crafting ({} added from the game's {}), {} of Tech Reborn's",
+            recipes.crafting.len(),
+            recipes.crafting.len() - before,
+            self.res.recipes().crafting.len(),
+            recipes.crafting.iter().filter(|(n, _)| n.starts_with("techreborn:")).count()
+        );
         let mut stations = horizon_client::stations::StationData::from_sources(
             root,
             &items,
