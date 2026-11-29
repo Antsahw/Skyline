@@ -28,6 +28,14 @@ final class Tints121 {
     private static net.minecraft.client.color.block.BlockColors blockColors;
 
     /** The client's block colours, made once: Fabric fills them with the mods' providers as they are made. */
+    private static net.minecraft.client.color.item.ItemColors itemColors;
+
+    /** One ItemColors for the whole JVM: Fabric's registry refuses a second one ("Cannot set colorMap twice"). */
+    static synchronized net.minecraft.client.color.item.ItemColors itemColors() {
+        if (itemColors == null) itemColors = net.minecraft.client.color.item.ItemColors.createDefault(blockColors());
+        return itemColors;
+    }
+
     static synchronized net.minecraft.client.color.block.BlockColors blockColors() {
         if (blockColors == null) blockColors = net.minecraft.client.color.block.BlockColors.createDefault();
         return blockColors;
@@ -57,7 +65,7 @@ final class Tints121 {
 
     /** The mods' item tints: {item id: [a tint index's ARGB, -1 for none]}, those with any. */
     static String items() {
-        var colors = net.minecraft.client.color.item.ItemColors.createDefault(blockColors());
+        var colors = itemColors();
         JsonObject out = new JsonObject();
         for (var item : BuiltInRegistries.ITEM) {
             var id = BuiltInRegistries.ITEM.getKey(item);

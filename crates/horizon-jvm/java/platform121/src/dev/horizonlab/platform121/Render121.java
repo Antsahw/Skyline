@@ -61,7 +61,7 @@ final class Render121 {
         shaper.replaceCache(Models121.baked());
         var blocks = new net.minecraft.client.renderer.block.BlockRenderDispatcher(shaper, null, client.getBlockColors());
         access.horizon$setBlockRenderer(blocks);
-        var itemColors = net.minecraft.client.color.item.ItemColors.createDefault(client.getBlockColors());
+        var itemColors = Tints121.itemColors();
         var holder = new net.minecraft.client.renderer.entity.ItemRenderer[1];
         blockDispatcher = new net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher(
                 client.font, models, () -> blocks, () -> holder[0], () -> dispatcher);
