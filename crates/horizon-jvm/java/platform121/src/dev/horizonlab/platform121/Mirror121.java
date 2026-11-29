@@ -72,6 +72,14 @@ public final class Mirror121 {
     }
 
     private static final Map<Level, Map<Long, BlockEntity>> ENTITIES = new java.util.IdentityHashMap<>();
+    /**
+     * Block entities kept from one call to the next, with what each held when the last call
+     * ended: while Horizon's copy is still that, the same object comes back, as a level keeps it
+     * (what a machine works out once and does not save: Tech Reborn's iron furnace forgot its
+     * smelting every tick, made again from its NBT).
+     */
+    private static final Map<Level, Map<Long, BlockEntity>> KEPT = new java.util.IdentityHashMap<>();
+    private static final Map<BlockEntity, net.minecraft.nbt.CompoundTag> KEPT_TAG = new java.util.IdentityHashMap<>();
     /** Positions this call asked Horizon about and found nothing at. */
     private static final Map<Level, Set<Long>> NO_ENTITY = new java.util.IdentityHashMap<>();
     /** What each block entity held when it was made, as this side writes it: only a change goes back. */
@@ -547,7 +555,9 @@ public final class Mirror121 {
                 BlockEntity entity = made.getValue();
                 String now;
                 try {
-                    now = entity.saveWithFullMetadata(Registries121.provider()).toString();
+                    var tag = entity.saveWithFullMetadata(Registries121.provider());
+                    now = tag.toString();
+                    if (!standalone) keepForNext(level.getKey(), made.getKey(), entity, tag);
                 } catch (RuntimeException e) {
                     System.err.println("Mirror121: a block entity didn't save: " + e);
                     continue;
@@ -699,7 +709,8 @@ public final class Mirror121 {
             Object[] answer = call.apply("blockEntity", new Object[] {dimension(level), pos.getX(), pos.getY(), pos.getZ()});
             snbt = answer != null && answer.length > 0 && answer[0] instanceof String s ? s : null;
         }
-        BlockEntity entity = snbt == null ? null : load(level, pos, snbt);
+        BlockEntity entity = snbt == null ? null : kept(level, key, pos, snbt);
+        if (entity == null && snbt != null) entity = load(level, pos, snbt);
         if (entity == null && snbt == null) {
             // A mod's block that has one where Horizon has none (placed by a command or a
             // structure): made here, and sent with what the call changed.
@@ -719,6 +730,45 @@ public final class Mirror121 {
         }
         keep(level, key, entity, entity.saveWithFullMetadata(Registries121.provider()).toString());
         return entity;
+    }
+
+    /** The block entity kept at `key` from an earlier call, if Horizon's `snbt` is still what it held then. */
+    private static BlockEntity kept(Level level, long key, BlockPos pos, String snbt) {
+        Map<Long, BlockEntity> kept = KEPT.get(level);
+        BlockEntity entity = kept == null ? null : kept.get(key);
+        if (entity == null) return null;
+        try {
+            var now = comparable(net.minecraft.nbt.TagParser.parseTag(snbt));
+            BlockState state = blockState(level, pos);
+            if (now.equals(KEPT_TAG.get(entity)) && entity.getType().isValid(state)) {
+                if (entity.getBlockState() != state) entity.setBlockState(state);
+                return entity;
+            }
+        } catch (Exception e) {
+            // Read from its NBT, as any other.
+        }
+        kept.remove(key);
+        KEPT_TAG.remove(entity);
+        return null;
+    }
+
+    /** What a block entity holds, without where it is: compared with Horizon's copy. */
+    private static net.minecraft.nbt.CompoundTag comparable(net.minecraft.nbt.CompoundTag tag) {
+        var copy = tag.copy();
+        for (String k : new String[] {"x", "y", "z", "id", "keepPacked"}) copy.remove(k);
+        return copy;
+    }
+
+    /** `entity` is kept for the next call, holding `tag`. */
+    private static void keepForNext(Level level, long key, BlockEntity entity, net.minecraft.nbt.CompoundTag tag) {
+        Map<Long, BlockEntity> kept = KEPT.computeIfAbsent(level, l -> new HashMap<>());
+        if (kept.size() > 8192) {
+            for (var gone : kept.values()) KEPT_TAG.remove(gone);
+            kept.clear();
+        }
+        BlockEntity before = kept.put(key, entity);
+        if (before != null && before != entity) KEPT_TAG.remove(before);
+        KEPT_TAG.put(entity, comparable(tag));
     }
 
     private static BlockEntity load(Level level, BlockPos pos, String snbt) {
@@ -760,6 +810,11 @@ public final class Mirror121 {
         if (made != null) {
             BlockEntity gone = made.remove(pos.asLong());
             if (gone != null) ENTITY_NBT.remove(gone);
+        }
+        Map<Long, BlockEntity> kept = KEPT.get(level);
+        if (kept != null) {
+            BlockEntity gone = kept.remove(pos.asLong());
+            if (gone != null) KEPT_TAG.remove(gone);
         }
         NO_ENTITY.computeIfAbsent(level, l -> new HashSet<>()).add(pos.asLong());
     }
