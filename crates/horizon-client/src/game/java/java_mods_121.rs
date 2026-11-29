@@ -57,6 +57,24 @@ pub(in crate::game) fn hud_ops(
     }
 }
 
+/// A mod's feature placed on the chunks being generated (worldgen threads: the runtime within a
+/// moment, else not placed this time).
+pub(in crate::game) fn place_feature(
+    region: &dyn horizon_jvm_remote::mirror120::World120,
+    place: &horizon_jvm_remote::mirror120::PlaceFeature,
+) -> Result<(bool, horizon_jvm_remote::mirror121::Outcome), String> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    let mut guard = loop {
+        match RUNTIME.try_lock() {
+            Ok(guard) => break guard,
+            Err(_) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(1)),
+            Err(_) => return Err("the 1.21.1 runtime is busy".into()),
+        }
+    };
+    let runtime = guard.as_mut().ok_or("the 1.21.1 runtime is down")?;
+    runtime.place_feature_in_world(&Level121Ref(region), place)
+}
+
 /// The players the mods opened a screen for themselves since the last call.
 pub(in crate::game) fn opened_screens(game: &mut super::Game<'_>) -> Vec<String> {
     let Ok(mut guard) = RUNTIME.try_lock() else {
@@ -81,6 +99,21 @@ pub(in crate::game) fn mod_keys(game: &mut super::Game<'_>) -> Vec<i32> {
     runtime
         .mod_keys_in_world(&Level121(super::java_mods_120::Level(game)))
         .unwrap_or_default()
+}
+
+/// A world given by reference, read through unchanged.
+struct Level121Ref<'a>(&'a dyn horizon_jvm_remote::mirror120::World120);
+
+impl horizon_jvm_remote::mirror120::World120 for Level121Ref<'_> {
+    fn block_state(&self, d: &str, x: i32, y: i32, z: i32) -> Option<String> {
+        self.0.block_state(d, x, y, z)
+    }
+    fn height(&self, d: &str, h: &str, x: i32, z: i32) -> Option<i32> {
+        self.0.height(d, h, x, z)
+    }
+    fn biome(&self, d: &str, x: i32, y: i32, z: i32) -> Option<String> {
+        self.0.biome(d, x, y, z)
+    }
 }
 
 /// A player's key (GLFW's code) pressed or let go, for the 1.21.1 mods' client tick.
@@ -515,6 +548,10 @@ impl super::Game<'_> {
             // Once the runtime is up: the mods' recipes of their own types, for recipe viewers.
             static RECIPES_LISTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !RECIPES_LISTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                match runtime.mod_features_in_world(&world) {
+                    Ok(features) => super::java_mods_120::worldgen::install_121(features),
+                    Err(e) => log::warn!("1.21.1 mods: their features can't be listed: {e}"),
+                }
                 match runtime.mod_recipes_in_world(&world) {
                     Ok(json) => super::java_mods_120::worldgen::add_recipes_121(&json),
                     Err(e) => log::warn!("1.21.1 mods: their recipes can't be listed: {e}"),

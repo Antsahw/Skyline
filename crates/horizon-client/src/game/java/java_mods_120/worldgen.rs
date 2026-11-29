@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex};
 /// The mods' features, each with its runtime: both runtimes' in Horizon's one generator.
 struct Features120 {
     features: HashMap<String, Loader>,
+    /// The 1.21.1 runtime's, which has a runtime of its own (java_mods_121).
+    features_121: HashSet<String>,
 }
 
 /// What each runtime gave the generator so far ([`install`]): the generator's sets are made
@@ -23,6 +25,7 @@ struct Features120 {
 #[derive(Default)]
 struct Installed {
     features: HashMap<String, Loader>,
+    features_121: HashSet<String>,
     types: HashMap<String, Loader>,
     placements: HashMap<String, Loader>,
     recipes: Vec<horizon_client::mod_list::ForeignRecipe>,
@@ -36,10 +39,13 @@ const FORGE_HANDLE: i64 = 1 << 62;
 
 impl ForeignFeatures for Features120 {
     fn places(&self, feature: &str) -> bool {
-        self.features.contains_key(feature)
+        self.features.contains_key(feature) || self.features_121.contains(feature)
     }
 
     fn place(&self, placement: &ForeignPlacement<'_>, world: &mut dyn ForeignWorld) -> bool {
+        if self.features_121.contains(placement.feature) {
+            return place_121(placement, world);
+        }
         let _route = self
             .features
             .get(placement.feature)
@@ -359,6 +365,7 @@ pub(super) fn install(loader: Loader, runtime: &mut horizon_jvm_remote::boot120:
     all.recipes.extend(recipes);
     horizon_world::worldgen::foreign::set_foreign_features(Some(Arc::new(Features120 {
         features: all.features.clone(),
+        features_121: all.features_121.clone(),
     })));
     horizon_client::mod_list::set_foreign_recipes(all.recipes.clone());
     if !all.types.is_empty() || !all.placements.is_empty() {
@@ -389,6 +396,72 @@ mod tests {
             "minecraft:oak_log[axis=y]"
         );
     }
+}
+
+/// The 1.21.1 runtime is up: Horizon's generator hands it its mods' own features too.
+pub(in crate::game) fn install_121(features: Vec<String>) {
+    if features.is_empty() {
+        return;
+    }
+    log::info!("1.21.1 mods: {} feature(s) of theirs for the generator", features.len());
+    let mut installed = INSTALLED.lock().unwrap_or_else(|e| e.into_inner());
+    let all = installed.get_or_insert_with(Installed::default);
+    all.features_121.extend(features);
+    horizon_world::worldgen::foreign::set_foreign_features(Some(Arc::new(Features120 {
+        features: all.features.clone(),
+        features_121: all.features_121.clone(),
+    })));
+}
+
+/// The chunk being decorated as the 1.21.1 runtime reads it (heights and biomes too).
+struct RegionWorld<'a, 'w>(std::cell::RefCell<&'a mut (dyn ForeignWorld + 'w)>);
+
+impl horizon_jvm_remote::mirror120::World120 for RegionWorld<'_, '_> {
+    fn block_state(&self, _: &str, x: i32, y: i32, z: i32) -> Option<String> {
+        self.0.borrow_mut().block([x, y, z])
+    }
+    fn height(&self, _: &str, heightmap: &str, x: i32, z: i32) -> Option<i32> {
+        self.0.borrow_mut().height(heightmap, x, z)
+    }
+    fn biome(&self, _: &str, x: i32, y: i32, z: i32) -> Option<String> {
+        self.0.borrow_mut().biome([x, y, z])
+    }
+}
+
+/// One of the 1.21.1 mods' features, placed with their code; what it set goes into the chunks.
+fn place_121(placement: &ForeignPlacement<'_>, world: &mut dyn ForeignWorld) -> bool {
+    let place = PlaceFeature {
+        dimension: "minecraft:overworld".into(),
+        feature: placement.feature.to_owned(),
+        world_seed: placement.world_seed,
+        chunk: placement.chunk,
+        index: placement.index,
+        step: placement.step,
+        origin: placement.origin,
+    };
+    let result = {
+        let region = RegionWorld(std::cell::RefCell::new(&mut *world));
+        super::super::java_mods_121::place_feature(&region, &place)
+    };
+    let (placed, outcome) = match result {
+        Ok(done) => done,
+        Err(e) => {
+            failed_once(placement.feature, &e);
+            return false;
+        }
+    };
+    for set in &outcome.set {
+        world.set_block(set.pos, &state_from_120(&set.state));
+    }
+    for entity in &outcome.block_entities {
+        if let Ok((horizon_core::nbt::Tag::Compound(nbt), _)) =
+            horizon_core::nbt::parse_snbt(&entity.snbt)
+        {
+            world.set_block_entity(entity.pos, nbt);
+        }
+    }
+    count(placed);
+    placed
 }
 
 /// The 1.21.1 runtime's own-typed recipes (its `modRecipes` answer), added beside the 1.20.1
