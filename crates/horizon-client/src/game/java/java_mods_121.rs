@@ -948,6 +948,13 @@ impl super::Game<'_> {
                 .unwrap_or_else(|e| e.into_inner())
                 .extend(out.packets.iter().cloned());
         }
+        // Not the worldgen's thousands: the few blocks a click or a tick set, so a block that
+        // vanishes can be traced to the call that took it.
+        if !out.set.is_empty() && out.set.len() <= 16 {
+            for s in &out.set {
+                log::info!("1.21.1 mods: their code set {:?} to {}", s.pos, s.state);
+            }
+        }
         self.apply_java120(dimension, &out.set, &out.block_entities, &[]);
         for item in &out.spawned {
             if item.dimension != dimension {
