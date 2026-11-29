@@ -372,11 +372,21 @@ fn remember_tints(cache: &Path) {
 }
 
 fn remember_namespaces(folders: &[PathBuf]) {
+    // The namespaces under each content mod's `assets/` (as the 1.20.1 side reads them), not the
+    // folders' names: every carried-over folder is called `carry`, so by name no block or item
+    // was ever theirs and no click, tick or block entity reached their code.
     let names: HashSet<String> = folders
         .iter()
-        .filter_map(|f| f.file_name())
-        .map(|n| n.to_string_lossy().into_owned())
+        .flat_map(|f| {
+            std::fs::read_dir(f.join("assets"))
+                .into_iter()
+                .flatten()
+                .flatten()
+        })
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n != "minecraft")
         .collect();
+    log::info!("1.21.1 mods: {} namespace(s) of theirs", names.len());
     *NAMESPACES.write().unwrap_or_else(|e| e.into_inner()) = Some(names);
 }
 
