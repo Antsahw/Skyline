@@ -390,28 +390,9 @@ impl Game<'_> {
         let n = self.craft_size;
         let grid: Vec<Option<ItemStack>> = (0..n * n).map(|i| self.craft_grid[i].clone()).collect();
         let scale = |id: i32| self.maps.data.get(&id).map(|m| m.scale);
-        let found = self
-            .recipes()
+        self.recipes()
             .find_with(&self.loop_context, &grid, n, &scale)
-            .map(|(name, result)| (name.to_owned(), result));
-        // What a grid of a mod's items matched, said once per grid (no planks from a mod's log).
-        let items: Vec<&str> = grid.iter().flatten().map(|s| &*s.item).collect();
-        if items.iter().any(|i| !i.starts_with("minecraft:")) {
-            static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-            let key = format!("{items:?}");
-            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-            if *last != key {
-                log::info!(
-                    "crafting {key}: {:?} ({} recipes, {} of Tech Reborn's; tag techreborn:rubber_logs has {:?})",
-                    found.as_ref().map(|(n, _)| n.as_str()),
-                    self.recipes().crafting.len(),
-                    self.recipes().crafting.iter().filter(|(n, _)| n.starts_with("techreborn:")).count(),
-                    self.items().item_tags.get("techreborn:rubber_logs")
-                );
-                *last = key;
-            }
-        }
-        found
+            .map(|(name, result)| (name.to_owned(), result))
     }
     pub(super) fn draw_inventory_slots(&mut self, batch: &mut HudBatch, ox: f32, oy: f32) {
         let drag = self.drag_view();
