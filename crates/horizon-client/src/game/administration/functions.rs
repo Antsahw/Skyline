@@ -271,9 +271,12 @@ impl Game<'_> {
         let next_root = self
             .stage_condition_inventory()
             .map_err(|error| ReloadStageError::DataSource(error.to_string()))?;
+        // The root the game's items come from: the content root when Java mods add content
+        // (their recipes, tags and loot tables are there; `--resources` holds vanilla's alone,
+        // so the world's tables had no Tech Reborn planks recipe).
         let resources = next_root
             .as_ref()
-            .map_or(self.options.resources.as_path(), |root| root.prepared())
+            .map_or_else(|| self.res.core.item_data.root(), |root| root.prepared())
             .to_path_buf();
         let data = next_root
             .as_ref()
