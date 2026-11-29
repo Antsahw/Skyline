@@ -1,0 +1,565 @@
+JVM info: Ubuntu - 21.0.13.1 - 21.0.13.1+2-1-24.04.1-Ubuntu
+java.net.preferIPv4Stack=true
+Current Time: 29/11/2026 09:35:03
+Host: maven.neoforged.net [84.17.63.138, 84.17.63.135, 84.17.63.145]
+Host: libraries.minecraft.net [150.171.110.194]
+java.net.UnknownHostException: launchermeta.mojang.com: Name or service not known
+	at java.base/java.net.Inet4AddressImpl.lookupAllHostAddr(Native Method)
+	at java.base/java.net.Inet4AddressImpl.lookupAllHostAddr(Inet4AddressImpl.java:43)
+	at java.base/java.net.InetAddress$PlatformResolver.lookupByName(InetAddress.java:1211)
+	at java.base/java.net.InetAddress.getAddressesFromNameService(InetAddress.java:1828)
+	at java.base/java.net.InetAddress$NameServiceAddresses.get(InetAddress.java:1139)
+	at java.base/java.net.InetAddress.getAllByName0(InetAddress.java:1818)
+	at java.base/java.net.InetAddress.getAllByName(InetAddress.java:1688)
+	at net.minecraftforge.installer.DownloadUtils.getIps(DownloadUtils.java:180)
+	at net.minecraftforge.installer.SimpleInstaller.main(SimpleInstaller.java:133)
+Host: launchermeta.mojang.com []
+Host: piston-meta.mojang.com [150.171.110.195]
+java.net.UnknownHostException: sessionserver.mojang.com: Name or service not known
+	at java.base/java.net.Inet4AddressImpl.lookupAllHostAddr(Native Method)
+	at java.base/java.net.Inet4AddressImpl.lookupAllHostAddr(Inet4AddressImpl.java:43)
+	at java.base/java.net.InetAddress$PlatformResolver.lookupByName(InetAddress.java:1211)
+	at java.base/java.net.InetAddress.getAddressesFromNameService(InetAddress.java:1828)
+	at java.base/java.net.InetAddress$NameServiceAddresses.get(InetAddress.java:1139)
+	at java.base/java.net.InetAddress.getAllByName0(InetAddress.java:1818)
+	at java.base/java.net.InetAddress.getAllByName(InetAddress.java:1688)
+	at net.minecraftforge.installer.DownloadUtils.getIps(DownloadUtils.java:180)
+	at net.minecraftforge.installer.SimpleInstaller.main(SimpleInstaller.java:133)
+Host: sessionserver.mojang.com []
+Found java version 21.0.13.1
+Target Directory: /root/.cache/horizon-121/1.21.1/neoforge
+java.io.IOException: Unable to tunnel through proxy. Proxy returns "HTTP/1.1 403 Forbidden (agent proxy: no rule or network setting allows this host)"
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.doTunneling0(HttpURLConnection.java:2326)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.doTunneling(HttpURLConnection.java:2197)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.connect(AbstractDelegateHttpsURLConnection.java:187)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream0(HttpURLConnection.java:1707)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream(HttpURLConnection.java:1632)
+	at java.base/java.net.HttpURLConnection.getResponseCode(HttpURLConnection.java:531)
+	at java.base/sun.net.www.protocol.https.HttpsURLConnectionImpl.getResponseCode(HttpsURLConnectionImpl.java:307)
+	at net.minecraftforge.installer.DownloadUtils.getConnection(DownloadUtils.java:128)
+	at net.minecraftforge.installer.DownloadUtils.downloadMirrors(DownloadUtils.java:190)
+	at net.minecraftforge.installer.json.Install.getMirror(Install.java:113)
+	at net.minecraftforge.installer.actions.ServerInstall.run(ServerInstall.java:53)
+	at net.minecraftforge.installer.SimpleInstaller.main(SimpleInstaller.java:174)
+Considering Minecraft server jar
+Downloading library from https://piston-meta.mojang.com/v1/packages/dfd8a7b2515a97eeea2c32af7645bc7794911eec/1.21.1.json
+	Download completed: Checksum validated.
+Downloading library from https://piston-data.mojang.com/v1/objects/59353fb40c36d304f2035d51e7d6e6baa98dc05c/server.jar
+	Download completed: Checksum validated.
+Downloading libraries
+Found 0 additional library directories
+Considering library net.neoforged.fancymodloader:earlydisplay:4.0.45
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/fancymodloader/earlydisplay/4.0.45/earlydisplay-4.0.45.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged.fancymodloader:loader:4.0.45
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/fancymodloader/loader/4.0.45/loader-4.0.45.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged.accesstransformers:at-modlauncher:10.0.1
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/accesstransformers/at-modlauncher/10.0.1/at-modlauncher-10.0.1.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged:accesstransformers:10.0.1
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/accesstransformers/10.0.1/accesstransformers-10.0.1.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged:bus:8.0.5
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/bus/8.0.5/bus-8.0.5.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged:coremods:7.0.3
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/coremods/7.0.3/coremods-7.0.3.jar
+	Download completed: Checksum validated.
+Considering library cpw.mods:modlauncher:11.0.5
+Downloading library from https://maven.neoforged.net/releases/cpw/mods/modlauncher/11.0.5/modlauncher-11.0.5.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged:mergetool:2.0.0:api
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/mergetool/2.0.0/mergetool-2.0.0-api.jar
+	Download completed: Checksum validated.
+Considering library com.electronwill.night-config:toml:3.8.3
+Downloading library from https://maven.neoforged.net/releases/com/electronwill/night-config/toml/3.8.3/toml-3.8.3.jar
+	Download completed: Checksum validated.
+Considering library com.electronwill.night-config:core:3.8.3
+Downloading library from https://maven.neoforged.net/releases/com/electronwill/night-config/core/3.8.3/core-3.8.3.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged:JarJarSelector:0.4.1
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/JarJarSelector/0.4.1/JarJarSelector-0.4.1.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged:JarJarMetadata:0.4.1
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/JarJarMetadata/0.4.1/JarJarMetadata-0.4.1.jar
+	Download completed: Checksum validated.
+Considering library org.apache.maven:maven-artifact:3.8.5
+Downloading library from https://maven.neoforged.net/releases/org/apache/maven/maven-artifact/3.8.5/maven-artifact-3.8.5.jar
+	Download completed: Checksum validated.
+Considering library net.jodah:typetools:0.6.3
+Downloading library from https://maven.neoforged.net/releases/net/jodah/typetools/0.6.3/typetools-0.6.3.jar
+	Download completed: Checksum validated.
+Considering library net.minecrell:terminalconsoleappender:1.3.0
+Downloading library from https://maven.neoforged.net/releases/net/minecrell/terminalconsoleappender/1.3.0/terminalconsoleappender-1.3.0.jar
+	Download completed: Checksum validated.
+Considering library net.fabricmc:sponge-mixin:0.16.4+mixin.0.8.7
+Downloading library from https://maven.neoforged.net/releases/net/fabricmc/sponge-mixin/0.16.4+mixin.0.8.7/sponge-mixin-0.16.4+mixin.0.8.7.jar
+	Download completed: Checksum validated.
+Considering library org.openjdk.nashorn:nashorn-core:15.4
+Downloading library from https://maven.neoforged.net/releases/org/openjdk/nashorn/nashorn-core/15.4/nashorn-core-15.4.jar
+	Download completed: Checksum validated.
+Considering library org.apache.commons:commons-lang3:3.14.0
+Downloading library from https://libraries.minecraft.net/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar
+	Download completed: Checksum validated.
+Considering library cpw.mods:bootstraplauncher:2.0.2
+Downloading library from https://maven.neoforged.net/releases/cpw/mods/bootstraplauncher/2.0.2/bootstraplauncher-2.0.2.jar
+	Download completed: Checksum validated.
+Considering library cpw.mods:securejarhandler:3.0.8
+Downloading library from https://maven.neoforged.net/releases/cpw/mods/securejarhandler/3.0.8/securejarhandler-3.0.8.jar
+	Download completed: Checksum validated.
+Considering library org.ow2.asm:asm-commons:9.10.1
+Downloading library from https://maven.neoforged.net/releases/org/ow2/asm/asm-commons/9.10.1/asm-commons-9.10.1.jar
+	Download completed: Checksum validated.
+Considering library org.ow2.asm:asm-util:9.10.1
+Downloading library from https://maven.neoforged.net/releases/org/ow2/asm/asm-util/9.10.1/asm-util-9.10.1.jar
+	Download completed: Checksum validated.
+Considering library org.ow2.asm:asm-analysis:9.10.1
+Downloading library from https://maven.neoforged.net/releases/org/ow2/asm/asm-analysis/9.10.1/asm-analysis-9.10.1.jar
+	Download completed: Checksum validated.
+Considering library org.ow2.asm:asm-tree:9.10.1
+Downloading library from https://maven.neoforged.net/releases/org/ow2/asm/asm-tree/9.10.1/asm-tree-9.10.1.jar
+	Download completed: Checksum validated.
+Considering library org.ow2.asm:asm:9.10.1
+Downloading library from https://maven.neoforged.net/releases/org/ow2/asm/asm/9.10.1/asm-9.10.1.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged:JarJarFileSystems:0.4.1
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/JarJarFileSystems/0.4.1/JarJarFileSystems-0.4.1.jar
+	Download completed: Checksum validated.
+Considering library net.sf.jopt-simple:jopt-simple:5.0.4
+Downloading library from https://libraries.minecraft.net/net/sf/jopt-simple/jopt-simple/5.0.4/jopt-simple-5.0.4.jar
+	Download completed: Checksum validated.
+Considering library commons-io:commons-io:2.15.1
+Downloading library from https://libraries.minecraft.net/commons-io/commons-io/2.15.1/commons-io-2.15.1.jar
+	Download completed: Checksum validated.
+Considering library com.mojang:logging:1.2.7
+Downloading library from https://libraries.minecraft.net/com/mojang/logging/1.2.7/logging-1.2.7.jar
+	Download completed: Checksum validated.
+Considering library org.apache.logging.log4j:log4j-slf4j2-impl:2.22.1
+Downloading library from https://libraries.minecraft.net/org/apache/logging/log4j/log4j-slf4j2-impl/2.22.1/log4j-slf4j2-impl-2.22.1.jar
+	Download completed: Checksum validated.
+Considering library org.apache.logging.log4j:log4j-core:2.22.1
+Downloading library from https://libraries.minecraft.net/org/apache/logging/log4j/log4j-core/2.22.1/log4j-core-2.22.1.jar
+	Download completed: Checksum validated.
+Considering library org.apache.logging.log4j:log4j-api:2.22.1
+Downloading library from https://libraries.minecraft.net/org/apache/logging/log4j/log4j-api/2.22.1/log4j-api-2.22.1.jar
+	Download completed: Checksum validated.
+Considering library com.google.guava:guava:32.1.2-jre
+Downloading library from https://libraries.minecraft.net/com/google/guava/guava/32.1.2-jre/guava-32.1.2-jre.jar
+	Download completed: Checksum validated.
+Considering library com.google.code.gson:gson:2.10.1
+Downloading library from https://libraries.minecraft.net/com/google/code/gson/gson/2.10.1/gson-2.10.1.jar
+	Download completed: Checksum validated.
+Considering library org.slf4j:slf4j-api:2.0.9
+Downloading library from https://libraries.minecraft.net/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar
+	Download completed: Checksum validated.
+Considering library org.antlr:antlr4-runtime:4.13.1
+Downloading library from https://maven.neoforged.net/releases/org/antlr/antlr4-runtime/4.13.1/antlr4-runtime-4.13.1.jar
+	Download completed: Checksum validated.
+Considering library net.minecraftforge:srgutils:0.4.15
+Downloading library from https://maven.neoforged.net/releases/net/minecraftforge/srgutils/0.4.15/srgutils-0.4.15.jar
+	Download completed: Checksum validated.
+Considering library org.codehaus.plexus:plexus-utils:3.3.0
+Downloading library from https://maven.neoforged.net/releases/org/codehaus/plexus/plexus-utils/3.3.0/plexus-utils-3.3.0.jar
+	Download completed: Checksum validated.
+Considering library org.jline:jline-reader:3.20.0
+Downloading library from https://maven.neoforged.net/releases/org/jline/jline-reader/3.20.0/jline-reader-3.20.0.jar
+	Download completed: Checksum validated.
+Considering library com.machinezoo.noexception:noexception:1.7.1
+Downloading library from https://maven.neoforged.net/releases/com/machinezoo/noexception/noexception/1.7.1/noexception-1.7.1.jar
+	Download completed: Checksum validated.
+Considering library com.google.guava:failureaccess:1.0.1
+Downloading library from https://libraries.minecraft.net/com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar
+	Download completed: Checksum validated.
+Considering library com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava
+Downloading library from https://libraries.minecraft.net/com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar
+	Download completed: Checksum validated.
+Considering library com.google.code.findbugs:jsr305:3.0.2
+Downloading library from https://libraries.minecraft.net/com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar
+	Download completed: Checksum validated.
+Considering library org.checkerframework:checker-qual:3.33.0
+Downloading library from https://libraries.minecraft.net/org/checkerframework/checker-qual/3.33.0/checker-qual-3.33.0.jar
+	Download completed: Checksum validated.
+Considering library com.google.errorprone:error_prone_annotations:2.18.0
+Downloading library from https://libraries.minecraft.net/com/google/errorprone/error_prone_annotations/2.18.0/error_prone_annotations-2.18.0.jar
+	Download completed: Checksum validated.
+Considering library com.google.j2objc:j2objc-annotations:2.8
+Downloading library from https://libraries.minecraft.net/com/google/j2objc/j2objc-annotations/2.8/j2objc-annotations-2.8.jar
+	Download completed: Checksum validated.
+Considering library org.jline:jline-terminal:3.20.0
+Downloading library from https://maven.neoforged.net/releases/org/jline/jline-terminal/3.20.0/jline-terminal-3.20.0.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged.fancymodloader:earlydisplay:4.0.45
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/fancymodloader/earlydisplay/4.0.45/earlydisplay-4.0.45.jar exists. Checksum valid.
+Considering library net.neoforged.fancymodloader:loader:4.0.45
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/fancymodloader/loader/4.0.45/loader-4.0.45.jar exists. Checksum valid.
+Considering library net.neoforged.accesstransformers:at-modlauncher:10.0.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/accesstransformers/at-modlauncher/10.0.1/at-modlauncher-10.0.1.jar exists. Checksum valid.
+Considering library net.neoforged:accesstransformers:10.0.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/accesstransformers/10.0.1/accesstransformers-10.0.1.jar exists. Checksum valid.
+Considering library net.neoforged:bus:8.0.5
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/bus/8.0.5/bus-8.0.5.jar exists. Checksum valid.
+Considering library net.neoforged:coremods:7.0.3
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/coremods/7.0.3/coremods-7.0.3.jar exists. Checksum valid.
+Considering library cpw.mods:modlauncher:11.0.5
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/cpw/mods/modlauncher/11.0.5/modlauncher-11.0.5.jar exists. Checksum valid.
+Considering library net.neoforged:mergetool:2.0.0:api
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/mergetool/2.0.0/mergetool-2.0.0-api.jar exists. Checksum valid.
+Considering library com.electronwill.night-config:toml:3.8.3
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/electronwill/night-config/toml/3.8.3/toml-3.8.3.jar exists. Checksum valid.
+Considering library com.electronwill.night-config:core:3.8.3
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/electronwill/night-config/core/3.8.3/core-3.8.3.jar exists. Checksum valid.
+Considering library net.neoforged:JarJarSelector:0.4.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/JarJarSelector/0.4.1/JarJarSelector-0.4.1.jar exists. Checksum valid.
+Considering library net.neoforged:JarJarMetadata:0.4.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/JarJarMetadata/0.4.1/JarJarMetadata-0.4.1.jar exists. Checksum valid.
+Considering library org.apache.maven:maven-artifact:3.8.5
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/maven/maven-artifact/3.8.5/maven-artifact-3.8.5.jar exists. Checksum valid.
+Considering library net.jodah:typetools:0.6.3
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/jodah/typetools/0.6.3/typetools-0.6.3.jar exists. Checksum valid.
+Considering library net.minecrell:terminalconsoleappender:1.3.0
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/minecrell/terminalconsoleappender/1.3.0/terminalconsoleappender-1.3.0.jar exists. Checksum valid.
+Considering library net.fabricmc:sponge-mixin:0.16.4+mixin.0.8.7
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/fabricmc/sponge-mixin/0.16.4+mixin.0.8.7/sponge-mixin-0.16.4+mixin.0.8.7.jar exists. Checksum valid.
+Considering library org.openjdk.nashorn:nashorn-core:15.4
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/openjdk/nashorn/nashorn-core/15.4/nashorn-core-15.4.jar exists. Checksum valid.
+Considering library org.apache.commons:commons-lang3:3.14.0
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar exists. Checksum valid.
+Considering library cpw.mods:bootstraplauncher:2.0.2
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/cpw/mods/bootstraplauncher/2.0.2/bootstraplauncher-2.0.2.jar exists. Checksum valid.
+Considering library cpw.mods:securejarhandler:3.0.8
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/cpw/mods/securejarhandler/3.0.8/securejarhandler-3.0.8.jar exists. Checksum valid.
+Considering library org.ow2.asm:asm-commons:9.10.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-commons/9.10.1/asm-commons-9.10.1.jar exists. Checksum valid.
+Considering library org.ow2.asm:asm-util:9.10.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-util/9.10.1/asm-util-9.10.1.jar exists. Checksum valid.
+Considering library org.ow2.asm:asm-analysis:9.10.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-analysis/9.10.1/asm-analysis-9.10.1.jar exists. Checksum valid.
+Considering library org.ow2.asm:asm-tree:9.10.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-tree/9.10.1/asm-tree-9.10.1.jar exists. Checksum valid.
+Considering library org.ow2.asm:asm:9.10.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm/9.10.1/asm-9.10.1.jar exists. Checksum valid.
+Considering library net.neoforged:JarJarFileSystems:0.4.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/JarJarFileSystems/0.4.1/JarJarFileSystems-0.4.1.jar exists. Checksum valid.
+Considering library net.sf.jopt-simple:jopt-simple:5.0.4
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/sf/jopt-simple/jopt-simple/5.0.4/jopt-simple-5.0.4.jar exists. Checksum valid.
+Considering library commons-io:commons-io:2.15.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-io/commons-io/2.15.1/commons-io-2.15.1.jar exists. Checksum valid.
+Considering library com.mojang:logging:1.2.7
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/mojang/logging/1.2.7/logging-1.2.7.jar exists. Checksum valid.
+Considering library org.apache.logging.log4j:log4j-slf4j2-impl:2.22.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/logging/log4j/log4j-slf4j2-impl/2.22.1/log4j-slf4j2-impl-2.22.1.jar exists. Checksum valid.
+Considering library org.apache.logging.log4j:log4j-core:2.22.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/logging/log4j/log4j-core/2.22.1/log4j-core-2.22.1.jar exists. Checksum valid.
+Considering library org.apache.logging.log4j:log4j-api:2.22.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/logging/log4j/log4j-api/2.22.1/log4j-api-2.22.1.jar exists. Checksum valid.
+Considering library com.google.guava:guava:32.1.2-jre
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/guava/guava/32.1.2-jre/guava-32.1.2-jre.jar exists. Checksum valid.
+Considering library com.google.code.gson:gson:2.10.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/code/gson/gson/2.10.1/gson-2.10.1.jar exists. Checksum valid.
+Considering library org.slf4j:slf4j-api:2.0.9
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar exists. Checksum valid.
+Considering library org.antlr:antlr4-runtime:4.13.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/antlr/antlr4-runtime/4.13.1/antlr4-runtime-4.13.1.jar exists. Checksum valid.
+Considering library net.minecraftforge:srgutils:0.4.15
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/minecraftforge/srgutils/0.4.15/srgutils-0.4.15.jar exists. Checksum valid.
+Considering library org.codehaus.plexus:plexus-utils:3.3.0
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/codehaus/plexus/plexus-utils/3.3.0/plexus-utils-3.3.0.jar exists. Checksum valid.
+Considering library org.jline:jline-reader:3.20.0
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/jline/jline-reader/3.20.0/jline-reader-3.20.0.jar exists. Checksum valid.
+Considering library com.machinezoo.noexception:noexception:1.7.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/machinezoo/noexception/noexception/1.7.1/noexception-1.7.1.jar exists. Checksum valid.
+Considering library com.google.guava:failureaccess:1.0.1
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar exists. Checksum valid.
+Considering library com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar exists. Checksum valid.
+Considering library com.google.code.findbugs:jsr305:3.0.2
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar exists. Checksum valid.
+Considering library org.checkerframework:checker-qual:3.33.0
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/checkerframework/checker-qual/3.33.0/checker-qual-3.33.0.jar exists. Checksum valid.
+Considering library com.google.errorprone:error_prone_annotations:2.18.0
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/errorprone/error_prone_annotations/2.18.0/error_prone_annotations-2.18.0.jar exists. Checksum valid.
+Considering library com.google.j2objc:j2objc-annotations:2.8
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/j2objc/j2objc-annotations/2.8/j2objc-annotations-2.8.jar exists. Checksum valid.
+Considering library org.jline:jline-terminal:3.20.0
+File /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/jline/jline-terminal/3.20.0/jline-terminal-3.20.0.jar exists. Checksum valid.
+Considering library net.neoforged:neoform:1.21.1-20240808.144430@zip
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/neoform/1.21.1-20240808.144430/neoform-1.21.1-20240808.144430.zip
+	Download completed: Checksum validated.
+Considering library net.neoforged.installertools:binarypatcher:2.1.2:fatjar
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/installertools/binarypatcher/2.1.2/binarypatcher-2.1.2-fatjar.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged:AutoRenamingTool:2.0.3:all
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/AutoRenamingTool/2.0.3/AutoRenamingTool-2.0.3-all.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged.installertools:installertools:2.1.2
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/installertools/installertools/2.1.2/installertools-2.1.2.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged:srgutils:1.0.0
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/srgutils/1.0.0/srgutils-1.0.0.jar
+	Download completed: Checksum validated.
+Considering library net.md-5:SpecialSource:1.11.0
+Downloading library from https://maven.neoforged.net/releases/net/md-5/SpecialSource/1.11.0/SpecialSource-1.11.0.jar
+	Download completed: Checksum validated.
+Considering library com.google.code.gson:gson:2.8.9
+Downloading library from https://libraries.minecraft.net/com/google/code/gson/gson/2.8.9/gson-2.8.9.jar
+	Download completed: Checksum validated.
+Considering library de.siegmar:fastcsv:2.0.0
+Downloading library from https://maven.neoforged.net/releases/de/siegmar/fastcsv/2.0.0/fastcsv-2.0.0.jar
+	Download completed: Checksum validated.
+Considering library org.ow2.asm:asm-commons:9.3
+Downloading library from https://maven.neoforged.net/releases/org/ow2/asm/asm-commons/9.3/asm-commons-9.3.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged.installertools:cli-utils:2.1.2
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/installertools/cli-utils/2.1.2/cli-utils-2.1.2.jar
+	Download completed: Checksum validated.
+Considering library com.google.guava:guava:20.0
+Downloading library from https://maven.neoforged.net/releases/com/google/guava/guava/20.0/guava-20.0.jar
+	Download completed: Checksum validated.
+Considering library com.opencsv:opencsv:4.4
+Downloading library from https://maven.neoforged.net/releases/com/opencsv/opencsv/4.4/opencsv-4.4.jar
+	Download completed: Checksum validated.
+Considering library org.ow2.asm:asm-analysis:9.3
+Downloading library from https://maven.neoforged.net/releases/org/ow2/asm/asm-analysis/9.3/asm-analysis-9.3.jar
+	Download completed: Checksum validated.
+Considering library org.ow2.asm:asm-tree:9.3
+Downloading library from https://maven.neoforged.net/releases/org/ow2/asm/asm-tree/9.3/asm-tree-9.3.jar
+	Download completed: Checksum validated.
+Considering library org.ow2.asm:asm:9.3
+Downloading library from https://libraries.minecraft.net/org/ow2/asm/asm/9.3/asm-9.3.jar
+	Download completed: Checksum validated.
+Considering library org.apache.commons:commons-text:1.3
+Downloading library from https://maven.neoforged.net/releases/org/apache/commons/commons-text/1.3/commons-text-1.3.jar
+	Download completed: Checksum validated.
+Considering library org.apache.commons:commons-lang3:3.8.1
+Downloading library from https://maven.neoforged.net/releases/org/apache/commons/commons-lang3/3.8.1/commons-lang3-3.8.1.jar
+	Download completed: Checksum validated.
+Considering library commons-beanutils:commons-beanutils:1.9.3
+Downloading library from https://maven.neoforged.net/releases/commons-beanutils/commons-beanutils/1.9.3/commons-beanutils-1.9.3.jar
+	Download completed: Checksum validated.
+Considering library org.apache.commons:commons-collections4:4.2
+Downloading library from https://maven.neoforged.net/releases/org/apache/commons/commons-collections4/4.2/commons-collections4-4.2.jar
+	Download completed: Checksum validated.
+Considering library commons-logging:commons-logging:1.2
+Downloading library from https://libraries.minecraft.net/commons-logging/commons-logging/1.2/commons-logging-1.2.jar
+	Download completed: Checksum validated.
+Considering library commons-collections:commons-collections:3.2.2
+Downloading library from https://maven.neoforged.net/releases/commons-collections/commons-collections/3.2.2/commons-collections-3.2.2.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged.installertools:jarsplitter:2.1.2
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/installertools/jarsplitter/2.1.2/jarsplitter-2.1.2.jar
+	Download completed: Checksum validated.
+Considering library net.neoforged:neoforge:21.1.268:universal
+Downloading library from https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.268/neoforge-21.1.268-universal.jar
+	Download completed: Checksum validated.
+Created Temporary Directory: /tmp/neoforge_installer15857209261142864317
+  Extracting: /data/server.lzma
+Building Processors
+===============================================================================
+Processor: net.neoforged.installertools:installertools -> EXTRACT_FILES
+  MainClass: net.neoforged.installertools.ConsoleTool
+  Classpath:
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/installertools/installertools/2.1.2/installertools-2.1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/installertools/installertools/2.1.2/installertools-2.1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/srgutils/1.0.0/srgutils-1.0.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/md-5/SpecialSource/1.11.0/SpecialSource-1.11.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/sf/jopt-simple/jopt-simple/5.0.4/jopt-simple-5.0.4.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/code/gson/gson/2.8.9/gson-2.8.9.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/de/siegmar/fastcsv/2.0.0/fastcsv-2.0.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-commons/9.3/asm-commons-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/installertools/cli-utils/2.1.2/cli-utils-2.1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/guava/guava/20.0/guava-20.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/opencsv/opencsv/4.4/opencsv-4.4.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-analysis/9.3/asm-analysis-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-tree/9.3/asm-tree-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm/9.3/asm-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-text/1.3/commons-text-1.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-lang3/3.8.1/commons-lang3-3.8.1.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-beanutils/commons-beanutils/1.9.3/commons-beanutils-1.9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-collections4/4.2/commons-collections4-4.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-logging/commons-logging/1.2/commons-logging-1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-collections/commons-collections/3.2.2/commons-collections-3.2.2.jar
+  Args: --task, EXTRACT_FILES, --archive, /root/.cache/horizon-121/1.21.1/neoforge/neoforge-21.1.268-installer.jar, --from, data/run.sh, --to, /root/.cache/horizon-121/1.21.1/neoforge/run.sh, --exec, /root/.cache/horizon-121/1.21.1/neoforge/run.sh, --from, data/run.bat, --to, /root/.cache/horizon-121/1.21.1/neoforge/run.bat, --from, data/user_jvm_args.txt, --to, /root/.cache/horizon-121/1.21.1/neoforge/user_jvm_args.txt, --optional, /root/.cache/horizon-121/1.21.1/neoforge/user_jvm_args.txt, --from, data/win_args.txt, --to, /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/neoforge/21.1.268/win_args.txt, --from, data/unix_args.txt, --to, /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/neoforge/21.1.268/unix_args.txt
+Task: EXTRACT_FILES
+Archive: /root/.cache/horizon-121/1.21.1/neoforge/neoforge-21.1.268-installer.jar
+Extract: data/run.sh
+         /root/.cache/horizon-121/1.21.1/neoforge/run.sh
+Extract: data/run.bat
+         /root/.cache/horizon-121/1.21.1/neoforge/run.bat
+Extract: data/user_jvm_args.txt
+         /root/.cache/horizon-121/1.21.1/neoforge/user_jvm_args.txt
+Extract: data/win_args.txt
+         /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/neoforge/21.1.268/win_args.txt
+Extract: data/unix_args.txt
+         /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/neoforge/21.1.268/unix_args.txt
+Exec:    /root/.cache/horizon-121/1.21.1/neoforge/run.sh
+===============================================================================
+Processor: net.neoforged.installertools:installertools -> BUNDLER_EXTRACT
+  MainClass: net.neoforged.installertools.ConsoleTool
+  Classpath:
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/installertools/installertools/2.1.2/installertools-2.1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/installertools/installertools/2.1.2/installertools-2.1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/srgutils/1.0.0/srgutils-1.0.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/md-5/SpecialSource/1.11.0/SpecialSource-1.11.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/sf/jopt-simple/jopt-simple/5.0.4/jopt-simple-5.0.4.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/code/gson/gson/2.8.9/gson-2.8.9.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/de/siegmar/fastcsv/2.0.0/fastcsv-2.0.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-commons/9.3/asm-commons-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/installertools/cli-utils/2.1.2/cli-utils-2.1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/guava/guava/20.0/guava-20.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/opencsv/opencsv/4.4/opencsv-4.4.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-analysis/9.3/asm-analysis-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-tree/9.3/asm-tree-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm/9.3/asm-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-text/1.3/commons-text-1.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-lang3/3.8.1/commons-lang3-3.8.1.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-beanutils/commons-beanutils/1.9.3/commons-beanutils-1.9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-collections4/4.2/commons-collections4-4.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-logging/commons-logging/1.2/commons-logging-1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-collections/commons-collections/3.2.2/commons-collections-3.2.2.jar
+  Args: --task, BUNDLER_EXTRACT, --input, /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/minecraft/server/1.21.1/server-1.21.1.jar, --output, /root/.cache/horizon-121/1.21.1/neoforge/libraries/, --libraries
+Task: BUNDLER_EXTRACT
+Input:   /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/minecraft/server/1.21.1/server-1.21.1.jar
+Output:  /root/.cache/horizon-121/1.21.1/neoforge/libraries
+All:     false
+JarOnly: false
+Libs:    true
+Extracted: libraries/com/github/oshi/oshi-core/6.4.10/oshi-core-6.4.10.jar
+File already exists, and hash verified
+File already exists, and hash verified
+File already exists, and hash verified
+Extracted: libraries/com/mojang/authlib/6.0.54/authlib-6.0.54.jar
+Extracted: libraries/com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar
+Extracted: libraries/com/mojang/datafixerupper/8.0.16/datafixerupper-8.0.16.jar
+File already exists, and hash verified
+File already exists, and hash verified
+Extracted: libraries/io/netty/netty-buffer/4.1.97.Final/netty-buffer-4.1.97.Final.jar
+Extracted: libraries/io/netty/netty-codec/4.1.97.Final/netty-codec-4.1.97.Final.jar
+Extracted: libraries/io/netty/netty-common/4.1.97.Final/netty-common-4.1.97.Final.jar
+Extracted: libraries/io/netty/netty-handler/4.1.97.Final/netty-handler-4.1.97.Final.jar
+Extracted: libraries/io/netty/netty-resolver/4.1.97.Final/netty-resolver-4.1.97.Final.jar
+Extracted: libraries/io/netty/netty-transport/4.1.97.Final/netty-transport-4.1.97.Final.jar
+Extracted: libraries/io/netty/netty-transport-classes-epoll/4.1.97.Final/netty-transport-classes-epoll-4.1.97.Final.jar
+Extracted: libraries/io/netty/netty-transport-native-epoll/4.1.97.Final/netty-transport-native-epoll-4.1.97.Final-linux-x86_64.jar
+Extracted: libraries/io/netty/netty-transport-native-epoll/4.1.97.Final/netty-transport-native-epoll-4.1.97.Final-linux-aarch_64.jar
+Extracted: libraries/io/netty/netty-transport-native-unix-common/4.1.97.Final/netty-transport-native-unix-common-4.1.97.Final.jar
+Extracted: libraries/it/unimi/dsi/fastutil/8.5.12/fastutil-8.5.12.jar
+Extracted: libraries/net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar
+Extracted: libraries/net/java/dev/jna/jna-platform/5.14.0/jna-platform-5.14.0.jar
+File already exists, and hash verified
+File already exists, and hash verified
+File already exists, and hash verified
+File already exists, and hash verified
+File already exists, and hash verified
+Extracted: libraries/org/joml/joml/1.10.5/joml-1.10.5.jar
+Extracted: libraries/org/lz4/lz4-java/1.8.0/lz4-java-1.8.0.jar
+File already exists, and hash verified
+===============================================================================
+Processor: net.neoforged.installertools:installertools -> BUNDLER_EXTRACT
+  MainClass: net.neoforged.installertools.ConsoleTool
+  Classpath:
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/installertools/installertools/2.1.2/installertools-2.1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/installertools/installertools/2.1.2/installertools-2.1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/srgutils/1.0.0/srgutils-1.0.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/md-5/SpecialSource/1.11.0/SpecialSource-1.11.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/sf/jopt-simple/jopt-simple/5.0.4/jopt-simple-5.0.4.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/code/gson/gson/2.8.9/gson-2.8.9.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/de/siegmar/fastcsv/2.0.0/fastcsv-2.0.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-commons/9.3/asm-commons-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/installertools/cli-utils/2.1.2/cli-utils-2.1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/guava/guava/20.0/guava-20.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/opencsv/opencsv/4.4/opencsv-4.4.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-analysis/9.3/asm-analysis-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-tree/9.3/asm-tree-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm/9.3/asm-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-text/1.3/commons-text-1.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-lang3/3.8.1/commons-lang3-3.8.1.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-beanutils/commons-beanutils/1.9.3/commons-beanutils-1.9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-collections4/4.2/commons-collections4-4.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-logging/commons-logging/1.2/commons-logging-1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-collections/commons-collections/3.2.2/commons-collections-3.2.2.jar
+  Args: --task, BUNDLER_EXTRACT, --input, /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/minecraft/server/1.21.1/server-1.21.1.jar, --output, /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/minecraft/server/1.21.1-20240808.144430/server-1.21.1-20240808.144430-unpacked.jar, --jar-only
+Task: BUNDLER_EXTRACT
+Input:   /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/minecraft/server/1.21.1/server-1.21.1.jar
+Output:  /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/minecraft/server/1.21.1-20240808.144430/server-1.21.1-20240808.144430-unpacked.jar
+All:     false
+JarOnly: true
+Libs:    false
+Extracted: versions/1.21.1/server-1.21.1.jar
+===============================================================================
+Processor: net.neoforged.installertools:installertools -> MCP_DATA
+  MainClass: net.neoforged.installertools.ConsoleTool
+  Classpath:
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/installertools/installertools/2.1.2/installertools-2.1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/installertools/installertools/2.1.2/installertools-2.1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/srgutils/1.0.0/srgutils-1.0.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/md-5/SpecialSource/1.11.0/SpecialSource-1.11.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/sf/jopt-simple/jopt-simple/5.0.4/jopt-simple-5.0.4.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/code/gson/gson/2.8.9/gson-2.8.9.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/de/siegmar/fastcsv/2.0.0/fastcsv-2.0.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-commons/9.3/asm-commons-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/installertools/cli-utils/2.1.2/cli-utils-2.1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/guava/guava/20.0/guava-20.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/opencsv/opencsv/4.4/opencsv-4.4.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-analysis/9.3/asm-analysis-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-tree/9.3/asm-tree-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm/9.3/asm-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-text/1.3/commons-text-1.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-lang3/3.8.1/commons-lang3-3.8.1.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-beanutils/commons-beanutils/1.9.3/commons-beanutils-1.9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-collections4/4.2/commons-collections4-4.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-logging/commons-logging/1.2/commons-logging-1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-collections/commons-collections/3.2.2/commons-collections-3.2.2.jar
+  Args: --task, MCP_DATA, --input, /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/neoform/1.21.1-20240808.144430/neoform-1.21.1-20240808.144430.zip, --output, /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/neoform/1.21.1-20240808.144430/neoform-1.21.1-20240808.144430-mappings.txt, --key, mappings
+Task: MCP_DATA
+Input:  /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/neoform/1.21.1-20240808.144430/neoform-1.21.1-20240808.144430.zip
+Output: /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/neoform/1.21.1-20240808.144430/neoform-1.21.1-20240808.144430-mappings.txt
+Key:    mappings
+Extracting: config/joined.tsrg
+===============================================================================
+Processor: net.neoforged.installertools:installertools -> DOWNLOAD_MOJMAPS
+  MainClass: net.neoforged.installertools.ConsoleTool
+  Classpath:
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/installertools/installertools/2.1.2/installertools-2.1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/installertools/installertools/2.1.2/installertools-2.1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/srgutils/1.0.0/srgutils-1.0.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/md-5/SpecialSource/1.11.0/SpecialSource-1.11.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/sf/jopt-simple/jopt-simple/5.0.4/jopt-simple-5.0.4.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/code/gson/gson/2.8.9/gson-2.8.9.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/de/siegmar/fastcsv/2.0.0/fastcsv-2.0.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-commons/9.3/asm-commons-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/neoforged/installertools/cli-utils/2.1.2/cli-utils-2.1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/google/guava/guava/20.0/guava-20.0.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/com/opencsv/opencsv/4.4/opencsv-4.4.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-analysis/9.3/asm-analysis-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm-tree/9.3/asm-tree-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/ow2/asm/asm/9.3/asm-9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-text/1.3/commons-text-1.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-lang3/3.8.1/commons-lang3-3.8.1.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-beanutils/commons-beanutils/1.9.3/commons-beanutils-1.9.3.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/org/apache/commons/commons-collections4/4.2/commons-collections4-4.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-logging/commons-logging/1.2/commons-logging-1.2.jar
+    /root/.cache/horizon-121/1.21.1/neoforge/libraries/commons-collections/commons-collections/3.2.2/commons-collections-3.2.2.jar
+  Args: --task, DOWNLOAD_MOJMAPS, --version, 1.21.1, --side, server, --output, /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/minecraft/server/1.21.1-20240808.144430/server-1.21.1-20240808.144430-mappings.txt
+Task: DOWNLOAD_MOJMAPS
+MC Version: 1.21.1
+Side:       server
+Output:     /root/.cache/horizon-121/1.21.1/neoforge/libraries/net/minecraft/server/1.21.1-20240808.144430/server-1.21.1-20240808.144430-mappings.txt
+java.io.IOException: Unable to tunnel through proxy. Proxy returns "HTTP/1.1 403 Forbidden (agent proxy: no rule or network setting allows this host)"
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.doTunneling0(HttpURLConnection.java:2326)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.doTunneling(HttpURLConnection.java:2197)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.connect(AbstractDelegateHttpsURLConnection.java:187)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream0(HttpURLConnection.java:1707)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream(HttpURLConnection.java:1632)
+	at java.base/sun.net.www.protocol.https.HttpsURLConnectionImpl.getInputStream(HttpsURLConnectionImpl.java:223)
+	at java.base/java.net.URL.openStream(URL.java:1325)
+	at net.neoforged.installertools.DownloadMojmaps.process(DownloadMojmaps.java:66)
+	at net.neoforged.installertools.ConsoleTool.main(ConsoleTool.java:55)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at net.minecraftforge.installer.actions.PostProcessors.process(PostProcessors.java:245)
+	at net.minecraftforge.installer.actions.ServerInstall.run(ServerInstall.java:108)
+	at net.minecraftforge.installer.SimpleInstaller.main(SimpleInstaller.java:174)
+Failed to run processor: java.io.IOException:Unable to tunnel through proxy. Proxy returns "HTTP/1.1 403 Forbidden (agent proxy: no rule or network setting allows this host)"
+See log for more details.
+There was an error during installation
