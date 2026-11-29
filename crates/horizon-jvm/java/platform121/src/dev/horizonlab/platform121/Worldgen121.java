@@ -233,4 +233,156 @@ public final class Worldgen121 {
         GenerationStep.Decoration[] all = GenerationStep.Decoration.values();
         return step < all.length ? all[step].name().toLowerCase(Locale.ROOT) : null;
     }
+
+    // ---- the mods' structures ----
+
+    /** The structure types of the mods' own structures. */
+    static String[] modStructureTypes() {
+        var types = new java.util.TreeSet<String>();
+        for (var structure : Server121.registries().registryOrThrow(Registries.STRUCTURE)) {
+            var id = net.minecraft.core.registries.BuiltInRegistries.STRUCTURE_TYPE.getKey(structure.type());
+            if (id != null && !"minecraft".equals(id.getNamespace())) types.add(id.toString());
+        }
+        return types.toArray(String[]::new);
+    }
+
+    /** The placement types of the mods' structure sets (not vanilla's). */
+    static String[] modPlacementTypes() {
+        var types = new java.util.TreeSet<String>();
+        for (var set : Server121.registries().registryOrThrow(Registries.STRUCTURE_SET)) {
+            var id = net.minecraft.core.registries.BuiltInRegistries.STRUCTURE_PLACEMENT.getKey(set.placement().type());
+            if (id != null && !"minecraft".equals(id.getNamespace())) types.add(id.toString());
+        }
+        return types.toArray(String[]::new);
+    }
+
+    private static net.minecraft.world.level.chunk.ChunkGeneratorStructureState placementState;
+    private static long placementSeed;
+
+    private static net.minecraft.world.level.levelgen.RandomState randomState(RegistryAccess registries, long seed) {
+        return net.minecraft.world.level.levelgen.RandomState.create(
+                net.minecraft.world.level.levelgen.NoiseGeneratorSettings.dummy(),
+                registries.lookupOrThrow(Registries.NOISE), seed);
+    }
+
+    /** Whether a chunk is a start chunk of a structure set, by its placement's own rules. */
+    static synchronized boolean placementChunk(String set, long seed, int chunkX, int chunkZ) {
+        RegistryAccess registries = Server121.registries();
+        var found = registries.registryOrThrow(Registries.STRUCTURE_SET).get(ResourceLocation.parse(set));
+        if (found == null) return false;
+        if (placementState == null || placementSeed != seed) {
+            placementState = generator().createState(registries.lookupOrThrow(Registries.STRUCTURE_SET),
+                    randomState(registries, seed), seed);
+            placementSeed = seed;
+        }
+        try {
+            return found.placement().isStructureChunk(placementState, chunkX, chunkZ);
+        } catch (RuntimeException | LinkageError e) {
+            System.out.println("Worldgen121: structure set " + set + "'s placement failed in chunk "
+                    + chunkX + " " + chunkZ + ": " + e);
+            return false;
+        }
+    }
+
+    private static final Map<Long, net.minecraft.world.level.levelgen.structure.StructureStart> STARTS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static long nextStart = 1;
+    private static net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager templates;
+    private static net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess storage;
+
+    private static synchronized net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess storage() {
+        if (storage == null) {
+            storage = Mirror121.make(net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess.class);
+            var access = (dev.horizonlab.platform121.mixin.LevelStorageAccessAccess) storage;
+            access.horizon$setLevelDirectory(new net.minecraft.world.level.storage.LevelStorageSource.LevelDirectory(
+                    java.nio.file.Path.of("horizon-mirror")));
+            access.horizon$setResources(new java.util.concurrent.ConcurrentHashMap<>());
+        }
+        return storage;
+    }
+
+    /**
+     * {@code Structure.findValidGenerationPoint} for `id` in a chunk as {@code tryGenerateStructure}
+     * asks it; heights come from Horizon through the level, every biome counts as valid (Horizon
+     * checks the biome at the start itself). The start is kept under a handle for its chunks'
+     * placement: {handle (0: none), position, each piece's box (6 ints)}.
+     */
+    static Object[] structureStart(net.minecraft.server.level.ServerLevel level, String id, long seed,
+            int chunkX, int chunkZ) {
+        RegistryAccess registries = Server121.registries();
+        var structure = registries.registryOrThrow(Registries.STRUCTURE).get(ResourceLocation.parse(id));
+        Object[] none = {0L, new int[0], new int[0]};
+        if (structure == null) return none;
+        synchronized (Worldgen121.class) {
+            if (templates == null) {
+                templates = new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager(
+                        Tags121.dataPacks(), storage(), net.minecraft.util.datafix.DataFixers.getDataFixer(),
+                        registries.lookupOrThrow(Registries.BLOCK));
+            }
+        }
+        var gen = generator();
+        var chunk = new net.minecraft.world.level.ChunkPos(chunkX, chunkZ);
+        var context = new net.minecraft.world.level.levelgen.structure.Structure.GenerationContext(
+                registries, gen, gen.getBiomeSource(), randomState(registries, seed), templates, seed, chunk, level,
+                biome -> true);
+        java.util.Optional<net.minecraft.world.level.levelgen.structure.Structure.GenerationStub> stub;
+        try {
+            stub = structure.findValidGenerationPoint(context);
+        } catch (RuntimeException | LinkageError e) {
+            System.out.println("Worldgen121: structure " + id + " failed in chunk " + chunkX + " " + chunkZ + ": " + e);
+            return none;
+        }
+        if (stub.isEmpty()) return none;
+        var pieces = stub.get().getPiecesBuilder().build();
+        if (pieces.isEmpty()) return none;
+        var start = new net.minecraft.world.level.levelgen.structure.StructureStart(structure, chunk, 0, pieces);
+        long handle;
+        synchronized (STARTS) {
+            handle = nextStart++;
+        }
+        STARTS.put(handle, start);
+        var boxes = new int[pieces.pieces().size() * 6];
+        int i = 0;
+        for (var piece : pieces.pieces()) {
+            var b = piece.getBoundingBox();
+            boxes[i++] = b.minX();
+            boxes[i++] = b.minY();
+            boxes[i++] = b.minZ();
+            boxes[i++] = b.maxX();
+            boxes[i++] = b.maxY();
+            boxes[i++] = b.maxZ();
+        }
+        var at = stub.get().position();
+        return new Object[] {handle, new int[] {at.getX(), at.getY(), at.getZ()}, boxes};
+    }
+
+    /** {@code StructureStart.placeInChunk} of a kept start in a chunk Horizon is decorating. */
+    static boolean structurePlace(net.minecraft.server.level.ServerLevel level, long handle, long seed,
+            int chunkX, int chunkZ, int index, int step) {
+        var start = STARTS.get(handle);
+        if (start == null) return false;
+        var random = new net.minecraft.world.level.levelgen.WorldgenRandom(
+                new net.minecraft.world.level.levelgen.XoroshiroRandomSource(
+                        net.minecraft.world.level.levelgen.RandomSupport.generateUniqueSeed()));
+        long decoration = random.setDecorationSeed(seed, chunkX << 4, chunkZ << 4);
+        random.setFeatureSeed(decoration, index, step);
+        int x = chunkX << 4, z = chunkZ << 4;
+        var box = new net.minecraft.world.level.levelgen.structure.BoundingBox(
+                x, level.getMinBuildHeight(), z, x + 15, level.getMaxBuildHeight() - 1, z + 15);
+        placing = true;
+        try {
+            start.placeInChunk(level, level.structureManager(), generator(), random, box,
+                    new net.minecraft.world.level.ChunkPos(chunkX, chunkZ));
+            return true;
+        } catch (RuntimeException | LinkageError e) {
+            System.out.println("Worldgen121: structure start " + handle + " failed in chunk " + chunkX + " " + chunkZ + ": " + e);
+            return false;
+        } finally {
+            placing = false;
+        }
+    }
+
+    static void structureForget(long handle) {
+        STARTS.remove(handle);
+    }
 }

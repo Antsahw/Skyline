@@ -75,6 +75,57 @@ pub(in crate::game) fn place_feature(
     runtime.place_feature_in_world(&Level121Ref(region), place)
 }
 
+/// The runtime within a moment (worldgen threads), else an error.
+fn runtime_for_worldgen() -> Result<std::sync::MutexGuard<'static, Option<Runtime121>>, String> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    loop {
+        match RUNTIME.try_lock() {
+            Ok(guard) if guard.is_some() => return Ok(guard),
+            Ok(_) => return Err("the 1.21.1 runtime is down".into()),
+            Err(_) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(1)),
+            Err(_) => return Err("the 1.21.1 runtime is busy".into()),
+        }
+    }
+}
+
+pub(in crate::game) fn placement_chunk(set: &str, seed: i64, chunk: [i32; 2]) -> Result<bool, String> {
+    let mut guard = runtime_for_worldgen()?;
+    let runtime = guard.as_mut().ok_or("the 1.21.1 runtime is down")?;
+    runtime.placement_chunk_in_world(&NoWorld, set, seed, chunk)
+}
+
+pub(in crate::game) fn structure_start(
+    region: &dyn horizon_jvm_remote::mirror120::World120,
+    structure: &str,
+    seed: i64,
+    chunk: [i32; 2],
+) -> Result<Option<horizon_jvm_remote::mirror120::StructureStart120>, String> {
+    let mut guard = runtime_for_worldgen()?;
+    let runtime = guard.as_mut().ok_or("the 1.21.1 runtime is down")?;
+    runtime.structure_start_in_world(&Level121Ref(region), "minecraft:overworld", structure, seed, chunk)
+}
+
+pub(in crate::game) fn structure_place(
+    region: &dyn horizon_jvm_remote::mirror120::World120,
+    handle: i64,
+    seed: i64,
+    chunk: [i32; 2],
+    step: i32,
+) -> Result<(bool, horizon_jvm_remote::mirror121::Outcome), String> {
+    let mut guard = runtime_for_worldgen()?;
+    let runtime = guard.as_mut().ok_or("the 1.21.1 runtime is down")?;
+    runtime.structure_place_in_world(&Level121Ref(region), "minecraft:overworld", handle, seed, chunk, 0, step)
+}
+
+/// No world to read (a placement rule asks nothing of it).
+struct NoWorld;
+
+impl horizon_jvm_remote::mirror120::World120 for NoWorld {
+    fn block_state(&self, _: &str, _: i32, _: i32, _: i32) -> Option<String> {
+        None
+    }
+}
+
 /// The players the mods opened a screen for themselves since the last call.
 pub(in crate::game) fn opened_screens(game: &mut super::Game<'_>) -> Vec<String> {
     let Ok(mut guard) = RUNTIME.try_lock() else {
@@ -549,7 +600,11 @@ impl super::Game<'_> {
             static RECIPES_LISTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !RECIPES_LISTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 match runtime.mod_features_in_world(&world) {
-                    Ok(features) => super::java_mods_120::worldgen::install_121(features),
+                    Ok(features) => {
+                        let types = runtime.mod_structure_types_in_world(&world).unwrap_or_default();
+                        let placements = runtime.mod_placement_types_in_world(&world).unwrap_or_default();
+                        super::java_mods_120::worldgen::install_121(features, types, placements);
+                    }
                     Err(e) => log::warn!("1.21.1 mods: their features can't be listed: {e}"),
                 }
                 match runtime.mod_recipes_in_world(&world) {

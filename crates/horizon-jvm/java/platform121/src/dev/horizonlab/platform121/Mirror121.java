@@ -1254,6 +1254,44 @@ public final class Mirror121 {
         }
     }
 
+    public static Object[] modStructureTypes() {
+        return new Object[] {Worldgen121.modStructureTypes()};
+    }
+
+    public static Object[] modPlacementTypes() {
+        return new Object[] {Worldgen121.modPlacementTypes()};
+    }
+
+    public static Object[] placementChunk(String set, long seed, int chunkX, int chunkZ) {
+        return new Object[] {String.valueOf(Worldgen121.placementChunk(set, seed, chunkX, chunkZ))};
+    }
+
+    /** A mod's structure's start in a chunk: {handle, position, piece boxes}. */
+    public static Object[] structureStart(String dimension, String id, long seed, int chunkX, int chunkZ) {
+        begin0();
+        try {
+            return Worldgen121.structureStart(level(dimension), id, seed, chunkX, chunkZ);
+        } finally {
+            finish();
+        }
+    }
+
+    public static Object[] structurePlace(String dimension, long handle, long seed, int chunkX, int chunkZ,
+            int index, int step) {
+        begin0();
+        try {
+            return new Object[] {String.valueOf(Worldgen121.structurePlace(level(dimension), handle, seed, chunkX,
+                    chunkZ, index, step))};
+        } finally {
+            finish();
+        }
+    }
+
+    public static Object[] structureForget(long handle) {
+        Worldgen121.structureForget(handle);
+        return new Object[0];
+    }
+
     /** The mods' recipes of their own types, as JSON (Recipes121). */
     public static Object[] modRecipes() {
         begin0();

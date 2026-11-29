@@ -460,6 +460,14 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     assert!(parsed.as_array().is_some_and(|r| !r.is_empty()), "no recipes of the mods' own types");
     // The mods' own placed features are listed, and one places with the mods' own code on flat
     // ground (heights and biomes from Horizon).
+    let types = runtime.mod_structure_types_in_world(&world).unwrap();
+    let placements = runtime.mod_placement_types_in_world(&world).unwrap();
+    println!("mod structure types: {types:?}, placement types: {placements:?}");
+    for t in &types {
+        let r = runtime.structure_start_in_world(&Flat, "minecraft:overworld", t, 1234, [3, 4]);
+        println!("structure start {t}: {r:?}");
+        assert!(r.is_ok(), "structure start {t}: {r:?}");
+    }
     let features = runtime.mod_features_in_world(&world).unwrap();
     println!("mod features: {}", features.len());
     assert!(!features.is_empty());

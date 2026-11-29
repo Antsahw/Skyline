@@ -26,6 +26,8 @@ struct Features120 {
 struct Installed {
     features: HashMap<String, Loader>,
     features_121: HashSet<String>,
+    types_121: HashSet<String>,
+    placements_121: HashSet<String>,
     types: HashMap<String, Loader>,
     placements: HashMap<String, Loader>,
     recipes: Vec<horizon_client::mod_list::ForeignRecipe>,
@@ -36,6 +38,8 @@ static INSTALLED: Mutex<Option<Installed>> = Mutex::new(None);
 /// A structure start's handle as Horizon keeps it: the Forge runtime's with this bit, so its
 /// pieces go back to the runtime that made it.
 const FORGE_HANDLE: i64 = 1 << 62;
+/// The 1.21.1 runtime's, likewise.
+const HANDLE_121: i64 = 1 << 61;
 
 impl ForeignFeatures for Features120 {
     fn places(&self, feature: &str) -> bool {
@@ -80,6 +84,8 @@ impl ForeignFeatures for Features120 {
 
 /// The mods' own structure types, made and placed by the runtime (phase 6h).
 struct Structures120 {
+    types_121: HashSet<String>,
+    placements_121: HashSet<String>,
     types: HashMap<String, Loader>,
     /// The mods' own placement types of structure sets (YUNG's), decided by their code.
     placements: HashMap<String, Loader>,
@@ -90,11 +96,11 @@ struct Structures120 {
 
 impl ForeignStructures for Structures120 {
     fn generates(&self, structure_type: &str) -> bool {
-        self.types.contains_key(structure_type)
+        self.types.contains_key(structure_type) || self.types_121.contains(structure_type)
     }
 
     fn places(&self, placement_type: &str) -> bool {
-        self.placements.contains_key(placement_type)
+        self.placements.contains_key(placement_type) || self.placements_121.contains(placement_type)
     }
 
     fn placement_chunk(&self, set: &str, world_seed: i64, chunk: [i32; 2]) -> bool {
@@ -109,7 +115,15 @@ impl ForeignStructures for Structures120 {
         }
         // The set's mod's runtime (its namespace's).
         let _route = super::route_id(set);
-        let answer = {
+        let answer = if super::super::java_mods_121::owns(set) {
+            match super::super::java_mods_121::placement_chunk(set, world_seed, chunk) {
+                Ok(placed) => placed,
+                Err(e) => {
+                    failed_once(set, &e);
+                    return false;
+                }
+            }
+        } else {
             let Some(mut guard) = worldgen_runtime() else {
                 return false;
             };
@@ -140,6 +154,20 @@ impl ForeignStructures for Structures120 {
         chunk: [i32; 2],
         world: &mut dyn ForeignStartWorld,
     ) -> Option<ForeignStart> {
+        if super::super::java_mods_121::owns(structure) {
+            let region = StartWorld(std::cell::RefCell::new(world));
+            return match super::super::java_mods_121::structure_start(&region, structure, world_seed, chunk) {
+                Ok(start) => start.map(|s| ForeignStart {
+                    handle: s.handle | HANDLE_121,
+                    position: s.position,
+                    boxes: s.boxes,
+                }),
+                Err(e) => {
+                    failed_once(structure, &e);
+                    None
+                }
+            };
+        }
         let _route = super::route_id(structure);
         let forge = super::current() == Loader::Forge;
         let mut guard = worldgen_runtime()?;
@@ -176,6 +204,22 @@ impl ForeignStructures for Structures120 {
         step: i32,
         world: &mut dyn ForeignWorld,
     ) -> bool {
+        if handle & HANDLE_121 != 0 {
+            let handle = handle & !HANDLE_121;
+            let result = {
+                let region = RegionWorld(std::cell::RefCell::new(&mut *world));
+                super::super::java_mods_121::structure_place(&region, handle, world_seed, chunk, step)
+            };
+            let (placed, outcome) = match result {
+                Ok(done) => done,
+                Err(e) => {
+                    failed_once("a structure start", &e);
+                    return false;
+                }
+            };
+            apply_outcome_121(&outcome, world);
+            return placed;
+        }
         let (loader, handle) = if handle & FORGE_HANDLE != 0 {
             (Loader::Forge, handle & !FORGE_HANDLE)
         } else {
@@ -371,6 +415,8 @@ pub(super) fn install(loader: Loader, runtime: &mut horizon_jvm_remote::boot120:
     if !all.types.is_empty() || !all.placements.is_empty() {
         horizon_world::worldgen::structure::foreign::set_foreign_structures(Some(Arc::new(
             Structures120 {
+                types_121: all.types_121.clone(),
+                placements_121: all.placements_121.clone(),
                 types: all.types.clone(),
                 placements: all.placements.clone(),
                 answered: Default::default(),
@@ -399,18 +445,35 @@ mod tests {
 }
 
 /// The 1.21.1 runtime is up: Horizon's generator hands it its mods' own features too.
-pub(in crate::game) fn install_121(features: Vec<String>) {
-    if features.is_empty() {
+pub(in crate::game) fn install_121(
+    features: Vec<String>,
+    types: Vec<String>,
+    placements: Vec<String>,
+) {
+    if features.is_empty() && types.is_empty() && placements.is_empty() {
         return;
     }
     log::info!("1.21.1 mods: {} feature(s) of theirs for the generator", features.len());
     let mut installed = INSTALLED.lock().unwrap_or_else(|e| e.into_inner());
     let all = installed.get_or_insert_with(Installed::default);
     all.features_121.extend(features);
+    all.types_121.extend(types);
+    all.placements_121.extend(placements);
     horizon_world::worldgen::foreign::set_foreign_features(Some(Arc::new(Features120 {
         features: all.features.clone(),
         features_121: all.features_121.clone(),
     })));
+    if !all.types.is_empty() || !all.placements.is_empty() || !all.types_121.is_empty() || !all.placements_121.is_empty() {
+        horizon_world::worldgen::structure::foreign::set_foreign_structures(Some(Arc::new(
+            Structures120 {
+                types_121: all.types_121.clone(),
+                placements_121: all.placements_121.clone(),
+                types: all.types.clone(),
+                placements: all.placements.clone(),
+                answered: Default::default(),
+            },
+        )));
+    }
 }
 
 /// The chunk being decorated as the 1.21.1 runtime reads it (heights and biomes too).
@@ -450,6 +513,13 @@ fn place_121(placement: &ForeignPlacement<'_>, world: &mut dyn ForeignWorld) -> 
             return false;
         }
     };
+    apply_outcome_121(&outcome, world);
+    count(placed);
+    placed
+}
+
+/// What the 1.21.1 runtime's code set while placing, into the chunks being decorated.
+fn apply_outcome_121(outcome: &horizon_jvm_remote::mirror121::Outcome, world: &mut dyn ForeignWorld) {
     for set in &outcome.set {
         world.set_block(set.pos, &state_from_120(&set.state));
     }
@@ -460,8 +530,18 @@ fn place_121(placement: &ForeignPlacement<'_>, world: &mut dyn ForeignWorld) -> 
             world.set_block_entity(entity.pos, nbt);
         }
     }
-    count(placed);
-    placed
+}
+
+/// A start being made, as the 1.21.1 runtime reads it: heights of Horizon's terrain.
+struct StartWorld<'a, 'w>(std::cell::RefCell<&'a mut (dyn ForeignStartWorld + 'w)>);
+
+impl horizon_jvm_remote::mirror120::World120 for StartWorld<'_, '_> {
+    fn block_state(&self, _: &str, _: i32, _: i32, _: i32) -> Option<String> {
+        None
+    }
+    fn height(&self, _: &str, heightmap: &str, x: i32, z: i32) -> Option<i32> {
+        self.0.borrow_mut().height(heightmap, x, z)
+    }
 }
 
 /// The 1.21.1 runtime's own-typed recipes (its `modRecipes` answer), added beside the 1.20.1

@@ -684,6 +684,92 @@ impl Runtime121 {
         }
     }
 
+    /// The structure types of the mods' own structures.
+    pub fn mod_structure_types_in_world(&mut self, world: &dyn World120) -> Result<Vec<String>, String> {
+        match self.in_world(world, "modStructureTypes", &[])?.0.first() {
+            Some(Value::Strs(ids)) => Ok(ids.clone()),
+            other => Err(format!("modStructureTypes: answer 0 is {other:?}")),
+        }
+    }
+
+    /// The placement types of the mods' structure sets.
+    pub fn mod_placement_types_in_world(&mut self, world: &dyn World120) -> Result<Vec<String>, String> {
+        match self.in_world(world, "modPlacementTypes", &[])?.0.first() {
+            Some(Value::Strs(ids)) => Ok(ids.clone()),
+            other => Err(format!("modPlacementTypes: answer 0 is {other:?}")),
+        }
+    }
+
+    /// Whether a chunk is a start chunk of a mod's structure set.
+    pub fn placement_chunk_in_world(
+        &mut self,
+        world: &dyn World120,
+        set: &str,
+        world_seed: i64,
+        chunk: [i32; 2],
+    ) -> Result<bool, String> {
+        let args = [Value::Str(set.into()), Value::I64(world_seed), Value::I32(chunk[0]), Value::I32(chunk[1])];
+        match self.in_world(world, "placementChunk", &args)?.0.first() {
+            Some(Value::Str(b)) => Ok(b == "true"),
+            other => Err(format!("placementChunk: answer 0 is {other:?}")),
+        }
+    }
+
+    /// A mod's structure's start in a chunk (kept under a handle for its placement).
+    pub fn structure_start_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        structure: &str,
+        world_seed: i64,
+        chunk: [i32; 2],
+    ) -> Result<Option<crate::mirror120::StructureStart120>, String> {
+        let args = [
+            Value::Str(dimension.into()),
+            Value::Str(structure.into()),
+            Value::I64(world_seed),
+            Value::I32(chunk[0]),
+            Value::I32(chunk[1]),
+        ];
+        let (values, _) = self.in_world(world, "structureStart", &args)?;
+        match values.as_slice() {
+            [Value::I64(0), ..] => Ok(None),
+            [Value::I64(handle), Value::I32s(at), Value::I32s(boxes)] if at.len() == 3 => {
+                Ok(Some(crate::mirror120::StructureStart120 {
+                    handle: *handle,
+                    position: [at[0], at[1], at[2]],
+                    boxes: boxes.chunks_exact(6).map(|b| [b[0], b[1], b[2], b[3], b[4], b[5]]).collect(),
+                }))
+            }
+            other => Err(format!("structureStart: answer {other:?}")),
+        }
+    }
+
+    /// A kept start placed in a chunk being decorated; what it set comes back as the outcome.
+    #[allow(clippy::too_many_arguments)]
+    pub fn structure_place_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        handle: i64,
+        world_seed: i64,
+        chunk: [i32; 2],
+        index: i32,
+        step: i32,
+    ) -> Result<(bool, Outcome), String> {
+        let args = [
+            Value::Str(dimension.into()),
+            Value::I64(handle),
+            Value::I64(world_seed),
+            Value::I32(chunk[0]),
+            Value::I32(chunk[1]),
+            Value::I32(index),
+            Value::I32(step),
+        ];
+        let (values, outcome) = self.in_world(world, "structurePlace", &args)?;
+        Ok((matches!(values.first(), Some(Value::Str(b)) if b == "true"), outcome))
+    }
+
     /// The mods' recipes of their own types, as JSON (see `Runtime120::mod_recipes`).
     pub fn mod_recipes_in_world(&mut self, world: &dyn World120) -> Result<String, String> {
         let (values, _) = self.in_world(world, "modRecipes", &[])?;

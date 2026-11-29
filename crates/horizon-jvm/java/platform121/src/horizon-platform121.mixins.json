@@ -21,6 +21,7 @@
     "MinecraftScreenMixin",
     "BiomeGenerationSettingsMixin",
     "BulkSectionAccessMixin",
+    "LevelStorageAccessAccess",
     "FontAccess",
     "MenuScreensAccess",
     "ScreenMixin",
