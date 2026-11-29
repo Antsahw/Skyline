@@ -1090,7 +1090,9 @@ pub(super) fn make_streaming(
             log::warn!("Horizon: End gateway exits not migrated: {e}");
         }
     }
-    let worldgen_dir = options.resources.join("worldgen");
+    // The items' root: with Java mods, the content root, whose bundle numbers their block
+    // states too (`--resources`' has vanilla's alone: the Nether and the End didn't open).
+    let worldgen_dir = res.core.item_data.root().join("worldgen");
     let terrain_resources = TerrainResources {
         data: Some(&pack.data_changes),
         dir: &worldgen_dir,

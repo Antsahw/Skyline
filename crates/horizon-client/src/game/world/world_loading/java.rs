@@ -31,7 +31,7 @@ impl Game<'_> {
             pack.assets.clone(),
             res.biomes().clone(),
             super::super::java_worldgen::NoiseWorld {
-                bundle: options.resources.join("worldgen"),
+                bundle: res.core.item_data.root().join("worldgen"),
                 resources: options.resources.clone(),
                 world_root: world_root.to_path_buf(),
                 enabled_features: enabled_features.to_vec(),
