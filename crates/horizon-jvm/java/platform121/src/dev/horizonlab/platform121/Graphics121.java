@@ -35,6 +35,11 @@ public final class Graphics121 {
         return current;
     }
 
+    /** The screen stops a single-player world while open (Screen.isPauseScreen): a menu's does not. */
+    public void pausing() {
+        op("pausing");
+    }
+
     private JsonObject op(String name) {
         JsonObject o = new JsonObject();
         o.addProperty("op", name);

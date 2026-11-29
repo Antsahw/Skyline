@@ -318,6 +318,7 @@ public final class Screens121 {
         Graphics121 recording = Graphics121.begin();
         try {
             screen.render(recorder(), mouseX, mouseY, 0f);
+            if (screen.isPauseScreen()) recording.pausing();
             return recording.finish().toString();
         } finally {
             recording.finish();

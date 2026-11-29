@@ -272,6 +272,15 @@ static SCREEN_REPORTED: std::sync::Mutex<Option<std::collections::HashSet<String
     std::sync::Mutex::new(None);
 
 impl Game<'_> {
+    /// The open Java mod screen stops a single-player world (its frame's `pausing`).
+    pub(in crate::game) fn java_screen_pauses(&self) -> bool {
+        self.java.screen.as_ref().is_some_and(|s| {
+            s.ops
+                .iter()
+                .any(|op| op.get("op").and_then(Value::as_str) == Some("pausing"))
+        })
+    }
+
     fn java_screen_report(&self, ops: &[Value]) {
         let mut seen = SCREEN_REPORTED.lock().unwrap_or_else(|e| e.into_inner());
         let seen = seen.get_or_insert_with(Default::default);

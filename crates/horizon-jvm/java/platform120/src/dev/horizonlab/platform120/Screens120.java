@@ -261,6 +261,7 @@ public final class Screens120 {
         Graphics120 recording = Graphics120.begin();
         try {
             screen.render(recorder(), mouseX, mouseY, 0f);
+            if (screen.isPauseScreen()) recording.pausing();
             return recording.finish().toString();
         } catch (RuntimeException | LinkageError e) {
             // The whole stack, in the runtime's log: the error that reaches Horizon carries only

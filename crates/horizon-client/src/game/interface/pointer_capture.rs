@@ -82,7 +82,10 @@ impl Game<'_> {
                 // screen Minecraft set, over whatever was open.
                 self.dialog_open().then(|| self.dialogs.pauses_world()),
                 self.book.as_ref().map(|book| book.pauses_world()),
-                self.screen.is_pause_screen(),
+                // A Java mod's screen pauses as its own isPauseScreen says: a machine's menu
+                // (AbstractContainerScreen) does not, so the machine keeps working while open.
+                self.screen.is_pause_screen()
+                    && (self.screen != Screen::JavaMod || self.java_screen_pauses()),
                 self.win_screen_pauses(),
             )
     }
