@@ -46,6 +46,37 @@ final class Server121 {
         if (!started) {
             started = true;
             fire("server started", () -> net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.invoker().onServerStarted(server));
+            registerScreenCommands();
+        }
+    }
+
+    /**
+     * Mod Menu has no key bound by default and nothing else opens it here: `/modmenu` opens its
+     * screen for the player (Cloth Config's screens open from the buttons in it), when it is among the mods.
+     */
+    private static void registerScreenCommands() {
+        try {
+            Class<?> mods = Class.forName("com.terraformersmc.modmenu.gui.ModsScreen");
+            var constructor = mods.getConstructor(net.minecraft.client.gui.screens.Screen.class);
+            server.getCommands().getDispatcher().register(
+                    com.mojang.brigadier.builder.LiteralArgumentBuilder.<net.minecraft.commands.CommandSourceStack>literal("modmenu")
+                            .executes(context -> {
+                                var player = context.getSource().getPlayer();
+                                if (player == null) return 0;
+                                try {
+                                    Screens121.clientFor(player);
+                                    Screens121.setFree((net.minecraft.client.gui.screens.Screen) constructor.newInstance(
+                                            (net.minecraft.client.gui.screens.Screen) null));
+                                } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                                    System.err.println("Server121: Mod Menu's screen can't be made: " + e);
+                                    return 0;
+                                } finally {
+                                    Screens121.clientFor(null);
+                                }
+                                return 1;
+                            }));
+        } catch (ReflectiveOperationException | LinkageError e) {
+            // Mod Menu isn't among the mods.
         }
     }
 

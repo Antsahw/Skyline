@@ -432,6 +432,18 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         .render_block_entities(&world, overworld, &[0, 64, 0, 4, 64, 0])
         .unwrap();
     println!("block entity renderers: {}", &drawn_entities[..drawn_entities.len().min(300)]);
+    // Mod Menu's screen opens with `/modmenu` and draws.
+    let me = "11111111-2222-3333-4444-555555555555";
+    let (result, _, _) = runtime
+        .command_in_world(&world, (me, "Tester"), overworld, [0.5, 65.0, 0.5], 4, "modmenu")
+        .unwrap();
+    println!("/modmenu: {result}");
+    assert_eq!(result, 1);
+    assert_eq!(runtime.opened_screens_in_world(&world).unwrap(), [me]);
+    let menu = runtime.screen_frame(&world, me, "[]", [0.0; 3], (427, 240), (-1, -1)).unwrap().unwrap();
+    println!("mod menu frame: {}", &menu[..menu.len().min(300)]);
+    assert!(menu.contains("\"text\"") || menu.contains("\"fill\""), "{menu}");
+    let _ = runtime.screen_input(&world, me, "[]", r#"{"kind":"key","key":256,"scancode":1}"#);
     // The mods' entity types are known, and one of them lives and ticks in the mirror level.
     let kinds = runtime.mod_entity_types().unwrap();
     println!("mod entity types: {} e.g. {:?}", kinds.len(), kinds.first());

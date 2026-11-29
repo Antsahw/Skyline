@@ -52,7 +52,7 @@ Overall: about 87% (2026-11-29). Each milestone's share is a rough count of its 
 | M3 | Horizon's game hooked to it: content, clicks, random and scheduled ticks, break hooks, commands, items, payloads | 90% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 90% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 72% |
-| M6 | Screens: a menu's slots and a mod's screen shown and synced | 94% |
+| M6 | Screens: a menu's slots and a mod's screen shown and synced | 96% |
 | M7 | NeoForge 1.21.1 as another child | 8% |
 | M8 | A real pack played end to end; performance; the bugs that shows | 0% |
 
@@ -109,7 +109,7 @@ Overall: about 87% (2026-11-29). Each milestone's share is a rough count of its 
 - [x] the mods' placed features: listed (`modFeatures`: 43 from the real mods), placed by the mods' code on the chunks Horizon decorates (`Worldgen121.place`, `Generator121`, heights and biomes asked of Horizon, ore veins through `MirrorSection121`; 10 of 43 place on flat overworld ground, the rest are for other dimensions or need terrain) and wired into Horizon's generator (`install_121`); not yet seen in a real world
 - [x] the mods' structures start and place through Horizon's generator (types, placement types, start, place)
 - [x] the mods' fluids flow by their own code (Horizon's water leaves them; ticks scheduled on change) and draw with their own sprites
-### M6 (94%) menus shown (slot sync, clicks back), mods' screens, tooltips
+### M6 (96%) menus shown (slot sync, clicks back), mods' screens, tooltips
 - [x] a recorder for `GuiGraphics` (`Graphics121`, `GuiGraphicsMixin`): fill, gradient, blit, GUI sprites (whole and part), text, items, decorations, tooltips, scissor
 - [x] a headless client (allocated `Minecraft`, measuring font, default options, no GL, no narrator)
 - [x] the screen of the player's open menu from `MenuScreens`' registry (vanilla's and the mods'), drawn per frame; tested with the stonecutter
@@ -121,7 +121,7 @@ Overall: about 87% (2026-11-29). Each milestone's share is a rough count of its 
 - [x] client resource reload: vanilla and the mods' client packs in a resource manager, the mods' Fabric reload listeners run (13 with the real mods), GUI sprites as named stand-ins; Tech Reborn's iron furnace screen draws with RebornCore's theme (its machine ticks first: Fabric's block-entity load event is fired too)
 - [x] the mods' HUD: Fabric's `HudRenderCallback` runs each tick with the player's numbers (a client player stand-in sharing the mirror player's fields), its drawing joins the 1.20.1 mods' frame to the player's game (`Hud121`, `java_mods_121::hud_ops`); with the real mods the callbacks run clean and draw nothing until a target/overlay is active
 - [x] key bindings: the mods' Fabric key mappings (`Keys121`, `KeyMappingAccess`) are listed (7 with the real mods) and told to the player's game with the 1.20.1 ones; a press sets and clicks the mapping, then each server tick a client tick runs for that player (Fabric's `ClientTickEvents`), so a mod's key reaches its server half
-- [x] screens a mod opens itself (`Minecraft.setScreen` from a payload receiver or a key tick: `MinecraftScreenMixin`, `Screens121.setFree`): shown on that player's game, drawn and given input like a menu's, Escape closes; tested with a fixture panel. [ ] Nothing opens Mod Menu / Cloth Config screens yet (no key; needs a trigger)
+- [x] screens a mod opens itself (`Minecraft.setScreen` from a payload receiver or a key tick: `MinecraftScreenMixin`, `Screens121.setFree`): shown on that player's game, drawn and given input like a menu's, Escape closes; tested with a fixture panel. Mod Menu's screen opens with the command `/modmenu` (registered when Mod Menu is among the mods; tested: it draws its list and buttons with the real mods), and Cloth Config's config screens open from its buttons through the same path (not clicked through in a test yet)
 ### M7 (8%) the NeoForge child (`mods-java-neoforge-1.21.1/`), its own platform jar
 - [x] NeoForge 1.21.1 (21.1.268) installs with `tools/java_bridge/fetch121neo.py` into the cache (installer from maven.neoforged.net; when Mojang's mappings host is out of reach the names come from Fabric's file and the installer's processors run here); patched client and server jars built; a dedicated server starts under it (ModLauncher, Mixin 0.8.7, mojmap names, so `platform121`'s named jar fits without a remap)
 - [ ] a NeoForge child: start NeoForge's launcher in a child JVM with the bridge's runtime, load mods from `mods-java-neoforge-1.21.1/`, report registries

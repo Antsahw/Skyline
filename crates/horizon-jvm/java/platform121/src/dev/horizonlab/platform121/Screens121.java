@@ -75,6 +75,11 @@ public final class Screens121 {
     /** The client: allocated, never constructed. Its font measures and nothing else. */
     static synchronized net.minecraft.client.Minecraft minecraft() {
         if (minecraft != null) return minecraft;
+        try {
+            com.mojang.blaze3d.vertex.Tesselator.init();
+        } catch (IllegalStateException e) {
+            // Already made.
+        }
         net.minecraft.client.Minecraft client = Mirror121.make(net.minecraft.client.Minecraft.class);
         dev.horizonlab.platform121.mixin.MinecraftAccess.horizon$setInstance(client);
         net.minecraft.client.gui.Font font = Mirror121.make(net.minecraft.client.gui.Font.class);
