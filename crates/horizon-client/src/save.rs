@@ -802,6 +802,15 @@ fn decode_mod_block_entity(id: String, tag: &Tag) -> Option<crate::containers::M
         },
     ))
 }
+/// Whether `kind` is a block entity type a Java mod's `block` has: both in one namespace, not
+/// vanilla's.
+fn java_mod_block_entity(block: &str, kind: &str) -> bool {
+    match (block.split_once(':'), kind.split_once(':')) {
+        (Some((a, _)), Some((b, _))) => a == b && a != "minecraft",
+        _ => false,
+    }
+}
+
 /// Decode an entity at a known block, refusing undeclared IDs and invalid native membership.
 /// Canonical membership wins; blocks absent from the table use vanilla membership.
 pub fn decode_block_entity_for_block(
@@ -814,7 +823,13 @@ pub fn decode_block_entity_for_block(
     let saved_id = text(tag.get("id"))?;
     let valid = match &decoded.1 {
         crate::containers::BlockEntity::Mod(m) => {
-            crate::block_entity_types::valid(block, m.id()) == Some(true)
+            match crate::block_entity_types::valid(block, m.id()) {
+                Some(valid) => valid,
+                // A block the table doesn't know: a Java mod's (the bridges' content mods
+                // declare none), whose block entity is its own type in its own namespace (a
+                // cooking pot's, a machine's). Refused, its contents were lost at every load.
+                None => java_mod_block_entity(block, m.id()),
+            }
         }
         _ => crate::block_entity_types::valid(block, &saved_id)
             .unwrap_or_else(|| decoded.1.fits(block)),
