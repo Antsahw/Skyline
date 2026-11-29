@@ -455,6 +455,8 @@ pub(in crate::game) fn use_block(
     player: (&str, &str),
     dimension: &str,
     pos: [i32; 3],
+    face: i32,
+    point: [f64; 3],
     clicked: &str,
     item: &str,
     count: i32,
@@ -478,7 +480,7 @@ pub(in crate::game) fn use_block(
         }
     };
     let runtime = guard.as_mut()?;
-    match runtime.use_block_in_world(world, player, dimension, pos, item, count, creative) {
+    match runtime.use_block_in_world(world, player, dimension, pos, face, point, item, count, creative) {
         Ok(used) => Some(used),
         Err(e) => {
             log::warn!("1.21.1 mods: using {clicked} failed: {e}");
@@ -508,7 +510,6 @@ impl super::Game<'_> {
         point: [f64; 3],
         off_hand: bool,
     ) -> Option<bool> {
-        let _ = (face, point);
         if self.remote.is_some() {
             // A client of a server: the click reaches the runtime where that server runs it.
             return None;
@@ -538,6 +539,8 @@ impl super::Game<'_> {
             (&actor, &name),
             &dimension,
             pos,
+            face,
+            point,
             &clicked,
             &item,
             count,
