@@ -595,6 +595,12 @@ impl Game<'_> {
             S::SetCreativeModeSlot(p) => {
                 // Slot 0 is the crafting result: not a slot to set.
                 let item = self.item_from_network(&p.item);
+                log::info!(
+                    "creative slot {}: network item {:?} read as {:?}",
+                    p.slot,
+                    p.item.as_ref().map(|s| (s.item, s.count)),
+                    item.as_ref().map(|s| (s.item.to_string(), s.count))
+                );
                 // As above: the codec's count range comes before the creative and slot filters.
                 if item
                     .as_ref()
@@ -607,9 +613,11 @@ impl Game<'_> {
                 };
                 let g = &host.hub.guests[gi];
                 if !g.creative() || !(1..46).contains(&p.slot) {
+                    log::info!("creative slot {}: refused (creative {})", p.slot, g.creative());
                     return;
                 }
                 if !self.guest_may_set_creative_slot(conn, i32::from(p.slot), item.as_ref()) {
+                    log::info!("creative slot {}: a mod cancelled it", p.slot);
                     // The creative client already holds the stack it sent: treat that as
                     // what it was told, so the next broadcast sends the real slot back.
                     let Some(host) = self.lan.as_mut() else {
