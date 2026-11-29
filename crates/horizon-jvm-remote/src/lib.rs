@@ -17,6 +17,7 @@ pub mod content121;
 pub mod forge120;
 pub mod mirror120;
 pub mod mirror121;
+pub mod neoforge121;
 pub mod peer;
 pub mod states121;
 pub mod wire;

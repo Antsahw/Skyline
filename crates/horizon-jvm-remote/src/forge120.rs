@@ -79,7 +79,7 @@ pub fn launch(install: &Path) -> Result<Launch, String> {
     parse_launch(&text)
 }
 
-fn parse_launch(text: &str) -> Result<Launch, String> {
+pub(crate) fn parse_launch(text: &str) -> Result<Launch, String> {
     let json: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("forge launch.json: {e}"))?;
     let strings = |key: &str| -> Vec<String> {
@@ -140,6 +140,17 @@ pub fn game_args(launch: &Launch, game_dir: &Path) -> Vec<String> {
 /// index, Forge's early window off (the window Horizon hides comes later; the early one
 /// would flash up first) and Flywheel's backend off.
 pub fn prepare(game_dir: &Path, platform: &Path, jars: &[PathBuf]) -> Result<(), String> {
+    prepare_as(game_dir, platform, "horizon-platform120-forge.jar", jars)
+}
+
+/// [`prepare`] with the platform's jar named `platform_name` in the mods folder (the
+/// NeoForge child's is another).
+pub(crate) fn prepare_as(
+    game_dir: &Path,
+    platform: &Path,
+    platform_name: &str,
+    jars: &[PathBuf],
+) -> Result<(), String> {
     let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let mods = game_dir.join("mods");
     std::fs::create_dir_all(&mods).map_err(|e| io(&mods, e))?;
@@ -156,7 +167,7 @@ pub fn prepare(game_dir: &Path, platform: &Path, jars: &[PathBuf]) -> Result<(),
         let to = mods.join(jar.file_name().ok_or("a jar without a name")?);
         std::fs::copy(jar, &to).map_err(|e| io(&to, e))?;
     }
-    let to = mods.join("horizon-platform120-forge.jar");
+    let to = mods.join(platform_name);
     std::fs::copy(platform, &to).map_err(|e| io(&to, e))?;
     let index = game_dir.join("assets/indexes/horizon.json");
     if !index.exists() {
@@ -218,6 +229,7 @@ pub fn start(config: &Forge120) -> Result<(Runtime120, String), String> {
         connect_timeout: config.timeout,
         read_timeout: Some(config.timeout),
         log: config.log.clone(),
+        gives_up: Some(child::crash_report),
     };
     let child = child::spawn(&child_config)?;
     let mut runtime = Runtime120 {

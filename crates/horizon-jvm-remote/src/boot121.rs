@@ -140,6 +140,7 @@ pub fn start(config: &Fabric120) -> Result<(Runtime121, String), String> {
         connect_timeout: Duration::from_secs(60),
         read_timeout: Some(config.timeout),
         log: config.log.clone(),
+        gives_up: None,
     };
     let child = child::spawn(&child_config)?;
     let mut runtime = Runtime121 {
@@ -161,6 +162,14 @@ pub struct Runtime121 {
 }
 
 impl Runtime121 {
+    /// A runtime over a child some loader's game started (NeoForge's: `neoforge121`).
+    pub(crate) fn over(inner: Runtime120) -> Runtime121 {
+        Runtime121 {
+            inner,
+            states: None,
+        }
+    }
+
     /// The block states Horizon has: what the mods write is converted to them from now on.
     pub fn set_states(&mut self, states: crate::states121::States121) {
         self.states = Some(states);

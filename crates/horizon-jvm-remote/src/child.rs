@@ -58,6 +58,21 @@ pub struct Config {
     /// child stuck in a mod's code: Cobblemon 1.5 on Java 22+ waits forever). `None`: no limit.
     pub read_timeout: Option<Duration>,
     pub log: Log,
+    /// A game that will never connect, from a line of its output: a loader showing its
+    /// mod-loading error screen ([`crash_report`]) waits on it for good. `None`: only the
+    /// child exiting or the timeout ends the wait.
+    pub gives_up: Option<fn(&str) -> bool>,
+}
+
+/// A ModLauncher game (Forge, NeoForge) that failed to load its mods: it saves a crash report
+/// and shows its error screen, which no one sees in the hidden client.
+pub fn crash_report(line: &str) -> bool {
+    line.contains("Crash report saved to")
+}
+
+/// The lines that say why a ModLauncher game failed: its loader's FATAL lines.
+fn why_line(line: &str) -> bool {
+    line.contains("/FATAL]") && !line.contains("Crash report saved to")
 }
 
 /// What the child said in its hello.
@@ -233,6 +248,8 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
         .spawn()
         .map_err(|e| format!("{}: {e}", config.java.display()))?;
     let tail = Arc::new(Mutex::new(VecDeque::with_capacity(TAIL)));
+    // What a game that gave up said (gives_up), and whether it did.
+    let gave_up = Arc::new(Mutex::new((false, Vec::<String>::new())));
     for stream in [
         process
             .stdout
@@ -248,6 +265,8 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
     {
         let log = config.log.clone();
         let tail = tail.clone();
+        let gave_up = gave_up.clone();
+        let gives_up = config.gives_up;
         let prefix = format!("[{}] ", config.name);
         let _ = std::thread::Builder::new()
             .name(format!("{} output", config.name))
@@ -260,6 +279,15 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
                         continue;
                     }
                     log(&format!("{prefix}{line}"));
+                    if let Some(gives_up) = gives_up {
+                        let mut gave = gave_up.lock().unwrap_or_else(|e| e.into_inner());
+                        if why_line(&line) && gave.1.len() < 20 {
+                            gave.1.push(line.clone());
+                        }
+                        if gives_up(&line) {
+                            gave.0 = true;
+                        }
+                    }
                     let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
                     if tail.len() == TAIL {
                         tail.pop_front();
@@ -293,6 +321,18 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
             return Err(fail(
                 &mut process,
                 format!("{} exited before connecting", config.name),
+            ));
+        }
+        let gave = gave_up.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if gave.0 {
+            let why = if gave.1.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", gave.1.join("\n"))
+            };
+            return Err(fail(
+                &mut process,
+                format!("{} failed to load its mods{why}", config.name),
             ));
         }
         if started.elapsed() > config.connect_timeout {

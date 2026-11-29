@@ -13,6 +13,10 @@ If the machine can't reach Mojang's mappings host, the installer's DOWNLOAD_MOJM
 then the Mojang names are taken from Fabric's mappings file (OUT/1.21.1/dev/mappings-1.21.1.tiny,
 its "named" column is Mojang's) converted to ProGuard form, and the installer's remaining
 processors are run here from its install_profile.json.
+
+Then OUT/1.21.1/neoforge/launch.json: the client's launch as a launcher would run it (main
+class, JVM and game arguments, class path: NeoForge's libraries, then Mojang's), which the
+bridge's NeoForge child starts (crates/horizon-jvm-remote/src/neoforge121.rs).
 """
 import argparse, json, os, re, shutil, subprocess, sys, urllib.request, zipfile
 
@@ -112,6 +116,46 @@ def run_processors(installer, inst, side, first, java):
             sys.exit(f"processor {i} failed:\n{r.stderr[-800:]}")
 
 
+def launch(base, inst, v):
+    """launch.json: the client's launch from the installer's version JSON over Mojang's."""
+    vjson = json.loads(zipfile.ZipFile(f"{inst}/neoforge-{v}-installer.jar").read("version.json"))
+    lib = inst + "/libraries"
+    values = {"library_directory": lib, "classpath_separator": os.pathsep, "version_name": vjson["id"]}
+
+    def subst(a):
+        return re.sub(r"\$\{(\w+)\}", lambda m: values.get(m.group(1), m.group(0)), a)
+
+    class_path, seen = [], set()
+    for l in vjson["libraries"]:
+        art = l.get("downloads", {}).get("artifact", {})
+        p = f"{lib}/{art['path']}" if art.get("path") else maven_path(lib, "[" + l["name"] + "]")
+        if p not in seen:
+            seen.add(p)
+            class_path.append(p)
+    # Mojang's libraries after NeoForge's (a launcher's order), Fabric's and the game jar left
+    # out: NeoForge runs the patched client its processors made.
+    for p in json.load(open(f"{base}/launch.json"))["class_path"]:
+        if "/libraries/" in p and p not in seen and "/net/fabricmc/" not in p:
+            seen.add(p)
+            class_path.append(p)
+    args = vjson.get("arguments", {})
+    out = {
+        "minecraft": "1.21.1",
+        "neoforge": v,
+        "version_id": vjson["id"],
+        "main_class": vjson["mainClass"],
+        "jvm_args": [subst(a) for a in args.get("jvm", []) if isinstance(a, str)],
+        "game_args": [subst(a) for a in args.get("game", []) if isinstance(a, str)],
+        "class_path": class_path,
+    }
+    with open(f"{inst}/launch.json", "w") as f:
+        json.dump(out, f, indent=1)
+    missing = [p for p in class_path if not os.path.exists(p)]
+    print(f"launch: {inst}/launch.json ({len(class_path)} class path entries, {len(missing)} missing)")
+    for p in missing[:10]:
+        print(f"  missing: {p}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.expanduser("~/.cache/horizon-121"))
@@ -151,7 +195,9 @@ def main():
     if not os.path.exists(cm):
         os.makedirs(os.path.dirname(cm), exist_ok=True)
         tiny_to_proguard(f"{base}/dev/mappings-1.21.1.tiny", cm)
-    run_processors(installer, inst, "client", 6, java)
+    if not os.path.exists(f"{inst}/libraries/net/neoforged/neoforge/{v}/neoforge-{v}-client.jar"):
+        run_processors(installer, inst, "client", 6, java)
+    launch(base, inst, v)
     print(inst)
 
 

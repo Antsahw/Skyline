@@ -1,0 +1,16 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "MIT"
+
+[[mods]]
+modId = "horizon_platform121"
+version = "0.1.0"
+displayName = "Horizon platform (1.21.1)"
+description = "The Horizon bridge's side of a NeoForge 1.21.1 game (docs/java-bridge-121.md, M7). Built from the bridge's sources on the player's machine."
+
+[[dependencies.horizon_platform121]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+ordering = "NONE"
+side = "BOTH"

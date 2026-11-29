@@ -80,6 +80,7 @@ pub fn config(name: &str, args: &[&str]) -> Option<(Config, Lines)> {
             connect_timeout: Duration::from_secs(30),
             read_timeout: Some(Duration::from_secs(60)),
             log: Arc::new(move |line: &str| sink.lock().unwrap().push(line.to_string())),
+            gives_up: None,
         },
         lines,
     ))

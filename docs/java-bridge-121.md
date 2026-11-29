@@ -53,7 +53,7 @@ Overall: about 91% (2026-11-29). Each milestone's share is a rough count of its 
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 94% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 80% |
 | M6 | Screens: a menu's slots and a mod's screen shown and synced | 96% |
-| M7 | NeoForge 1.21.1 as another child | 8% |
+| M7 | NeoForge 1.21.1 as another child | 30% |
 | M8 | A real pack played end to end; performance; the bugs that shows | 0% |
 
 ### M2 (88%)
@@ -122,9 +122,11 @@ Overall: about 91% (2026-11-29). Each milestone's share is a rough count of its 
 - [x] the mods' HUD: Fabric's `HudRenderCallback` runs each tick with the player's numbers (a client player stand-in sharing the mirror player's fields), its drawing joins the 1.20.1 mods' frame to the player's game (`Hud121`, `java_mods_121::hud_ops`); with the real mods the callbacks run clean and draw nothing until a target/overlay is active
 - [x] key bindings: the mods' Fabric key mappings (`Keys121`, `KeyMappingAccess`) are listed (7 with the real mods) and told to the player's game with the 1.20.1 ones; a press sets and clicks the mapping, then each server tick a client tick runs for that player (Fabric's `ClientTickEvents`), so a mod's key reaches its server half
 - [x] screens a mod opens itself (`Minecraft.setScreen` from a payload receiver or a key tick: `MinecraftScreenMixin`, `Screens121.setFree`): shown on that player's game, drawn and given input like a menu's, Escape closes; tested with a fixture panel. Mod Menu's screen opens with the command `/modmenu` (registered when Mod Menu is among the mods; tested: it draws its list and buttons with the real mods), and Cloth Config's config screens open from its buttons through the same path (not clicked through in a test yet)
-### M7 (8%) the NeoForge child (`mods-java-neoforge-1.21.1/`), its own platform jar
+### M7 (30%) the NeoForge child (`mods-java-neoforge-1.21.1/`), its own platform jar
 - [x] NeoForge 1.21.1 (21.1.268) installs with `tools/java_bridge/fetch121neo.py` into the cache (installer from maven.neoforged.net; when Mojang's mappings host is out of reach the names come from Fabric's file and the installer's processors run here); patched client and server jars built; a dedicated server starts under it (ModLauncher, Mixin 0.8.7, mojmap names, so `platform121`'s named jar fits without a remap)
-- [ ] a NeoForge child: start NeoForge's launcher in a child JVM with the bridge's runtime, load mods from `mods-java-neoforge-1.21.1/`, report registries
+- [x] a NeoForge child (`neoforge121::start`): NeoForge's client started as a launcher starts it (`fetch121neo.py` writes `neoforge/launch.json`), the platform as a NeoForge mod (`build121neo.sh`'s `platform121-neoforge.jar`: `NeoMod121`, `NeoRuntime121`) hides the window once the client has loaded and connects back; `start`/`report` give the mods and the registries in Report121's names. Tested (`tests/neoforge121.rs`, Xvfb, Java 21): vanilla boots in 24 s (1060 blocks, 1333 items, 130 entity types, as Fabric's); with Create 6.0.10 and Farmer's Delight 1.3.4 in 28 s (7 mods, 1835 blocks, 2217 items, 140 entity types)
+- [x] a pack that can't load (a missing dependency) fails at once with NeoForge's reason (`child::Config::gives_up`: its crash report line), not after the timeout behind a hidden error screen; Forge 1.20.1's child too
+- [ ] the game's side: `mods-java-neoforge-1.21.1/` (`neoforge121::MODS_FOLDER`) started beside the Fabric child by the client, as Forge 1.20.1's
 - [ ] the platform as a NeoForge mod (Fabric API's events replaced by NeoForge's), then the same mirror calls as Fabric's
 - [ ] the content carry-over of its mods (blocks, items, recipes) and the runtime's mirror, as M2-M5 for Fabric
 ### M8 (0%) a real pack, performance, Java 25
