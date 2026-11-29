@@ -1528,6 +1528,110 @@ public final class Mirror121 {
         return new Object[] {ticked};
     }
 
+    private static boolean ourFluid(net.minecraft.world.level.material.Fluid fluid) {
+        var id = BuiltInRegistries.FLUID.getKey(fluid);
+        return id != null && !id.getNamespace().equals("minecraft");
+    }
+
+    /**
+     * The mods' fluid blocks (their LiquidBlocks): {ids}. Horizon leaves them to the mods' code, as its
+     * water and lava don't run them.
+     */
+    public static Object[] modFluidBlocks() {
+        var ids = new java.util.ArrayList<String>();
+        for (var block : BuiltInRegistries.BLOCK) {
+            if (block instanceof net.minecraft.world.level.block.LiquidBlock liquid
+                    && ourFluid(liquid.defaultBlockState().getFluidState().getType())) {
+                ids.add(BuiltInRegistries.BLOCK.getKey(block).toString());
+            }
+        }
+        return new Object[] {ids.toArray(new String[0])};
+    }
+
+    /**
+     * Horizon changed blocks at or beside {@code positions} (x, y, z each), a mod's fluid among them:
+     * each such fluid's tick is scheduled at its own delay, as {@code LiquidBlock.onPlace} does.
+     */
+    public static Object[] fluidChanged(String dimension, int[] positions, long gameTime) {
+        begin0();
+        ServerLevel level = level(dimension);
+        Server121.worldData.setGameTime(gameTime);
+        int n = 0;
+        for (int i = 0; i + 2 < positions.length; i += 3) {
+            BlockPos pos = new BlockPos(positions[i], positions[i + 1], positions[i + 2]);
+            var fluid = blockState(level, pos).getFluidState();
+            if (fluid.isEmpty() || !ourFluid(fluid.getType())) continue;
+            level.scheduleTick(pos, fluid.getType(), fluid.getType().getTickDelay(level));
+            n++;
+        }
+        finish();
+        return new Object[] {n};
+    }
+
+    /**
+     * How the mods' fluids are drawn: {json} by the fluid block's id, {@code {"still", "flow", "tint",
+     * "translucent"}}, the sprites as texture ids. Read from Fabric's fluid render handlers (their
+     * stitched sprites' names, or the handler's own fields); a fluid none of these say is left out.
+     */
+    public static Object[] fluidLooks() {
+        var out = new com.google.gson.JsonObject();
+        for (var fluid : BuiltInRegistries.FLUID) {
+            if (!ourFluid(fluid) || !(fluid instanceof net.minecraft.world.level.material.FlowingFluid flowing)
+                    || fluid != flowing.getSource()) continue;
+            var state = fluid.defaultFluidState();
+            var block = state.createLegacyBlock();
+            if (block.isAir()) continue;
+            String still = null, flow = null;
+            int tint = -1;
+            try {
+                Class<?> r = Class.forName("net.fabricmc.fabric.api.client.render.fluid.v1.FluidRenderHandlerRegistry");
+                Object handler = r.getMethod("get", net.minecraft.world.level.material.Fluid.class)
+                        .invoke(r.getField("INSTANCE").get(null), fluid);
+                if (System.getenv("HORIZON_FLUID_DEBUG") != null) System.err.println("Mirror121: fluid " + BuiltInRegistries.FLUID.getKey(fluid) + " handler " + (handler == null ? null : handler.getClass()));
+                if (handler != null) {
+                    still = fieldId(handler, "stillTexture");
+                    flow = fieldId(handler, "flowingTexture");
+                    String t = fieldId(handler, "tint");
+                    if (t != null && !t.equals("null")) tint = Integer.parseInt(t);
+                }
+            } catch (Throwable t) {
+                System.err.println("Mirror121: the look of fluid " + BuiltInRegistries.FLUID.getKey(fluid) + ": " + t);
+                still = null;
+            }
+            if (still == null || still.equals("null") || flow == null) {
+                // A fluid's own settings (Reborn Core's getFluidSettings).
+                try {
+                    Object settings = fluid.getClass().getMethod("getFluidSettings").invoke(fluid);
+                    still = String.valueOf(settings.getClass().getMethod("getStillTexture").invoke(settings));
+                    flow = String.valueOf(settings.getClass().getMethod("getFlowingTexture").invoke(settings));
+                } catch (Throwable t) {
+                    still = null;
+                }
+            }
+            if (still == null || flow == null || still.equals("null")) continue;
+            var look = new com.google.gson.JsonObject();
+            look.addProperty("still", still);
+            look.addProperty("flow", flow);
+            look.addProperty("tint", tint);
+            look.addProperty("translucent", true);
+            out.add(BuiltInRegistries.BLOCK.getKey(block.getBlock()).toString(), look);
+        }
+        return new Object[] {out.toString()};
+    }
+
+    private static String fieldId(Object on, String name) {
+        for (Class<?> c = on.getClass(); c != null; c = c.getSuperclass()) {
+            try {
+                var f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                return String.valueOf(f.get(on));
+            } catch (ReflectiveOperationException e) {
+                // Up the classes.
+            }
+        }
+        return null;
+    }
+
     private static void begin0() {
         begin();
     }

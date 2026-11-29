@@ -1075,6 +1075,38 @@ impl Runtime121 {
         }
     }
 
+    /// The mods' fluid blocks (their `LiquidBlock`s), which Horizon's water and lava leave alone.
+    pub fn mod_fluid_blocks_in_world(&mut self, world: &dyn World120) -> Result<Vec<String>, String> {
+        match self.in_world(world, "modFluidBlocks", &[])?.0.first() {
+            Some(Value::Strs(ids)) => Ok(ids.clone()),
+            other => Err(format!("modFluidBlocks: answer 0 is {other:?}")),
+        }
+    }
+
+    /// How the mods' fluids are drawn, as JSON by fluid block id (still, flow, tint, translucent).
+    pub fn fluid_looks_in_world(&mut self, world: &dyn World120) -> Result<String, String> {
+        match self.in_world(world, "fluidLooks", &[])?.0.first() {
+            Some(Value::Str(json)) => Ok(json.clone()),
+            other => Err(format!("fluidLooks: answer 0 is {other:?}")),
+        }
+    }
+
+    /// Blocks changed at or beside `positions` (x, y, z each): the mods' fluids among them are scheduled.
+    pub fn fluid_changed_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        positions: &[i32],
+        game_time: i64,
+    ) -> Result<Outcome, String> {
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::I32s(positions.to_vec()),
+            Value::I64(game_time),
+        ];
+        Ok(self.in_world(world, "fluidChanged", &args)?.1)
+    }
+
     /// One server tick in Horizon's world: Fabric's start and end tick events of the server and its
     /// levels, and the block and fluid ticks the mods scheduled that are due at `game_time`; what they did.
     pub fn server_tick_in_world(

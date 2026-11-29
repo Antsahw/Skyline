@@ -463,6 +463,11 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     let types = runtime.mod_structure_types_in_world(&world).unwrap();
     let placements = runtime.mod_placement_types_in_world(&world).unwrap();
     println!("mod structure types: {types:?}, placement types: {placements:?}");
+    let fluids = runtime.mod_fluid_blocks_in_world(&world).unwrap();
+    println!("mod fluid blocks: {fluids:?}");
+    let looks = runtime.fluid_looks_in_world(&world).unwrap();
+    println!("fluid looks: {looks}");
+    assert!(runtime.fluid_changed_in_world(&Flat, "minecraft:overworld", &[0, 64, 0], 10).is_ok());
     for t in &types {
         let r = runtime.structure_start_in_world(&Flat, "minecraft:overworld", t, 1234, [3, 4]);
         println!("structure start {t}: {r:?}");

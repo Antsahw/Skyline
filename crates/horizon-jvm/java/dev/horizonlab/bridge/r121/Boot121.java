@@ -121,6 +121,9 @@ public final class Boot121 implements RemoteRuntime {
             case "tickEntities":
             case "renderEntities":
             case "hud":
+            case "modFluidBlocks":
+            case "fluidChanged":
+            case "fluidLooks":
             case "modKeys":
             case "modStructureTypes":
             case "modPlacementTypes":

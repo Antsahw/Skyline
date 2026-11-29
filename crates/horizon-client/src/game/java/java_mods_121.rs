@@ -226,6 +226,24 @@ static PENDING_PACKETS: Mutex<Vec<horizon_jvm_remote::mirror121::Packet121>> = M
 /// What the mods' client half sent the server (`ClientPlayNetworking.send`), for their receivers.
 static PENDING_SERVER_PACKETS: Mutex<Vec<horizon_jvm_remote::mirror121::Packet121>> = Mutex::new(Vec::new());
 
+/// By block state id: a 1.21.1 mod's fluid (Horizon's water and lava leave these to the mods' code).
+static FLUID_STATES: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+/// Where Horizon would have scheduled a mod fluid's tick since the last server tick.
+static FLUID_CHANGED: Mutex<Vec<[i32; 3]>> = Mutex::new(Vec::new());
+
+/// `LevelAccess::foreign_fluid`: whether `state` is a 1.21.1 mod's fluid.
+pub(in crate::game) fn is_fluid(state: horizon_world::registry::BlockStateId) -> bool {
+    FLUID_STATES.get().and_then(|s| s.get(state.0 as usize).copied()).unwrap_or(false)
+}
+
+/// `LevelAccess::foreign_fluid_changed`: a fluid of theirs at `pos` was placed or a neighbour changed.
+pub(in crate::game) fn fluid_changed(pos: horizon_core::position::BlockPos) {
+    let mut changed = FLUID_CHANGED.lock().unwrap_or_else(|e| e.into_inner());
+    if changed.len() < 65_536 {
+        changed.push([pos.x, pos.y, pos.z]);
+    }
+}
+
 /// The namespaces of the 1.21.1 mods' content.
 static NAMESPACES: RwLock<Option<HashSet<String>>> = RwLock::new(None);
 
@@ -607,6 +625,30 @@ impl super::Game<'_> {
                     }
                     Err(e) => log::warn!("1.21.1 mods: their features can't be listed: {e}"),
                 }
+                // Their fluids flow by their own code; drawn with their own sprites.
+                match runtime.mod_fluid_blocks_in_world(&world) {
+                    Ok(ids) if !ids.is_empty() => {
+                        let ids: HashSet<String> = ids.into_iter().collect();
+                        let states: Vec<bool> = (0..registry.len() as u32)
+                            .map(|id| {
+                                registry
+                                    .state(horizon_world::registry::BlockStateId(id))
+                                    .is_some_and(|s| ids.contains(s.name.as_str()))
+                            })
+                            .collect();
+                        log::info!("1.21.1 mods: {} fluid(s) flow by their own code", ids.len());
+                        let _ = FLUID_STATES.set(states);
+                        FLUID_LOOKS_PENDING.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    Ok(_) => {}
+                    Err(e) => log::warn!("1.21.1 mods: their fluids can't be listed: {e}"),
+                }
+                if FLUID_LOOKS_PENDING.load(std::sync::atomic::Ordering::Relaxed) {
+                    match runtime.fluid_looks_in_world(&world) {
+                        Ok(json) => *FLUID_LOOKS.lock().unwrap_or_else(|e| e.into_inner()) = Some(json),
+                        Err(e) => log::warn!("1.21.1 mods: their fluids' looks: {e}"),
+                    }
+                }
                 match runtime.mod_recipes_in_world(&world) {
                     Ok(json) => super::java_mods_120::worldgen::add_recipes_121(&json),
                     Err(e) => log::warn!("1.21.1 mods: their recipes can't be listed: {e}"),
@@ -643,9 +685,17 @@ impl super::Game<'_> {
                         .map(|(_, out)| out),
                 );
             }
+            let changed: Vec<i32> = std::mem::take(&mut *FLUID_CHANGED.lock().unwrap_or_else(|e| e.into_inner()))
+                .into_iter()
+                .flatten()
+                .collect();
+            if !changed.is_empty() {
+                outcomes.push(runtime.fluid_changed_in_world(&world, &dimension, &changed, self_time));
+            }
             outcomes.push(runtime.server_tick_in_world(&world, self_time));
             outcomes
         };
+        self.java121_fluid_looks();
         for outcome in ticked {
             match outcome {
                 Ok(out) => {
@@ -653,6 +703,45 @@ impl super::Game<'_> {
                 }
                 Err(e) => tick_failed_once(&e),
             }
+        }
+    }
+}
+
+static FLUID_LOOKS_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FLUID_LOOKS: Mutex<Option<String>> = Mutex::new(None);
+
+impl super::Game<'_> {
+    /// The 1.21.1 mods' fluids drawn with their own sprites, once the runtime has said them.
+    fn java121_fluid_looks(&mut self) {
+        let Some(json) = FLUID_LOOKS.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+            return;
+        };
+        let Ok(looks) = serde_json::from_str::<std::collections::HashMap<String, serde_json::Value>>(&json) else {
+            return;
+        };
+        let registry = self.pack.assets.registry;
+        let mut by_state = std::collections::HashMap::new();
+        for id in 0..registry.len() as u32 {
+            let Some(look) = registry
+                .state(horizon_world::registry::BlockStateId(id))
+                .and_then(|s| looks.get(s.name.as_str()))
+            else {
+                continue;
+            };
+            let text = |k: &str| look[k].as_str().unwrap_or_default().to_owned();
+            by_state.insert(
+                id,
+                horizon_client::mesher::ModFluidLook {
+                    still: text("still"),
+                    flow: text("flow"),
+                    tint: look["tint"].as_i64().unwrap_or(-1) as u32,
+                    translucent: look["translucent"].as_bool().unwrap_or(false),
+                },
+            );
+        }
+        log::info!("1.21.1 mods: {} fluid(s) drawn with their own sprites", looks.len());
+        if !by_state.is_empty() && horizon_client::mesher::set_mod_fluids(by_state) {
+            self.all_sections_changed();
         }
     }
 }
