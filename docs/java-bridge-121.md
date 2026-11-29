@@ -124,7 +124,8 @@ Overall: about 87% (2026-11-29). Each milestone's share is a rough count of its 
 ### M7 (0%) the NeoForge child (`mods-java-neoforge-1.21.1/`), its own platform jar
 - [ ] blocked in the cloud workspace: NeoForge's installer and libraries come from maven.neoforged.net, which the workspace's network allowlist refuses (403). Needs the installer files on a machine with access (Anthony's), or the host allowed. Plan stays as in item 9 above; loader source is never read (LGPL).
 ### M8 (0%) a real pack, performance, Java 25
-- [ ] blocked in the cloud workspace: no JDK 25 (only 21) and no source for one that the allowlist lets through; a real pack and a GPU need Anthony's machine. The 1.21.1 child itself runs on Java 21 (what 1.21.1 needs).
+- [x] the child runs on Java 25 (tested: the real-mods world test passes with `HORIZON_121_JAVA` set to a JDK 25 runtime from PyPI's `jdk4py`; the JDK choice prefers 25, accepts 21+)
+- [ ] a real pack end to end and a game test: need Anthony's machine (GPU)
 
 ## M1 status: Fabric 1.21.1 boots hidden in its own JVM (2026-11-28)
 
