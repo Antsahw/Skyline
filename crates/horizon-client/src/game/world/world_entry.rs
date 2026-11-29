@@ -304,6 +304,11 @@ impl Game<'_> {
             &overlay,
             self.res.item_defaults(),
         )?;
+        // Loaded over the game's own root: the content mods' tags and loot tables (the Java
+        // mods' content root, the window's) are kept under the world's packs.
+        if root != self.res.core.item_data.root() {
+            items.adopt_missing(self.res.items());
+        }
         class_tags::install(&mut items, self.res.facts());
         api_values::resolve_enchantment_registry(&items)?;
         // Item damage predicates use the same frozen registry as player hurt.

@@ -546,6 +546,44 @@ pub struct Items {
     pub enchantments: Arc<crate::enchant::Enchantments>,
 }
 impl Items {
+    /// What `base` holds that this table lacks: its block, item and fluid tags' members and its
+    /// loot tables. A world's packs load over the game's own root, while the content mods'
+    /// tags and tables are in `base`'s (the Java mods' content root): without them a mod's ore
+    /// was no pickaxe's to mine (the server dug it at hand speed) and dropped nothing.
+    pub fn adopt_missing(&mut self, base: &Items) {
+        fn tags(
+            own: &mut HashMap<String, HashSet<String>>,
+            order: &mut HashMap<String, Vec<String>>,
+            base: &HashMap<String, HashSet<String>>,
+            base_order: &HashMap<String, Vec<String>>,
+        ) {
+            for (tag, members) in base {
+                let set = own.entry(tag.clone()).or_default();
+                let listed = order.entry(tag.clone()).or_default();
+                let ordered = base_order.get(tag).into_iter().flatten();
+                for member in ordered.chain(members.iter()) {
+                    if set.insert(member.clone()) {
+                        listed.push(member.clone());
+                    }
+                }
+            }
+        }
+        tags(&mut self.block_tags, &mut self.block_tag_order, &base.block_tags, &base.block_tag_order);
+        tags(&mut self.item_tags, &mut self.item_tag_order, &base.item_tags, &base.item_tag_order);
+        tags(&mut self.fluid_tags, &mut self.fluid_tag_order, &base.fluid_tags, &base.fluid_tag_order);
+        let missing: Vec<&str> = base.loot.ids().filter(|id| !self.loot.contains_key(id)).collect();
+        if !missing.is_empty() {
+            let own = self
+                .loot
+                .ids()
+                .filter_map(|id| self.loot.get(id).map(|t| (id.to_owned(), t.clone())));
+            let theirs = missing
+                .into_iter()
+                .filter_map(|id| base.loot.get(id).map(|t| (id.to_owned(), t.clone())));
+            self.loot = Arc::new(own.chain(theirs).collect());
+        }
+    }
+
     /// This table with a server's block and item tags in place of its own
     /// (`ClientboundUpdateTagsPacket`): each tag's members in the order sent,
     /// which is `TagLoader`'s. `None` keeps this table's tags of that kind.
