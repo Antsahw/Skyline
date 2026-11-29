@@ -1567,6 +1567,47 @@ impl ResolvedSources {
 }
 
 impl Recipes {
+    /// The recipes `base` has that these lack (by id), as `base` read them. A world's tables
+    /// load over the game's own data, which on a server without the content mods' files left
+    /// out every Java mod's recipe (Tech Reborn's rubber planks couldn't be crafted): theirs
+    /// are kept under the world's packs.
+    pub fn adopt_missing(&mut self, base: &Recipes) {
+        let crafting: HashSet<String> = self.crafting.iter().map(|(n, _)| n.clone()).collect();
+        for (name, recipe) in &base.crafting {
+            if !crafting.contains(name) {
+                self.crafting.push((name.clone(), recipe.clone()));
+                if let Some(meta) = base.meta.get(name) {
+                    self.meta.entry(name.clone()).or_insert_with(|| meta.clone());
+                }
+            }
+        }
+        let cooking: HashSet<(String, String)> =
+            self.cooking.iter().map(|c| (c.kind.clone(), c.id.clone())).collect();
+        for c in &base.cooking {
+            if !cooking.contains(&(c.kind.clone(), c.id.clone())) {
+                self.cooking.push(c.clone());
+            }
+        }
+        let read_only: HashSet<String> = self.mod_read_only.iter().map(|(n, _)| n.clone()).collect();
+        for (name, recipe) in &base.mod_read_only {
+            if !read_only.contains(name) {
+                self.mod_read_only.push((name.clone(), recipe.clone()));
+            }
+        }
+        for (kind, theirs) in &base.by_type {
+            let own = self.by_type.entry(kind.clone()).or_insert_with(|| Vec::new().into());
+            let known: HashSet<&str> = own.iter().map(|r| r.id.as_str()).collect();
+            let added: Vec<_> = theirs.iter().filter(|r| !known.contains(r.id.as_str())).cloned().collect();
+            if !added.is_empty() {
+                let mut all = own.to_vec();
+                all.extend(added);
+                *own = all.into();
+            }
+        }
+        self.mod_crafting |= base.mod_crafting;
+        self.cook_index = std::sync::OnceLock::new();
+    }
+
     pub fn empty() -> Self {
         Self {
             mod_read_only: Vec::new(),

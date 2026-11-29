@@ -327,7 +327,10 @@ impl Game<'_> {
                 &overlay,
             )?
         };
-        let recipes = Recipes::from_resolved(root, &items, &overlay, &sources)?;
+        let mut recipes = Recipes::from_resolved(root, &items, &overlay, &sources)?;
+        // The content mods' recipes, which these files may lack (a server thread's pack holds
+        // the game's own data only): kept under the world's packs.
+        recipes.adopt_missing(self.res.recipes());
         let mut stations = horizon_client::stations::StationData::from_sources(
             root,
             &items,
