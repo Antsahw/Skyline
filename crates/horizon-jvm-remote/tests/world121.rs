@@ -462,6 +462,8 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         last = runtime.tick_entities_in_world(&world, overworld, &[]).unwrap().0;
     }
     println!("entities after 5 ticks: {}, e.g. {:?}", last.len(), last.first().map(|e| (&e.kind, e.pos, e.health)));
+    let alive: std::collections::HashSet<_> = last.iter().map(|e| e.kind.clone()).collect();
+    println!("not alive after 5 ticks: {:?}", kinds.iter().filter(|k| !alive.contains(*k)).collect::<Vec<_>>());
     assert!(last.len() <= made && !last.is_empty());
     let looks = runtime.render_entities_in_world(&world, overworld).unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&looks).unwrap();
