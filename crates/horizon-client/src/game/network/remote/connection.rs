@@ -156,7 +156,9 @@ impl Game<'_> {
         }
         let root = self.options.resources.clone();
         let item_data = Arc::clone(&self.res.core.item_data);
-        let builtin = builtin_registries(&root).ok_or("Resources are incomplete: registries.json is missing or invalid. Click \"Prepare again\" in the launcher (or run horizon-prepare), then try again.")?;
+        // The item ids of the root the items are from (mods' items after vanilla's, whose ids
+        // are the same in both), as this game's server writes them.
+        let builtin = builtin_registries(item_data.root()).ok_or("Resources are incomplete: registries.json is missing or invalid. Click \"Prepare again\" in the launcher (or run horizon-prepare), then try again.")?;
         let lang = Arc::new(horizon_client::net::load_language(&root));
         // Options.createInformation: what the server learns about this player,
         // sent again when one of those options changes.

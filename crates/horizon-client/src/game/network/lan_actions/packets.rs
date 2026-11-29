@@ -1297,7 +1297,7 @@ impl Game<'_> {
             // An id past the server's item registry: the window wrote it with the registries
             // of the content root it plays with (the Java mods' items included), so read it
             // with those.
-            if let Some(builtin) = super::super::villager_client::builtin_registries(&self.options.resources) {
+            if let Some(builtin) = super::super::villager_client::builtin_registries(self.res.core.item_data.root()) {
                 out = horizon_client::item_sync::from_network(s, &builtin, &hub.sync_data().dynamic);
             }
         }

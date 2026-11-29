@@ -1227,8 +1227,11 @@ impl Game<'_> {
         net: NetConfig,
         config: HubConfig,
     ) -> Result<()> {
+        // The server's data from the root its items are (the content root when mods add
+        // items): the window writes their ids with it, and vanilla's ids are the same in both.
+        let data_root = self.res.core.item_data.root().to_path_buf();
         let mut sync = sync::sync_data(
-            &self.options.resources,
+            &data_root,
             &self.res.core.item_data,
             &self.pack_files(),
         )?;
@@ -1247,13 +1250,13 @@ impl Game<'_> {
             // Feature flags and biomes belong to this world, not to the cached
             // resources or the next world opened.
             let mut world_sync = SyncData::load_over(
-                &self.options.resources,
+                &data_root,
                 &self.pack_files(),
                 packed.as_deref(),
                 &sync,
                 self.res.item_defaults(),
                 sync::server_sources(
-                    &self.options.resources,
+                    &data_root,
                     &self.res.core.item_data,
                     &self.pack_files(),
                 )?
@@ -1266,7 +1269,7 @@ impl Game<'_> {
         log::info!(
             "LAN hub: {} items in the server's registries, {} in the window's ({}; item data at {})",
             sync.builtin.registries.get("minecraft:item").map_or(0, |i| i.names.len()),
-            super::villager_client::builtin_registries(&self.options.resources)
+            super::villager_client::builtin_registries(&data_root)
                 .and_then(|b| b.registries.get("minecraft:item").map(|i| i.names.len()))
                 .unwrap_or(0),
             self.options.resources.display(),
