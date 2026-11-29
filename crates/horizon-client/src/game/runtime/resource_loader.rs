@@ -308,16 +308,23 @@ pub(super) fn run_loading(
         App::Ready(split) => leave_fullscreen_after(&result, &mut split.host.settings),
         App::Loading(loading) => leave_fullscreen_after(&result, &mut loading.settings),
     }
+    // Said before the renderer is dropped: its swapchain can panic on the way out and hide the
+    // reason loading stopped.
+    if let Err(e) = &result {
+        eprintln!("Horizon: the loading window's event loop failed: {e:#}");
+    }
     result?;
     match app {
         App::Ready(mut split) => {
             write_report(&split.host)?;
             if let Some(e) = split.host.error.take() {
+                eprintln!("Horizon: the game stopped with: {e:#}");
                 return Err(e);
             }
         }
         App::Loading(loading) => {
             if let Some(e) = loading.error {
+                eprintln!("Horizon: loading stopped with: {e:#}");
                 return Err(e);
             }
         }
