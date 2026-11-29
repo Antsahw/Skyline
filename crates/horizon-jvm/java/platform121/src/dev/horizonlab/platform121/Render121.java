@@ -43,6 +43,9 @@ final class Render121 {
         var access = (dev.horizonlab.platform121.mixin.MinecraftAccess) client;
         var resources = Resources121.manager();
         Models121.baked();
+        if (client.getTextureManager() == null) {
+            access.horizon$setTextureManager(Mirror121.make(net.minecraft.client.renderer.texture.TextureManager.class));
+        }
         if (client.gameRenderer == null) {
             access.horizon$setGameRenderer(Mirror121.make(net.minecraft.client.renderer.GameRenderer.class));
         }
@@ -54,9 +57,10 @@ final class Render121 {
         dispatcher.camera = new net.minecraft.client.Camera();
         dispatcher.overrideCameraOrientation(new org.joml.Quaternionf());
         if (client.getEntityRenderDispatcher() == null) access.horizon$setEntityRenderDispatcher(dispatcher);
-        var shaper = new net.minecraft.client.renderer.block.BlockModelShaper(null);
+        var shaper = new net.minecraft.client.renderer.block.BlockModelShaper(client.getModelManager());
         shaper.replaceCache(Models121.baked());
         var blocks = new net.minecraft.client.renderer.block.BlockRenderDispatcher(shaper, null, client.getBlockColors());
+        access.horizon$setBlockRenderer(blocks);
         var itemColors = net.minecraft.client.color.item.ItemColors.createDefault(client.getBlockColors());
         var holder = new net.minecraft.client.renderer.entity.ItemRenderer[1];
         blockDispatcher = new net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher(

@@ -50,6 +50,10 @@ public interface MinecraftAccess {
     void horizon$setModelManager(net.minecraft.client.resources.model.ModelManager manager);
 
     @Mutable
+    @Accessor("textureManager")
+    void horizon$setTextureManager(net.minecraft.client.renderer.texture.TextureManager manager);
+
+    @Mutable
     @Accessor("blockRenderer")
     void horizon$setBlockRenderer(net.minecraft.client.renderer.block.BlockRenderDispatcher renderer);
 

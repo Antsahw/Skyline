@@ -33,8 +33,7 @@ public final class Sprites121 {
                     SpriteContents contents = Mirror121.make(SpriteContents.class);
                     var contentsAccess = (dev.horizonlab.platform121.mixin.SpriteContentsAccess) contents;
                     contentsAccess.horizon$setName(n);
-                    contentsAccess.horizon$setWidth(16);
-                    contentsAccess.horizon$setHeight(16);
+                    pixels(contentsAccess, n);
                     access.horizon$setContents(contents);
                     return sprite;
                 });
@@ -82,12 +81,30 @@ public final class Sprites121 {
             SpriteContents contents = Mirror121.make(SpriteContents.class);
             var contentsAccess = (dev.horizonlab.platform121.mixin.SpriteContentsAccess) contents;
             contentsAccess.horizon$setName(n);
-            contentsAccess.horizon$setWidth(16);
-            contentsAccess.horizon$setHeight(16);
+            pixels(contentsAccess, n);
             access.horizon$setContents(contents);
             NAMES.put(sprite, n);
             return sprite;
         });
+    }
+
+    /** A stand-in's pixels: the texture's own where the resources have it, else a blank 16x16. */
+    private static void pixels(dev.horizonlab.platform121.mixin.SpriteContentsAccess contents, ResourceLocation name) {
+        com.mojang.blaze3d.platform.NativeImage image = null;
+        try {
+            var resource = Resources121.manager().getResource(name.withPath(p -> "textures/" + p + ".png"));
+            if (resource.isPresent()) {
+                try (var in = resource.get().open()) {
+                    image = com.mojang.blaze3d.platform.NativeImage.read(in);
+                }
+            }
+        } catch (java.io.IOException | RuntimeException | LinkageError e) {
+            image = null;
+        }
+        if (image == null) image = new com.mojang.blaze3d.platform.NativeImage(16, 16, true);
+        contents.horizon$setOriginalImage(image);
+        contents.horizon$setWidth(image.getWidth());
+        contents.horizon$setHeight(image.getHeight());
     }
 
     /** The texture a stand-in sprite is drawn from (`ns:textures/path.png`), or null. */
