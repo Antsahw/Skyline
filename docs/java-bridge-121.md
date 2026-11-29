@@ -43,14 +43,14 @@ Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon
 
 ## Milestones
 
-Overall: about 87% (2026-11-29). Each milestone's share is a rough count of its items done.
+Overall: about 91% (2026-11-29). Each milestone's share is a rough count of its items done.
 
 | | What | Done |
 |---|---|---|
 | M1 | Fabric 1.21.1 boots hidden in its own JVM and reports | 100% |
 | M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, commands, real mods | 90% |
 | M3 | Horizon's game hooked to it: content, clicks, random and scheduled ticks, break hooks, commands, items, payloads | 90% |
-| M4 | Mods' blocks and items look right: models, block entity renderers, tints | 90% |
+| M4 | Mods' blocks and items look right: models, block entity renderers, tints | 94% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 80% |
 | M6 | Screens: a menu's slots and a mod's screen shown and synced | 96% |
 | M7 | NeoForge 1.21.1 as another child | 8% |
@@ -85,7 +85,7 @@ Overall: about 87% (2026-11-29). Each milestone's share is a rough count of its 
 - [x] commands in the client: a player's line for a mod's command runs in the runtime as them, the tree is merged into Horizon's (`KEY_121`), what it said goes to their chat (shared with the 1.20.1 glue)
 - [ ] a game test of the whole path (needs a machine that builds the client)
 
-### M4 (90%) rendering: block/item models from the jars' assets, block entity renderers, colour tints
+### M4 (94%) rendering: block/item models from the jars' assets, block entity renderers, colour tints
 - [x] every jar's assets and data carried as a content folder by the port pack, with the real mods (Farmer's Delight 1872 files, Tech Reborn 8194, Supplementaries 5049, Waystones 576; `real_mods_content_is_carried_with_its_assets`)
 - [x] the mods' block tints (`Tints121`: Fabric's ColorProviderRegistry providers asked in a marker world: waystones' dyed portstones, a jar's water) written to the content cache and given to the mesher (`remember_tints`); 35 items tinted from their item colour providers
 - [x] biome changes (Fabric BiomeModifications to NeoForge biome modifiers; 24 from the real mods)
@@ -94,7 +94,7 @@ Overall: about 87% (2026-11-29). Each milestone's share is a rough count of its 
 - [x] items drawn by code (`Render121.drawItems`: ItemRenderer over the baked models, 23 of 27 from the real mods, as flat-element models via the 1.20.1 carry-over) and block entity renderers (`Render121.renderBlockEntities`, 47 mod renderers made; client glue `java_mods_121/block_renders.rs`, channel `horizon:java121_block_renders`)
 - [x] all 27 of the real mods' code-drawn items draw (stand-in sprites carry their textures' pixels, a model manager with stand-in atlases, a texture manager that keeps nothing, no GL calls: `TextureUtilMixin`, `DynamicTextureMixin`, `TextureManagerMixin`); 18 of 18 mod entity renderers are made
 - [x] code-drawn blocks without a block entity render through the same path (tested alone in a world: 14 kinds drawn by code, 0 fail, 10 give quads; the other 4 are empty without their block entity or neighbours)
-- [ ] a block entity renderer drawn in a frame with a real block entity (tested only that they're made)
+- [x] block entity renderers draw real block entities (tested alone in a world: globe, wind vane, clock, flag, bellows and cannon of Supplementaries give geometry; of 14 tried, the others have no renderer or nothing to show empty)
 - [ ] looks right in the game: needs a GPU machine (Anthony's laptop) to check
 ### M5 (80%) entities and mobs (types known), fluids, features and structures, recipes, loot tables
 - [x] the mods' entity types listed (18 from the real mods); a mirror level holds the mods' entities (`Entities121`): they spawn as /summon makes them (finalizeSpawn), tick through their own code on Horizon's blocks (collisions read the level, the broadcasts and raids are stubbed), and are told as numbers (position, rotation, box, health). Tested: 18 spawn from the real mods, they fall and tick

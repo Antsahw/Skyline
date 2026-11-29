@@ -432,6 +432,25 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         .render_block_entities(&world, overworld, &[0, 64, 0, 4, 64, 0])
         .unwrap();
     println!("block entity renderers: {}", &drawn_entities[..drawn_entities.len().min(300)]);
+    // Blocks of Supplementaries whose block entity has a renderer, each alone in the world.
+    let candidates = [
+        "supplementaries:pedestal", "supplementaries:jar", "supplementaries:globe", "supplementaries:wind_vane",
+        "supplementaries:clock_block", "supplementaries:blackboard", "supplementaries:notice_board",
+        "supplementaries:sign_post", "supplementaries:flag_white", "supplementaries:bellows",
+        "supplementaries:crank", "supplementaries:cannon", "supplementaries:item_shelf", "supplementaries:sconce",
+    ];
+    let mut drew = Vec::new();
+    for (n, id) in candidates.iter().enumerate() {
+        let alone = Fake { blocks: HashMap::from([((40 + n as i32 * 2, 64, 0), (*id).to_string())]), sounds: Default::default() };
+        let json = runtime
+            .render_block_entities(&alone, overworld, &[40 + n as i32 * 2, 64, 0])
+            .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        if parsed.as_object().is_some_and(|o| o.values().any(|m| m.as_array().is_some_and(|a| !a.is_empty()))) {
+            drew.push(*id);
+        }
+    }
+    println!("block entities drawn by their renderers: {drew:?}");
     // Mod Menu's screen opens with `/modmenu` and draws.
     let me = "11111111-2222-3333-4444-555555555555";
     let (result, _, _) = runtime
