@@ -111,7 +111,7 @@ impl super::super::Game<'_> {
             let mut guard = if let Some(wait) = wait {
                 super::lock_runtime_for(wait)?
             } else {
-                RUNTIME.try_lock().ok()?
+                super::lock_runtime_for(std::time::Duration::from_millis(10))?
             };
             let runtime = guard.as_mut()?;
             Some(runtime.screen_frame(

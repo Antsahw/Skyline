@@ -65,6 +65,14 @@ pub(in crate::game) fn place_feature(
 ) -> Result<(bool, horizon_jvm_remote::mirror121::Outcome), String> {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
     let mut guard = loop {
+        // The game's thread waiting (a machine's tick, a screen, a click) goes first.
+        if GAME_WAITING.load(std::sync::atomic::Ordering::Acquire) > 0 {
+            if std::time::Instant::now() >= until {
+                return Err("the 1.21.1 runtime is busy".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            continue;
+        }
         match RUNTIME.try_lock() {
             Ok(guard) => break guard,
             Err(_) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(1)),
@@ -79,6 +87,13 @@ pub(in crate::game) fn place_feature(
 fn runtime_for_worldgen() -> Result<std::sync::MutexGuard<'static, Option<Runtime121>>, String> {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
     loop {
+        if GAME_WAITING.load(std::sync::atomic::Ordering::Acquire) > 0 {
+            if std::time::Instant::now() >= until {
+                return Err("the 1.21.1 runtime is busy".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            continue;
+        }
         match RUNTIME.try_lock() {
             Ok(guard) if guard.is_some() => return Ok(guard),
             Ok(_) => return Err("the 1.21.1 runtime is down".into()),
@@ -455,11 +470,33 @@ pub(in crate::game) fn content(base: &Path) -> Vec<PathBuf> {
 /// How long a click waits for a busy runtime before it passes (a person is waiting on it).
 pub(in crate::game) const BUSY_WAIT: Duration = Duration::from_millis(1500);
 
+/// How long a tick waits for the runtime before it is skipped.
+const TICK_WAIT: Duration = Duration::from_millis(25);
+
 /// The runtime, waited for up to `wait` when another call has it; None when it stays busy.
+/// How many calls of the game's thread are waiting for the runtime: worldgen threads let them go
+/// first (else a machine's tick, a screen's frame or a click waits behind feature after feature,
+/// and a furnace never smelts while the world around is generated).
+static GAME_WAITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+struct Waiting;
+impl Waiting {
+    fn new() -> Self {
+        GAME_WAITING.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Waiting
+    }
+}
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        GAME_WAITING.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
 pub(in crate::game) fn lock_runtime_for(
     wait: Duration,
 ) -> Option<std::sync::MutexGuard<'static, Option<Runtime121>>> {
     let until = std::time::Instant::now() + wait;
+    let _waiting = Waiting::new();
     loop {
         match RUNTIME.try_lock() {
             Ok(guard) => return Some(guard),
@@ -495,19 +532,9 @@ pub(in crate::game) fn use_block(
     if !owns(clicked) && !owns(item) {
         return None;
     }
-    let until = std::time::Instant::now() + BUSY_WAIT;
-    let mut guard = loop {
-        match RUNTIME.try_lock() {
-            Ok(guard) => break guard,
-            Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                if std::time::Instant::now() >= until {
-                    log::warn!("1.21.1 mods: their runtime was busy; this click did nothing");
-                    return None;
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        }
+    let Some(mut guard) = lock_runtime_for(BUSY_WAIT) else {
+        log::warn!("1.21.1 mods: their runtime was busy; this click did nothing");
+        return None;
     };
     let runtime = guard.as_mut()?;
     match runtime.use_block_in_world(world, player, dimension, pos, face, point, item, count, creative, stance) {
@@ -650,7 +677,8 @@ impl super::Game<'_> {
         let actor_name = self.acting_player_name().to_owned();
         let self_time = self.world.game_time;
         let ticked = {
-            let Ok(mut guard) = RUNTIME.try_lock() else {
+            // A moment's wait (worldgen gives way to it): skipped, a machine would not run.
+            let Some(mut guard) = lock_runtime_for(TICK_WAIT) else {
                 return;
             };
             let Some(runtime) = guard.as_mut() else {
@@ -1154,7 +1182,8 @@ impl super::Game<'_> {
         }
         let dimension = self.dim.id().to_owned();
         let ticked = {
-            let Ok(mut guard) = RUNTIME.try_lock() else {
+            // Crops and saplings grow by these: a moment's wait, as a machine's tick has.
+            let Some(mut guard) = lock_runtime_for(TICK_WAIT) else {
                 return;
             };
             let Some(runtime) = guard.as_mut() else {
