@@ -264,6 +264,39 @@ pub(super) struct JavaScreen {
     typing: bool,
 }
 
+/// The textures a mod screen drew that the HUD atlas lacks, said once each; with
+/// HORIZON_SCREEN_DUMP=1 each new screen's operations are written to `screen-ops.json`.
+static SCREEN_REPORTED: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
+    std::sync::Mutex::new(None);
+
+impl Game<'_> {
+    fn java_screen_report(&self, ops: &[Value]) {
+        let mut seen = SCREEN_REPORTED.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = seen.get_or_insert_with(Default::default);
+        for o in ops {
+            let kind = o.get("op").and_then(Value::as_str).unwrap_or_default();
+            if kind != "blit" && kind != "sprite" {
+                continue;
+            }
+            let key = match o.get("texture").and_then(Value::as_str) {
+                Some(t) if t.starts_with("horizon:dynamic/") => continue,
+                Some(t) => texture_key(t),
+                None => sprite_key(o.get("sprite").and_then(Value::as_str).unwrap_or_default()),
+            };
+            if !self.gui.atlas.sprites.contains_key(&key) && seen.insert(key.clone()) {
+                log::warn!("mod screen: {key} is not in the HUD atlas (drawn as nothing)");
+            }
+        }
+        if std::env::var("HORIZON_SCREEN_DUMP").is_ok_and(|v| v == "1") {
+            let first = ops.first().map(|o| o.to_string()).unwrap_or_default();
+            if seen.insert(format!("dump:{}:{first}", ops.len())) {
+                let _ = std::fs::write("screen-ops.json", serde_json::to_string_pretty(ops).unwrap_or_default());
+                log::info!("mod screen: {} operation(s) written to screen-ops.json", ops.len());
+            }
+        }
+    }
+}
+
 /// Java's ARGB as the batch's colour.
 fn argb(c: i64) -> u32 {
     let c = c as u32;
@@ -524,6 +557,7 @@ impl Game<'_> {
         let typing = ops
             .iter()
             .any(|op| op.get("op").and_then(Value::as_str) == Some("typing"));
+        self.java_screen_report(&ops);
         match &mut self.java.screen {
             Some(screen) if screen.window == window => {
                 screen.ops = ops;

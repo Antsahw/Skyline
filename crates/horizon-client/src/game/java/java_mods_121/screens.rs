@@ -11,7 +11,7 @@
 
 use super::super::java_screen::{CHANNEL, CLIENT_WINDOW};
 use super::super::java_mods_120::screens::{
-    FIRST_SIZE, Open, failed_once, for_runtime, inventory_json, open, send, send_close,
+    Open, failed_once, first_size, for_runtime, inventory_json, open, send, send_close,
 };
 use super::{Level121, RUNTIME, stack_from_121};
 use serde_json::Value;
@@ -29,7 +29,7 @@ impl super::super::Game<'_> {
     fn open_java121_screen_for(&mut self, conn: u32, uuid: &str, kind: &str) {
         log::debug!("1.21.1 mods: {kind} opened for {uuid}: its screen goes to connection {conn}");
         open(|screens| {
-            let size = screens.get(&conn).map(|s| s.size).unwrap_or(FIRST_SIZE);
+            let size = screens.get(&conn).map_or_else(|| first_size(conn), |s| s.size);
             screens.insert(
                 conn,
                 Open {

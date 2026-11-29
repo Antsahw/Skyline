@@ -58,6 +58,12 @@ pub(super) fn forget(conn: u32) {
 /// window at GUI scale 3, which the next frame corrects.
 pub(in crate::game) const FIRST_SIZE: (i32, i32) = (427, 240);
 
+/// The GUI size a screen newly opened on `conn` is laid out in: the HUD's (the same GUI), else
+/// the default, so its first frame does not show small in a corner and then jump.
+pub(in crate::game) fn first_size(conn: u32) -> (i32, i32) {
+    super::hud::gui_size(conn).unwrap_or(FIRST_SIZE)
+}
+
 /// GLFW's modifier bits (1 shift, 2 control, 4 alt) from the SDL ones the game sends.
 fn glfw_mods(sdl: i64) -> i32 {
     let mut mods = 0;
