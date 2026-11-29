@@ -1062,6 +1062,60 @@ public final class Mirror121 {
     }
 
     /**
+     * A player breaks a mod's block (x, y, z), as 1.21.1's {@code ServerPlayerGameMode.destroyBlock}
+     * does with the tool in hand: the block's own going (playerWillDestroy, removal, destroy), its
+     * own loot with the real tool (the right tool, fortune, silk touch) dropped, the tool worn and
+     * Fabric's break events. `enchantments`: {@code id=level}, comma separated. Answers whether it
+     * went, then the tool as it is after: its item ("" for none), count and damage.
+     */
+    public static Object[] breakBlock(String uuid, String name, String dimension, int x, int y, int z,
+            String item, int count, int damage, String enchantments, boolean creative,
+            double px, double py, double pz, double yaw, double pitch) {
+        begin0();
+        try {
+            ServerLevel level = level(dimension);
+            var player = player(uuid, name, level);
+            player.setPos(px, py, pz);
+            player.setYRot((float) yaw);
+            player.setXRot((float) pitch);
+            player.gameMode.changeGameModeForPlayer(creative ? net.minecraft.world.level.GameType.CREATIVE : net.minecraft.world.level.GameType.SURVIVAL);
+            var stack = item.isEmpty() || count <= 0
+                    ? net.minecraft.world.item.ItemStack.EMPTY
+                    : new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse(item)), count);
+            if (!stack.isEmpty() && damage > 0) stack.setDamageValue(damage);
+            if (!stack.isEmpty() && !enchantments.isEmpty()) {
+                var registry = Server121.server().registryAccess().registryOrThrow(Registries.ENCHANTMENT);
+                for (String each : enchantments.split(",")) {
+                    int at = each.lastIndexOf('=');
+                    if (at <= 0) continue;
+                    try {
+                        var key = net.minecraft.resources.ResourceKey.create(Registries.ENCHANTMENT, ResourceLocation.parse(each.substring(0, at)));
+                        int lvl = Integer.parseInt(each.substring(at + 1));
+                        registry.getHolder(key).ifPresent(h -> stack.enchant(h, lvl));
+                    } catch (RuntimeException e) {
+                        // An enchantment the runtime doesn't know: the tool goes without it.
+                    }
+                }
+            }
+            player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, stack);
+            BlockPos pos = new BlockPos(x, y, z);
+            boolean goes;
+            try {
+                goes = player.gameMode.destroyBlock(pos);
+            } catch (RuntimeException | LinkageError e) {
+                System.err.println("Mirror121: breaking the block at " + pos.toShortString() + " failed: " + e);
+                goes = false;
+            }
+            var after = player.getMainHandItem();
+            return new Object[] {goes ? 1 : 0,
+                    after.isEmpty() ? "" : BuiltInRegistries.ITEM.getKey(after.getItem()).toString(),
+                    after.getCount(), after.getDamageValue()};
+        } finally {
+            finish();
+        }
+    }
+
+    /**
      * A player is about to break the block at a position (Horizon removes it right after): the
      * block's own going, as {@code ServerPlayerGameMode.destroyBlock} runs it before the removal
      * (playerWillDestroy, then onRemove), so a mod's container drops what it holds. Only a mod's

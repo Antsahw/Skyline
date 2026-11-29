@@ -4061,6 +4061,12 @@ impl Game<'_> {
             java_mods_120::Break120::Stopped | java_mods_120::Break120::Done => return Ok(false),
             java_mods_120::Break120::Horizon { after } => after,
         };
+        // A 1.21.1 mod's block is broken by its own code (its loot with the tool); Horizon breaks
+        // it only when that runtime can't.
+        #[cfg(feature = "java-mods-121")]
+        if self.java121_break(pos, state).is_some() {
+            return Ok(false);
+        }
         #[cfg(feature = "java-mods-121")]
         self.java121_before_break(pos, state);
         if !self.can_use_game_master_blocks()

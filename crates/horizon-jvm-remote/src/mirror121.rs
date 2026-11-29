@@ -905,6 +905,52 @@ impl Runtime121 {
         Ok(outcome)
     }
 
+    /// A player breaks the mod's block at `at` with `held` (item, count, damage, enchantments as
+    /// `id=level`), standing as `stance` says: its own `destroyBlock` (its loot with the tool,
+    /// the tool worn). Whether it went, the tool after (item, "" for none; count; damage), and
+    /// what it did.
+    #[allow(clippy::too_many_arguments)]
+    pub fn break_block_in_world(
+        &mut self,
+        world: &dyn World120,
+        player: (&str, &str),
+        dimension: &str,
+        at: [i32; 3],
+        held: (&str, i32, i32, &str),
+        creative: bool,
+        stance: Option<crate::mirror120::Stance>,
+    ) -> Result<(bool, (String, i32, i32), Outcome), String> {
+        let (feet, yaw, pitch) = stance.map_or(
+            ([f64::from(at[0]) + 0.5, f64::from(at[1]) + 1.0, f64::from(at[2]) + 2.5], 0.0, 0.0),
+            |s| (s.feet, f64::from(s.yaw), f64::from(s.pitch)),
+        );
+        let args = [
+            Value::Str(player.0.into()),
+            Value::Str(player.1.into()),
+            Value::Str(dimension.into()),
+            Value::I32(at[0]),
+            Value::I32(at[1]),
+            Value::I32(at[2]),
+            Value::Str(held.0.into()),
+            Value::I32(held.1),
+            Value::I32(held.2),
+            Value::Str(held.3.into()),
+            Value::Bool(creative),
+            Value::F64(feet[0]),
+            Value::F64(feet[1]),
+            Value::F64(feet[2]),
+            Value::F64(yaw),
+            Value::F64(pitch),
+        ];
+        let (values, outcome) = self.in_world(world, "breakBlock", &args)?;
+        match values.as_slice() {
+            [Value::I32(goes), Value::Str(item), Value::I32(count), Value::I32(damage)] => {
+                Ok((*goes != 0, (item.clone(), *count, *damage), outcome))
+            }
+            other => Err(format!("breakBlock answered {other:?}")),
+        }
+    }
+
     /// Horizon's explosion of `radius` takes the mod's block at `at`: its own code drops what it
     /// drops and removes it. Whether it took one, and what it did.
     pub fn explode_block_in_world(

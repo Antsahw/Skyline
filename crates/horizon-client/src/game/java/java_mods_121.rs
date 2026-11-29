@@ -1204,6 +1204,78 @@ impl super::Game<'_> {
 }
 
 impl super::Game<'_> {
+    /// The player acting now breaks the block at `pos`: a 1.21.1 mod's block is broken by its own
+    /// code (`ServerPlayerGameMode.destroyBlock` with the tool in hand: its own loot, the right
+    /// tool, fortune and silk touch, the tool worn), as the 1.20.1 mods' are. Some(whether it
+    /// went) when it was theirs and their runtime took it; None leaves it to Horizon.
+    pub(in crate::game) fn java121_break(
+        &mut self,
+        pos: [i32; 3],
+        state: horizon_world::registry::BlockStateId,
+    ) -> Option<bool> {
+        if self.remote.is_some() {
+            return None;
+        }
+        let name = super::java_mods_120::state_name(self.pack.assets.registry, state);
+        if !owns(&name) {
+            return None;
+        }
+        let dimension = self.dim.id().to_owned();
+        let actor = self.java120_actor();
+        let player = self.acting_player_name().to_owned();
+        let creative = self.mode == horizon_client::command::args::GameMode::Creative;
+        let stance = self.java120_stance();
+        let held = self.held().cloned();
+        let item = held.as_ref().map(|h| h.item.to_string()).unwrap_or_default();
+        let count = held.as_ref().map_or(0, |h| h.count as i32);
+        let damage = held.as_ref().map_or(0, |h| h.damage as i32);
+        let enchantments = held
+            .as_ref()
+            .map(|h| {
+                h.enchantments()
+                    .iter()
+                    .map(|(id, level)| format!("{id}={level}"))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .unwrap_or_default();
+        let broke = {
+            // The player waits on it: a busy runtime (worldgen) is waited for a moment.
+            let mut guard = lock_runtime_for(BUSY_WAIT)?;
+            let runtime = guard.as_mut()?;
+            runtime.break_block_in_world(
+                &Level121(super::java_mods_120::Level(self)),
+                (&actor, &player),
+                &dimension,
+                pos,
+                (&item, count, damage, &enchantments),
+                creative,
+                stance,
+            )
+        };
+        let (goes, (after, after_count, after_damage), out) = match broke {
+            Ok(broke) => broke,
+            Err(e) => {
+                log::warn!("1.21.1 mods: breaking {name} failed: {e}");
+                return None;
+            }
+        };
+        self.apply_java121(&dimension, &out);
+        // The tool as their code left it: worn, or broken.
+        if !creative && (after.as_str(), after_count, after_damage) != (item.as_str(), count, damage) {
+            if after.is_empty() || after_count <= 0 {
+                *self.held_mut() = None;
+            } else if let Some(h) = self.held_mut().as_mut()
+                && *h.item == *after
+            {
+                h.count = after_count as _;
+                h.damage = after_damage as _;
+            }
+        }
+        Some(goes)
+    }
+
+impl super::Game<'_> {
     /// The player acting now is about to break the block at `pos`: when it is a 1.21.1 mod's, its
     /// own going runs first (a container drops what it holds), as vanilla's `destroyBlock` does.
     pub(in crate::game) fn java121_before_break(
