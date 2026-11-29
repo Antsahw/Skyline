@@ -534,6 +534,11 @@ impl super::Game<'_> {
         let actor = self.java120_actor();
         let name = self.acting_player_name().to_owned();
         let creative = self.mode == horizon_client::command::args::GameMode::Creative;
+        log::info!(
+            "1.21.1 mods: a click on {clicked} at {pos:?} (face {face}) holding {item:?} x{count}: block theirs {}, item theirs {}",
+            owns(&clicked),
+            owns(&item)
+        );
         let used = use_block(
             &Level121(super::java_mods_120::Level(self)),
             (&actor, &name),
