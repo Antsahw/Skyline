@@ -181,9 +181,14 @@ public abstract class GuiGraphicsMixin {
             if (sprite != null && sprite.contents() != null) {
                 ResourceLocation name = sprite.contents().name();
                 int[] a = horizon$at(x, y), b = horizon$at(x + w, y + h);
-                to.blitUv(ResourceLocation.fromNamespaceAndPath(name.getNamespace(),
-                        "textures/" + name.getPath() + ".png"), a[0], a[1], b[0] - a[0], b[1] - a[1],
-                        0f, 0f, 1f, 1f);
+                // A GUI atlas sprite (RebornCore's slots, from GuiSpriteManager) is
+                // textures/gui/sprites/<name>.png; the others' names are under textures/.
+                ResourceLocation atlas = sprite.atlasLocation();
+                boolean gui = atlas != null && atlas.getPath().endsWith("atlas/gui.png");
+                ResourceLocation texture = gui ? Graphics121.spriteTexture(name)
+                        : ResourceLocation.fromNamespaceAndPath(name.getNamespace(),
+                                "textures/" + name.getPath() + ".png");
+                to.blitUv(texture, a[0], a[1], b[0] - a[0], b[1] - a[1], 0f, 0f, 1f, 1f);
             }
             ci.cancel();
         }

@@ -71,13 +71,20 @@ impl super::super::Game<'_> {
                 .collect()
         });
         for conn in conns {
-            self.send_java121_frame(conn);
+            // A screen not drawn yet (just opened) waits for a busy runtime like a click does:
+            // else its first frame, laid out at the GUI's size, can come seconds late.
+            let fresh = open(|screens| screens.get(&conn).is_some_and(|s| s.sent.is_none()));
+            self.send_java121_frame_waiting(conn, fresh);
         }
+    }
+
+    fn send_java121_frame(&mut self, conn: u32) {
+        self.send_java121_frame_waiting(conn, true);
     }
 
     /// One frame of `conn`'s open screen, drawn now and sent if it changed; a screen whose menu
     /// closed (walked away from, its block broken) closes on their game.
-    fn send_java121_frame(&mut self, conn: u32) {
+    fn send_java121_frame_waiting(&mut self, conn: u32, wait: bool) {
         let Some((uuid, size, mouse)) = open(|screens| {
             screens
                 .get(&conn)
@@ -92,9 +99,12 @@ impl super::super::Game<'_> {
                 .player
                 .as_ref()
                 .map_or([0.0; 3], |p| [p.position.x, p.position.y, p.position.z]);
-            // Busy (a click is being run): this tick's frame is skipped, the next one comes.
-            let Ok(mut guard) = RUNTIME.try_lock() else {
-                return None;
+            // Busy (worldgen, a click): a tick's frame is skipped, the next one comes; a frame
+            // someone waits on (a new screen, a new size, an input's) waits a moment for it.
+            let mut guard = if wait {
+                super::lock_runtime_for(super::BUSY_WAIT)?
+            } else {
+                RUNTIME.try_lock().ok()?
             };
             let runtime = guard.as_mut()?;
             Some(runtime.screen_frame(

@@ -453,7 +453,26 @@ pub(in crate::game) fn content(base: &Path) -> Vec<PathBuf> {
 }
 
 /// How long a click waits for a busy runtime before it passes (a person is waiting on it).
-const BUSY_WAIT: Duration = Duration::from_millis(1500);
+pub(in crate::game) const BUSY_WAIT: Duration = Duration::from_millis(1500);
+
+/// The runtime, waited for up to `wait` when another call has it; None when it stays busy.
+pub(in crate::game) fn lock_runtime_for(
+    wait: Duration,
+) -> Option<std::sync::MutexGuard<'static, Option<Runtime121>>> {
+    let until = std::time::Instant::now() + wait;
+    loop {
+        match RUNTIME.try_lock() {
+            Ok(guard) => return Some(guard),
+            Err(std::sync::TryLockError::Poisoned(e)) => return Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if std::time::Instant::now() >= until {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+}
 
 /// A click on `pos` with `item`: the 1.21.1 mods' own code runs it (vanilla's useItemOn) on
 /// `world`, if the clicked block or the held item is one of theirs. `None` lets the game go on (no
