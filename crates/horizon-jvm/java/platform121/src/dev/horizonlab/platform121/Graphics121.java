@@ -198,9 +198,17 @@ public final class Graphics121 {
         return out.toString();
     }
 
+    /** Whether what is drawn now is the stack on the cursor (renderFloatingItem). */
+    private static boolean carried;
+
+    public static void carried(boolean on) {
+        carried = on;
+    }
+
     public void item(ItemStack stack, int x, int y) {
         if (stack == null || stack.isEmpty()) return;
         JsonObject o = op("item");
+        if (carried) o.addProperty("carried", true);
         o.addProperty("x", x);
         o.addProperty("y", y);
         o.addProperty("item", nbt(stack));
@@ -209,6 +217,7 @@ public final class Graphics121 {
     public void decorations(ItemStack stack, int x, int y, String text) {
         if (stack == null || stack.isEmpty()) return;
         JsonObject o = op("decorations");
+        if (carried) o.addProperty("carried", true);
         o.addProperty("x", x);
         o.addProperty("y", y);
         o.addProperty("item", nbt(stack));

@@ -28,6 +28,24 @@ public abstract class AbstractContainerScreenMixin {
     protected abstract java.util.List<net.minecraft.network.chat.Component> getTooltipFromContainerItem(
             net.minecraft.world.item.ItemStack stack);
 
+    /**
+     * The stack on the cursor: what it draws is marked, so the player's game draws it at its own
+     * cursor every frame rather than where the mouse was when the server drew the frame.
+     */
+    @Inject(method = "renderFloatingItem(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/world/item/ItemStack;IILjava/lang/String;)V",
+            at = @At("HEAD"), require = 0)
+    private void horizon$carriedStart(net.minecraft.client.gui.GuiGraphics graphics,
+            net.minecraft.world.item.ItemStack stack, int x, int y, String text, CallbackInfo ci) {
+        dev.horizonlab.platform121.Graphics121.carried(true);
+    }
+
+    @Inject(method = "renderFloatingItem(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/world/item/ItemStack;IILjava/lang/String;)V",
+            at = @At("RETURN"), require = 0)
+    private void horizon$carriedEnd(net.minecraft.client.gui.GuiGraphics graphics,
+            net.minecraft.world.item.ItemStack stack, int x, int y, String text, CallbackInfo ci) {
+        dev.horizonlab.platform121.Graphics121.carried(false);
+    }
+
     @Inject(method = "slotClicked(Lnet/minecraft/world/inventory/Slot;IILnet/minecraft/world/inventory/ClickType;)V",
             at = @At("HEAD"), cancellable = true)
     private void horizon$click(Slot slot, int slotId, int button, ClickType type, CallbackInfo ci) {

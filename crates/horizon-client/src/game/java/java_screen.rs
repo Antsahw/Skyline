@@ -299,6 +299,15 @@ impl Game<'_> {
     }
 }
 
+/// Where the stack on the cursor is drawn: at this window's cursor (vanilla's 8 to the left
+/// and up), every frame, not where the mouse was when the server drew the frame.
+fn carried_at(o: &Value, cursor: (f32, f32)) -> Option<(f32, f32)> {
+    if o.get("carried").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    Some((cursor.0 - 8.0, cursor.1 - 8.0))
+}
+
 /// Java's ARGB as the batch's colour.
 fn argb(c: i64) -> u32 {
     let c = c as u32;
@@ -1070,19 +1079,15 @@ impl Game<'_> {
                 }
                 "item" => {
                     if let Some(stack) = stack(o) {
-                        self.draw_item_model(batch, &stack, int(o, "x") + dx, int(o, "y") + dy);
+                        let (x, y) = carried_at(o, (self.cursor.0 as f32, self.cursor.1 as f32)).unwrap_or((int(o, "x") + dx, int(o, "y") + dy));
+                        self.draw_item_model(batch, &stack, x, y);
                     }
                 }
                 "decorations" => {
                     if let Some(stack) = stack(o) {
                         let count = o.get("count").and_then(Value::as_str).map(str::to_owned);
-                        self.draw_item_decorations(
-                            batch,
-                            &stack,
-                            int(o, "x") + dx,
-                            int(o, "y") + dy,
-                            count,
-                        );
+                        let (x, y) = carried_at(o, (self.cursor.0 as f32, self.cursor.1 as f32)).unwrap_or((int(o, "x") + dx, int(o, "y") + dy));
+                        self.draw_item_decorations(batch, &stack, x, y, count);
                     }
                 }
                 "scissor" => {
