@@ -254,6 +254,11 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
             .spawn(move || {
                 for line in BufReader::new(stream).lines() {
                     let Ok(line) = line else { break };
+                    // A headless client's sound engine names every vanilla sound it has no
+                    // file for (hundreds of lines at each start): not said, unless asked for.
+                    if line.contains("Missing sound for event") && !*SOUND_LINES {
+                        continue;
+                    }
                     log(&format!("{prefix}{line}"));
                     let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
                     if tail.len() == TAIL {
@@ -400,3 +405,7 @@ mod tests {
         assert_ne!(a, b);
     }
 }
+
+/// HORIZON_JAVA_SOUND_LOG=1: the child's missing-sound lines are logged too.
+static SOUND_LINES: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("HORIZON_JAVA_SOUND_LOG").is_ok_and(|v| v == "1"));

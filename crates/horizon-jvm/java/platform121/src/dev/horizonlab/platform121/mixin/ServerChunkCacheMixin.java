@@ -35,6 +35,24 @@ public abstract class ServerChunkCacheMixin {
         cir.setReturnValue(dev.horizonlab.platform121.Worldgen121.generator());
     }
 
+    /**
+     * A block changed (sendBlockUpdated: a cooking pot's contents, a waystone made): the mirror
+     * level has no chunk map to look the chunk up in (it threw, and took the click, the tick or
+     * the feature with it); Horizon sends block and block entity changes itself.
+     */
+    @Inject(method = "blockChanged", at = @At("HEAD"), cancellable = true)
+    private void horizon$blockChanged(net.minecraft.core.BlockPos pos,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        ci.cancel();
+    }
+
+    /** The same for a light change at a section (a lamp's): Horizon lights its own world. */
+    @Inject(method = "onLightUpdate", at = @At("HEAD"), cancellable = true, require = 0)
+    private void horizon$lightUpdate(net.minecraft.world.level.LightLayer layer, net.minecraft.core.SectionPos pos,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        ci.cancel();
+    }
+
     /** Nobody watches a mirror level's chunks: what would be sent to those who do is Horizon's. */
     @Inject(method = "broadcast", at = @At("HEAD"), cancellable = true)
     private void horizon$broadcast(net.minecraft.world.entity.Entity entity, net.minecraft.network.protocol.Packet<?> packet,
