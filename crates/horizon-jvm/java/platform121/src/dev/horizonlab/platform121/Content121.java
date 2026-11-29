@@ -332,6 +332,30 @@ public final class Content121 {
                     json.name("block").value(BuiltInRegistries.BLOCK.getKey(bi.getBlock()).toString());
                 }
                 json.name("enchantment_value").value(item.getEnchantmentValue());
+                // 1.21.1 keeps an armour piece's slot, material and modifiers in ArmorItem, not in
+                // its components (equippable is 1.21.2's): written as the 1.20.1 exporter writes
+                // them, or the carry-over makes it a stick that can't be worn.
+                if (item instanceof net.minecraft.world.item.ArmorItem armor) {
+                    try {
+                        armor(armor);
+                    } catch (RuntimeException | LinkageError e) {
+                        skipped.merge("armor", 1, Integer::sum);
+                    }
+                }
+                try {
+                    @SuppressWarnings("deprecation")
+                    var modifiers = item.getDefaultAttributeModifiers();
+                    if (modifiers != null && !modifiers.modifiers().isEmpty()) {
+                        var encoded = net.minecraft.world.item.component.ItemAttributeModifiers.CODEC
+                                .encodeStart(builtIn, modifiers).result();
+                        if (encoded.isPresent()) {
+                            json.name("attribute_modifiers");
+                            gson.toJson(encoded.get(), json);
+                        }
+                    }
+                } catch (RuntimeException | LinkageError e) {
+                    skipped.merge("attribute_modifiers", 1, Integer::sum);
+                }
                 // The item's own numbers as its default components, in the components' own JSON.
                 json.name("components");
                 json.beginObject();
@@ -359,6 +383,32 @@ public final class Content121 {
                 json.endObject();
                 json.endObject();
             }
+            json.endObject();
+        }
+
+        /** An armour piece as 1.21.1 describes it: slot, material, equip sound, its layer textures. */
+        void armor(net.minecraft.world.item.ArmorItem armor) throws IOException {
+            var material = armor.getMaterial();
+            String id = material.unwrapKey().map(k -> k.location().toString()).orElse("");
+            json.name("armor");
+            json.beginObject();
+            json.name("slot").value(armor.getEquipmentSlot().getName());
+            json.name("material").value(id);
+            json.name("defense").value(armor.getDefense());
+            json.name("toughness").value(armor.getToughness());
+            var sound = material.value().equipSound();
+            json.name("equip_sound").value(sound.unwrapKey().map(k -> k.location().toString())
+                    .orElseGet(() -> sound.value().getLocation().toString()));
+            json.name("layers");
+            json.beginArray();
+            for (var layer : material.value().layers()) {
+                json.beginObject();
+                json.name("texture").value(layer.texture(false).toString());
+                json.name("texture_legs").value(layer.texture(true).toString());
+                json.name("dyeable").value(layer.dyeable());
+                json.endObject();
+            }
+            json.endArray();
             json.endObject();
         }
 

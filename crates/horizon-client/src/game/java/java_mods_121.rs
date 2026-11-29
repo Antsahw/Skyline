@@ -471,6 +471,7 @@ pub(in crate::game) fn use_block(
     item: &str,
     count: i32,
     creative: bool,
+    stance: Option<horizon_jvm_remote::mirror120::Stance>,
 ) -> Option<horizon_jvm_remote::mirror121::Used121> {
     if !owns(clicked) && !owns(item) {
         return None;
@@ -490,7 +491,7 @@ pub(in crate::game) fn use_block(
         }
     };
     let runtime = guard.as_mut()?;
-    match runtime.use_block_in_world(world, player, dimension, pos, face, point, item, count, creative) {
+    match runtime.use_block_in_world(world, player, dimension, pos, face, point, item, count, creative, stance) {
         Ok(used) => Some(used),
         Err(e) => {
             log::warn!("1.21.1 mods: using {clicked} failed: {e}");
@@ -544,6 +545,7 @@ impl super::Game<'_> {
         let actor = self.java120_actor();
         let name = self.acting_player_name().to_owned();
         let creative = self.mode == horizon_client::command::args::GameMode::Creative;
+        let stance = self.java120_stance();
         log::info!(
             "1.21.1 mods: a click on {clicked} at {pos:?} (face {face}) holding {item:?} x{count}: block theirs {}, item theirs {}",
             owns(&clicked),
@@ -560,6 +562,7 @@ impl super::Game<'_> {
             &item,
             count,
             creative,
+            stance,
         )?;
         let out = &used.outcome;
         log::info!(

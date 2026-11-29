@@ -126,6 +126,7 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
             "minecraft:air",
             0,
             false,
+            None,
         )
         .unwrap();
     assert!(used.result >= 1, "{used:?}");
@@ -201,6 +202,7 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
             "minecraft:air",
             0,
             false,
+            None,
         )
         .unwrap();
     assert!(
@@ -241,7 +243,7 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
     };
     let player = "11111111-2222-3333-4444-555555555555";
     let opened = runtime
-        .use_block_in_world(&cutter, (player, "Tester"), overworld, [3, 64, 3], 1, [3.5, 65.0, 3.5], "minecraft:air", 0, false)
+        .use_block_in_world(&cutter, (player, "Tester"), overworld, [3, 64, 3], 1, [3.5, 65.0, 3.5], "minecraft:air", 0, false, None)
         .unwrap();
     assert_eq!(opened.menu.as_ref().map(|m| m.0.as_str()), Some("minecraft:stonecutter"), "{opened:?}");
     // Two cobblestone in the first inventory slot, and a click on the stonecutter's input slot
@@ -353,6 +355,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
             "minecraft:air",
             0,
             false,
+            None,
         )
         .unwrap();
     let menu = used
@@ -381,6 +384,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
             "minecraft:air",
             0,
             false,
+            None,
         )
         .unwrap();
     assert_eq!(

@@ -293,7 +293,13 @@ impl Runtime121 {
         item: &str,
         count: i32,
         creative: bool,
+        stance: Option<crate::mirror120::Stance>,
     ) -> Result<Used121, String> {
+        // Where the player stands and looks: a placed block faces them (a stove, a chest).
+        let (feet, yaw, pitch) = stance.map_or(
+            ([f64::from(at[0]) + 0.5, f64::from(at[1]) + 1.0, f64::from(at[2]) + 2.5], 0.0, 0.0),
+            |s| (s.feet, f64::from(s.yaw), f64::from(s.pitch)),
+        );
         let args = [
             Value::Str(player.0.into()),
             Value::Str(player.1.into()),
@@ -309,11 +315,11 @@ impl Runtime121 {
             Value::Str(item.into()),
             Value::I32(count),
             Value::Bool(creative),
-            Value::F64(f64::from(at[0]) + 0.5),
-            Value::F64(f64::from(at[1]) + 1.0),
-            Value::F64(f64::from(at[2]) + 2.5),
-            Value::F64(0.0),
-            Value::F64(0.0),
+            Value::F64(feet[0]),
+            Value::F64(feet[1]),
+            Value::F64(feet[2]),
+            Value::F64(yaw),
+            Value::F64(pitch),
         ];
         let (values, outcome) = self.in_world(world, "useBlock", &args)?;
         match values.as_slice() {
