@@ -709,6 +709,12 @@ public final class Mirror121 {
             Object[] answer = call.apply("blockEntity", new Object[] {dimension(level), pos.getX(), pos.getY(), pos.getZ()});
             snbt = answer != null && answer.length > 0 && answer[0] instanceof String s ? s : null;
         }
+        // Horizon's copy where the block has none now (a waystone's top half gone, air): stale,
+        // nothing to make (loading it threw, and every frame asked again).
+        if (snbt != null && !blockState(level, pos).hasBlockEntity()) {
+            NO_ENTITY.computeIfAbsent(level, l -> new HashSet<>()).add(key);
+            return null;
+        }
         BlockEntity entity = snbt == null ? null : kept(level, key, pos, snbt);
         if (entity == null && snbt != null) entity = load(level, pos, snbt);
         if (entity == null && snbt == null) {
