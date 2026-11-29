@@ -11,10 +11,13 @@
 
 use super::super::java_screen::{CHANNEL, CLIENT_WINDOW};
 use super::super::java_mods_120::screens::{
-    Open, failed_once, first_size, for_runtime, inventory_json, open, send, send_close,
+    Open, failed_once, first_size, frame_message, remember_size, for_runtime, inventory_json, open, send, send_close,
 };
 use super::{Level121, RUNTIME, stack_from_121};
 use serde_json::Value;
+
+/// How long a mouse move's frame waits for a busy runtime (the carried stack follows the cursor).
+const MOVE_WAIT: std::time::Duration = std::time::Duration::from_millis(40);
 
 impl super::super::Game<'_> {
     /// The click the player acting now made opened a menu: its screen opens on their game with the
@@ -74,17 +77,21 @@ impl super::super::Game<'_> {
             // A screen not drawn yet (just opened) waits for a busy runtime like a click does:
             // else its first frame, laid out at the GUI's size, can come seconds late.
             let fresh = open(|screens| screens.get(&conn).is_some_and(|s| s.sent.is_none()));
-            self.send_java121_frame_waiting(conn, fresh);
+            self.send_java121_frame_waiting(conn, fresh.then_some(super::BUSY_WAIT));
         }
     }
 
     fn send_java121_frame(&mut self, conn: u32) {
-        self.send_java121_frame_waiting(conn, true);
+        self.send_java121_frame_waiting(conn, Some(super::BUSY_WAIT));
+    }
+
+    fn send_java121_frame_for(&mut self, conn: u32, wait: std::time::Duration) {
+        self.send_java121_frame_waiting(conn, Some(wait));
     }
 
     /// One frame of `conn`'s open screen, drawn now and sent if it changed; a screen whose menu
     /// closed (walked away from, its block broken) closes on their game.
-    fn send_java121_frame_waiting(&mut self, conn: u32, wait: bool) {
+    fn send_java121_frame_waiting(&mut self, conn: u32, wait: Option<std::time::Duration>) {
         let Some((uuid, size, mouse)) = open(|screens| {
             screens
                 .get(&conn)
@@ -101,8 +108,8 @@ impl super::super::Game<'_> {
                 .map_or([0.0; 3], |p| [p.position.x, p.position.y, p.position.z]);
             // Busy (worldgen, a click): a tick's frame is skipped, the next one comes; a frame
             // someone waits on (a new screen, a new size, an input's) waits a moment for it.
-            let mut guard = if wait {
-                super::lock_runtime_for(super::BUSY_WAIT)?
+            let mut guard = if let Some(wait) = wait {
+                super::lock_runtime_for(wait)?
             } else {
                 RUNTIME.try_lock().ok()?
             };
@@ -162,7 +169,7 @@ impl super::super::Game<'_> {
             send(
                 self.hub_host(),
                 conn,
-                format!(r#"{{"window":{CLIENT_WINDOW},"ops":{frame}}}"#),
+                frame_message(size, &frame),
             );
         }
     }
@@ -177,6 +184,7 @@ impl super::super::Game<'_> {
         if input.get("window").and_then(Value::as_i64).unwrap_or(-1) as i32 != CLIENT_WINDOW {
             return false;
         }
+        remember_size(conn, &input);
         let Some((uuid, call)) = open(|screens| {
             let screen = screens.get_mut(&conn).filter(|s| s.is121)?;
             Some((screen.uuid.clone(), for_runtime(&input, screen)))
@@ -186,8 +194,12 @@ impl super::super::Game<'_> {
         let Some(call) = call else {
             // The size or the mouse: the next frame shows them. A new size now, so the screen
             // isn't drawn at the wrong one for a tick.
-            if input.get("kind").and_then(Value::as_str) == Some("size") {
-                self.send_java121_frame(conn);
+            match input.get("kind").and_then(Value::as_str) {
+                Some("size") => self.send_java121_frame(conn),
+                // The mouse moved: the stack it carries follows it now, not at the next tick
+                // the runtime is free.
+                Some("move") => self.send_java121_frame_for(conn, MOVE_WAIT),
+                _ => {}
             }
             return true;
         };

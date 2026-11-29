@@ -61,7 +61,42 @@ pub(in crate::game) const FIRST_SIZE: (i32, i32) = (427, 240);
 /// The GUI size a screen newly opened on `conn` is laid out in: the HUD's (the same GUI), else
 /// the default, so its first frame does not show small in a corner and then jump.
 pub(in crate::game) fn first_size(conn: u32) -> (i32, i32) {
-    super::hud::gui_size(conn).unwrap_or(FIRST_SIZE)
+    last_size(conn)
+        .or_else(|| super::hud::gui_size(conn))
+        .unwrap_or(FIRST_SIZE)
+}
+
+/// The GUI size each player's game last said a screen has: kept when the screen closes, so the
+/// next one opens at it.
+static LAST_SIZE: std::sync::Mutex<Option<HashMap<u32, (i32, i32)>>> = std::sync::Mutex::new(None);
+
+fn last_size(conn: u32) -> Option<(i32, i32)> {
+    LAST_SIZE.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(&conn).copied()
+}
+
+/// A size input from `conn`'s game: remembered for its next screens.
+pub(in crate::game) fn remember_size(conn: u32, input: &Value) {
+    if input.get("kind").and_then(Value::as_str) != Some("size") {
+        return;
+    }
+    let num = |k: &str| input.get(k).and_then(Value::as_i64).unwrap_or(0) as i32;
+    let (w, h) = (num("width"), num("height"));
+    if w > 0 && h > 0 {
+        LAST_SIZE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .insert(conn, (w, h));
+    }
+}
+
+/// A frame for `conn`'s game: its operations and the GUI size they were laid out in (the game
+/// shows only a frame of its own size, so none is seen laid out in another and then jump).
+pub(in crate::game) fn frame_message(size: (i32, i32), frame: &str) -> String {
+    format!(
+        r#"{{"window":{CLIENT_WINDOW},"size":[{},{}],"ops":{frame}}}"#,
+        size.0, size.1
+    )
 }
 
 /// GLFW's modifier bits (1 shift, 2 control, 4 alt) from the SDL ones the game sends.
@@ -243,11 +278,7 @@ impl super::super::Game<'_> {
         open(|screens| {
             // The size the screen last had, else the HUD's (the same GUI), so the first frame
             // is not laid out in a small default and then jump.
-            let size = screens
-                .get(&conn)
-                .map(|s| s.size)
-                .or_else(|| super::hud::gui_size(conn))
-                .unwrap_or(FIRST_SIZE);
+            let size = screens.get(&conn).map_or_else(|| first_size(conn), |s| s.size);
             screens.insert(
                 conn,
                 Open {
@@ -348,7 +379,7 @@ impl super::super::Game<'_> {
             send(
                 self.hub_host(),
                 conn,
-                format!(r#"{{"window":{CLIENT_WINDOW},"ops":{frame}}}"#),
+                frame_message(size, &frame),
             );
         }
     }
@@ -384,6 +415,7 @@ impl super::super::Game<'_> {
         if window != CLIENT_WINDOW {
             return false;
         }
+        remember_size(conn, &input);
         let Some((uuid, call, loader)) = open(|screens| {
             let screen = screens.get_mut(&conn).filter(|s| !s.is121)?;
             Some((

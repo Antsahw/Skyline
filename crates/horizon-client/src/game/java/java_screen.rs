@@ -262,6 +262,8 @@ pub(super) struct JavaScreen {
     /// A text box of the screen has the keyboard (the frame's `typing`): it takes the
     /// inventory key's letter too.
     typing: bool,
+    /// Frames in a row not shown, laid out in another GUI size than this window's.
+    hidden: u8,
 }
 
 /// The textures a mod screen drew that the HUD atlas lacks, said once each; with
@@ -554,6 +556,53 @@ impl Game<'_> {
             Some(Value::Array(ops)) => self.take_java_images(ops),
             _ => return,
         };
+        // A frame laid out in another GUI size than this window's (the screen's first, made
+        // before the server heard the size): not shown, so the screen never appears small in a
+        // corner and then jumps; the size goes to the server now and the next frame fits.
+        let laid_out = frame.get("size").and_then(Value::as_array).and_then(|s| {
+            Some((s.first()?.as_i64()? as i32, s.get(1)?.as_i64()? as i32))
+        });
+        // The size this window last sent for the screen, else the one it draws in now.
+        let gui = self
+            .java
+            .screen
+            .as_ref()
+            .filter(|s| s.window == window)
+            .and_then(|s| s.sent_size)
+            .map(|(w, h, _)| (w, h))
+            .unwrap_or_else(|| {
+                let (w, h) = self.gui_size();
+                (w as i32, h as i32)
+            });
+        let hidden = self
+            .java
+            .screen
+            .as_ref()
+            .filter(|s| s.window == window)
+            .map_or(0, |s| s.hidden);
+        // Past a few in a row, shown all the same (a size that never matches must not hide it).
+        if laid_out.is_some_and(|size| size != gui) && hidden < 4 {
+            match &mut self.java.screen {
+                Some(screen) if screen.window == window => {
+                    screen.sent_size = None;
+                    screen.hidden += 1;
+                }
+                _ => {
+                    self.java.screen = Some(JavaScreen {
+                        window,
+                        hidden: 1,
+                        ..Default::default()
+                    })
+                }
+            }
+            // Open already (empty), so it is drawn and its size sent this frame.
+            if window == CLIENT_WINDOW && self.screen != Screen::JavaMod {
+                self.java.overlay.back = self.screen == Screen::Inventory;
+                self.screen = Screen::JavaMod;
+                self.capture(false);
+            }
+            return;
+        }
         let typing = ops
             .iter()
             .any(|op| op.get("op").and_then(Value::as_str) == Some("typing"));
@@ -562,6 +611,7 @@ impl Game<'_> {
             Some(screen) if screen.window == window => {
                 screen.ops = ops;
                 screen.typing = typing;
+                screen.hidden = 0;
             }
             _ => {
                 self.java.screen = Some(JavaScreen {
