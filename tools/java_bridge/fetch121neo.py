@@ -204,7 +204,9 @@ def main():
     # `--installServer` leaves a 22-byte placeholder where the patched client goes: that is not it.
     patched_client = f"{inst}/libraries/net/neoforged/neoforge/{v}/neoforge-{v}-client.jar"
     if not os.path.exists(patched_client) or os.path.getsize(patched_client) < 4096:
-        run_processors(installer, inst, "client", 6, java)
+        # From MERGE_MAPPING (5): the merged mappings are one file for both sides, made from the
+        # server's mojmaps by the server's run, and the client's patch wants its own.
+        run_processors(installer, inst, "client", 5, java)
     launch(base, inst, v)
     print(inst)
 
