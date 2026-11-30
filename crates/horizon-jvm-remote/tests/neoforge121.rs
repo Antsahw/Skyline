@@ -316,3 +316,116 @@ fn walk(root: &std::path::Path) -> Vec<PathBuf> {
     }
     out
 }
+
+/// Traveler's Backpack (when among the mods): a backpack in hand opens its own screen, and with
+/// Shift held it is placed as a block.
+#[test]
+fn neoforge_backpack_opens_and_places() {
+    let Some((mut runtime, report)) = start("backpack") else {
+        return;
+    };
+    let json: serde_json::Value = serde_json::from_str(&report).unwrap();
+    if !json["mods"]["travelersbackpack"].is_object() {
+        eprintln!("no Traveler's Backpack among the mods (skipping)");
+        runtime.stop();
+        return;
+    }
+    let mut blocks = HashMap::new();
+    blocks.insert(
+        (20, 63, 20),
+        "minecraft:grass_block[snowy=false]".to_string(),
+    );
+    let world = Fake {
+        blocks,
+        sounds: Default::default(),
+    };
+    let overworld = "minecraft:overworld";
+    let player = ("11111111-2222-3333-4444-666666666666", "Packer");
+    let stance = |sneaking| {
+        Some(horizon_jvm_remote::mirror120::Stance {
+            feet: [20.5, 64.0, 22.5],
+            yaw: 180.0,
+            pitch: 45.0,
+            sneaking,
+        })
+    };
+    let opened = runtime
+        .use_block_in_world(
+            &world,
+            player,
+            overworld,
+            [20, 63, 20],
+            1,
+            [20.5, 64.0, 20.5],
+            "travelersbackpack:standard",
+            1,
+            true,
+            stance(false),
+        )
+        .unwrap();
+    println!("opened: {opened:?}");
+    let none = horizon_jvm_remote::mirror120::inventory_json(&[]);
+    let frame = runtime
+        .screen_frame(
+            &world,
+            player.0,
+            &none,
+            [20.5, 64.0, 22.5],
+            (427, 240),
+            (10, 10),
+        )
+        .unwrap();
+    let frame = frame.expect("the backpack has a screen");
+    assert!(frame.len() > 100, "{frame}");
+    let placed = runtime
+        .use_block_in_world(
+            &world,
+            player,
+            overworld,
+            [20, 63, 20],
+            1,
+            [20.5, 64.0, 20.5],
+            "travelersbackpack:standard",
+            1,
+            true,
+            stance(true),
+        )
+        .unwrap();
+    println!("placed: {placed:?}");
+    assert!(
+        placed
+            .outcome
+            .set
+            .iter()
+            .any(|s| s.state.starts_with("travelersbackpack:standard")),
+        "{placed:?}"
+    );
+    let state = placed
+        .outcome
+        .set
+        .iter()
+        .find(|s| s.state.starts_with("travelersbackpack:"))
+        .unwrap();
+    let mut blocks = HashMap::new();
+    blocks.insert(
+        (state.pos[0], state.pos[1], state.pos[2]),
+        state.state.clone(),
+    );
+    let with_pack = Fake {
+        blocks,
+        sounds: Default::default(),
+    };
+    let quads = runtime
+        .render_block_in_world(&with_pack, overworld, state.pos)
+        .unwrap();
+    println!("the placed backpack: {} quad(s)", quads.len());
+    assert!(!quads.is_empty(), "the placed backpack draws nothing");
+    let by_code = runtime.drawn_by_code().unwrap();
+    assert!(
+        by_code
+            .iter()
+            .any(|s| s.starts_with("travelersbackpack:standard")),
+        "the backpack's model is its code's, so Horizon asks for its quads"
+    );
+    runtime.stop();
+}

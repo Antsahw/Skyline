@@ -109,6 +109,21 @@ public final class Screens121 {
         return client;
     }
 
+    /** The window as big as the screen Horizon shows: a GUI scale of 1, so its scaled size is the size. */
+    static void size(int width, int height) {
+        var window = minecraft().getWindow();
+        if (window == null || width <= 0 || height <= 0) return;
+        if (window.getGuiScaledWidth() == width && window.getGuiScaledHeight() == height) return;
+        var access = (dev.horizonlab.platform121.mixin.WindowAccess) (Object) window;
+        access.horizon$setWidth(width);
+        access.horizon$setHeight(height);
+        access.horizon$setFramebufferWidth(width);
+        access.horizon$setFramebufferHeight(height);
+        access.horizon$setGuiScale(1.0);
+        access.horizon$setGuiScaledWidth(width);
+        access.horizon$setGuiScaledHeight(height);
+    }
+
     /**
      * The client's options: a container screen reads its key bindings from them (the pick-item
      * button, the hotbar keys) and whether touchscreen mode is on. Real ones, built as the
@@ -234,6 +249,7 @@ public final class Screens121 {
      * False when they have no menu open or its mod registered no screen for it.
      */
     public static boolean open(ServerPlayer player, int width, int height) {
+        size(width, height);
         var free = FREE.get(player.getUUID());
         if (free != null) {
             if (free.width != width || free.height != height) free.resize(minecraft(), width, height);

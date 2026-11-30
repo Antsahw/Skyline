@@ -29,6 +29,7 @@
     "DynamicTextureMixin",
     "LevelStorageAccessAccess",
     "FontAccess",
+    "WindowAccess",
     "MenuScreensAccess",
     "ScreenMixin",
     "GuiGraphicsMixin",

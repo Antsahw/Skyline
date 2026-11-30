@@ -160,11 +160,19 @@ public final class Mirror121 {
                 // NeoForge's patched-in collections on the game's own classes
                 boolean patched = c.getName().startsWith("net.minecraft.") && field.getType() == java.util.ArrayList.class
                         && field.getName().equals("capturedBlockSnapshots");
-                if (!neo && !patched) continue;
+                // A level's own empty maps its constructor makes (ServerLevel.dragonParts, read by
+                // NeoForge's getPartEntities whenever entities in a box are asked for).
+                boolean levelMap = made instanceof Level && c.getName().startsWith("net.minecraft.")
+                        && field.getType() == it.unimi.dsi.fastutil.ints.Int2ObjectMap.class;
+                if (!neo && !patched && !levelMap) continue;
                 try {
                     var unsafe = unsafe();
                     long offset = unsafe.objectFieldOffset(field);
                     if (unsafe.getObject(made, offset) != null) continue;
+                    if (levelMap) {
+                        unsafe.putObject(made, offset, new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>());
+                        continue;
+                    }
                     var constructor = field.getType().getDeclaredConstructor();
                     constructor.setAccessible(true);
                     unsafe.putObject(made, offset, constructor.newInstance());
