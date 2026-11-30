@@ -154,6 +154,22 @@ fn carried_jars(zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>) -> Vec<String
     names
 }
 
+/// Whether a jar names itself a mod the Forge way (NeoForge's `neoforge.mods.toml`, Forge's
+/// `mods.toml`): a `modId` in it. Create's Ponder and Flywheel ride in `META-INF/jarjar/` so.
+fn forge_named(zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>) -> bool {
+    use std::io::Read;
+    ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"].iter().any(|name| {
+        let mut text = String::new();
+        zip.by_name(name)
+            .ok()
+            .is_some_and(|mut f| f.read_to_string(&mut text).is_ok())
+            && text.lines().any(|l| {
+                let l = l.trim();
+                l.starts_with("modId") && l.split_once('=').is_some_and(|(_, v)| v.trim().trim_matches('"').len() > 0)
+            })
+    })
+}
+
 /// A jar's `fabric.mod.json`, when it has one that reads.
 fn mod_json(zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>) -> Option<serde_json::Value> {
     use std::io::Read;
@@ -194,7 +210,8 @@ pub(crate) fn nested_jars(bytes: &[u8], mods: &Path, depth: u32) {
             Err(_) => continue,
         };
         let named = mod_json(&mut nested)
-            .is_some_and(|j| j["id"].as_str().is_some_and(|id| !id.is_empty()));
+            .is_some_and(|j| j["id"].as_str().is_some_and(|id| !id.is_empty()))
+            || forge_named(&mut nested);
         let file_name = name.rsplit('/').next().unwrap_or(&name);
         let out = mods.join(file_name);
         if named && !out.exists() {
@@ -1764,6 +1781,31 @@ mod tests {
                 "libmultipart-base-0.11.0.jar"
             ]
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// NeoForge's jar-in-jar: Create's Flywheel and Ponder sit under `META-INF/jarjar/` and name
+    /// themselves in `neoforge.mods.toml`, so they are written out as mods of their own.
+    #[test]
+    fn neoforge_jar_in_jar_mods_are_written_out() {
+        let ponder = jar(&[("META-INF/neoforge.mods.toml", b"[[mods]]\nmodId=\"ponder\"\n")]);
+        let library = jar(&[("a.class", b"x")]);
+        let top = jar(&[
+            ("META-INF/neoforge.mods.toml", b"[[mods]]\nmodId=\"create\"\n"),
+            ("META-INF/jarjar/ponder-1.0.jar", &ponder),
+            ("META-INF/jarjar/lib-1.0.jar", &library),
+        ]);
+        let dir = std::env::temp_dir().join(format!("content120-jarjar-{}", std::process::id()));
+        let mods = dir.join("mods");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&mods).unwrap();
+        nested_jars(&top, &mods, 4);
+        let found: Vec<String> = std::fs::read_dir(&mods)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(found, ["ponder-1.0.jar"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

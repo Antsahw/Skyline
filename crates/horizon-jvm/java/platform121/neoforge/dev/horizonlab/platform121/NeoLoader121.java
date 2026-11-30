@@ -274,14 +274,40 @@ final class NeoLoader121 implements Loader121 {
         return () -> {};
     }
 
-    /** Not yet: NeoForge's models drawn from their ModelData (M7). */
+    /**
+     * A model whose look depends on the position (a connected texture, a block entity's ModelData):
+     * one whose class answers {@code getModelData} itself, not the interface's default.
+     */
     @Override
     public boolean drawnByCode(BakedModel model) {
-        return false;
+        try {
+            var method = model.getClass().getMethod("getModelData", BlockAndTintGetter.class, BlockPos.class,
+                    BlockState.class, net.neoforged.neoforge.client.model.data.ModelData.class);
+            return method.getDeclaringClass() != BakedModel.class;
+        } catch (ReflectiveOperationException | LinkageError e) {
+            return false;
+        }
     }
 
+    /** The quads the model gives at this position with its ModelData, for every render type and side. */
     @Override
-    public void renderModel(BlockAndTintGetter view, BakedModel model, BlockState state, BlockPos pos, VertexConsumer out, long seed) {}
+    public void renderModel(BlockAndTintGetter view, BakedModel model, BlockState state, BlockPos pos, VertexConsumer out, long seed) {
+        var random = net.minecraft.util.RandomSource.create(seed);
+        var data = model.getModelData(view, pos, state, view.getModelData(pos));
+        var pose = new com.mojang.blaze3d.vertex.PoseStack().last();
+        var types = model.getRenderTypes(state, random, data);
+        var sides = new net.minecraft.core.Direction[] {null, net.minecraft.core.Direction.DOWN, net.minecraft.core.Direction.UP,
+                net.minecraft.core.Direction.NORTH, net.minecraft.core.Direction.SOUTH, net.minecraft.core.Direction.WEST,
+                net.minecraft.core.Direction.EAST};
+        for (var type : types) {
+            for (var side : sides) {
+                random.setSeed(seed);
+                for (var quad : model.getQuads(state, side, random, data, type)) {
+                    out.putBulkData(pose, quad, 1f, 1f, 1f, 1f, 15728880, net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY);
+                }
+            }
+        }
+    }
 
     /** NeoForge's fluid types say how they are drawn (IClientFluidTypeExtensions). */
     @Override
