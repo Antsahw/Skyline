@@ -192,8 +192,14 @@ def main():
     prof = json.loads(zipfile.ZipFile(installer).read("install_profile.json"))
     ver = re.search(r"([\d.]+-\d+\.\d+)", prof["data"]["MOJMAPS"]["client"]).group(1)
     cm = maven_path(inst + "/libraries", f"[net.minecraft:client:{ver}:mappings@txt]")
-    if not os.path.exists(cm):
-        os.makedirs(os.path.dirname(cm), exist_ok=True)
+    # Mojang's own client mappings (fetch120.py keeps them as versions/client.txt) when there are
+    # any: the patcher checks every class against the names they give, and Fabric's file, turned
+    # back into Mojang's format, differs from them in places ("expected checksum ... but it was").
+    os.makedirs(os.path.dirname(cm), exist_ok=True)
+    official = f"{base}/versions/client.txt"
+    if os.path.exists(official) and os.path.getsize(official) > 1_000_000:
+        shutil.copy(official, cm)
+    elif not os.path.exists(cm):
         tiny_to_proguard(f"{base}/dev/mappings-1.21.1.tiny", cm)
     # `--installServer` leaves a 22-byte placeholder where the patched client goes: that is not it.
     patched_client = f"{inst}/libraries/net/neoforged/neoforge/{v}/neoforge-{v}-client.jar"
