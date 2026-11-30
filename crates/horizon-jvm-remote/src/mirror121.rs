@@ -296,6 +296,7 @@ impl Runtime121 {
         stance: Option<crate::mirror120::Stance>,
     ) -> Result<Used121, String> {
         // Where the player stands and looks: a placed block faces them (a stove, a chest).
+        let sneaking = stance.is_some_and(|s| s.sneaking);
         let (feet, yaw, pitch) = stance.map_or(
             ([f64::from(at[0]) + 0.5, f64::from(at[1]) + 1.0, f64::from(at[2]) + 2.5], 0.0, 0.0),
             |s| (s.feet, f64::from(s.yaw), f64::from(s.pitch)),
@@ -320,6 +321,7 @@ impl Runtime121 {
             Value::F64(feet[2]),
             Value::F64(yaw),
             Value::F64(pitch),
+            Value::Bool(sneaking),
         ];
         let (values, outcome) = self.in_world(world, "useBlock", &args)?;
         match values.as_slice() {

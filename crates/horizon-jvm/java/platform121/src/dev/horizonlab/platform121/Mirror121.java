@@ -986,10 +986,11 @@ public final class Mirror121 {
      */
     public static Object[] useBlock(String uuid, String name, String dimension, int x, int y, int z, int face,
             double hx, double hy, double hz, int hand, String item, int count, boolean creative,
-            double px, double py, double pz, double yaw, double pitch) {
+            double px, double py, double pz, double yaw, double pitch, boolean sneaking) {
         begin0();
         ServerLevel level = level(dimension);
         var player = player(uuid, name, level);
+        player.setShiftKeyDown(sneaking);
         player.setPos(px, py, pz);
         player.setYRot((float) yaw);
         player.setXRot((float) pitch);
@@ -1014,6 +1015,7 @@ public final class Mirror121 {
             menu = String.valueOf(BuiltInRegistries.MENU.getKey(type));
             var made = ENTITIES.get(level);
             var onBlock = made == null ? null : made.get(key(new BlockPos(x, y, z)));
+            if (onBlock == null && !stack.isEmpty()) Screens121.openedByItem(player.containerMenu);
             if (onBlock != null) HELD.put(player.getUUID(), new Held(level, key(new BlockPos(x, y, z)), onBlock));
             var named = TITLES.get(player);
             title = named == null ? "" : net.minecraft.network.chat.Component.Serializer.toJson(named, Registries121.provider());
@@ -1420,7 +1422,14 @@ public final class Mirror121 {
     public static Object[] clientPacket(String uuid, String channel, byte[] body) {
         begin0();
         try {
-            Screens121.clientFor(PLAYERS.get(java.util.UUID.fromString(uuid)));
+            var receiver = PLAYERS.get(java.util.UUID.fromString(uuid));
+            Screens121.clientFor(receiver);
+            if (receiver != null) {
+                // The client's own player, as the mirror's has it: what a receiver reads of it.
+                var client = Screens121.minecraft();
+                ((dev.horizonlab.platform121.mixin.MinecraftAccess) client).horizon$setPlayer(
+                        clientPlayerLike(receiver, client.player));
+            }
             return new Object[] {String.valueOf(Loader121.get().clientReceive(channel, body))};
         } catch (RuntimeException | LinkageError e) {
             System.out.println("Mirror121: a client receiver of " + channel + " failed: " + e);

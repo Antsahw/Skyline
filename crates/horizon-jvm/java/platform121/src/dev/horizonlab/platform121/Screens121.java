@@ -16,6 +16,14 @@ public final class Screens121 {
     private static final java.util.Map<java.util.UUID, net.minecraft.world.inventory.AbstractContainerMenu> MADE_FOR =
             new java.util.HashMap<>();
 
+    /** Menus a held item opened: the mod's check that the item is still held reads state the stand-in player lacks. */
+    private static final java.util.Set<net.minecraft.world.inventory.AbstractContainerMenu> BY_ITEM =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
+    static void openedByItem(net.minecraft.world.inventory.AbstractContainerMenu menu) {
+        BY_ITEM.add(menu);
+    }
+
     /** The screens mods open on their own (no menu behind them), by player. */
     private static final java.util.Map<java.util.UUID, net.minecraft.client.gui.screens.Screen> FREE =
             new java.util.HashMap<>();
@@ -307,7 +315,8 @@ public final class Screens121 {
     /** One frame of `player`'s open screen as Horizon's screen operations (JSON), or null. */
     public static String frame(ServerPlayer player, int width, int height, int mouseX, int mouseY) {
         var menu = player.containerMenu;
-        if (!FREE.containsKey(player.getUUID()) && menu != null && menu != player.inventoryMenu && !menu.stillValid(player)) {
+        if (!FREE.containsKey(player.getUUID()) && menu != null && menu != player.inventoryMenu
+                && !BY_ITEM.contains(menu) && !menu.stillValid(player)) {
             System.out.println("Screens121: " + net.minecraft.core.registries.BuiltInRegistries.MENU.getKey(menu.getType())
                     + " is no longer valid for " + player.getName().getString() + " at " + player.position());
             close(player);

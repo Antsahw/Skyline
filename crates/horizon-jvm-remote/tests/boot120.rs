@@ -552,6 +552,7 @@ fn a_mods_mob_lives_on_horizons_blocks() {
             feet: [moobloom.pos[0] + 2.0, 65.0, moobloom.pos[2]],
             yaw: 90.0,
             pitch: 20.0,
+            sneaking: false,
         }),
     };
     // Cow.mobInteract, which the moobloom keeps: a bucket comes back full of milk.
@@ -1103,6 +1104,7 @@ fn right_clicking_a_block_runs_its_1_20_1_code_on_horizons_blocks() {
                 feet: [f64::from(at[0]) + 0.5, f64::from(at[1]) + 1.0, feet_z],
                 yaw,
                 pitch: 45.0,
+                sneaking: false,
             });
             let placed = runtime
                 .use_block(&grass(at), &request)

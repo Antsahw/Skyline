@@ -940,6 +940,7 @@ impl super::Game<'_> {
             feet: [p.position.x, p.position.y, p.position.z],
             yaw: self.yaw,
             pitch: self.pitch,
+            sneaking: self.keys.held(horizon_client::actions::Action::Sneak),
         })
     }
 

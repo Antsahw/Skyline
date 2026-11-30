@@ -250,6 +250,8 @@ pub struct Stance {
     pub feet: [f64; 3],
     pub yaw: f32,
     pub pitch: f32,
+    /// Shift is held: a held item's use may differ (a backpack places only then).
+    pub sneaking: bool,
 }
 
 fn stance_values(stance: Option<Stance>) -> [Value; 5] {
