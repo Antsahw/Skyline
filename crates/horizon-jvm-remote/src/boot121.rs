@@ -151,6 +151,11 @@ pub fn start(config: &Fabric120) -> Result<(Runtime121, String), String> {
         },
         states: None,
         neoforge: false,
+        extra: None,
+        extra_ns: Default::default(),
+        extra_commands: Default::default(),
+        hint: None,
+        menu_extra: false,
     };
     let report = runtime.call("start")?;
     Ok((runtime, report))
@@ -162,7 +167,23 @@ pub struct Runtime121 {
     pub(crate) states: Option<crate::states121::States121>,
     /// Whether the game is NeoForge's (`neoforge121`), not Fabric's.
     pub(crate) neoforge: bool,
+    /// The second runtime, when Fabric's and NeoForge's mods run together ([`Runtime121::join`]):
+    /// the commands go to the one that owns what they name (`route`).
+    extra: Option<Box<Runtime121>>,
+    /// The namespaces of the second runtime's mods.
+    extra_ns: std::collections::HashSet<String>,
+    /// The commands only the second runtime has.
+    extra_commands: std::collections::HashSet<String>,
+    /// A namespace the next call is for (`for_namespace`), when its arguments don't name it.
+    hint: Option<bool>,
+    /// Which runtime opened the menu a player has open (its clicks and frames go there).
+    menu_extra: bool,
 }
+
+/// An entity's id in the second runtime is its own plus this, so two runtimes' ids never meet.
+pub const ENTITY_OFFSET: i32 = 1 << 24;
+/// A structure start's handle in the second runtime has this bit set.
+const HANDLE_EXTRA: i64 = 1 << 62;
 
 impl Runtime121 {
     /// A runtime over the child NeoForge's game started (`neoforge121`).
@@ -171,6 +192,11 @@ impl Runtime121 {
             inner,
             states: None,
             neoforge: true,
+            extra: None,
+            extra_ns: Default::default(),
+            extra_commands: Default::default(),
+            hint: None,
+            menu_extra: false,
         }
     }
 
@@ -201,7 +227,7 @@ impl Runtime121 {
         let mut handler = Phase1 {
             log: self.inner.log.clone(),
         };
-        let values = self.inner.call_values(command, args, &mut handler)?;
+        let values = self.dispatch(command, args, &mut handler)?;
         values
             .first()
             .and_then(Value::as_str)
@@ -427,7 +453,7 @@ impl Runtime121 {
         let mut handler = Phase1 {
             log: self.inner.log.clone(),
         };
-        self.inner.call_values(command, args, &mut handler)
+        self.dispatch(command, args, &mut handler)
     }
 
     pub(crate) fn log(&self) -> Log {
@@ -442,12 +468,321 @@ impl Runtime121 {
         args: &[Value],
         handler: &mut dyn Handler,
     ) -> Result<Vec<Value>, String> {
-        self.inner.call_values(command, args, handler)
+        self.dispatch(command, args, handler)
     }
 
     /// Says goodbye and waits for the process to end.
     pub fn stop(self) {
+        if let Some(extra) = self.extra {
+            extra.stop();
+        }
         self.inner.stop();
+    }
+
+    /// Fabric's runtime and NeoForge's side by side: `other` runs the mods whose namespaces are
+    /// `namespaces`, this one the rest. Calls go to the runtime that owns what they name, answers
+    /// that list things are merged, and a tick runs in both.
+    pub fn join(mut self, other: Runtime121, namespaces: std::collections::HashSet<String>) -> Runtime121 {
+        let mut other = other;
+        let names = |runtime: &mut Runtime121| -> std::collections::HashSet<String> {
+            match runtime.call_answers("commandNames", &[]).ok().as_deref() {
+                Some([Value::Str(names)]) => names.split_whitespace().map(str::to_owned).collect(),
+                _ => Default::default(),
+            }
+        };
+        let mine = names(&mut self);
+        self.extra_commands = names(&mut other).difference(&mine).cloned().collect();
+        self.extra = Some(Box::new(other));
+        self.extra_ns = namespaces;
+        self
+    }
+
+    /// Whether a second runtime runs beside this one.
+    pub fn is_joined(&self) -> bool {
+        self.extra.is_some()
+    }
+
+    /// The next call is for `id` ("namespace:name") when its arguments don't name it (a click's
+    /// clicked block, a tick of block entities): the runtime of that namespace gets it.
+    pub fn for_id(&mut self, id: &str) {
+        if self.extra.is_some() {
+            self.hint = id.split_once(':').map(|(ns, _)| self.extra_ns.contains(ns));
+        }
+    }
+
+    /// Whether the call goes to the second runtime: the hint, else the first string argument that
+    /// names a namespace of its mods.
+    fn owner_is_extra(&mut self, args: &[Value]) -> bool {
+        if let Some(hint) = self.hint.take() {
+            return hint;
+        }
+        args.iter().any(|a| match a {
+            Value::Str(s) => self.names_extra(s),
+            Value::Strs(all) => all.iter().any(|s| self.names_extra(s)),
+            _ => false,
+        })
+    }
+
+    fn names_extra(&self, text: &str) -> bool {
+        // "ns:name", "ns:name[property=..]" or SNBT carrying `"ns:name"`.
+        let text = text.trim_start_matches(|c: char| c == '"' || c == '#');
+        text.split_once(':')
+            .is_some_and(|(ns, _)| self.extra_ns.contains(ns))
+            || (text.contains('{') && self.extra_ns.iter().any(|ns| text.contains(&format!("\"{ns}:"))))
+    }
+
+    /// Runs a command: in the one runtime, or, with two, where `OWNED` and `MENU` say and, for
+    /// the rest, in both with the answers merged.
+    fn dispatch(
+        &mut self,
+        command: &str,
+        args: &[Value],
+        handler: &mut dyn Handler,
+    ) -> Result<Vec<Value>, String> {
+        if self.extra.is_none() {
+            return self.inner.call_values(command, args, handler);
+        }
+        // An entity's id in the second runtime carries `ENTITY_OFFSET`; a structure handle `HANDLE_EXTRA`.
+        let mut args = args.to_vec();
+        let mut hint = None;
+        if command == "entityAction" {
+            if let Some(Value::I32(id)) = args.get_mut(3) {
+                if *id >= ENTITY_OFFSET {
+                    *id -= ENTITY_OFFSET;
+                    hint = Some(true);
+                } else {
+                    hint = Some(false);
+                }
+            }
+        }
+        if command == "structurePlace" {
+            if let Some(Value::I64(handle)) = args.get_mut(1) {
+                hint = Some(*handle & HANDLE_EXTRA != 0);
+                *handle &= !HANDLE_EXTRA;
+            }
+        }
+        if hint.is_some() {
+            self.hint = hint;
+        }
+        if command == "command" {
+            if let Some(Value::Str(line)) = args.last() {
+                let word = line.trim_start_matches('/').split_whitespace().next().unwrap_or("");
+                self.hint = Some(self.extra_commands.contains(word));
+            }
+        }
+        if command == "commandTree" {
+            let names = match args.first() {
+                Some(Value::Str(names)) => names.clone(),
+                _ => String::new(),
+            };
+            let (theirs, mine): (Vec<&str>, Vec<&str>) =
+                names.split_whitespace().partition(|n| self.extra_commands.contains(*n));
+            let first = self.inner.call_values(command, &[Value::Str(mine.join(" "))], handler)?;
+            let second = match self.extra.as_mut() {
+                Some(extra) => extra.dispatch_alone(command, &[Value::Str(theirs.join(" "))], handler)?,
+                None => Vec::new(),
+            };
+            return Ok(merge_answers(command, first, second));
+        }
+        if command == "loadEntities" {
+            return self.load_entities_split(&args, handler);
+        }
+        if MENU.contains(&command) {
+            let extra = self.hint.take().unwrap_or(self.menu_extra);
+            return self.run_in(extra, command, &args, handler);
+        }
+        if OWNED.contains(&command) {
+            let extra = self.owner_is_extra(&args);
+            let mut answer = self.run_in(extra, command, &args, handler)?;
+            if command == "useBlock" {
+                // The menu it opened is this runtime's.
+                if matches!(answer.get(3), Some(Value::Str(menu)) if !menu.is_empty()) {
+                    self.menu_extra = extra;
+                }
+            }
+            if extra {
+                match (command, answer.first_mut()) {
+                    ("spawnEntity", Some(Value::I32(id))) if *id >= 0 => *id += ENTITY_OFFSET,
+                    ("structureStart", Some(Value::I64(handle))) if *handle != 0 => *handle |= HANDLE_EXTRA,
+                    _ => {}
+                }
+            }
+            return Ok(answer);
+        }
+        self.hint = None;
+        let first = self.inner.call_values(command, &args, handler)?;
+        let mut second = match self.extra.as_mut() {
+            Some(extra) => extra.dispatch_alone(command, &args, handler)?,
+            None => Vec::new(),
+        };
+        if command == "tickEntities" {
+            if let Some(Value::F64s(numbers)) = second.first_mut() {
+                for entity in numbers.chunks_exact_mut(11) {
+                    entity[0] += f64::from(ENTITY_OFFSET);
+                }
+            }
+        }
+        if command == "openedScreens" {
+            if second.first().and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
+                self.menu_extra = true;
+            } else if first.first().and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
+                self.menu_extra = false;
+            }
+        }
+        Ok(merge_answers(command, first, second))
+    }
+
+    /// The call in the second runtime alone (it has no second of its own).
+    fn dispatch_alone(
+        &mut self,
+        command: &str,
+        args: &[Value],
+        handler: &mut dyn Handler,
+    ) -> Result<Vec<Value>, String> {
+        self.inner.call_values(command, args, handler)
+    }
+
+    fn run_in(
+        &mut self,
+        extra: bool,
+        command: &str,
+        args: &[Value],
+        handler: &mut dyn Handler,
+    ) -> Result<Vec<Value>, String> {
+        match self.extra.as_mut() {
+            Some(other) if extra => other.dispatch_alone(command, args, handler),
+            _ => self.inner.call_values(command, args, handler),
+        }
+    }
+
+    /// Saved entities back, each to the runtime of its type's namespace.
+    fn load_entities_split(&mut self, args: &[Value], handler: &mut dyn Handler) -> Result<Vec<Value>, String> {
+        let (Some(dimension), Some(Value::Strs(saved))) = (args.first().cloned(), args.get(1)) else {
+            return self.inner.call_values("loadEntities", args, handler);
+        };
+        let (mine, theirs): (Vec<String>, Vec<String>) = saved.iter().cloned().partition(|s| !self.names_extra(s));
+        let mut total = 0;
+        for (extra, part) in [(false, mine), (true, theirs)] {
+            if part.is_empty() {
+                continue;
+            }
+            let answer = self.run_in(extra, "loadEntities", &[dimension.clone(), Value::Strs(part)], handler)?;
+            if let Some(Value::I32(n)) = answer.first() {
+                total += n;
+            }
+        }
+        Ok(vec![Value::I32(total)])
+    }
+}
+
+/// The commands that act on one thing, in the runtime that owns it.
+const OWNED: &[&str] = &[
+    "useBlock", "breakBlock", "beforeBreak", "afterBreak", "explodeBlock", "spawnEntity", "summon",
+    "entityAction", "renderBlock", "renderEntities", "receivePacket", "clientPacket", "entityAt",
+    "setSlot", "hopperInsert", "hopperExtract", "placeFeature", "placementChunk", "structureStart",
+    "structurePlace", "spawnNatural", "spawnGenerated", "dropItem", "blockAt", "place", "command",
+];
+
+/// The commands about the menu a player has open: the runtime that opened it.
+const MENU: &[&str] = &["menuClick", "screenFrame", "screenInput", "screenProbe"];
+
+/// Two runtimes' answers to one command as one: lists joined (a name once), counts added,
+/// JSON merged.
+fn merge_answers(command: &str, first: Vec<Value>, second: Vec<Value>) -> Vec<Value> {
+    let mut second = second.into_iter();
+    let mut out: Vec<Value> = first
+        .into_iter()
+        .map(|a| match second.next() {
+            Some(b) => merge_value(command, a, b),
+            None => a,
+        })
+        .collect();
+    out.extend(second);
+    out
+}
+
+fn merge_value(command: &str, a: Value, b: Value) -> Value {
+    match (a, b) {
+        (Value::I32(a), Value::I32(b)) => Value::I32(a + b),
+        (Value::I64(a), Value::I64(b)) => Value::I64(a + b),
+        (Value::Bool(a), Value::Bool(b)) => Value::Bool(a || b),
+        (Value::Strs(mut a), Value::Strs(b)) => {
+            for s in b {
+                if !a.contains(&s) {
+                    a.push(s);
+                }
+            }
+            Value::Strs(a)
+        }
+        (Value::I32s(mut a), Value::I32s(b)) => {
+            a.extend(b);
+            Value::I32s(a)
+        }
+        (Value::F64s(mut a), Value::F64s(b)) => {
+            a.extend(b);
+            Value::F64s(a)
+        }
+        (Value::Str(a), Value::Str(b)) => Value::Str(merge_text(command, a, b)),
+        (Value::Null, b) => b,
+        (a, _) => a,
+    }
+}
+
+fn merge_text(command: &str, a: String, b: String) -> String {
+    if b.trim().is_empty() {
+        return a;
+    }
+    if a.trim().is_empty() {
+        return b;
+    }
+    let (ja, jb) = (serde_json::from_str::<serde_json::Value>(&a), serde_json::from_str::<serde_json::Value>(&b));
+    if let (Ok(mut ja), Ok(jb)) = (ja, jb) {
+        merge_json(&mut ja, jb);
+        return ja.to_string();
+    }
+    match command {
+        // Words: each once.
+        "commandNames" => {
+            let mut words: Vec<&str> = a.split_whitespace().collect();
+            for w in b.split_whitespace() {
+                if !words.contains(&w) {
+                    words.push(w);
+                }
+            }
+            words.join(" ")
+        }
+        "openedScreens" => format!("{a},{b}"),
+        "takeEvents" => format!("{a}\n{b}"),
+        // `facts` and the like: the namespaces, each once.
+        "facts" => {
+            let mut parts: Vec<&str> = a.split(',').filter(|s| !s.is_empty()).collect();
+            for p in b.split(',').filter(|s| !s.is_empty()) {
+                if !parts.contains(&p) {
+                    parts.push(p);
+                }
+            }
+            parts.join(",")
+        }
+        // A count or a flag: the first runtime's unless it said nothing.
+        _ => a,
+    }
+}
+
+fn merge_json(a: &mut serde_json::Value, b: serde_json::Value) {
+    use serde_json::Value as J;
+    match (a, b) {
+        (J::Object(a), J::Object(b)) => {
+            for (key, value) in b {
+                match a.get_mut(&key) {
+                    Some(existing) => merge_json(existing, value),
+                    None => {
+                        a.insert(key, value);
+                    }
+                }
+            }
+        }
+        (J::Array(a), J::Array(b)) => a.extend(b),
+        _ => {}
     }
 }
 
@@ -465,5 +800,33 @@ mod tests {
         assert_eq!(choose_java(&[26, 27]), Some(26));
         assert_eq!(choose_java(&[8, 17]), None);
         assert_eq!(choose_java(&[]), None);
+    }
+}
+
+#[cfg(test)]
+mod routing_tests {
+    use super::{merge_answers, merge_text};
+    use crate::wire::Value;
+
+    #[test]
+    fn counts_add_and_lists_join_once() {
+        let a = vec![Value::I32(2), Value::Strs(vec!["a:x".into(), "b:y".into()])];
+        let b = vec![Value::I32(3), Value::Strs(vec!["b:y".into(), "c:z".into()])];
+        assert_eq!(
+            merge_answers("tickBlocks", a, b),
+            vec![Value::I32(5), Value::Strs(vec!["a:x".into(), "b:y".into(), "c:z".into()])]
+        );
+    }
+
+    #[test]
+    fn json_objects_merge_and_arrays_join() {
+        assert_eq!(merge_text("fluidLooks", r#"{"a":1}"#.into(), r#"{"b":2}"#.into()), r#"{"a":1,"b":2}"#);
+        assert_eq!(merge_text("hud", r#"[{"op":1}]"#.into(), r#"[{"op":1}]"#.into()), r#"[{"op":1},{"op":1}]"#);
+        assert_eq!(merge_text("hud", "[]".into(), "[3]".into()), "[3]");
+    }
+
+    #[test]
+    fn command_names_come_once() {
+        assert_eq!(merge_text("commandNames", "give tp".into(), "tp create".into()), "give tp create");
     }
 }

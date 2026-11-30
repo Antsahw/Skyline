@@ -25,19 +25,20 @@ pub(in crate::game) const DIR: &str = "mods-java-fabric-1.21.1";
 /// The folder beside `options.txt` that holds the NeoForge 1.21.1 mods.
 pub(in crate::game) const NEO_DIR: &str = horizon_jvm_remote::neoforge121::MODS_FOLDER;
 
-/// The loader the 1.21.1 runtime runs: one runtime at a time for now, Fabric's when its folder
-/// has jars, else NeoForge's (docs/java-bridge-121.md, M7: both at once is the next step).
+/// The loaders the 1.21.1 runtime runs: one runtime each, Fabric's when its folder has jars and
+/// NeoForge's when its does, side by side (`Runtime121::join`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Loader121 {
     Fabric,
     NeoForge,
 }
 
-static LOADER: Mutex<Loader121> = Mutex::new(Loader121::Fabric);
-
-fn loader() -> Loader121 {
-    *LOADER.lock().unwrap_or_else(|e| e.into_inner())
-}
+/// The runtimes booted and waiting for their sibling: `EXPECTED` loaders have jars, and when that many
+/// are up they are joined into `RUNTIME` (Fabric's first, NeoForge's beside it).
+static BOOTED: Mutex<Vec<(Loader121, Runtime121)>> = Mutex::new(Vec::new());
+static EXPECTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The namespaces of NeoForge's mods (the second runtime's).
+static NEO_NAMESPACES: std::sync::LazyLock<Mutex<HashSet<String>>> = std::sync::LazyLock::new(|| Mutex::new(HashSet::new()));
 
 /// The running 1.21.1 runtime, once booted.
 static RUNTIME: Mutex<Option<Runtime121>> = Mutex::new(None);
@@ -291,8 +292,8 @@ pub(in crate::game) fn owns(id: &str) -> bool {
     })
 }
 
-fn dir() -> PathBuf {
-    super::Game::options_path().with_file_name(match loader() {
+fn dir(loader: Loader121) -> PathBuf {
+    super::Game::options_path().with_file_name(match loader {
         Loader121::Fabric => DIR,
         Loader121::NeoForge => NEO_DIR,
     })
@@ -323,28 +324,28 @@ fn install() -> PathBuf {
         .join("1.21.1")
 }
 
-fn home() -> PathBuf {
-    super::mods::horizon_cache().join(match loader() {
+fn home(loader: Loader121) -> PathBuf {
+    super::mods::horizon_cache().join(match loader {
         Loader121::Fabric => "java-121-fabric",
         Loader121::NeoForge => "java-121-neoforge",
     })
 }
 
-fn platform_jar() -> PathBuf {
-    install().join(match loader() {
+fn platform_jar(loader: Loader121) -> PathBuf {
+    install().join(match loader {
         Loader121::Fabric => "horizon/platform121.jar",
         Loader121::NeoForge => "horizon/platform121-neoforge.jar",
     })
 }
 
 /// What the content cache is stamped with: the jars and the bridge's platform jar.
-fn stamped(jars: &[PathBuf]) -> Vec<PathBuf> {
+fn stamped(loader: Loader121, jars: &[PathBuf]) -> Vec<PathBuf> {
     let mut all = jars.to_vec();
-    all.push(platform_jar());
+    all.push(platform_jar(loader));
     all
 }
 
-fn start(dir: &Path, home: &Path) -> Result<(Runtime121, String), String> {
+fn start(loader: Loader121, dir: &Path, home: &Path) -> Result<(Runtime121, String), String> {
     let install = install();
     if !install.join("launch.json").exists() {
         return Err(format!(
@@ -352,8 +353,8 @@ fn start(dir: &Path, home: &Path) -> Result<(Runtime121, String), String> {
             install.display()
         ));
     }
-    let platform = platform_jar();
-    if loader() == Loader121::NeoForge {
+    let platform = platform_jar(loader);
+    if loader == Loader121::NeoForge {
         if !install.join("neoforge/launch.json").exists() || !platform.exists() {
             return Err(format!(
                 "no NeoForge 1.21.1 install or no {} (run tools/java_bridge/fetch121neo.py, then build121.sh and build121neo.sh)",
@@ -395,14 +396,48 @@ fn start(dir: &Path, home: &Path) -> Result<(Runtime121, String), String> {
     })
 }
 
-fn keep(mut runtime: Runtime121, resources: &Path) {
+fn keep(loader: Loader121, runtime: Runtime121, resources: &Path) {
+    log::info!("1.21.1 mods: the {loader:?} runtime is up");
+    let mut booted = BOOTED.lock().unwrap_or_else(|e| e.into_inner());
+    booted.push((loader, runtime));
+    if booted.len() < EXPECTED.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    join_booted(std::mem::take(&mut *booted), resources);
+}
+
+/// A loader's runtime that didn't come up: the other one, if it's up, is all there will be.
+fn gave_up(resources: &Path) {
+    EXPECTED.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    let mut booted = BOOTED.lock().unwrap_or_else(|e| e.into_inner());
+    if !booted.is_empty() && booted.len() >= EXPECTED.load(std::sync::atomic::Ordering::Acquire) {
+        join_booted(std::mem::take(&mut *booted), resources);
+    }
+}
+
+/// Fabric's runtime with NeoForge's beside it (or the one that is up), given Horizon's block
+/// states and put to work.
+fn join_booted(mut booted: Vec<(Loader121, Runtime121)>, resources: &Path) {
+    booted.sort_by_key(|(l, _)| *l == Loader121::NeoForge);
+    let loaders: Vec<Loader121> = booted.iter().map(|(l, _)| *l).collect();
+    let mut runtimes = booted.into_iter().map(|(_, r)| r);
+    let Some(mut runtime) = runtimes.next() else {
+        return;
+    };
+    if let Some(second) = runtimes.next() {
+        let namespaces = NEO_NAMESPACES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        runtime = runtime.join(second, namespaces);
+        log::info!("1.21.1 mods: Fabric's and NeoForge's runtimes run together");
+    }
     match horizon_jvm_remote::states121::States121::from_facts(resources) {
         Ok(mut states) => {
             // The mods' blocks too (the resources' facts are vanilla's): else every one of them
             // reads as "Horizon has no block" and the mods' worldgen and ticks place nothing.
-            match states.add_mods(&home().join("content/work/oracle/facts.json")) {
-                Ok(n) => log::info!("1.21.1 mods: {n} block(s) of theirs known to Horizon"),
-                Err(e) => log::warn!("1.21.1 mods: their blocks are not known: {e}"),
+            for loader in loaders {
+                match states.add_mods(&home(loader).join("content/work/oracle/facts.json")) {
+                    Ok(n) => log::info!("1.21.1 mods: {n} {loader:?} block(s) of theirs known to Horizon"),
+                    Err(e) => log::warn!("1.21.1 mods: their {loader:?} blocks are not known: {e}"),
+                }
             }
             runtime.set_states(states)
         }
@@ -432,7 +467,7 @@ fn remember_tints(cache: &Path) {
     }
 }
 
-fn remember_namespaces(folders: &[PathBuf]) {
+fn remember_namespaces(loader: Loader121, folders: &[PathBuf]) {
     // The namespaces under each content mod's `assets/` (as the 1.20.1 side reads them), not the
     // folders' names: every carried-over folder is called `carry`, so by name no block or item
     // was ever theirs and no click, tick or block entity reached their code.
@@ -447,82 +482,100 @@ fn remember_namespaces(folders: &[PathBuf]) {
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| n != "minecraft")
         .collect();
-    log::info!("1.21.1 mods: {} namespace(s) of theirs", names.len());
-    *NAMESPACES.write().unwrap_or_else(|e| e.into_inner()) = Some(names);
+    log::info!("1.21.1 mods: {} {loader:?} namespace(s) of theirs", names.len());
+    if loader == Loader121::NeoForge {
+        *NEO_NAMESPACES.lock().unwrap_or_else(|e| e.into_inner()) = names.clone();
+    }
+    NAMESPACES
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashSet::new)
+        .extend(names);
 }
 
-/// The content mods made from the jars in `mods-java-fabric-1.21.1/`, for the game's content root over
-/// `base` (the prepared tables): read back from the cache when the jars are the ones they were
-/// made from, else made now with the 1.21.1 runtime (which then stays up).
+/// The content mods made from the jars in `mods-java-fabric-1.21.1/` and `mods-java-neoforge-1.21.1/`,
+/// for the game's content root over `base` (the prepared tables): each loader's read back from
+/// the cache when its jars are the ones they were made from, else made now with its runtime. The
+/// runtimes stay up (and are joined, `join_booted`).
 pub(in crate::game) fn content(base: &Path) -> Vec<PathBuf> {
-    let options = super::Game::options_path();
-    let fabric = jars(&options.with_file_name(DIR));
-    let neoforge = jars(&options.with_file_name(NEO_DIR));
-    let chosen = if !fabric.is_empty() {
-        if !neoforge.is_empty() {
-            log::warn!(
-                "1.21.1 mods: {NEO_DIR}/ is left out: Fabric 1.21.1's and NeoForge 1.21.1's mods don't run together yet"
-            );
-        }
-        Loader121::Fabric
-    } else {
-        Loader121::NeoForge
-    };
-    *LOADER.lock().unwrap_or_else(|e| e.into_inner()) = chosen;
-    let dir = dir();
+    *NAMESPACES.write().unwrap_or_else(|e| e.into_inner()) = None;
+    NEO_NAMESPACES.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    BOOTED.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let loaders: Vec<Loader121> = [Loader121::Fabric, Loader121::NeoForge]
+        .into_iter()
+        .filter(|l| !jars(&dir(*l)).is_empty())
+        .collect();
+    EXPECTED.store(loaders.len(), std::sync::atomic::Ordering::Release);
+    // Every loader's runtime is started (or its content made) in turn: the cache part of each is quick.
+    loaders
+        .into_iter()
+        .flat_map(|loader| content_of(loader, base))
+        .collect()
+}
+
+fn content_of(loader: Loader121, base: &Path) -> Vec<PathBuf> {
+    let dir = dir(loader);
     let jars = jars(&dir);
-    if jars.is_empty() {
-        return Vec::new();
-    }
-    log::info!("1.21.1 mods: {} jar(s) for {chosen:?}", jars.len());
-    let home = home();
+    log::info!("1.21.1 mods: {} jar(s) for {loader:?}", jars.len());
+    let home = home(loader);
     let cache = home.join("content");
     let resources = base.to_path_buf();
-    if let Some(folders) = content121::cached(&stamped(&jars), &cache) {
-        log::info!("1.21.1 mods: {} content mod(s) from the cache", folders.len());
-        remember_namespaces(&folders);
+    if let Some(folders) = content121::cached(&stamped(loader, &jars), &cache) {
+        log::info!("1.21.1 mods: {} {loader:?} content mod(s) from the cache", folders.len());
+        remember_namespaces(loader, &folders);
         remember_tints(&cache);
         super::java_mods_120::remember_loot(&cache);
         // Their code: the runtime boots beside the game's start (clicks pass until it's up).
         let (dir, home) = (dir.clone(), home.clone());
         let started = std::thread::Builder::new()
-            .name("1.21.1 runtime start".into())
-            .spawn(move || match start(&dir, &home) {
-                Ok((runtime, _)) => keep(runtime, &resources),
-                Err(e) => log::warn!("1.21.1 mods: their code doesn't run: {e}"),
+            .name(format!("1.21.1 {loader:?} runtime start"))
+            .spawn(move || match start(loader, &dir, &home) {
+                Ok((runtime, _)) => keep(loader, runtime, &resources),
+                Err(e) => {
+                    log::warn!("1.21.1 mods: their {loader:?} code doesn't run: {e}");
+                    gave_up(&resources);
+                }
             });
         if let Err(e) = started {
-            log::warn!("1.21.1 mods: their code doesn't run: {e}");
+            log::warn!("1.21.1 mods: their {loader:?} code doesn't run: {e}");
+            gave_up(base);
         }
         return folders;
     }
     let started = std::time::Instant::now();
     log::info!(
-        "1.21.1 mods: making the content of {} jar(s) (once for this set of mods)",
+        "1.21.1 mods: making the {loader:?} content of {} jar(s) (once for this set of mods)",
         jars.len()
     );
-    let made = start(&dir, &home).and_then(|(mut runtime, _)| {
+    let made = start(loader, &dir, &home).map(|(mut runtime, _)| {
         let built = content121::build(&mut runtime, &jars, Some(base), &cache, &|l| {
             log::info!("{l}")
         });
-        keep(runtime, base);
-        built
+        (built, runtime)
     });
     match made {
-        Ok(folders) => {
-            let _ = std::fs::write(cache.join("stamp"), content121::stamp(&stamped(&jars)));
+        Ok((Ok(folders), runtime)) => {
+            let _ = std::fs::write(cache.join("stamp"), content121::stamp(&stamped(loader, &jars)));
             log::info!(
-                "1.21.1 mods: {} content mod(s) made in {} ms",
+                "1.21.1 mods: {} {loader:?} content mod(s) made in {} ms",
                 folders.len(),
                 started.elapsed().as_millis()
             );
-            remember_namespaces(&folders);
+            // Their namespaces before the runtimes are joined: the join routes by them.
+            remember_namespaces(loader, &folders);
             remember_tints(&cache);
             super::java_mods_120::remember_loot(&cache);
+            keep(loader, runtime, base);
             folders
         }
+        Ok((Err(e), runtime)) => {
+            log::warn!("1.21.1 mods: their {loader:?} content was not made: {e}");
+            keep(loader, runtime, base);
+            Vec::new()
+        }
         Err(e) => {
-            log::warn!("1.21.1 mods: their content was not made: {e}");
+            log::warn!("1.21.1 mods: their {loader:?} content was not made: {e}");
+            gave_up(base);
             Vec::new()
         }
     }
@@ -598,6 +651,9 @@ pub(in crate::game) fn use_block(
         return None;
     };
     let runtime = guard.as_mut()?;
+    if owns(clicked) {
+        runtime.for_id(clicked);
+    }
     match runtime.use_block_in_world(world, player, dimension, pos, face, point, item, count, creative, stance) {
         Ok(used) => Some(used),
         Err(e) => {
@@ -921,6 +977,7 @@ impl super::Game<'_> {
             let Some(runtime) = guard.as_mut() else {
                 return;
             };
+            runtime.for_id(&state);
             runtime.after_break_in_world(
                 &Level121(super::java_mods_120::Level(self)),
                 (&actor, &name),
@@ -958,6 +1015,7 @@ impl super::Game<'_> {
             let Some(runtime) = guard.as_mut() else {
                 return false;
             };
+            runtime.for_id(&name);
             runtime.explode_block_in_world(
                 &Level121(super::java_mods_120::Level(self)),
                 &dimension,
@@ -1304,6 +1362,7 @@ impl super::Game<'_> {
             // The player waits on it: a busy runtime (worldgen) is waited for a moment.
             let mut guard = lock_runtime_for(BUSY_WAIT)?;
             let runtime = guard.as_mut()?;
+            runtime.for_id(&name);
             runtime.break_block_in_world(
                 &Level121(super::java_mods_120::Level(self)),
                 (&actor, &player),
@@ -1361,6 +1420,7 @@ impl super::Game<'_> {
             let Some(runtime) = guard.as_mut() else {
                 return;
             };
+            runtime.for_id(&name);
             runtime.before_break_in_world(
                 &Level121(super::java_mods_120::Level(self)),
                 (&actor, &player),
