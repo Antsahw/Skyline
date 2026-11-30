@@ -16,17 +16,20 @@ public class TextureManagerMixin {
     @Inject(method = "register(Ljava/lang/String;Lnet/minecraft/client/renderer/texture/DynamicTexture;)Lnet/minecraft/resources/ResourceLocation;",
             at = @At("HEAD"), cancellable = true)
     private void horizon$dynamic(String name, DynamicTexture texture, CallbackInfoReturnable<ResourceLocation> cir) {
+        if (!dev.horizonlab.platform121.Loader121.headless()) return;
         cir.setReturnValue(ResourceLocation.withDefaultNamespace("dynamic/" + name));
     }
 
     @Inject(method = "register(Lnet/minecraft/resources/ResourceLocation;Lnet/minecraft/client/renderer/texture/AbstractTexture;)V",
             at = @At("HEAD"), cancellable = true)
     private void horizon$register(ResourceLocation name, AbstractTexture texture, CallbackInfo ci) {
+        if (!dev.horizonlab.platform121.Loader121.headless()) return;
         ci.cancel();
     }
 
     @Inject(method = "release", at = @At("HEAD"), cancellable = true)
     private void horizon$release(ResourceLocation name, CallbackInfo ci) {
+        if (!dev.horizonlab.platform121.Loader121.headless()) return;
         ci.cancel();
     }
 }

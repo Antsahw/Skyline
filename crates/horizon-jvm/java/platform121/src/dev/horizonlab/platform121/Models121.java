@@ -76,21 +76,22 @@ final class Models121 {
         }
         var resources = Resources121.manager();
         var executor = net.minecraft.Util.backgroundExecutor();
-        var blockModels = dev.horizonlab.platform121.mixin.ModelManagerAccess.horizon$loadBlockModels(resources, executor).join();
-        var blockStates = dev.horizonlab.platform121.mixin.ModelManagerAccess.horizon$loadBlockStates(resources, executor).join();
-        // Fabric's model loading: its plugins are prepared as a real reload prepares them, and its
-        // ModelBakery hooks read them here.
-        var plugins = net.fabricmc.fabric.impl.client.model.loading.ModelLoadingPluginManager.CURRENT_PLUGINS;
-        plugins.set(net.fabricmc.fabric.impl.client.model.loading.ModelLoadingPluginManager.preparePlugins(resources, executor).join());
-        ModelBakery bakery;
-        try {
-            bakery = new ModelBakery(client.getBlockColors(), net.minecraft.util.profiling.InactiveProfiler.INSTANCE,
-                    blockModels, blockStates);
-            bakery.bakeModels((location, material) -> Sprites121.bakeSprite(material));
-        } finally {
-            plugins.remove();
+        // The loader's model hooks (Fabric's plugins, prepared as a real reload prepares them),
+        // read by its ModelBakery hooks here; a loader whose client baked them already gives them.
+        Map<ModelResourceLocation, BakedModel> baked = Loader121.get().bakedModels();
+        if (baked == null) {
+            var blockModels = dev.horizonlab.platform121.mixin.ModelManagerAccess.horizon$loadBlockModels(resources, executor).join();
+            var blockStates = dev.horizonlab.platform121.mixin.ModelManagerAccess.horizon$loadBlockStates(resources, executor).join();
+            ModelBakery bakery;
+            try (var hooks = Loader121.get().beginBaking(resources, executor)) {
+                bakery = new ModelBakery(client.getBlockColors(), net.minecraft.util.profiling.InactiveProfiler.INSTANCE,
+                        blockModels, blockStates);
+                bakery.bakeModels((location, material) -> Sprites121.bakeSprite(material));
+            } catch (Exception e) {
+                throw e instanceof RuntimeException r ? r : new IllegalStateException(e);
+            }
+            baked = bakery.getBakedTopLevelModels();
         }
-        Map<ModelResourceLocation, BakedModel> baked = bakery.getBakedTopLevelModels();
         topLevel = baked;
         if (client.getModelManager() == null) {
             var manager = Mirror121.make(net.minecraft.client.resources.model.ModelManager.class);
@@ -120,8 +121,7 @@ final class Models121 {
                 BakedModel model = baked.get(BlockModelShaper.stateToModelLocation(state));
                 if (model == null) continue;
                 models.put(state, model);
-                if (mod && model instanceof net.fabricmc.fabric.api.renderer.v1.model.FabricBakedModel fabric
-                        && !fabric.isVanillaAdapter()) {
+                if (mod && Loader121.get().drawnByCode(model)) {
                     drawnByCode.add(state);
                 }
             }
@@ -142,14 +142,12 @@ final class Models121 {
         BakedModel model = models.get(state);
         Capture capture = new Capture();
         if (model != null) {
-            var context = new net.fabricmc.fabric.impl.client.indigo.renderer.render.BlockRenderContext();
             var options = Screens121.minecraft().options;
             // Horizon lights and shades the quads itself: they come without ambient occlusion.
             Boolean ao = options == null ? null : options.ambientOcclusion().get();
             if (options != null) options.ambientOcclusion().set(false);
             try {
-                context.render(new View(level), model, state, pos, new PoseStack(), capture, false,
-                        RandomSource.create(), state.getSeed(pos), net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY);
+                Loader121.get().renderModel(new View(level), model, state, pos, capture, state.getSeed(pos));
             } catch (RuntimeException | LinkageError e) {
                 Throwable cause = e;
                 while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();

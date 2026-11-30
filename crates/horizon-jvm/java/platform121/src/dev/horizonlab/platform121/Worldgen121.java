@@ -43,15 +43,7 @@ public final class Worldgen121 {
         Registry<Biome> biomes = registries.registryOrThrow(Registries.BIOME);
         var before = snapshot(biomes);
         var spawnsBefore = spawns(biomes);
-        try {
-            Class<?> impl = Class.forName("net.fabricmc.fabric.impl.biome.modification.BiomeModificationImpl");
-            Object instance = impl.getField("INSTANCE").get(null);
-            impl.getMethod("finalizeWorldGen", RegistryAccess.class).invoke(instance, registries);
-        } catch (ClassNotFoundException e) {
-            // no Fabric API biome module: nothing to apply
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            System.out.println("Worldgen121: " + "the mods' biome modifications failed: " + e);
-        }
+        Loader121.get().finalizeBiomes(registries);
         var after = snapshot(biomes);
         var spawnsAfter = spawns(biomes);
         JsonObject spawnsAdded = new JsonObject();

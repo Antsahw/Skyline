@@ -1605,10 +1605,13 @@ fn runtime_sections() -> Vec<horizon_client::mod_list::RuntimeMods> {
             mods: jar_mods(&jars),
         });
     }
-    // Fabric 1.21.1's (`mods-java-fabric-1.21.1/`).
+    // Fabric 1.21.1's (`mods-java-fabric-1.21.1/`) and NeoForge 1.21.1's (`mods-java-neoforge-1.21.1/`).
     #[cfg(feature = "java-mods-121")]
-    {
-        let dir = Game::options_path().with_file_name(super::java_mods_121::DIR);
+    for (dir, title) in [
+        (super::java_mods_121::DIR, "horizon.mods.runtime.fabric_1_21_1"),
+        (super::java_mods_121::NEO_DIR, "horizon.mods.runtime.neoforge_1_21_1"),
+    ] {
+        let dir = Game::options_path().with_file_name(dir);
         let mut jars: Vec<_> = std::fs::read_dir(&dir)
             .into_iter()
             .flatten()
@@ -1618,7 +1621,7 @@ fn runtime_sections() -> Vec<horizon_client::mod_list::RuntimeMods> {
             .collect();
         jars.sort();
         sections.push(horizon_client::mod_list::RuntimeMods {
-            title: "horizon.mods.runtime.fabric_1_21_1".into(),
+            title: title.into(),
             mods: jar_mods(&jars),
         });
     }

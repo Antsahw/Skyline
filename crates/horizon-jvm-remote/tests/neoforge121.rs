@@ -5,46 +5,234 @@
 //!   python3 -I tools/java_bridge/fetch121neo.py && tools/java_bridge/build121neo.sh
 //!   cargo test -p horizon-jvm-remote --test neoforge121 -- --nocapture
 
+use horizon_jvm_remote::boot121::Runtime121;
+use horizon_jvm_remote::mirror120::World120;
 use horizon_jvm_remote::neoforge121::{self, NeoForge121};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-#[test]
-fn neoforge_1_21_1_boots_in_its_own_jvm_and_reports() {
-    let Some(cache) = std::env::var_os("HORIZON_121_CACHE")
+/// The install, the platform and a display, or `None` (and a note) without one of them.
+fn ready() -> Option<(PathBuf, PathBuf)> {
+    let cache = std::env::var_os("HORIZON_121_CACHE")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache/horizon-121")))
-        .map(|c| c.join("1.21.1"))
-    else {
-        return;
-    };
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache/horizon-121")))?
+        .join("1.21.1");
     let platform = cache.join("horizon/platform121-neoforge.jar");
     if !cache.join("neoforge/launch.json").exists() || !platform.exists() {
         eprintln!("no NeoForge install or platform: fetch121neo.py, build121neo.sh (skipping)");
-        return;
+        return None;
     }
     if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
         eprintln!("no display (skipping)");
-        return;
+        return None;
     }
+    Some((cache, platform))
+}
+
+fn start(name: &str) -> Option<(Runtime121, String)> {
+    let (cache, platform) = ready()?;
     let mods = std::env::var_os("HORIZON_NEO_MODS")
         .map(|d| neoforge121::mod_jars(&PathBuf::from(d)))
         .unwrap_or_default();
-    let game = std::env::temp_dir().join(format!("horizon-neo121-{}", std::process::id()));
+    let game = std::env::temp_dir().join(format!("horizon-neo121-{name}-{}", std::process::id()));
     let config = NeoForge121 {
         java: neoforge121::find_java(),
         install: cache,
-        game_dir: game.clone(),
+        game_dir: game,
         platform,
-        mods: mods.clone(),
+        mods,
         max_heap: "3G".into(),
         jvm_args: vec![],
         timeout: std::time::Duration::from_secs(600),
         log: Arc::new(|l: &str| println!("{l}")),
     };
     let started = std::time::Instant::now();
-    let (mut runtime, report) = neoforge121::start(&config).expect("NeoForge boots");
+    let booted = neoforge121::start(&config).expect("NeoForge boots");
     println!("booted in {:?}", started.elapsed());
+    Some(booted)
+}
+
+struct Fake {
+    blocks: HashMap<(i32, i32, i32), String>,
+    sounds: std::cell::RefCell<Vec<String>>,
+}
+
+impl World120 for Fake {
+    fn block_state(&self, _: &str, x: i32, y: i32, z: i32) -> Option<String> {
+        self.blocks.get(&(x, y, z)).cloned()
+    }
+
+    fn play_sound(&self, sound: &horizon_jvm_remote::mirror120::PlayedSound) {
+        self.sounds.borrow_mut().push(sound.sound.clone());
+    }
+}
+
+/// The same mirror calls as the Fabric child's (world121.rs), answered by NeoForge's game.
+#[test]
+fn neoforge_runs_the_mirror_in_horizons_world() {
+    let Some((mut runtime, report)) = start("mirror") else {
+        return;
+    };
+    let json: serde_json::Value = serde_json::from_str(&report).unwrap();
+    let mut blocks = HashMap::new();
+    blocks.insert(
+        (1, 64, 1),
+        "minecraft:lever[face=floor,facing=north,powered=false]".to_string(),
+    );
+    blocks.insert((5, 64, 5), "minecraft:farmland[moisture=7]".to_string());
+    blocks.insert((5, 65, 5), "minecraft:wheat[age=0]".to_string());
+    let delight = json["mods"]["farmersdelight"].is_object();
+    let pot = "farmersdelight:cooking_pot[facing=north,support=none,waterlogged=false]";
+    let stove = "farmersdelight:stove[facing=north,lit=false]";
+    if delight {
+        blocks.insert((12, 64, 0), pot.to_string());
+        blocks.insert((14, 64, 0), stove.to_string());
+    }
+    let world = Fake {
+        blocks,
+        sounds: Default::default(),
+    };
+    let overworld = "minecraft:overworld";
+    let (changed, outcome) = runtime
+        .place_in_world(&world, overworld, [0, 64, 0], "minecraft:stone")
+        .unwrap();
+    assert!(changed);
+    assert_eq!(outcome.set[0].state, "minecraft:stone");
+    let player = ("11111111-2222-3333-4444-555555555555", "Tester");
+    let used = runtime
+        .use_block_in_world(
+            &world,
+            player,
+            overworld,
+            [1, 64, 1],
+            1,
+            [1.5, 65.0, 1.5],
+            "minecraft:air",
+            0,
+            false,
+            None,
+        )
+        .unwrap();
+    assert!(used.result >= 1, "{used:?}");
+    assert!(
+        used.outcome.set[0].state.contains("powered=true"),
+        "{used:?}"
+    );
+    assert_eq!(*world.sounds.borrow(), ["minecraft:block.lever.click"]);
+    let (result, said, ran) = runtime
+        .command_in_world(
+            &world,
+            player,
+            overworld,
+            [0.0, 64.0, 0.0],
+            4,
+            "setblock 3 70 3 minecraft:stone",
+        )
+        .unwrap();
+    assert_eq!(result, 1, "{said:?}");
+    assert_eq!(ran.set[0].pos, [3, 70, 3]);
+    let mut grown = false;
+    for _ in 0..200 {
+        let (_, out) = runtime
+            .tick_blocks_in_world(&world, overworld, &[[5, 65, 5]], true)
+            .unwrap();
+        if out
+            .set
+            .iter()
+            .any(|s| s.state.starts_with("minecraft:wheat[age="))
+        {
+            grown = true;
+            break;
+        }
+    }
+    assert!(grown, "wheat never grew");
+    runtime.server_tick_in_world(&world, 100).unwrap();
+    // A mod's block, placed by its own code, when Create is among the mods.
+    if json["mods"]["create"].is_object() {
+        let (changed, outcome) = runtime
+            .place_in_world(&world, overworld, [8, 64, 8], "create:andesite_casing")
+            .unwrap();
+        assert!(changed, "{outcome:?}");
+        assert_eq!(outcome.set[0].state, "create:andesite_casing");
+        let (changed, outcome) = runtime
+            .place_in_world(&world, overworld, [9, 64, 8], "create:depot")
+            .unwrap();
+        assert!(changed, "{outcome:?}");
+    }
+    // Farmer's Delight: its pot comes with its block entity, opens its own menu, draws its own
+    // screen; its stove ticks.
+    if delight {
+        let (changed, outcome) = runtime
+            .place_in_world(&world, overworld, [12, 66, 0], pot)
+            .unwrap();
+        assert!(changed);
+        assert!(
+            outcome
+                .block_entities
+                .iter()
+                .any(|e| e.snbt.contains("farmersdelight:cooking_pot")),
+            "{outcome:?}"
+        );
+        let used = runtime
+            .use_block_in_world(
+                &world,
+                player,
+                overworld,
+                [12, 64, 0],
+                1,
+                [12.5, 65.0, 0.5],
+                "minecraft:air",
+                0,
+                false,
+                None,
+            )
+            .unwrap();
+        let menu = used
+            .menu
+            .clone()
+            .unwrap_or_else(|| panic!("the pot opened a menu: {used:?}"));
+        assert_eq!(menu.0, "farmersdelight:cooking_pot");
+        let none = horizon_jvm_remote::mirror120::inventory_json(&[]);
+        let frame = runtime
+            .screen_frame(
+                &world,
+                player.0,
+                &none,
+                [12.5, 65.0, 2.5],
+                (427, 240),
+                (10, 10),
+            )
+            .unwrap()
+            .expect("the pot has a screen");
+        assert!(frame.contains("farmersdelight"), "{frame}");
+        let (ticked, _) = runtime
+            .tick_block_entities_in_world(&world, overworld, &[[14, 64, 0]])
+            .unwrap();
+        assert_eq!(ticked, 1);
+    }
+    // The content facts, as the carry-over reads them.
+    let facts =
+        std::env::temp_dir().join(format!("horizon-neo121-facts-{}.json", std::process::id()));
+    let namespaces = runtime.facts(&facts).unwrap();
+    println!("facts: {namespaces}");
+    assert!(
+        std::fs::metadata(&facts)
+            .map(|m| m.len() > 1000)
+            .unwrap_or(false)
+    );
+    if json["mods"]["create"].is_object() {
+        assert!(namespaces.split(',').any(|n| n == "create"), "{namespaces}");
+    }
+    let _ = std::fs::remove_file(&facts);
+    runtime.stop();
+}
+
+#[test]
+fn neoforge_1_21_1_boots_in_its_own_jvm_and_reports() {
+    let Some((mut runtime, report)) = start("boot") else {
+        return;
+    };
     let json: serde_json::Value = serde_json::from_str(&report).expect("report is JSON");
     assert_eq!(json["loader"], "neoforge");
     for id in ["minecraft", "neoforge", "horizon_platform121"] {
@@ -69,5 +257,62 @@ fn neoforge_1_21_1_boots_in_its_own_jvm_and_reports() {
     );
     assert_eq!(runtime.call("ping").unwrap(), "pong");
     runtime.stop();
-    let _ = std::fs::remove_dir_all(&game);
+}
+
+/// NeoForge's mods carried over as content mods, as the game makes them (`content121::build`):
+/// their assets under their own namespaces. Needs `HORIZON_NEO_MODS` with Farmer's Delight.
+#[test]
+fn neoforge_mods_content_is_carried_with_its_assets() {
+    let Some(mods) = std::env::var_os("HORIZON_NEO_MODS").map(PathBuf::from) else {
+        eprintln!("HORIZON_NEO_MODS is not set (skipping)");
+        return;
+    };
+    let jars = neoforge121::mod_jars(&mods);
+    let Some((mut runtime, report)) = start("content") else {
+        return;
+    };
+    let json: serde_json::Value = serde_json::from_str(&report).unwrap();
+    let cache = std::env::temp_dir().join(format!("horizon-neo121-content-{}", std::process::id()));
+    let folders = horizon_jvm_remote::content121::build(&mut runtime, &jars, None, &cache, &|l| {
+        println!("{l}")
+    })
+    .unwrap();
+    runtime.stop();
+    println!("content folders: {folders:?}");
+    assert!(!folders.is_empty());
+    if json["mods"]["farmersdelight"].is_object() {
+        let all: Vec<String> = folders
+            .iter()
+            .flat_map(|f| walk(f))
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            all.iter().any(
+                |p| p.contains("farmersdelight") && p.ends_with("textures/gui/cooking_pot.png")
+            ),
+            "no Farmer's Delight textures"
+        );
+        assert!(
+            all.iter()
+                .any(|p| p.contains("farmersdelight") && p.ends_with("blockstates/stove.json")),
+            "no stove block state"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+fn walk(root: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    out
 }

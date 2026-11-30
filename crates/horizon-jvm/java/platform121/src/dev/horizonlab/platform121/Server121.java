@@ -42,10 +42,10 @@ final class Server121 {
 
     /** A level of the server loaded: Fabric's world load event, then (once) the server started. */
     static void levelLoaded(net.minecraft.server.level.ServerLevel level) {
-        fire("world load", () -> net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents.LOAD.invoker().onWorldLoad(server, level));
+        fire("world load", () -> Loader121.get().levelLoaded(server, level));
         if (!started) {
             started = true;
-            fire("server started", () -> net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.invoker().onServerStarted(server));
+            fire("server started", () -> Loader121.get().serverStarted(server));
             registerScreenCommands();
         }
     }
@@ -129,11 +129,23 @@ final class Server121 {
         var list = Mirror121.make(net.minecraft.server.dedicated.DedicatedPlayerList.class);
         var listAccess = (dev.horizonlab.platform121.mixin.PlayerListAccess) list;
         listAccess.horizon$setServer(access);
-        listAccess.horizon$setPlayers(new java.util.concurrent.CopyOnWriteArrayList<>());
+        var players = new java.util.concurrent.CopyOnWriteArrayList<net.minecraft.server.level.ServerPlayer>();
+        listAccess.horizon$setPlayers(players);
+        // A loader's own view of them (NeoForge's getPlayers reads its playersView): the same list.
+        for (var field : net.minecraft.server.players.PlayerList.class.getDeclaredFields()) {
+            if (field.getType() == java.util.List.class && !java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                try {
+                    field.setAccessible(true);
+                    if (field.get(list) == null) field.set(list, players);
+                } catch (ReflectiveOperationException | RuntimeException e) {
+                    System.out.println("[horizon-platform121] the player list's " + field.getName() + " can't be set: " + e);
+                }
+            }
+        }
         listAccess.horizon$setPlayersByUUID(new java.util.concurrent.ConcurrentHashMap<>());
         access.setPlayerList(list);
         server = access;
-        fire("server starting", () -> net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTING.invoker().onServerStarting(server));
+        fire("server starting", () -> Loader121.get().serverStarting(server));
     }
 
     /**
@@ -145,16 +157,9 @@ final class Server121 {
     private static java.util.List<net.minecraft.resources.RegistryDataLoader.RegistryData<?>> worldgenRegistries() {
         var all = new java.util.ArrayList<net.minecraft.resources.RegistryDataLoader.RegistryData<?>>(
                 net.minecraft.resources.RegistryDataLoader.WORLDGEN_REGISTRIES);
-        try {
-            var fabric = (java.util.List<net.minecraft.resources.RegistryDataLoader.RegistryData<?>>) Class
-                    .forName("net.fabricmc.fabric.impl.registry.sync.DynamicRegistriesImpl")
-                    .getMethod("getDynamicRegistries").invoke(null);
-            var keys = new java.util.HashSet<Object>();
-            for (var data : all) keys.add(keyOf(data));
-            for (var data : fabric) if (keys.add(keyOf(data))) all.add(data);
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            System.out.println("[horizon-platform121] the mods' data registries can't be listed: " + e);
-        }
+        var keys = new java.util.HashSet<Object>();
+        for (var data : all) keys.add(keyOf(data));
+        for (var data : Loader121.get().modWorldgenRegistries()) if (keys.add(keyOf(data))) all.add(data);
         return all;
     }
 

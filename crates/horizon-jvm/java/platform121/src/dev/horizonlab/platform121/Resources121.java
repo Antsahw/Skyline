@@ -31,9 +31,16 @@ final class Resources121 {
     /** Made on first use: the manager, its packs reloaded and the mods' listeners run. */
     static synchronized ReloadableResourceManager manager() {
         if (manager != null) return manager;
+        // A loader whose client has loaded (NeoForge's): its resources, reloaded with its mods' listeners.
+        var loaded = Loader121.get().clientResources();
+        if (loaded != null) {
+            ((dev.horizonlab.platform121.mixin.MinecraftAccess) Screens121.minecraft()).horizon$setResourceManager(loaded);
+            manager = loaded;
+            return loaded;
+        }
         List<RepositorySource> sources = new ArrayList<>();
         sources.add(new ClientPackSource(java.nio.file.Path.of("assets-index-unused"), new DirectoryValidator(path -> false)));
-        RepositorySource mods = fabricModPacks();
+        RepositorySource mods = Loader121.get().modPacks(PackType.CLIENT_RESOURCES);
         if (mods != null) sources.add(mods);
         PackRepository repository = new PackRepository(sources.toArray(new RepositorySource[0]));
         repository.reload();
@@ -45,7 +52,7 @@ final class Resources121 {
         List<PackResources> packs = repository.openAllSelected();
         var resources = new ReloadableResourceManager(PackType.CLIENT_RESOURCES);
         int listeners = 0;
-        for (PreparableReloadListener listener : fabricListeners()) {
+        for (PreparableReloadListener listener : Loader121.get().clientReloadListeners()) {
             resources.registerReloadListener(listener);
             listeners++;
         }
@@ -65,46 +72,5 @@ final class Resources121 {
         ((dev.horizonlab.platform121.mixin.MinecraftAccess) client).horizon$setResourceManager(resources);
         manager = resources;
         return resources;
-    }
-
-    private static RepositorySource fabricModPacks() {
-        try {
-            Class<?> creator = Class.forName("net.fabricmc.fabric.impl.resource.loader.ModResourcePackCreator");
-            return (RepositorySource) creator.getConstructor(PackType.class).newInstance(PackType.CLIENT_RESOURCES);
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            System.out.println("Resources121: the mods' client packs can't be listed: " + e);
-            return null;
-        }
-    }
-
-    /** What the mods registered with Fabric API for client reloads, in the order it sorts them. */
-    @SuppressWarnings("unchecked")
-    private static List<PreparableReloadListener> fabricListeners() {
-        List<PreparableReloadListener> out = new ArrayList<>();
-        try {
-            Class<?> helper = Class.forName("net.fabricmc.fabric.impl.resource.loader.ResourceManagerHelperImpl");
-            Object instance = helper.getMethod("get", PackType.class).invoke(null, PackType.CLIENT_RESOURCES);
-            Field added = helper.getDeclaredField("addedListeners");
-            added.setAccessible(true);
-            for (Object l : (Set<Object>) added.get(instance)) out.add((PreparableReloadListener) l);
-            Field factories = helper.getDeclaredField("listenerFactories");
-            factories.setAccessible(true);
-            Class<?> factoryType = Class.forName("net.fabricmc.fabric.impl.resource.loader.ResourceManagerHelperImpl$ListenerFactory");
-            var get = factoryType.getMethod("get", net.minecraft.core.HolderLookup.Provider.class);
-            get.setAccessible(true);
-            for (Object factory : (Set<Object>) factories.get(instance)) {
-                try {
-                    out.add((PreparableReloadListener) get.invoke(factory, Server121.registries()));
-                } catch (ReflectiveOperationException e) {
-                    System.out.println("Resources121: a mod's reload listener didn't build: " + e);
-                }
-            }
-            var sorted = (List<PreparableReloadListener>) helper.getMethod("sort", PackType.class, List.class)
-                    .invoke(null, PackType.CLIENT_RESOURCES, new ArrayList<>(out));
-            return sorted;
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            System.out.println("Resources121: the mods' reload listeners can't be listed: " + e);
-            return out;
-        }
     }
 }

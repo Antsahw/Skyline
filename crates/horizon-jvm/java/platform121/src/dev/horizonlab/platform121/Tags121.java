@@ -43,7 +43,7 @@ final class Tags121 {
         List<RepositorySource> sources = new ArrayList<>();
         // 1.21 checks the packs' folders with a DirectoryValidator: nothing is held back here.
         sources.add(new ServerPacksSource(new DirectoryValidator(path -> false)));
-        RepositorySource mods = fabricModPacks();
+        RepositorySource mods = Loader121.get().modPacks(PackType.SERVER_DATA);
         if (mods != null) sources.add(mods);
         PackRepository repository = new PackRepository(sources.toArray(new RepositorySource[0]));
         repository.reload();
@@ -61,18 +61,4 @@ final class Tags121 {
         return loader.loadAndBuild(resources);
     }
 
-    /**
-     * Fabric API's source of the mods' own data packs (its resource loader adds it to the game's
-     * pack repositories); {@code null} without Fabric API. Fabric's class, reached by name: the
-     * platform compiles against Minecraft alone.
-     */
-    private static RepositorySource fabricModPacks() {
-        try {
-            Class<?> creator = Class.forName("net.fabricmc.fabric.impl.resource.loader.ModResourcePackCreator");
-            return (RepositorySource) creator.getConstructor(PackType.class).newInstance(PackType.SERVER_DATA);
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            System.out.println("[horizon-platform121] the mods' data packs can't be listed: " + e);
-            return null;
-        }
-    }
 }

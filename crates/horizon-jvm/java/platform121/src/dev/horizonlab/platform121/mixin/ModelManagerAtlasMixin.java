@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public class ModelManagerAtlasMixin {
     @Inject(method = "getAtlas", at = @At("HEAD"), cancellable = true)
     private void horizon$atlas(ResourceLocation name, CallbackInfoReturnable<TextureAtlas> cir) {
+        if (!dev.horizonlab.platform121.Loader121.headless()) return;
         cir.setReturnValue(ATLASES.computeIfAbsent(name, n -> {
             TextureAtlas atlas = Mirror121.make(TextureAtlas.class);
             ((TextureAtlasAccess) atlas).horizon$setLocation(n);

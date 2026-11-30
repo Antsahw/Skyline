@@ -1,6 +1,7 @@
 // game-module-cfg: feature = "java-mods-121"
 //! Fabric 1.21.1 mods (docs/java-bridge-121.md): when `mods-java-fabric-1.21.1/` beside `options.txt` holds
-//! jars, their blocks, items and assets become content mods the game loads like any other. The jars
+//! jars (or, without them, NeoForge 1.21.1's `mods-java-neoforge-1.21.1/`: the runtime is then
+//! NeoForge's own game, horizon-jvm-remote's `neoforge121`, with the same platform calls), their blocks, items and assets become content mods the game loads like any other. The jars
 //! run unmodified in a JVM of their own (horizon-jvm-remote's `boot121`), which writes what they
 //! register (`content121`); the result is cached under the jars' stamp. The runtime stays up after
 //! (or starts beside the game's start when the content came from the cache) for the mods' code to
@@ -20,6 +21,23 @@ use std::time::Duration;
 
 /// The folder beside `options.txt` that holds the 1.21.1 Fabric mods.
 pub(in crate::game) const DIR: &str = "mods-java-fabric-1.21.1";
+
+/// The folder beside `options.txt` that holds the NeoForge 1.21.1 mods.
+pub(in crate::game) const NEO_DIR: &str = horizon_jvm_remote::neoforge121::MODS_FOLDER;
+
+/// The loader the 1.21.1 runtime runs: one runtime at a time for now, Fabric's when its folder
+/// has jars, else NeoForge's (docs/java-bridge-121.md, M7: both at once is the next step).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Loader121 {
+    Fabric,
+    NeoForge,
+}
+
+static LOADER: Mutex<Loader121> = Mutex::new(Loader121::Fabric);
+
+fn loader() -> Loader121 {
+    *LOADER.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// The running 1.21.1 runtime, once booted.
 static RUNTIME: Mutex<Option<Runtime121>> = Mutex::new(None);
@@ -274,7 +292,10 @@ pub(in crate::game) fn owns(id: &str) -> bool {
 }
 
 fn dir() -> PathBuf {
-    super::Game::options_path().with_file_name(DIR)
+    super::Game::options_path().with_file_name(match loader() {
+        Loader121::Fabric => DIR,
+        Loader121::NeoForge => NEO_DIR,
+    })
 }
 
 fn jars(dir: &Path) -> Vec<PathBuf> {
@@ -303,11 +324,17 @@ fn install() -> PathBuf {
 }
 
 fn home() -> PathBuf {
-    super::mods::horizon_cache().join("java-121-fabric")
+    super::mods::horizon_cache().join(match loader() {
+        Loader121::Fabric => "java-121-fabric",
+        Loader121::NeoForge => "java-121-neoforge",
+    })
 }
 
 fn platform_jar() -> PathBuf {
-    install().join("horizon/platform121.jar")
+    install().join(match loader() {
+        Loader121::Fabric => "horizon/platform121.jar",
+        Loader121::NeoForge => "horizon/platform121-neoforge.jar",
+    })
 }
 
 /// What the content cache is stamped with: the jars and the bridge's platform jar.
@@ -326,6 +353,25 @@ fn start(dir: &Path, home: &Path) -> Result<(Runtime121, String), String> {
         ));
     }
     let platform = platform_jar();
+    if loader() == Loader121::NeoForge {
+        if !install.join("neoforge/launch.json").exists() || !platform.exists() {
+            return Err(format!(
+                "no NeoForge 1.21.1 install or no {} (run tools/java_bridge/fetch121neo.py, then build121.sh and build121neo.sh)",
+                platform.display()
+            ));
+        }
+        return horizon_jvm_remote::neoforge121::start(&horizon_jvm_remote::neoforge121::NeoForge121 {
+            java: horizon_jvm_remote::neoforge121::find_java(),
+            install,
+            game_dir: home.join("game"),
+            platform,
+            mods: jars(dir),
+            max_heap: "3G".into(),
+            jvm_args: Vec::new(),
+            timeout: Duration::from_secs(900),
+            log: Arc::new(|line: &str| log::info!("{line}")),
+        });
+    }
     if !platform.exists() {
         return Err(format!(
             "no {} (run tools/java_bridge/build121.sh)",
@@ -409,11 +455,26 @@ fn remember_namespaces(folders: &[PathBuf]) {
 /// `base` (the prepared tables): read back from the cache when the jars are the ones they were
 /// made from, else made now with the 1.21.1 runtime (which then stays up).
 pub(in crate::game) fn content(base: &Path) -> Vec<PathBuf> {
+    let options = super::Game::options_path();
+    let fabric = jars(&options.with_file_name(DIR));
+    let neoforge = jars(&options.with_file_name(NEO_DIR));
+    let chosen = if !fabric.is_empty() {
+        if !neoforge.is_empty() {
+            log::warn!(
+                "1.21.1 mods: {NEO_DIR}/ is left out: Fabric 1.21.1's and NeoForge 1.21.1's mods don't run together yet"
+            );
+        }
+        Loader121::Fabric
+    } else {
+        Loader121::NeoForge
+    };
+    *LOADER.lock().unwrap_or_else(|e| e.into_inner()) = chosen;
     let dir = dir();
     let jars = jars(&dir);
     if jars.is_empty() {
         return Vec::new();
     }
+    log::info!("1.21.1 mods: {} jar(s) for {chosen:?}", jars.len());
     let home = home();
     let cache = home.join("content");
     let resources = base.to_path_buf();

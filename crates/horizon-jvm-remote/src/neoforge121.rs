@@ -118,7 +118,7 @@ pub fn start(config: &NeoForge121) -> Result<(Runtime121, String), String> {
         gives_up: Some(child::crash_report),
     };
     let child = child::spawn(&child_config)?;
-    let mut runtime = Runtime121::over(Runtime120 {
+    let mut runtime = Runtime121::over_neoforge(Runtime120 {
         child,
         log: config.log.clone(),
         // A ModLauncher game, as Forge 1.20.1's (Loader is the 1.20.1 runtimes' own list).

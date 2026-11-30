@@ -14,6 +14,7 @@ public abstract class GuiSpriteManagerMixin {
     @Inject(method = "getSprite(Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraft/client/renderer/texture/TextureAtlasSprite;",
             at = @At("HEAD"), cancellable = true)
     private void horizon$sprite(ResourceLocation name, CallbackInfoReturnable<TextureAtlasSprite> cir) {
+        if (!dev.horizonlab.platform121.Loader121.headless()) return;
         cir.setReturnValue(dev.horizonlab.platform121.Sprites121.gui(name));
     }
 }

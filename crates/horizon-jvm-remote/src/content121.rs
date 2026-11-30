@@ -13,11 +13,11 @@
 //! resource packs, world generation as a data pack): the 1.21.1 mirror has not got those calls.
 
 use crate::boot121::Runtime121;
-use crate::wire::Value;
 use crate::content120::{
-    BLOCK_TINTS, LOOT_ADDED, carried, creative_tabs, entries_crc, foods, biome_modifiers, item_tints, spawn_eggs, mob_effects, nested_jars,
-    trades, vanilla_as_in_26_3, code_items,
+    BLOCK_TINTS, LOOT_ADDED, biome_modifiers, carried, code_items, creative_tabs, entries_crc,
+    foods, item_tints, mob_effects, nested_jars, spawn_eggs, trades, vanilla_as_in_26_3,
 };
+use crate::wire::Value;
 use std::path::{Path, PathBuf};
 
 /// The version of what this module writes: bump it when the facts or the carry-over change.
@@ -85,10 +85,15 @@ pub fn build(
         let bytes = std::fs::read(jar).map_err(|e| format!("{}: {e}", jar.display()))?;
         nested_jars(&bytes, &mods, 4);
     }
+    let loader = if runtime.is_neoforge() {
+        serde_json::json!({"uid": "net.neoforged", "version": "21.1.268"})
+    } else {
+        serde_json::json!({"uid": "net.fabricmc.fabric-loader", "version": "0.20.1"})
+    };
     let pack = serde_json::json!({
         "components": [
             {"uid": "net.minecraft", "version": crate::boot121::MINECRAFT},
-            {"uid": "net.fabricmc.fabric-loader", "version": "0.20.1"},
+            loader,
         ]
     });
     std::fs::write(instance.join("mmc-pack.json"), pack.to_string())
@@ -146,10 +151,15 @@ pub fn build(
                     added.len()
                 ));
             }
-            std::fs::write(cache.join(LOOT_ADDED), serde_json::to_vec(&added).unwrap_or_default())
-                .map_err(|e| format!("{LOOT_ADDED}: {e}"))?;
+            std::fs::write(
+                cache.join(LOOT_ADDED),
+                serde_json::to_vec(&added).unwrap_or_default(),
+            )
+            .map_err(|e| format!("{LOOT_ADDED}: {e}"))?;
         }
-        Err(e) => log(format!("1.21.1 mods' content: their loot pools were not read: {e}")),
+        Err(e) => log(format!(
+            "1.21.1 mods' content: their loot pools were not read: {e}"
+        )),
     }
     // Their spawn eggs, drawn as 1.21.1 draws them (26.3 has no template egg).
     let textures = cache.join("spawn_egg");
@@ -165,7 +175,9 @@ pub fn build(
                 ));
             }
         }
-        Err(e) => log(format!("1.21.1 mods' content: their spawn eggs were not read: {e}")),
+        Err(e) => log(format!(
+            "1.21.1 mods' content: their spawn eggs were not read: {e}"
+        )),
     }
     // The mods' Fabric biome changes, as NeoForge biome modifiers in the carried mods.
     match runtime.call_with("biomeChanges", &[]) {
@@ -177,7 +189,9 @@ pub fn build(
                 ));
             }
         }
-        Err(e) => log(format!("1.21.1 mods' content: their biome changes were not read: {e}")),
+        Err(e) => log(format!(
+            "1.21.1 mods' content: their biome changes were not read: {e}"
+        )),
     }
     // Their items drawn by code (shields, chests as items), as models made of flat elements.
     let drawn = cache.join("code_items");
@@ -195,13 +209,17 @@ pub fn build(
                 ));
             }
         }
-        Err(e) => log(format!("1.21.1 mods' content: their code-drawn items were not read: {e}")),
+        Err(e) => log(format!(
+            "1.21.1 mods' content: their code-drawn items were not read: {e}"
+        )),
     }
     // The colours the mods tint their blocks and items with (Fabric's ColorProviderRegistry).
     match runtime.call_with("blockTints", &[]) {
         Ok(tints) => std::fs::write(cache.join(BLOCK_TINTS), tints)
             .map_err(|e| format!("{BLOCK_TINTS}: {e}"))?,
-        Err(e) => log(format!("1.21.1 mods' content: their block tints were not read: {e}")),
+        Err(e) => log(format!(
+            "1.21.1 mods' content: their block tints were not read: {e}"
+        )),
     }
     match runtime.call_with("itemTints", &[]) {
         Ok(tints) => {
@@ -212,7 +230,9 @@ pub fn build(
                 ));
             }
         }
-        Err(e) => log(format!("1.21.1 mods' content: their item tints were not read: {e}")),
+        Err(e) => log(format!(
+            "1.21.1 mods' content: their item tints were not read: {e}"
+        )),
     }
     let _ = std::fs::remove_dir_all(&instance);
     std::fs::write(cache.join("stamp"), stamp(jars)).map_err(|e| format!("stamp: {e}"))?;

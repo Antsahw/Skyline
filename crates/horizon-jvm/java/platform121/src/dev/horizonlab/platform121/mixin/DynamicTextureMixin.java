@@ -11,6 +11,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class DynamicTextureMixin {
     @Inject(method = "upload", at = @At("HEAD"), cancellable = true)
     private void horizon$upload(CallbackInfo ci) {
+        if (!dev.horizonlab.platform121.Loader121.headless()) return;
         ci.cancel();
     }
 }

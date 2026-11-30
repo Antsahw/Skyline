@@ -17,12 +17,14 @@ public abstract class RenderSystemMixin {
     @Inject(method = {"assertOnRenderThread()V", "assertOnRenderThreadOrInit()V"},
             at = @At("HEAD"), cancellable = true)
     private static void horizon$anyThread(CallbackInfo ci) {
+        if (!dev.horizonlab.platform121.Loader121.headless()) return;
         ci.cancel();
     }
 
     @Inject(method = "recordRenderCall(Lcom/mojang/blaze3d/pipeline/RenderCall;)V",
             at = @At("HEAD"), cancellable = true)
     private static void horizon$noQueue(CallbackInfo ci) {
+        if (!dev.horizonlab.platform121.Loader121.headless()) return;
         ci.cancel();
     }
 }

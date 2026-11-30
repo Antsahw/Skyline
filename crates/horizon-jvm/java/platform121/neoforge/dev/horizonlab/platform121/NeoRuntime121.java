@@ -21,9 +21,54 @@ final class NeoRuntime121 implements RemoteRuntime {
             case "start":
             case "report":
                 return new Object[] {report()};
+            case "facts":
+                // The mods' content for Horizon (Content121): the facts file the carry-over reads.
+                return new Object[] {Content121.exportFacts((String) args[0])};
+            case "standalone":
+                // Tests: the mirror keeps its own blocks, no Horizon behind it.
+                Mirror121.standalone = true;
+                return new Object[] {"ok"};
             default:
-                throw new UnsupportedOperationException(method);
+                return mirror(method, args);
         }
+    }
+
+    private boolean hooked;
+
+    /** Mirror121's method of that name, as Boot121 calls it: the arguments as it takes them. */
+    private Object[] mirror(String method, Object[] args) throws Exception {
+        if (!hooked) {
+            Mirror121.call = dev.horizonlab.bridge.remote.Host::call;
+            Mirror121.event = dev.horizonlab.bridge.remote.Host::event;
+            hooked = true;
+        }
+        for (var m : Mirror121.class.getMethods()) {
+            if (m.getName().equals(method) && m.getParameterCount() == args.length
+                    && java.lang.reflect.Modifier.isStatic(m.getModifiers())) {
+                Object[] converted = new Object[args.length];
+                Class<?>[] types = m.getParameterTypes();
+                for (int i = 0; i < args.length; i++) converted[i] = convert(args[i], types[i]);
+                try {
+                    return (Object[]) m.invoke(null, converted);
+                } catch (java.lang.reflect.InvocationTargetException e) {
+                    var trace = new java.io.StringWriter();
+                    e.getCause().printStackTrace(new java.io.PrintWriter(trace));
+                    trace.toString().lines().limit(25).forEach(l -> dev.horizonlab.bridge.remote.Host.log("Mirror121." + method + ": " + l));
+                    throw e.getCause() instanceof Exception x ? x : e;
+                }
+            }
+        }
+        throw new UnsupportedOperationException("Mirror121." + method + "/" + args.length);
+    }
+
+    /** A wire value as a parameter: the wire's ints for booleans and doubles too. */
+    private static Object convert(Object v, Class<?> type) {
+        if (type == boolean.class) return v instanceof Boolean b ? b : ((Number) v).intValue() != 0;
+        if (type == double.class) return ((Number) v).doubleValue();
+        if (type == float.class) return ((Number) v).floatValue();
+        if (type == int.class) return ((Number) v).intValue();
+        if (type == long.class) return ((Number) v).longValue();
+        return v;
     }
 
     /** The loader, the mods (id -> {version, name}), the registries (Report121's sections). */

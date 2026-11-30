@@ -22,8 +22,8 @@ import net.minecraft.server.level.ServerPlayer;
  * it), and what that client half sends back ({@link #receive}) is decoded with the mod's codec and
  * handed to the receiver the mod registered, as a server's packet listener would.
  */
-final class Packets121 {
-    private Packets121() {}
+final class FabricPackets121 {
+    private FabricPackets121() {}
 
     /** A packet a mod sent {@code player}: only custom payloads travel; the rest is Horizon's own. */
     @SuppressWarnings({"unchecked", "rawtypes"})

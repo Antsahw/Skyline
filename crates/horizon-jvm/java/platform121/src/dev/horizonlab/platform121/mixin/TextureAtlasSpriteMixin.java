@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class TextureAtlasSpriteMixin {
     @Inject(method = "getSprite", at = @At("HEAD"), cancellable = true)
     private void horizon$sprite(ResourceLocation name, CallbackInfoReturnable<TextureAtlasSprite> cir) {
+        if (!dev.horizonlab.platform121.Loader121.headless()) return;
         var location = ((TextureAtlas) (Object) this).location();
         if (location != null) cir.setReturnValue(Sprites121.atlas(location).apply(name));
     }

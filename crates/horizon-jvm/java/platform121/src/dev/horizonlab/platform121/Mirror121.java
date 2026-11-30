@@ -138,9 +138,38 @@ public final class Mirror121 {
     @SuppressWarnings("unchecked")
     public static <T> T make(Class<T> type) {
         try {
-            return (T) unsafe().allocateInstance(type);
+            T made = (T) unsafe().allocateInstance(type);
+            loaderFields(made);
+            return made;
         } catch (InstantiationException e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * The fields a loader patched into the game's classes, which an allocated object has no
+     * initializer for (NeoForge's ServerLevel.capListenerHolder): each one of the loader's own
+     * types that can be made without arguments, made. Nothing under Fabric, which adds none.
+     */
+    @SuppressWarnings("deprecation")
+    private static void loaderFields(Object made) {
+        for (Class<?> c = made.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Field field : c.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()
+                        || !field.getType().getName().startsWith("net.neoforged.")) continue;
+                try {
+                    var unsafe = unsafe();
+                    long offset = unsafe.objectFieldOffset(field);
+                    if (unsafe.getObject(made, offset) != null) continue;
+                    var constructor = field.getType().getDeclaredConstructor();
+                    constructor.setAccessible(true);
+                    unsafe.putObject(made, offset, constructor.newInstance());
+                } catch (NoSuchMethodException e) {
+                    // needs arguments: left null
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                    System.err.println("Mirror121: " + c.getSimpleName() + "." + field.getName() + " can't be made: " + e);
+                }
+            }
         }
     }
 
@@ -401,9 +430,9 @@ public final class Mirror121 {
     private static final java.util.List<String> EMITTED = new java.util.ArrayList<>();
 
     /** An event for Horizon, applied after the call. */
-    /** A packet a mod sent a mirror player (Packets121). */
+    /** A packet a mod sent a mirror player (the loader's payloads: Loader121.sent). */
     public static void sentToPlayer(net.minecraft.server.level.ServerPlayer player, net.minecraft.network.protocol.Packet<?> packet) {
-        Packets121.sent(player, packet);
+        Loader121.get().sent(player, packet);
     }
 
     /**
@@ -414,7 +443,7 @@ public final class Mirror121 {
         begin0();
         var level = level(dimension);
         var player = player(uuid, name, level);
-        boolean taken = Packets121.receive(player, channel, body);
+        boolean taken = Loader121.get().receive(player, channel, body);
         finish();
         return new Object[] {String.valueOf(taken)};
     }
@@ -796,7 +825,7 @@ public final class Mirror121 {
     private static void onLoad(BlockEntity entity) {
         try {
             if (entity.getLevel() instanceof ServerLevel server) {
-                net.fabricmc.fabric.api.event.lifecycle.v1.ServerBlockEntityEvents.BLOCK_ENTITY_LOAD.invoker().onLoad(entity, server);
+                Loader121.get().blockEntityLoaded(entity, server);
             }
         } catch (RuntimeException | LinkageError e) {
             System.err.println("Mirror121: the block entity at " + entity.getBlockPos().toShortString() + " failed to load: " + e);
@@ -940,8 +969,7 @@ public final class Mirror121 {
             Server121.server().getPlayerList().getPlayers().add(player);
             // As a player who joined: mods' JOIN listeners (a welcome packet, per-player state).
             var joined = player;
-            Server121.fire("player join", () -> net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.invoker()
-                    .onPlayReady(joined.connection, Packets121.sender(joined), Server121.server()));
+            Server121.fire("player join", () -> Loader121.get().playerJoined(Server121.server(), joined));
         }
         if (player.level() != level) player.setServerLevel(level);
         return player;
@@ -1000,8 +1028,7 @@ public final class Mirror121 {
         ServerLevel level = level(dimension);
         var player = player(uuid, name, level);
         player.gameMode.changeGameModeForPlayer(creative ? net.minecraft.world.level.GameType.CREATIVE : net.minecraft.world.level.GameType.SURVIVAL);
-        net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.AFTER.invoker()
-                .afterBlockBreak(level, player, new BlockPos(x, y, z), state(state), null);
+        Loader121.get().afterBreak(level, player, new BlockPos(x, y, z), state(state));
         finish();
         return new Object[] {"true"};
     }
@@ -1367,7 +1394,7 @@ public final class Mirror121 {
 
     /** A payload the mods' client half sends (the mixin on ClientPlayNetworking.send). */
     public static void clientSend(net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) {
-        Packets121.clientSend(payload);
+        Loader121.get().clientSend(payload);
     }
 
     /** The mods' items drawn by their code (Render121.drawItems): {json}, textures into `dir`. */
@@ -1385,12 +1412,12 @@ public final class Mirror121 {
         }
     }
 
-    /** A payload for the mods' client half (Packets121.clientReceive): whether a receiver took it. */
+    /** A payload for the mods' client half (Loader121.clientReceive): whether a receiver took it. */
     public static Object[] clientPacket(String uuid, String channel, byte[] body) {
         begin0();
         try {
             Screens121.clientFor(PLAYERS.get(java.util.UUID.fromString(uuid)));
-            return new Object[] {String.valueOf(Packets121.clientReceive(channel, body))};
+            return new Object[] {String.valueOf(Loader121.get().clientReceive(channel, body))};
         } catch (RuntimeException | LinkageError e) {
             System.out.println("Mirror121: a client receiver of " + channel + " failed: " + e);
             return new Object[] {"false"};
@@ -1585,13 +1612,14 @@ public final class Mirror121 {
         begin0();
         var server = Server121.server();
         Server121.worldData.setGameTime(gameTime);
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.START_SERVER_TICK.invoker().onStartTick(server);
+        var loader = Loader121.get();
+        loader.serverTickStart(server);
         for (var level : new java.util.ArrayList<>(SERVER_LEVELS.values())) {
-            net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.START_WORLD_TICK.invoker().onStartTick(level);
+            loader.levelTickStart(level);
             runDueTicks(level, gameTime);
-            net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_WORLD_TICK.invoker().onEndTick(level);
+            loader.levelTickEnd(level);
         }
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(server);
+        loader.serverTickEnd(server);
         // The players with a key down or a click waiting: a client tick each (the mods' keys).
         Keys121.tick(new java.util.HashMap<>(PLAYERS));
         finish();
@@ -1747,20 +1775,15 @@ public final class Mirror121 {
             if (block.isAir()) continue;
             String still = null, flow = null;
             int tint = -1;
-            try {
-                Class<?> r = Class.forName("net.fabricmc.fabric.api.client.render.fluid.v1.FluidRenderHandlerRegistry");
-                Object handler = r.getMethod("get", net.minecraft.world.level.material.Fluid.class)
-                        .invoke(r.getField("INSTANCE").get(null), fluid);
-                if (System.getenv("HORIZON_FLUID_DEBUG") != null) System.err.println("Mirror121: fluid " + BuiltInRegistries.FLUID.getKey(fluid) + " handler " + (handler == null ? null : handler.getClass()));
-                if (handler != null) {
-                    still = fieldId(handler, "stillTexture");
-                    flow = fieldId(handler, "flowingTexture");
-                    String t = fieldId(handler, "tint");
-                    if (t != null && !t.equals("null")) tint = Integer.parseInt(t);
+            String[] said = Loader121.get().fluidLook(fluid);
+            if (said != null) {
+                still = said[0];
+                flow = said[1];
+                try {
+                    if (said[2] != null && !said[2].equals("null")) tint = Integer.parseInt(said[2]);
+                } catch (NumberFormatException e) {
+                    // not a number: no tint
                 }
-            } catch (Throwable t) {
-                System.err.println("Mirror121: the look of fluid " + BuiltInRegistries.FLUID.getKey(fluid) + ": " + t);
-                still = null;
             }
             if (still == null || still.equals("null") || flow == null) {
                 // A fluid's own settings (Reborn Core's getFluidSettings).
@@ -1783,7 +1806,7 @@ public final class Mirror121 {
         return new Object[] {out.toString()};
     }
 
-    private static String fieldId(Object on, String name) {
+    static String fieldId(Object on, String name) {
         for (Class<?> c = on.getClass(); c != null; c = c.getSuperclass()) {
             try {
                 var f = c.getDeclaredField(name);

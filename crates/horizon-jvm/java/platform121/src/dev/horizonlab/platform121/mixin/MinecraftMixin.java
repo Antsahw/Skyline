@@ -16,11 +16,13 @@ public abstract class MinecraftMixin {
             at = @At("HEAD"), cancellable = true)
     private void horizon$atlas(ResourceLocation atlas,
             CallbackInfoReturnable<Function<ResourceLocation, TextureAtlasSprite>> cir) {
+        if (!dev.horizonlab.platform121.Loader121.headless()) return;
         cir.setReturnValue(dev.horizonlab.platform121.Sprites121.atlas(atlas));
     }
 
     @Inject(method = "getGuiSprites()Lnet/minecraft/client/gui/GuiSpriteManager;", at = @At("HEAD"), cancellable = true)
     private void horizon$guiSprites(CallbackInfoReturnable<net.minecraft.client.gui.GuiSpriteManager> cir) {
+        if (!dev.horizonlab.platform121.Loader121.headless()) return;
         cir.setReturnValue(dev.horizonlab.platform121.Sprites121.guiManager());
     }
 }

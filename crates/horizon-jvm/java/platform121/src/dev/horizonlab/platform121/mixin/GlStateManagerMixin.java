@@ -97,6 +97,7 @@ public abstract class GlStateManagerMixin {
             "_readPixels(IIIIIIJ)V"
     }, at = @At("HEAD"), cancellable = true)
     private static void horizon$noGl(CallbackInfo ci) {
+        if (!dev.horizonlab.platform121.Loader121.headless()) return;
         ci.cancel();
     }
 }

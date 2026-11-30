@@ -150,6 +150,7 @@ pub fn start(config: &Fabric120) -> Result<(Runtime121, String), String> {
             loader: Loader::Fabric,
         },
         states: None,
+        neoforge: false,
     };
     let report = runtime.call("start")?;
     Ok((runtime, report))
@@ -159,15 +160,23 @@ pub fn start(config: &Fabric120) -> Result<(Runtime121, String), String> {
 pub struct Runtime121 {
     inner: Runtime120,
     pub(crate) states: Option<crate::states121::States121>,
+    /// Whether the game is NeoForge's (`neoforge121`), not Fabric's.
+    pub(crate) neoforge: bool,
 }
 
 impl Runtime121 {
-    /// A runtime over a child some loader's game started (NeoForge's: `neoforge121`).
-    pub(crate) fn over(inner: Runtime120) -> Runtime121 {
+    /// A runtime over the child NeoForge's game started (`neoforge121`).
+    pub(crate) fn over_neoforge(inner: Runtime120) -> Runtime121 {
         Runtime121 {
             inner,
             states: None,
+            neoforge: true,
         }
+    }
+
+    /// Whether the game is NeoForge's, not Fabric's.
+    pub fn is_neoforge(&self) -> bool {
+        self.neoforge
     }
 
     /// The block states Horizon has: what the mods write is converted to them from now on.

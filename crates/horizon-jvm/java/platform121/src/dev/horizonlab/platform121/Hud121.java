@@ -29,8 +29,7 @@ public final class Hud121 {
         Graphics121 recording = Graphics121.begin();
         try {
             var graphics = Screens121.recorder();
-            part("HudRenderCallback", () -> net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.invoker()
-                    .onHudRender(graphics, net.minecraft.client.DeltaTracker.ONE));
+            part("the mods' HUD", () -> Loader121.get().hud(graphics));
             return recording.finish().toString();
         } finally {
             recording.finish();

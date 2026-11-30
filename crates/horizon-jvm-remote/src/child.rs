@@ -70,9 +70,21 @@ pub fn crash_report(line: &str) -> bool {
     line.contains("Crash report saved to")
 }
 
-/// The lines that say why a ModLauncher game failed: its loader's FATAL lines.
+/// The lines that say why a ModLauncher game failed: its loader's FATAL lines, and its crash
+/// report's description and exception.
 fn why_line(line: &str) -> bool {
-    line.contains("/FATAL]") && !line.contains("Crash report saved to")
+    if line.contains("/FATAL]") {
+        return !line.contains("Crash report saved to");
+    }
+    if line.starts_with("Description: ") {
+        return true;
+    }
+    // An exception's headline: `java.lang.IllegalStateException: ...`.
+    let head = line.split(':').next().unwrap_or("");
+    !head.is_empty()
+        && !head.contains(' ')
+        && head.contains('.')
+        && (head.ends_with("Exception") || head.ends_with("Error"))
 }
 
 /// What the child said in its hello.
@@ -438,6 +450,26 @@ impl Drop for Child {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_crash_says_why() {
+        assert!(super::why_line("Description: Initializing game"));
+        assert!(super::why_line(
+            "java.lang.IllegalStateException: Failed to initialize GLFW"
+        ));
+        assert!(super::why_line(
+            "[21:25:09] [Render thread/FATAL] [ne.ne.fm.ModLoader/CORE]: Mod jei requires mezz_config"
+        ));
+        assert!(!super::why_line(
+            "[21:25:09] [Render thread/FATAL] [x/]: Crash report saved to /tmp/c.txt"
+        ));
+        assert!(!super::why_line(
+            "\tat java.base/java.lang.Thread.run(Thread.java:1583)"
+        ));
+        assert!(!super::why_line(
+            "[21:13:34] [Render thread/INFO] [minecraft/TextureAtlas]: Created: 1024x512x4"
+        ));
+    }
+
     #[test]
     fn tokens_are_long_and_differ() {
         let (a, b) = (super::token(), super::token());

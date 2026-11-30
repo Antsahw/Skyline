@@ -20,7 +20,7 @@ import net.minecraft.server.level.ServerPlayer;
  * sets and clicks the mod's mapping as the keyboard handler would ({@link #press}); and once per
  * server tick, for each player with a key down or a click waiting, the headless client stands in
  * for them and runs a client tick ({@link #tick}), where the mods read their keys and send their
- * packets (Packets121 hands those to Horizon's server half).
+ * packets (the loader's payloads hand those to Horizon's server half).
  */
 final class Keys121 {
     private Keys121() {}
@@ -31,16 +31,7 @@ final class Keys121 {
     /** The mods' key bindings (Fabric's registry of them), each as the GLFW key it is set to. */
     @SuppressWarnings("unchecked")
     static int[] modKeys() {
-        List<KeyMapping> mods;
-        try {
-            var registry = Class.forName("net.fabricmc.fabric.impl.client.keybinding.KeyBindingRegistryImpl");
-            var field = registry.getDeclaredField("MODDED_KEY_BINDINGS");
-            field.setAccessible(true);
-            mods = (List<KeyMapping>) field.get(null);
-        } catch (ReflectiveOperationException | LinkageError e) {
-            System.out.println("Keys121: the mods' key bindings can't be listed: " + e);
-            return new int[0];
-        }
+        List<KeyMapping> mods = Loader121.get().modKeyMappings();
         List<Integer> keys = new ArrayList<>();
         for (KeyMapping mapping : mods) {
             InputConstants.Key key = ((dev.horizonlab.platform121.mixin.KeyMappingAccess) mapping).horizon$key();
@@ -85,8 +76,7 @@ final class Keys121 {
             }
             Screens121.clientFor(player);
             try {
-                net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.START_CLIENT_TICK.invoker().onStartTick(minecraft);
-                net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.invoker().onEndTick(minecraft);
+                Loader121.get().clientTick(minecraft);
             } catch (RuntimeException | LinkageError e) {
                 System.out.println("Keys121: a client tick failed: " + e);
             }
