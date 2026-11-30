@@ -143,7 +143,35 @@ public final class Content121 {
         void creativeTabs() throws IOException {
             json.name("creative_tabs");
             json.beginArray();
+            // Mods read the registries off the client's level for their tabs' icons and items.
+            var minecraft = net.minecraft.client.Minecraft.getInstance();
+            var before = minecraft.level;
             try {
+                if (before == null) minecraft.level = registryLevel();
+                creativeTabs0();
+            } finally {
+                minecraft.level = before;
+            }
+            json.endArray();
+        }
+
+        /** A client level that has the registries and nothing else. */
+        private static net.minecraft.client.multiplayer.ClientLevel registryLevel() {
+            try {
+                var level = Mirror121.make(net.minecraft.client.multiplayer.ClientLevel.class);
+                var field = net.minecraft.world.level.Level.class.getDeclaredField("registryAccess");
+                field.setAccessible(true);
+                field.set(level, Server121.registries());
+                return level;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                System.out.println("[horizon-platform121] a registry level can't be made: " + e);
+                return null;
+            }
+        }
+
+        void creativeTabs0() throws IOException {
+            try {
+                Loader121.get().contentConfigs();
                 net.minecraft.world.item.CreativeModeTabs.tryRebuildTabContents(
                         net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS, false, Registries121.provider());
             } catch (RuntimeException | LinkageError e) {
@@ -177,7 +205,6 @@ public final class Content121 {
                 json.endArray();
                 json.endObject();
             }
-            json.endArray();
         }
 
         void blocks() throws IOException {

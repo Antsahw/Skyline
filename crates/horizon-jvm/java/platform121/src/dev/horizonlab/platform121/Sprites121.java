@@ -20,7 +20,11 @@ public final class Sprites121 {
 
     /** An atlas: a sprite for each name asked of it (`Minecraft.getTextureAtlas`). */
     public static Function<ResourceLocation, TextureAtlasSprite> atlas(ResourceLocation atlas) {
+        boolean blocks = atlas.getPath().equals("textures/atlas/blocks.png");
         return name -> {
+            // The blocks atlas's sprites are slots too, so a quad drawn from one says which it is
+            // (Render121's capture reads the slot back from its U).
+            if (blocks) return bakeSprite(new net.minecraft.client.resources.model.Material(atlas, name));
             synchronized (Sprites121.class) {
                 return MADE.computeIfAbsent(name, n -> {
                     TextureAtlasSprite sprite = Mirror121.make(TextureAtlasSprite.class);

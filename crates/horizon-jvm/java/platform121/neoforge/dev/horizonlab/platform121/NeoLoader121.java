@@ -64,6 +64,11 @@ final class NeoLoader121 implements Loader121 {
      * (ServerLifecycleHooks.handleServerAboutToStart): from the game folder's
      * horizon/serverconfig, made with their defaults the first time.
      */
+    @Override
+    public void contentConfigs() {
+        serverConfigs();
+    }
+
     private static void serverConfigs() {
         if (configs) return;
         configs = true;

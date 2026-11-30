@@ -36,6 +36,9 @@ public interface Loader121 {
 
     void serverStarting(MinecraftServer server);
 
+    /** The mods' configs their content reads before any world opens (a creative tab's items). */
+    default void contentConfigs() {}
+
     void levelLoaded(MinecraftServer server, ServerLevel level);
 
     void serverStarted(MinecraftServer server);

@@ -155,8 +155,12 @@ public final class Mirror121 {
     private static void loaderFields(Object made) {
         for (Class<?> c = made.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
             for (Field field : c.getDeclaredFields()) {
-                if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()
-                        || !field.getType().getName().startsWith("net.neoforged.")) continue;
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+                boolean neo = field.getType().getName().startsWith("net.neoforged.");
+                // NeoForge's patched-in collections on the game's own classes
+                boolean patched = c.getName().startsWith("net.minecraft.") && field.getType() == java.util.ArrayList.class
+                        && field.getName().equals("capturedBlockSnapshots");
+                if (!neo && !patched) continue;
                 try {
                     var unsafe = unsafe();
                     long offset = unsafe.objectFieldOffset(field);
