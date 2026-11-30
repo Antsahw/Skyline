@@ -195,7 +195,9 @@ def main():
     if not os.path.exists(cm):
         os.makedirs(os.path.dirname(cm), exist_ok=True)
         tiny_to_proguard(f"{base}/dev/mappings-1.21.1.tiny", cm)
-    if not os.path.exists(f"{inst}/libraries/net/neoforged/neoforge/{v}/neoforge-{v}-client.jar"):
+    # `--installServer` leaves a 22-byte placeholder where the patched client goes: that is not it.
+    patched_client = f"{inst}/libraries/net/neoforged/neoforge/{v}/neoforge-{v}-client.jar"
+    if not os.path.exists(patched_client) or os.path.getsize(patched_client) < 4096:
         run_processors(installer, inst, "client", 6, java)
     launch(base, inst, v)
     print(inst)
