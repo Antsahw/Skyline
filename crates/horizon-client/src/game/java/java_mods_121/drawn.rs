@@ -88,7 +88,12 @@ impl super::super::Game<'_> {
                 h.finish()
             };
             if server.drawn.get(pos) != Some(&key) {
-                changed.push((*pos, key));
+                // The runtime whose block it is draws it (both 1.21.1 runtimes may run).
+                let name = super::super::java_mods_120::state_name(
+                    self.pack.assets.registry,
+                    self.world.block(x, y, z),
+                );
+                changed.push((*pos, key, name));
             }
         }
         let gone: Vec<[i32; 3]> = server
@@ -109,8 +114,9 @@ impl super::super::Game<'_> {
             let Some(runtime) = runtime.as_mut() else {
                 return;
             };
-            for (pos, key) in changed {
+            for (pos, key, name) in changed {
                 server.drawn.insert(pos, key);
+                runtime.for_id(&name);
                 match runtime.render_block_in_world(&level, &dimension, pos) {
                     Ok(quads) => out.push((pos, Some(quads))),
                     Err(e) => log::warn!("1.21.1 mods: the block at {pos:?} didn't draw: {e}"),
