@@ -434,6 +434,36 @@ fn neoforge_backpack_opens_and_places() {
         .unwrap();
     println!("the placed backpack: {} quad(s)", quads.len());
     assert!(!quads.is_empty(), "the placed backpack draws nothing");
+    // Another runtime's block, which this runtime reads as air, isn't its to write over: a
+    // backpack placed against the ground under it doesn't take its place.
+    let mut blocks = HashMap::new();
+    blocks.insert(
+        (40, 63, 40),
+        "minecraft:grass_block[snowy=false]".to_string(),
+    );
+    blocks.insert((40, 64, 40), "othermod:thing[facing=north]".to_string());
+    let foreign = Fake {
+        blocks,
+        sounds: Default::default(),
+    };
+    let over = runtime
+        .use_block_in_world(
+            &foreign,
+            player,
+            overworld,
+            [40, 63, 40],
+            1,
+            [40.5, 64.0, 40.5],
+            "travelersbackpack:standard",
+            1,
+            true,
+            stance(true),
+        )
+        .unwrap();
+    assert!(
+        !over.outcome.set.iter().any(|s| s.pos == [40, 64, 40]),
+        "another runtime's block was written over: {over:?}"
+    );
     let by_code = runtime.drawn_by_code().unwrap();
     assert!(
         by_code

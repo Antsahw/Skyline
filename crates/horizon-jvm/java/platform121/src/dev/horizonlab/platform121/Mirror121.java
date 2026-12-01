@@ -59,6 +59,12 @@ public final class Mirror121 {
 
     private static final Map<Level, Map<Long, BlockState>> WRITES = new java.util.IdentityHashMap<>();
     private static final Map<Level, Map<Long, BlockState>> READS = new java.util.IdentityHashMap<>();
+    /**
+     * Positions this call read as a block this runtime doesn't have (another runtime's, read as
+     * air): its code never writes over them, which would erase the other runtime's block.
+     */
+    private static final Map<Level, Set<Long>> FOREIGN = new java.util.IdentityHashMap<>();
+    private static boolean overwriting;
 
     /** This call's block entities, per level, by packed position: one object per position. */
     private record Held(Level level, long key, BlockEntity entity) {}
@@ -582,6 +588,8 @@ public final class Mirror121 {
             }
         }
         READS.clear();
+        FOREIGN.clear();
+        overwriting = false;
         NO_ENTITY.clear();
     }
 
@@ -630,6 +638,9 @@ public final class Mirror121 {
         if (state == null) {
             Object[] answer = call.apply("blockState", new Object[] {dimension(level), pos.getX(), pos.getY(), pos.getZ()});
             state = answer == null || answer.length == 0 || !(answer[0] instanceof String name) ? Blocks.AIR.defaultBlockState() : state(name);
+            if (state.isAir() && answer != null && answer.length > 0 && answer[0] instanceof String name && !isAirName(name)) {
+                FOREIGN.computeIfAbsent(level, l -> new HashSet<>()).add(k);
+            }
             read.put(k, state);
         }
         return state;
@@ -681,6 +692,8 @@ public final class Mirror121 {
         BlockState before = blockState(level, pos);
         if (before == state) return false;
         long key = key(pos);
+        var foreign = FOREIGN.get(level);
+        if (!overwriting && foreign != null && foreign.contains(key)) return false;
         WRITES.computeIfAbsent(level, l -> new HashMap<>()).put(key, state);
         emit("setBlock", new Object[] {dimension(level), pos.getX(), pos.getY(), pos.getZ(), name(state), flags});
         // The old block hears it is going, as vanilla's LevelChunk.setBlockState tells it: a mod's
@@ -899,6 +912,12 @@ public final class Mirror121 {
 
     private static final Set<String> UNKNOWN = new HashSet<>();
 
+    private static boolean isAirName(String name) {
+        int bracket = name.indexOf('[');
+        String id = bracket < 0 ? name : name.substring(0, bracket);
+        return id.equals("minecraft:air") || id.equals("minecraft:cave_air") || id.equals("minecraft:void_air") || id.equals("air");
+    }
+
     /** A state by name; air for a block this game doesn't have. */
     public static synchronized BlockState state(String name) {
         BlockState known = STATES.get(name);
@@ -929,6 +948,8 @@ public final class Mirror121 {
     /** Places a state by name through Level.setBlock, as a mod's code does; answers whether it changed. */
     public static Object[] place(String dimension, int x, int y, int z, String state) {
         begin0();
+        // Horizon asks for this block here: whatever was there goes, another runtime's too.
+        overwriting = true;
         boolean changed = level(dimension).setBlock(new BlockPos(x, y, z), state(state), 3);
         finish();
         return new Object[] {String.valueOf(changed)};
@@ -1079,6 +1100,7 @@ public final class Mirror121 {
     public static Object[] command(String uuid, String name, String dimension, double x, double y, double z,
             int permission, String command) {
         begin0();
+        overwriting = true; // a player's command may replace any block (finish clears it)
         ServerLevel level = level(dimension);
         var player = player(uuid, name, level);
         var said = new java.util.ArrayList<String>();
