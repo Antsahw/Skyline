@@ -298,8 +298,29 @@ final class Render121 {
                 }
                 Mesh from = e.getValue();
                 for (int q = 0; q + 36 <= from.size; q += 36) {
-                    double us = 0;
-                    for (int c = 0; c < 4; c++) us += from.v[q + c * 9 + 3];
+                    double us = 0, vs = 0;
+                    for (int c = 0; c < 4; c++) {
+                        us += from.v[q + c * 9 + 3];
+                        vs += from.v[q + c * 9 + 4];
+                    }
+                    // A quad of a model baked on the runtime's real atlas (NeoForge's client bakes
+                    // its own): its sprite, and the UVs made the sprite's own.
+                    var on = from.sprites.get(q / 36);
+                    if (on != null && Sprites121.isSlot(on)) on = null;
+                    if (on != null) {
+                        var name = on.contents().name();
+                        String texture = name.getNamespace() + ":textures/" + name.getPath() + ".png";
+                        Mesh mesh = split.computeIfAbsent(texture, t -> new Mesh());
+                        mesh.overlay = from.overlay;
+                        float du = on.getU1() - on.getU0(), dv = on.getV1() - on.getV0();
+                        for (int i = 0; i < 36; i++) {
+                            double x = from.v[q + i];
+                            if (i % 9 == 3) x = (x - on.getU0()) / du;
+                            else if (i % 9 == 4) x = (x - on.getV0()) / dv;
+                            mesh.add(x);
+                        }
+                        continue;
+                    }
                     int slot = (int) Math.floor(us / 4);
                     var sprite = Sprites121.slot(slot);
                     if (sprite == null) continue;
@@ -343,6 +364,18 @@ final class Render121 {
         float x, y, z, u, vv, nx, ny, nz;
         int color = -1;
         int overlay;
+        /** The sprites of the quads written whole (putBulkData), by quad. */
+        final Map<Integer, net.minecraft.client.renderer.texture.TextureAtlasSprite> sprites = new java.util.HashMap<>();
+
+        @Override
+        public void putBulkData(com.mojang.blaze3d.vertex.PoseStack.Pose pose, net.minecraft.client.renderer.block.model.BakedQuad quad,
+                float[] brightness, float red, float green, float blue, float alpha, int[] lightmap, int overlay, boolean readAlpha) {
+            close();
+            int at = size;
+            VertexConsumer.super.putBulkData(pose, quad, brightness, red, green, blue, alpha, lightmap, overlay, readAlpha);
+            close();
+            if (size - at == 36 && at % 36 == 0) sprites.put(at / 36, quad.getSprite());
+        }
 
         void close() {
             if (!open) return;

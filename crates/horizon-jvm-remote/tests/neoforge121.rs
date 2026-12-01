@@ -298,7 +298,21 @@ fn neoforge_mods_content_is_carried_with_its_assets() {
             "no stove block state"
         );
     }
-    let _ = std::fs::remove_dir_all(&cache);
+    // A backpack's item, drawn by its code on NeoForge's own atlas: each quad keeps its sprite.
+    if json["mods"]["travelersbackpack"].is_object() {
+        let model = cache.join(
+            "work/mods/travelersbackpack/carry/assets/travelersbackpack/models/item/cactus.json",
+        );
+        let text = std::fs::read_to_string(&model).unwrap_or_default();
+        assert!(
+            text.contains("horizon_code/travelersbackpack/block/backpack/cactus"),
+            "the cactus backpack's item model isn't drawn with its own texture: {}",
+            &text[..text.len().min(300)]
+        );
+    }
+    if std::env::var_os("HORIZON_KEEP").is_none() {
+        let _ = std::fs::remove_dir_all(&cache);
+    }
 }
 
 fn walk(root: &std::path::Path) -> Vec<PathBuf> {

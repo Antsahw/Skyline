@@ -63,6 +63,11 @@ public final class Sprites121 {
     private static final Map<TextureAtlasSprite, ResourceLocation> NAMES = new java.util.IdentityHashMap<>();
 
     /** The sprite of a slot (a U's whole part), or null. */
+    /** Whether a sprite is one of the stand-in slots (its U is a slot's number). */
+    public static synchronized boolean isSlot(TextureAtlasSprite sprite) {
+        return SLOT_SPRITES.containsValue(sprite);
+    }
+
     public static synchronized ResourceLocation slot(int slot) {
         return slot >= 0 && slot < SLOTS.size() ? SLOTS.get(slot) : null;
     }
