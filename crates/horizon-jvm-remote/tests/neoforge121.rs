@@ -433,6 +433,16 @@ fn neoforge_backpack_opens_and_places() {
         .render_block_in_world(&with_pack, overworld, state.pos)
         .unwrap();
     println!("the placed backpack: {} quad(s)", quads.len());
+    assert!(
+        quads
+            .iter()
+            .any(|q| q.sprite.contains("block/backpack/standard")),
+        "the placed backpack isn't drawn with its own texture: {:?}",
+        quads
+            .iter()
+            .map(|q| &q.sprite)
+            .collect::<std::collections::BTreeSet<_>>()
+    );
     assert!(!quads.is_empty(), "the placed backpack draws nothing");
     // Another runtime's block, which this runtime reads as air, isn't its to write over: a
     // backpack placed against the ground under it doesn't take its place.

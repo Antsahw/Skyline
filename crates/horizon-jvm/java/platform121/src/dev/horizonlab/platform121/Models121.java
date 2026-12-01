@@ -197,6 +197,19 @@ final class Models121 {
             color = -1;
         }
 
+        /** The sprites of the quads written whole (putBulkData), by quad. */
+        final java.util.Map<Integer, net.minecraft.client.renderer.texture.TextureAtlasSprite> sprites = new java.util.HashMap<>();
+
+        @Override
+        public void putBulkData(com.mojang.blaze3d.vertex.PoseStack.Pose pose, net.minecraft.client.renderer.block.model.BakedQuad quad,
+                float[] brightness, float red, float green, float blue, float alpha, int[] lightmap, int overlay, boolean readAlpha) {
+            close();
+            int at = colors.size();
+            VertexConsumer.super.putBulkData(pose, quad, brightness, red, green, blue, alpha, lightmap, overlay, readAlpha);
+            close();
+            if (colors.size() - at == 4 && at % 4 == 0) sprites.put(at / 4, quad.getSprite());
+        }
+
         @Override public VertexConsumer addVertex(float x, float y, float z) {
             close();
             this.x = x; this.y = y; this.z = z;
@@ -220,15 +233,26 @@ final class Models121 {
                 double us = 0;
                 for (int c = 0; c < 4; c++) us += corners.get((q * 4 + c) * 5 + 3);
                 int slot = (int) Math.floor(us / 4);
-                var sprite = Sprites121.slot(slot);
-                sprites[q] = sprite == null ? "minecraft:missingno" : sprite.toString();
+                // A quad baked on the runtime's real atlas (NeoForge's client bakes its own):
+                // its sprite, the UVs made the sprite's own.
+                var real = this.sprites.get(q);
+                if (real != null && Sprites121.isSlot(real)) real = null;
+                double u0 = slot, du = 1, v0 = 0, dv = 1;
+                if (real != null) {
+                    sprites[q] = real.contents().name().toString();
+                    u0 = real.getU0(); du = real.getU1() - real.getU0();
+                    v0 = real.getV0(); dv = real.getV1() - real.getV0();
+                } else {
+                    var sprite = Sprites121.slot(slot);
+                    sprites[q] = sprite == null ? "minecraft:missingno" : sprite.toString();
+                }
                 for (int c = 0; c < 4; c++) {
                     int at = (q * 4 + c) * 5;
                     flat[q * 20 + c * 5] = corners.get(at);
                     flat[q * 20 + c * 5 + 1] = corners.get(at + 1);
                     flat[q * 20 + c * 5 + 2] = corners.get(at + 2);
-                    flat[q * 20 + c * 5 + 3] = corners.get(at + 3) - slot;
-                    flat[q * 20 + c * 5 + 4] = corners.get(at + 4);
+                    flat[q * 20 + c * 5 + 3] = (corners.get(at + 3) - u0) / du;
+                    flat[q * 20 + c * 5 + 4] = (corners.get(at + 4) - v0) / dv;
                     argb[q * 4 + c] = colors.get(q * 4 + c);
                 }
             }
