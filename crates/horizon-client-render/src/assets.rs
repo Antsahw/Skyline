@@ -484,6 +484,11 @@ impl RenderAssets {
             for name in crate::mesher::mod_block_sprites(root.prepared()) {
                 let _ = sprites.insert(&name);
             }
+            // The mods' content packs too: a texture only a model loader of theirs names
+            // (Traveler's Backpack's `backpackTexture`) is in no model file.
+            for name in crate::mesher::mod_block_sprites_in(root.source()) {
+                let _ = sprites.insert(&name);
+            }
         }
         sprites.save_disk_cache();
         if draws {

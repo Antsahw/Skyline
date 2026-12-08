@@ -281,6 +281,29 @@ pub fn clear_code_models() {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Default::default();
 }
 
+/// `ns:block/path` for every block texture of a namespace not vanilla's in a resource
+/// source's `assets/<ns>/textures/block/`.
+pub fn mod_block_sprites_in(
+    source: &crate::resource_source::ResourceSource,
+) -> Vec<String> {
+    let mut out: Vec<String> = source
+        .list_under("assets", &["textures/block"])
+        .into_iter()
+        .filter_map(|path| {
+            let rest = path.strip_prefix("assets/")?;
+            let (ns, rest) = rest.split_once('/')?;
+            if ns == "minecraft" {
+                return None;
+            }
+            let texture = rest.strip_prefix("textures/block/")?.strip_suffix(".png")?;
+            Some(format!("{ns}:block/{texture}"))
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// `ns:block/path` for every block texture of a namespace not vanilla's under a content
 /// root's `assets/<ns>/textures/block/`.
 pub fn mod_block_sprites(root: &std::path::Path) -> Vec<String> {

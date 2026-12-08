@@ -41,7 +41,7 @@ use horizon_world::{
 };
 pub use mod_blocks::{
     ModFluidLook, clear_code_models, hide_model_drawn_by_block_entity, mod_block_sprites,
-    set_code_model, set_drawn_by_code, set_mod_fluids, set_mod_tints,
+    mod_block_sprites_in, set_code_model, set_drawn_by_code, set_mod_fluids, set_mod_tints,
 };
 pub use mod_geometry::{has_section_geometry, register_section_geometry};
 use mod_tint::ModLayer;
