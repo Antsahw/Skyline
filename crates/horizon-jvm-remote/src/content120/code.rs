@@ -125,8 +125,14 @@ pub(crate) fn code_items(
     carried: &[PathBuf],
     log: &dyn Fn(String),
 ) -> usize {
-    let Ok(Value::Object(items)) = serde_json::from_str(drawn) else {
+    let Ok(Value::Object(mut items)) = serde_json::from_str(drawn) else {
         return 0;
+    };
+    // The display transforms the items' own code applies (a model's `applyTransform`), for an
+    // item whose model files give none.
+    let code_display = match items.remove("__display__") {
+        Some(Value::Object(d)) => d,
+        _ => Map::new(),
     };
     let mut written = 0;
     let mut left_out = 0;
@@ -187,7 +193,12 @@ pub(crate) fn code_items(
             let mut out = Map::new();
             out.insert("textures".into(), Value::Object(texture_names.clone()));
             out.insert("elements".into(), Value::Array(elements.clone()));
-            let (display, gui_light) = inherited(model, &carry.join("assets"));
+            let (mut display, gui_light) = inherited(model, &carry.join("assets"));
+            if display.is_empty()
+                && let Some(Value::Object(d)) = code_display.get(&id)
+            {
+                display = d.clone();
+            }
             if !display.is_empty() {
                 out.insert("display".into(), Value::Object(display));
             }

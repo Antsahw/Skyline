@@ -309,6 +309,12 @@ fn neoforge_mods_content_is_carried_with_its_assets() {
             "the cactus backpack's item model isn't drawn with its own texture: {}",
             &text[..text.len().min(300)]
         );
+        // Shown as its code shows it: turned in the inventory (its own display transforms).
+        assert!(
+            text.contains("\"display\"") && text.contains("\"gui\""),
+            "the cactus backpack's item has no display transforms: {}",
+            &text[..text.len().min(300)]
+        );
     }
     if std::env::var_os("HORIZON_KEEP").is_none() {
         let _ = std::fs::remove_dir_all(&cache);
@@ -516,6 +522,23 @@ fn neoforge_backpack_opens_and_places() {
     assert!(
         !over.outcome.set.iter().any(|s| s.pos == [40, 64, 40]),
         "another runtime's block was written over: {over:?}"
+    );
+    // Broken by a survival player with an empty hand: it goes, and drops itself.
+    let broke = runtime
+        .break_block_in_world(
+            &with_pack,
+            player,
+            overworld,
+            state.pos,
+            ("minecraft:air", 0, 0, ""),
+            false,
+            stance(false),
+        )
+        .unwrap();
+    println!("broke: {broke:?}");
+    assert!(
+        broke.0,
+        "a survival player can't break the placed backpack: {broke:?}"
     );
     let by_code = runtime.drawn_by_code().unwrap();
     assert!(

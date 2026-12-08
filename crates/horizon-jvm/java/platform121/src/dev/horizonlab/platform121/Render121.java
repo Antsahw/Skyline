@@ -107,6 +107,56 @@ final class Render121 {
         System.out.println("Render121: " + blockRenderers.size() + " mod block entity renderer(s) made");
     }
 
+    private static final net.minecraft.world.item.ItemDisplayContext[] CONTEXTS = {
+            net.minecraft.world.item.ItemDisplayContext.GUI, net.minecraft.world.item.ItemDisplayContext.GROUND,
+            net.minecraft.world.item.ItemDisplayContext.FIXED, net.minecraft.world.item.ItemDisplayContext.HEAD,
+            net.minecraft.world.item.ItemDisplayContext.THIRD_PERSON_RIGHT_HAND,
+            net.minecraft.world.item.ItemDisplayContext.THIRD_PERSON_LEFT_HAND,
+            net.minecraft.world.item.ItemDisplayContext.FIRST_PERSON_RIGHT_HAND,
+            net.minecraft.world.item.ItemDisplayContext.FIRST_PERSON_LEFT_HAND};
+
+    /**
+     * A model's display transforms as a model file writes them (`display`: rotation in degrees,
+     * translation in sixteenths, scale), from what its code does to the pose for each place it is
+     * shown (a model that transforms itself, as Traveler's Backpack's does, has no file saying).
+     * Places it leaves as they are are left out.
+     */
+    private static JsonObject display(net.minecraft.client.resources.model.BakedModel model) {
+        JsonObject out = new JsonObject();
+        for (var context : CONTEXTS) {
+            try {
+                var pose = new PoseStack();
+                boolean left = context == net.minecraft.world.item.ItemDisplayContext.THIRD_PERSON_LEFT_HAND
+                        || context == net.minecraft.world.item.ItemDisplayContext.FIRST_PERSON_LEFT_HAND;
+                Loader121.get().applyTransform(model, context, pose, left);
+                var m = pose.last().pose();
+                var t = m.getTranslation(new org.joml.Vector3f());
+                var sc = m.getScale(new org.joml.Vector3f());
+                var q = m.getUnnormalizedRotation(new org.joml.Quaternionf()).normalize();
+                var r = q.getEulerAnglesXYZ(new org.joml.Vector3f());
+                boolean identity = t.lengthSquared() < 1e-8 && Math.abs(sc.x - 1) < 1e-4 && Math.abs(sc.y - 1) < 1e-4
+                        && Math.abs(sc.z - 1) < 1e-4 && Math.abs(q.w) > 1 - 1e-6;
+                if (identity) continue;
+                JsonObject one = new JsonObject();
+                one.add("rotation", vec((float) Math.toDegrees(r.x), (float) Math.toDegrees(r.y), (float) Math.toDegrees(r.z)));
+                one.add("translation", vec(t.x * 16, t.y * 16, t.z * 16));
+                one.add("scale", vec(sc.x, sc.y, sc.z));
+                out.add(context.getSerializedName(), one);
+            } catch (RuntimeException | LinkageError e) {
+                // its transform can't be read: the place keeps none
+            }
+        }
+        return out;
+    }
+
+    private static JsonArray vec(float x, float y, float z) {
+        JsonArray a = new JsonArray();
+        a.add(Math.round(x * 1000) / 1000f);
+        a.add(Math.round(y * 1000) / 1000f);
+        a.add(Math.round(z * 1000) / 1000f);
+        return a;
+    }
+
     /**
      * The mods' items whose model is their code (a model with parent `builtin/entity`), each drawn
      * once by its own renderer with no display transform: JSON {item: [{"tex", "o", "v"}...]},
@@ -118,6 +168,7 @@ final class Render121 {
         JsonObject out = new JsonObject();
         Set<String> textures = new HashSet<>();
         int custom = 0;
+        JsonObject displays = new JsonObject();
         for (var item : BuiltInRegistries.ITEM) {
             var id = BuiltInRegistries.ITEM.getKey(item);
             if ("minecraft".equals(id.getNamespace())) continue;
@@ -152,8 +203,11 @@ final class Render121 {
             }
             for (var mesh : meshes) textures.add(mesh.getAsJsonObject().get("tex").getAsString());
             out.add(id.toString(), meshes);
+            var display = display(model);
+            if (display.size() > 0) displays.add(id.toString(), display);
         }
         System.out.println("Render121: " + custom + " mod item(s) drawn by their code, " + out.size() + " drew something");
+        if (displays.size() > 0) out.add("__display__", displays);
         if (textures.isEmpty()) return out.toString();
         var resources = Resources121.manager();
         for (String texture : textures) {

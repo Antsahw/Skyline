@@ -138,6 +138,12 @@ impl super::super::Game<'_> {
             BreakHow::Before
         };
         let request = self.java120_break_request(pos, state, how);
+        // A 1.21.1 runtime's block: the 1.20.1 runtimes don't have it (they read air there), so
+        // they have no say in its break; its own runtime breaks it.
+        #[cfg(feature = "java-mods-121")]
+        if !theirs && super::super::java_mods_121::owns(&request.state) {
+            return Break120::Horizon { after: false };
+        }
         if !theirs {
             // Anyone else's (vanilla's, 26.3's): every runtime's mods hear it, and any of them
             // can stop it. A busy runtime is skipped, never worth a stall.

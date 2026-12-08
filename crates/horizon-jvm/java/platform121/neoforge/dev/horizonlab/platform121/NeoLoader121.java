@@ -64,6 +64,13 @@ final class NeoLoader121 implements Loader121 {
      * (ServerLifecycleHooks.handleServerAboutToStart): from the game folder's
      * horizon/serverconfig, made with their defaults the first time.
      */
+    /** NeoForge lets a model transform itself (`applyTransform`), as code-drawn models do. */
+    @Override
+    public void applyTransform(net.minecraft.client.resources.model.BakedModel model,
+            net.minecraft.world.item.ItemDisplayContext context, com.mojang.blaze3d.vertex.PoseStack pose, boolean left) {
+        model.applyTransform(context, pose, left);
+    }
+
     @Override
     public String name() {
         return "neoforge";

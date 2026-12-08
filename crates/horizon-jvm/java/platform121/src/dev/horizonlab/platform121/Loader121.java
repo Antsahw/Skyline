@@ -36,6 +36,12 @@ public interface Loader121 {
 
     void serverStarting(MinecraftServer server);
 
+    /** What a model does to the pose where it is shown (vanilla: its file's display transform). */
+    default void applyTransform(net.minecraft.client.resources.model.BakedModel model,
+            net.minecraft.world.item.ItemDisplayContext context, com.mojang.blaze3d.vertex.PoseStack pose, boolean left) {
+        model.getTransforms().getTransform(context).apply(left, pose);
+    }
+
     /** This loader's name, which keys what it saves. */
     default String name() { return "fabric"; }
 
