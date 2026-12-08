@@ -25,6 +25,18 @@ public abstract class WindowHiddenMixin {
         return GLFW.glfwCreateWindow(width, height, title, monitor, share);
     }
 
+    /**
+     * Hidden from the window's very first hints: vanilla sets none for visibility after its
+     * defaults, so the hint holds to wherever the window is then made (Forge makes it in its own
+     * fallback, NoVizWindowMixin, through ImmediateWindowHandler).
+     */
+    @org.spongepowered.asm.mixin.injection.Redirect(method = "<init>", require = 0, at = @At(value = "INVOKE",
+            target = "Lorg/lwjgl/glfw/GLFW;glfwDefaultWindowHints()V", remap = false))
+    private void horizon$defaultHintsHidden() {
+        GLFW.glfwDefaultWindowHints();
+        if (System.getenv("HORIZON_REMOTE_CONNECT") != null) GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, GLFW.GLFW_FALSE);
+    }
+
     /** Hidden again once made, should anything have made it another way. */
     @Inject(method = "<init>", at = @At("RETURN"))
     private void horizon$hidden(CallbackInfo ci) {
