@@ -6075,14 +6075,29 @@ impl Game<'_> {
                 continue;
             }
             let state = self.world.block(pos[0], pos[1], pos[2]);
-            if self.res.facts().get(state).render_shape
-                == horizon_client::blocks::RenderShape::Model
-                && let Ok(models) = self
-                    .pack
-                    .render
-                    .model_catalog
-                    .collect(state, BlockPos::new(pos[0], pos[1], pos[2]))
+            let model_shape =
+                self.res.facts().get(state).render_shape == horizon_client::blocks::RenderShape::Model;
+            let models = model_shape
+                .then(|| {
+                    self.pack
+                        .render
+                        .model_catalog
+                        .collect(state, BlockPos::new(pos[0], pos[1], pos[2]))
+                        .ok()
+                })
+                .flatten();
+            // A block its mod's code draws (a 1.21.1 mod's, Traveler's Backpack's) has no faces
+            // of its own in the catalog: the crack goes on its outline, so the dig is seen.
+            if model_shape
+                && models
+                    .as_ref()
+                    .is_none_or(|m| m.iter().all(|(_, model)| model.faces.is_empty()))
             {
+                let outline = self.res.facts().get(state).outline.clone();
+                horizon_client::breaking::box_geometry(&outline, o, stage, &mut out);
+                continue;
+            }
+            if let Some(models) = models {
                 let offset = self
                     .pack
                     .context
