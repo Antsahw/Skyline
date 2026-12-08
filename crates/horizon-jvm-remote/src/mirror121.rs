@@ -383,6 +383,20 @@ impl Runtime121 {
         .map(|_| ())
     }
 
+    /// What the mods keep on each player (data attachments: a worn backpack), as JSON to keep
+    /// with the world (what [`Self::load_players`] takes back).
+    pub fn save_players(&mut self) -> Result<String, String> {
+        match self.call_answers("savePlayers", &[])?.first() {
+            Some(Value::Str(json)) => Ok(json.clone()),
+            other => Err(format!("savePlayers: answer 0 is {other:?}")),
+        }
+    }
+
+    /// Takes back what [`Self::save_players`] gave, applied to each player as they come.
+    pub fn load_players(&mut self, json: &str) -> Result<(), String> {
+        self.call_with("loadPlayers", &[Value::Str(json.into())]).map(|_| ())
+    }
+
     /// The mods' block states whose look is their code (a model made per position), as Horizon
     /// names states. The first call bakes the client's block models.
     pub fn drawn_by_code(&mut self) -> Result<Vec<String>, String> {

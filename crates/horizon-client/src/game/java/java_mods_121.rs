@@ -46,6 +46,14 @@ static RUNTIME: Mutex<Option<Runtime121>> = Mutex::new(None);
 /// The world and dimension whose saved scheduled ticks the runtime holds now.
 static LOADED_TICKS: Mutex<Option<(std::path::PathBuf, String)>> = Mutex::new(None);
 
+/// The world whose players' mod data the runtime holds now.
+static LOADED_PLAYERS: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// What the 1.21.1 mods keep on the world's players (a worn backpack).
+fn players_path(root: &std::path::Path) -> std::path::PathBuf {
+    root.join("data/skyline/players121.json")
+}
+
 fn ticks_path(root: &std::path::Path, dimension: &str) -> std::path::PathBuf {
     horizon_client::save::dimension_dir(root, dimension).join("data/skyline/ticks121.json")
 }
@@ -232,6 +240,26 @@ impl super::Game<'_> {
         let Some(runtime) = guard.as_mut() else {
             return;
         };
+        // What the mods keep on the players: this world's, once it was read back.
+        if LOADED_PLAYERS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() == Some(&self.world_root) {
+            match runtime.save_players() {
+                Ok(json) => {
+                    let path = players_path(&self.world_root);
+                    let written = (|| -> std::io::Result<()> {
+                        if let Some(dir) = path.parent() {
+                            std::fs::create_dir_all(dir)?;
+                        }
+                        let part = path.with_extension("json.part");
+                        std::fs::write(&part, json)?;
+                        std::fs::rename(&part, &path)
+                    })();
+                    if let Err(e) = written {
+                        log::warn!("1.21.1 mods: {} not written: {e}", path.display());
+                    }
+                }
+                Err(e) => log::warn!("1.21.1 mods: what they keep on players wasn't saved: {e}"),
+            }
+        }
         let saved = match runtime.save_ticks(&dimension) {
             Ok(saved) => saved,
             Err(e) => {
@@ -808,11 +836,20 @@ impl super::Game<'_> {
             if loaded.as_ref() != Some(&(root.clone(), dimension.clone())) {
                 let json = std::fs::read_to_string(ticks_path(&root, &dimension)).unwrap_or_default();
                 match runtime.load_ticks(&dimension, &json) {
-                    Ok(()) => *loaded = Some((root, dimension.clone())),
+                    Ok(()) => *loaded = Some((root.clone(), dimension.clone())),
                     Err(e) => log::warn!("1.21.1 mods: their scheduled ticks weren't restored: {e}"),
                 }
             }
             drop(loaded);
+            let mut players = LOADED_PLAYERS.lock().unwrap_or_else(|e| e.into_inner());
+            if players.as_ref() != Some(&root) {
+                let json = std::fs::read_to_string(players_path(&root)).unwrap_or_else(|_| "{}".into());
+                match runtime.load_players(&json) {
+                    Ok(()) => *players = Some(root.clone()),
+                    Err(e) => log::warn!("1.21.1 mods: what they keep on players wasn't restored: {e}"),
+                }
+            }
+            drop(players);
             let world = Level121(super::java_mods_120::Level(self));
             // Once the runtime is up: the mods' recipes of their own types, for recipe viewers.
             static RECIPES_LISTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

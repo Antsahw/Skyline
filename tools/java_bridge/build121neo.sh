@@ -44,7 +44,7 @@ import json, sys
 fabric_only = {"ClientPlayNetworkingMixin", "PlayerLookupMixin"}
 config = json.load(open(sys.argv[1]))
 config.setdefault("minVersion", "0.8")
-config["mixins"] = [m for m in config["mixins"] if m not in fabric_only] + ["MinecraftParkMixin", "NeoPacketListenerMixin"]
+config["mixins"] = [m for m in config["mixins"] if m not in fabric_only] + ["MinecraftParkMixin", "NeoPacketListenerMixin", "NeoPacketDistributorMixin"]
 json.dump(config, open(sys.argv[2], "w"), indent=2)
 PY
 (cd "$TMP/classes" && "$JAVA_HOME/bin/jar" cf "$OUT/platform121-neoforge.jar" .)

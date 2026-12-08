@@ -28,6 +28,7 @@
     "TextureAtlasSpriteMixin",
     "DynamicTextureMixin",
     "LevelStorageAccessAccess",
+    "BlockableEventLoopMixin",
     "FontAccess",
     "WindowAccess",
     "MenuScreensAccess",

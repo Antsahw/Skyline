@@ -391,6 +391,49 @@ fn neoforge_backpack_opens_and_places() {
         .unwrap();
     let frame = frame.expect("the backpack has a screen");
     assert!(frame.len() > 100, "{frame}");
+    if std::env::var_os("HORIZON_FRAME").is_some() {
+        std::fs::write("/tmp/backpack-frame.json", &frame).unwrap();
+    }
+    // Its Equip button (10x10 at 283, 109 on a 427x240 screen) puts it on the player's back:
+    // the hand empties.
+    let mut held: Vec<Option<(&str, i32, i32)>> = vec![None; 36];
+    held[0] = Some(("travelersbackpack:standard", 1, 0));
+    let hand = horizon_jvm_remote::mirror120::inventory_json(&held);
+    let _ = runtime.screen_frame(
+        &world,
+        player.0,
+        &hand,
+        [20.5, 64.0, 22.5],
+        (427, 240),
+        (288, 114),
+    );
+    let click = |kind: &str| {
+        serde_json::json!({"kind": kind, "x": 288.0, "y": 114.0, "button": 0, "mods": 0})
+            .to_string()
+    };
+    let pressed = runtime
+        .screen_input(&world, player.0, &hand, &click("press"))
+        .unwrap();
+    let released = runtime
+        .screen_input(&world, player.0, &hand, &click("release"))
+        .unwrap();
+    println!("equip: {pressed:?} / {released:?}");
+    assert!(
+        pressed
+            .slots
+            .iter()
+            .chain(&released.slots)
+            .any(|(slot, item)| *slot == 0 && item.is_none()),
+        "the Equip button didn't take the backpack from the hand: {pressed:?} {released:?}"
+    );
+    // The worn backpack is kept with the world: the player's attachments, saved and read back.
+    let saved = runtime.save_players().unwrap();
+    println!("players: {}", &saved[..saved.len().min(300)]);
+    assert!(
+        saved.contains(player.0) && saved.contains("travelersbackpack"),
+        "the worn backpack isn't in what is saved of the player: {saved}"
+    );
+    runtime.load_players(&saved).unwrap();
     let placed = runtime
         .use_block_in_world(
             &world,

@@ -36,6 +36,15 @@ public interface Loader121 {
 
     void serverStarting(MinecraftServer server);
 
+    /** This loader's name, which keys what it saves. */
+    default String name() { return "fabric"; }
+
+    /** What the mods keep on a player (data attachments), or null for nothing. */
+    default net.minecraft.nbt.CompoundTag savePlayerData(ServerPlayer player) { return null; }
+
+    /** Takes back what {@link #savePlayerData} gave. */
+    default void loadPlayerData(ServerPlayer player, net.minecraft.nbt.CompoundTag tag) {}
+
     /** The mods' configs their content reads before any world opens (a creative tab's items). */
     default void contentConfigs() {}
 

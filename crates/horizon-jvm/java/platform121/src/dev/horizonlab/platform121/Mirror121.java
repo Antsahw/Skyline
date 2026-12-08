@@ -466,7 +466,18 @@ public final class Mirror121 {
         return new Object[] {String.valueOf(taken)};
     }
 
+    /**
+     * While a player works their open screen: what its client half sends the server, kept to be
+     * given to the server half's receivers in the same call (a button's action shows at once in
+     * the inventory it changes).
+     */
+    private static java.util.List<Object[]> sentByScreen;
+
     static synchronized void emit(String name, Object[] args) {
+        if (sentByScreen != null && name.equals("serverPacket")) {
+            sentByScreen.add(args);
+            return;
+        }
         if (standalone) EMITTED.add(name + java.util.Arrays.toString(args));
         else if (event != null) event.accept(name, args);
     }
@@ -988,6 +999,51 @@ public final class Mirror121 {
     private static final Map<java.util.UUID, net.minecraft.server.level.ServerPlayer> PLAYERS = new HashMap<>();
 
     /** Horizon's player as a mod's code sees one: a server player on this level, with no connection. */
+    /** The players' mod data of a past session, by UUID, until each comes back. */
+    private static final Map<String, String> SAVED_PLAYERS = new HashMap<>();
+
+    /**
+     * What the mods keep on each player (data attachments: a worn backpack), as JSON
+     * {"<loader>": {uuid: snbt}}, to keep with the world. Players the mods keep nothing on are
+     * left out; one of a past session not seen this one is kept as it was.
+     */
+    public static synchronized Object[] savePlayers() {
+        var mine = new com.google.gson.JsonObject();
+        SAVED_PLAYERS.forEach(mine::addProperty);
+        for (var entry : PLAYERS.entrySet()) {
+            try {
+                var tag = Loader121.get().savePlayerData(entry.getValue());
+                if (tag != null && !tag.isEmpty()) mine.addProperty(entry.getKey().toString(), tag.toString());
+                else mine.remove(entry.getKey().toString());
+            } catch (RuntimeException | LinkageError e) {
+                System.err.println("Mirror121: " + entry.getKey() + "'s mod data wasn't saved: " + e);
+            }
+        }
+        var all = new com.google.gson.JsonObject();
+        all.add(Loader121.get().name(), mine);
+        return new Object[] {all.toString()};
+    }
+
+    /** Takes back what {@link #savePlayers} gave: this loader's part, applied as each player comes. */
+    public static synchronized Object[] loadPlayers(String json) {
+        try {
+            var all = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+            var mine = all.getAsJsonObject(Loader121.get().name());
+            if (mine != null) {
+                for (var entry : mine.entrySet()) {
+                    var id = java.util.UUID.fromString(entry.getKey());
+                    String snbt = entry.getValue().getAsString();
+                    var player = PLAYERS.get(id);
+                    if (player != null) Loader121.get().loadPlayerData(player, net.minecraft.nbt.TagParser.parseTag(snbt));
+                    else SAVED_PLAYERS.put(entry.getKey(), snbt);
+                }
+            }
+        } catch (Exception | LinkageError e) {
+            System.err.println("Mirror121: the players' mod data didn't load: " + e);
+        }
+        return new Object[] {""};
+    }
+
     static synchronized net.minecraft.server.level.ServerPlayer player(String uuid, String name, ServerLevel level) {
         var id = java.util.UUID.fromString(uuid);
         var player = PLAYERS.get(id);
@@ -999,6 +1055,15 @@ public final class Mirror121 {
             listener.player = player;
             player.connection = listener;
             PLAYERS.put(id, player);
+            // What the mods kept on this player last session (a worn backpack).
+            String saved = SAVED_PLAYERS.remove(uuid);
+            if (saved != null) {
+                try {
+                    Loader121.get().loadPlayerData(player, net.minecraft.nbt.TagParser.parseTag(saved));
+                } catch (Exception | LinkageError e) {
+                    System.err.println("Mirror121: " + name + "'s mod data didn't load: " + e);
+                }
+            }
             Server121.server().getPlayerList().getPlayers().add(player);
             // As a player who joined: mods' JOIN listeners (a welcome packet, per-player state).
             var joined = player;
@@ -1584,8 +1649,24 @@ public final class Mirror121 {
         begin0();
         String[] given = takeInventory(player, inventory);
         boolean open;
+        var sent = new java.util.ArrayList<Object[]>();
+        synchronized (Mirror121.class) {
+            sentByScreen = sent;
+        }
         try {
             open = Screens121.input(player, input);
+        } finally {
+            synchronized (Mirror121.class) {
+                sentByScreen = null;
+            }
+        }
+        try {
+            for (Object[] packet : sent) {
+                String channel = (String) packet[1];
+                if (!Loader121.get().receive(player, channel, (byte[]) packet[2])) {
+                    emit("serverPacket", packet);
+                }
+            }
         } finally {
             finish();
         }

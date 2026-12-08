@@ -65,6 +65,29 @@ final class NeoLoader121 implements Loader121 {
      * horizon/serverconfig, made with their defaults the first time.
      */
     @Override
+    public String name() {
+        return "neoforge";
+    }
+
+    /** NeoForge's data attachments on the player (Traveler's Backpack's worn backpack). */
+    @Override
+    public net.minecraft.nbt.CompoundTag savePlayerData(ServerPlayer player) {
+        return player.serializeAttachments(Server121.registries());
+    }
+
+    @Override
+    public void loadPlayerData(ServerPlayer player, net.minecraft.nbt.CompoundTag tag) {
+        try {
+            var load = net.neoforged.neoforge.attachment.AttachmentHolder.class.getDeclaredMethod(
+                    "deserializeAttachments", net.minecraft.core.HolderLookup.Provider.class, net.minecraft.nbt.CompoundTag.class);
+            load.setAccessible(true);
+            load.invoke(player, Server121.registries(), tag);
+        } catch (ReflectiveOperationException e) {
+            System.err.println("NeoLoader121: a player's attachments didn't load: " + e);
+        }
+    }
+
+    @Override
     public void contentConfigs() {
         serverConfigs();
     }
