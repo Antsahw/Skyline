@@ -124,7 +124,9 @@ pub fn start(config: &Fabric120) -> Result<(Runtime121, String), String> {
     }
     let mut class_path = vec![config.bridge.clone()];
     class_path.extend(launch.class_path.iter().cloned());
-    let mut jvm_args = vec![format!("-Xmx{}", config.max_heap)];
+    // Fabric Loader opens a window of its own (a forked Swing error dialog) when the mods don't
+    // resolve; Horizon reports that itself, so no window comes up.
+    let mut jvm_args = vec![format!("-Xmx{}", config.max_heap), "-Dfabric.noGui=true".to_owned()];
     jvm_args.extend(new_java_options(java_major(&config.java)));
     jvm_args.extend(config.jvm_args.iter().cloned());
     let child_config = child::Config {
