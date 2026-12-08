@@ -74,7 +74,7 @@ for side in ("mixins", "client", "server"):
     if side in config:
         config[side] = [m for m in config[side] if m not in fabric_only]
 # On Forge's own classes (forge/.../mixin):
-config["mixins"] = config.get("mixins", []) + ["NetworkInstanceMixin"]
+config["mixins"] = config.get("mixins", []) + ["NetworkInstanceMixin", "NoVizWindowMixin"]
 json.dump(config, open(sys.argv[2], "w"), indent=2)
 PY
 # Mojang's names of srg method names (m_..._), for the mods' mixins on vanilla's methods
