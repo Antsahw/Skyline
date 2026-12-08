@@ -15,20 +15,17 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(Window.class)
 public abstract class WindowHiddenMixin {
     /**
-     * Hidden as soon as it is made: Forge makes the window itself (its own window handling takes
-     * over vanilla's creation), so the hint can't go before; this is the moment after.
+     * Made hidden in the first place: the hint just before the window is made, after vanilla's own
+     * hints (Forge's Mixin takes no @Inject in a constructor's middle, so the call is redirected).
      */
-    /**
-     * Made hidden in the first place where the moment before it is made can be reached: vanilla's
-     * creation, or Forge's (FML's window handler, which makes it after vanilla's hints).
-     */
-    @Inject(method = "<init>", require = 0, at = {
-            @At(value = "INVOKE", target = "Lorg/lwjgl/glfw/GLFW;glfwCreateWindow(IILjava/lang/CharSequence;JJ)J"),
-            @At(value = "INVOKE", target = "Lnet/minecraftforge/fml/loading/ImmediateWindowHandler;setupMinecraftWindow(Ljava/util/function/IntSupplier;Ljava/util/function/IntSupplier;Ljava/util/function/Supplier;Ljava/util/function/LongSupplier;)J")})
-    private void horizon$hiddenHint(CallbackInfo ci) {
+    @org.spongepowered.asm.mixin.injection.Redirect(method = "<init>", require = 0, at = @At(value = "INVOKE",
+            target = "Lorg/lwjgl/glfw/GLFW;glfwCreateWindow(IILjava/lang/CharSequence;JJ)J", remap = false))
+    private long horizon$createHidden(int width, int height, CharSequence title, long monitor, long share) {
         if (System.getenv("HORIZON_REMOTE_CONNECT") != null) GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, GLFW.GLFW_FALSE);
+        return GLFW.glfwCreateWindow(width, height, title, monitor, share);
     }
 
+    /** Hidden again once made, should anything have made it another way. */
     @Inject(method = "<init>", at = @At("RETURN"))
     private void horizon$hidden(CallbackInfo ci) {
         if (System.getenv("HORIZON_REMOTE_CONNECT") != null) GLFW.glfwHideWindow(((Window) (Object) this).getWindow());
