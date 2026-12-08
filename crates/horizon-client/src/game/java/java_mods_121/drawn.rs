@@ -21,6 +21,13 @@ struct Server {
 
 static SERVER: Mutex<Option<Server>> = Mutex::new(None);
 
+/// A block was set: look on the next tick.
+static SOON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn soon() {
+    SOON.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Drawn by the server half, for the window: a position's quads, or `None` (gone).
 type Drawn = ([i32; 3], Option<Vec<CodeQuad>>);
 static PENDING: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
@@ -29,7 +36,10 @@ impl super::super::Game<'_> {
     /// The server half: the blocks drawn by code whose state or block entity changed since they
     /// were drawn, drawn again; those gone, said gone.
     pub(in crate::game) fn tick_java121_drawn(&mut self) {
-        if self.remote.is_some() || !self.ticks.is_multiple_of(EVERY) {
+        if self.remote.is_some() {
+            return;
+        }
+        if !self.ticks.is_multiple_of(EVERY) && !SOON.swap(false, std::sync::atomic::Ordering::Relaxed) {
             return;
         }
         let mut guard = SERVER.lock().unwrap_or_else(|e| e.into_inner());

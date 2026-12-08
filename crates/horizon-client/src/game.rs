@@ -4050,9 +4050,19 @@ impl Game<'_> {
         // on the client): a GameMasterBlock stays when the player cannot use
         // game master blocks (Player.canUseGameMasterBlocks).
         let state = self.world.block(pos[0], pos[1], pos[2]);
+        // A 1.21.1 mod's block is its own runtime's to break: the other runtimes don't have it.
+        #[cfg(feature = "java-mods-121")]
+        let theirs_121 = self.java121_owns(state);
+        #[cfg(not(feature = "java-mods-121"))]
+        let theirs_121 = false;
         // Java mods may stop the break or run it themselves (java_server.rs, `JavaBreak`).
-        let Some(after_java) = self.java_break(pos, state).horizon() else {
-            return Ok(false);
+        let after_java = if theirs_121 {
+            false
+        } else {
+            let Some(after_java) = self.java_break(pos, state).horizon() else {
+                return Ok(false);
+            };
+            after_java
         };
         // The same for the 1.20.1 mods: their own block is broken by their code; another is
         // Horizon's to break, with their break events around it.

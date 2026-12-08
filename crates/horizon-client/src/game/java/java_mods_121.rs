@@ -46,8 +46,9 @@ static RUNTIME: Mutex<Option<Runtime121>> = Mutex::new(None);
 /// The world and dimension whose saved scheduled ticks the runtime holds now.
 static LOADED_TICKS: Mutex<Option<(std::path::PathBuf, String)>> = Mutex::new(None);
 
-/// The world whose players' mod data the runtime holds now.
-static LOADED_PLAYERS: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+/// The world whose players' mod data the runtime was given, and whether it took it (only then is
+/// it saved back: saving after a failed load would drop what the file held).
+static LOADED_PLAYERS: Mutex<Option<(std::path::PathBuf, bool)>> = Mutex::new(None);
 
 /// What the 1.21.1 mods keep on the world's players (a worn backpack).
 fn players_path(root: &std::path::Path) -> std::path::PathBuf {
@@ -223,6 +224,11 @@ pub(in crate::game) fn key_press(game: &mut super::Game<'_>, uuid: &str, name: &
 }
 
 impl super::Game<'_> {
+    /// Whether a block state is one of the 1.21.1 mods' (its runtime's alone to break or use).
+    pub(in crate::game) fn java121_owns(&self, state: horizon_world::registry::BlockStateId) -> bool {
+        owns(&super::java_mods_120::state_name(self.pack.assets.registry, state))
+    }
+
     /// The scheduled ticks the 1.21.1 mods wait on in this level, written with it.
     pub(in crate::game) fn save_java121_ticks(&mut self) {
         if self.remote.is_some() {
@@ -241,7 +247,7 @@ impl super::Game<'_> {
             return;
         };
         // What the mods keep on the players: this world's, once it was read back.
-        if LOADED_PLAYERS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() == Some(&self.world_root) {
+        if LOADED_PLAYERS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() == Some(&(self.world_root.clone(), true)) {
             match runtime.save_players() {
                 Ok(json) => {
                     let path = players_path(&self.world_root);
@@ -842,12 +848,18 @@ impl super::Game<'_> {
             }
             drop(loaded);
             let mut players = LOADED_PLAYERS.lock().unwrap_or_else(|e| e.into_inner());
-            if players.as_ref() != Some(&root) {
+            if players.as_ref().map(|(r, _)| r) != Some(&root) {
                 let json = std::fs::read_to_string(players_path(&root)).unwrap_or_else(|_| "{}".into());
-                match runtime.load_players(&json) {
-                    Ok(()) => *players = Some(root.clone()),
-                    Err(e) => log::warn!("1.21.1 mods: what they keep on players wasn't restored: {e}"),
-                }
+                // Once per world, whatever comes of it: a runtime that can't take it back (an
+                // older platform jar) isn't asked every tick.
+                let took = match runtime.load_players(&json) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        log::warn!("1.21.1 mods: what they keep on players wasn't restored: {e}");
+                        false
+                    }
+                };
+                *players = Some((root.clone(), took));
             }
             drop(players);
             let world = Level121(super::java_mods_120::Level(self));
@@ -1163,6 +1175,11 @@ impl super::Game<'_> {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .extend(out.packets.iter().cloned());
+        }
+        // A block set or changed: a block drawn by code there is drawn on the next tick, not at
+        // the next half-second look.
+        if !out.set.is_empty() || !out.block_entities.is_empty() {
+            drawn::soon();
         }
         // Not the worldgen's thousands: the few blocks a click or a tick set, so a block that
         // vanishes can be traced to the call that took it.
