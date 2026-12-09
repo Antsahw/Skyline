@@ -677,7 +677,13 @@ pub(in crate::game) fn use_block(
     creative: bool,
     stance: Option<horizon_jvm_remote::mirror120::Stance>,
 ) -> Option<horizon_jvm_remote::mirror121::Used121> {
-    if !owns(clicked) && !owns(item) {
+    // `item` is an id, or a whole stack as SNBT (`{id:"...",...}`) when it has components.
+    let id = if item.starts_with('{') {
+        item.split("id:\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or(item)
+    } else {
+        item
+    };
+    if !owns(clicked) && !owns(id) {
         return None;
     }
     let Some(mut guard) = lock_runtime_for(BUSY_WAIT) else {
@@ -738,6 +744,12 @@ impl super::Game<'_> {
             .map(|h| h.item.to_string())
             .unwrap_or_default();
         let count = held.as_ref().map_or(0, |h| h.count as i32);
+        // A stack with components goes whole (a backpack with its contents: placed, it keeps
+        // them); its item alone otherwise.
+        let given = held
+            .as_ref()
+            .filter(|h| h.extra.is_some())
+            .map_or_else(|| item.clone(), super::java_mods_120::screens::stack_snbt);
         let dimension = self.dim.id().to_owned();
         let actor = self.java120_actor();
         let name = self.acting_player_name().to_owned();
@@ -756,7 +768,7 @@ impl super::Game<'_> {
             face,
             point,
             &clicked,
-            &item,
+            &given,
             count,
             creative,
             stance,

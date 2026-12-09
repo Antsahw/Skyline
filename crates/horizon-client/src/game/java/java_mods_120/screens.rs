@@ -237,15 +237,33 @@ pub(in crate::game) fn failed_once(what: &str, e: &str) {
 
 /// A player's main inventory as the runtime takes it.
 pub(in crate::game) fn inventory_json(inventory: &[Option<horizon_client::items::ItemStack>]) -> String {
-    let slots: Vec<Option<(&str, i32, i32)>> = inventory
+    // Item, count and damage; then, for a stack with components (a backpack holding items), the
+    // whole stack as SNBT, which the 1.21.1 runtimes read back (the 1.20.1 ones read the first
+    // three).
+    let slots: Vec<serde_json::Value> = inventory
         .iter()
         .take(36)
-        .map(|slot| {
-            slot.as_ref()
-                .map(|s| (&*s.item, s.count as i32, s.damage as i32))
+        .map(|slot| match slot {
+            None => serde_json::Value::Null,
+            Some(s) => {
+                let mut a = vec![
+                    serde_json::json!(&*s.item),
+                    serde_json::json!(s.count as i32),
+                    serde_json::json!(s.damage as i32),
+                ];
+                if s.extra.is_some() {
+                    a.push(serde_json::json!(stack_snbt(s)));
+                }
+                serde_json::Value::Array(a)
+            }
         })
         .collect();
-    horizon_jvm_remote::mirror120::inventory_json(&slots)
+    serde_json::Value::Array(slots).to_string()
+}
+
+/// A stack as SNBT (`{id, count, components}`), as a 1.21.1 mod's `ItemStack.parse` reads it.
+pub(in crate::game) fn stack_snbt(stack: &horizon_client::items::ItemStack) -> String {
+    horizon_client::snbt::to_snbt(&horizon_items::item_nbt::item_to_nbt(stack))
 }
 
 pub(in crate::game) fn send(host: &LanHost, conn: u32, frame: String) {

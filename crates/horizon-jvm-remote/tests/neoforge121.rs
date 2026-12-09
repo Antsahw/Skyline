@@ -66,6 +66,26 @@ impl World120 for Fake {
     fn play_sound(&self, sound: &horizon_jvm_remote::mirror120::PlayedSound) {
         self.sounds.borrow_mut().push(sound.sound.clone());
     }
+
+    fn block_entity(&self, _: &str, x: i32, y: i32, z: i32) -> Option<String> {
+        ENTITIES.lock().unwrap().as_ref()?.get(&(x, y, z)).cloned()
+    }
+}
+
+/// Horizon's block entities, as the mods' code set them (tests that keep them put them here).
+static ENTITIES: std::sync::Mutex<Option<HashMap<(i32, i32, i32), String>>> =
+    std::sync::Mutex::new(None);
+
+fn keep_entities(outcome: &horizon_jvm_remote::mirror121::Outcome) {
+    let mut all = ENTITIES.lock().unwrap();
+    let all = all.get_or_insert_with(HashMap::new);
+    for e in &outcome.block_entities {
+        if e.snbt.is_empty() {
+            all.remove(&(e.pos[0], e.pos[1], e.pos[2]));
+        } else {
+            all.insert((e.pos[0], e.pos[1], e.pos[2]), e.snbt.clone());
+        }
+    }
 }
 
 /// The same mirror calls as the Fabric child's (world121.rs), answered by NeoForge's game.
@@ -478,6 +498,8 @@ fn neoforge_backpack_opens_and_places() {
         blocks,
         sounds: Default::default(),
     };
+    keep_entities(&placed.outcome);
+    println!("its block entity: {:?}", ENTITIES.lock().unwrap());
     let quads = runtime
         .render_block_in_world(&with_pack, overworld, state.pos)
         .unwrap();
@@ -493,6 +515,78 @@ fn neoforge_backpack_opens_and_places() {
             .collect::<std::collections::BTreeSet<_>>()
     );
     assert!(!quads.is_empty(), "the placed backpack draws nothing");
+    // Opened where it stands, a stack put in from the inventory stays in it.
+    let mut stones: Vec<Option<(&str, i32, i32)>> = vec![None; 36];
+    stones[9] = Some(("minecraft:cobblestone", 5, 0));
+    let stones = horizon_jvm_remote::mirror120::inventory_json(&stones);
+    let open = runtime
+        .use_block_in_world(
+            &with_pack,
+            player,
+            overworld,
+            state.pos,
+            1,
+            [state.pos[0] as f64 + 0.5, state.pos[1] as f64 + 0.5, state.pos[2] as f64 + 0.5],
+            "",
+            0,
+            true,
+            stance(false),
+        )
+        .unwrap();
+    keep_entities(&open.outcome);
+    println!("opened in place: {open:?}");
+    let frame = runtime
+        .screen_frame(&with_pack, player.0, &stones, [20.5, 64.0, 22.5], (427, 240), (10, 10))
+        .unwrap()
+        .expect("the placed backpack opens its screen");
+    std::fs::write("/tmp/backpack-placed-frame.json", &frame).unwrap();
+    let input = |kind: &str, mods: i32| {
+        serde_json::json!({"kind": kind, "x": 141.0, "y": 130.0, "button": 0, "mods": mods})
+            .to_string()
+    };
+    let moved = runtime
+        .screen_input(&with_pack, player.0, &stones, &input("press", 1))
+        .unwrap();
+    keep_entities(&moved.outcome);
+    let up = runtime
+        .screen_input(&with_pack, player.0, &stones, &input("release", 1))
+        .unwrap();
+    keep_entities(&up.outcome);
+    println!("shift-clicked in: {moved:?} / {up:?}");
+    let empty = horizon_jvm_remote::mirror120::inventory_json(&[]);
+    let closed = runtime
+        .screen_input(&with_pack, player.0, &empty, &input("close", 0))
+        .unwrap();
+    keep_entities(&closed.outcome);
+    let kept = ENTITIES.lock().unwrap().as_ref().unwrap()[&(state.pos[0], state.pos[1], state.pos[2])].clone();
+    println!("the backpack's block entity now: {kept}");
+    assert!(kept.contains("cobblestone"), "the stack put in isn't kept in the backpack: {kept}");
+    // Ticked and opened again, the stack is still in it.
+    let ticked = runtime
+        .tick_block_entities_in_world(&with_pack, overworld, &[state.pos])
+        .unwrap();
+    keep_entities(&ticked.1);
+    let again = runtime
+        .use_block_in_world(
+            &with_pack,
+            player,
+            overworld,
+            state.pos,
+            1,
+            [state.pos[0] as f64 + 0.5, state.pos[1] as f64 + 0.5, state.pos[2] as f64 + 0.5],
+            "",
+            0,
+            true,
+            stance(false),
+        )
+        .unwrap();
+    keep_entities(&again.outcome);
+    let frame = runtime
+        .screen_frame(&with_pack, player.0, &empty, [20.5, 64.0, 22.5], (427, 240), (10, 10))
+        .unwrap()
+        .expect("it opens again");
+    assert!(frame.contains("cobblestone"), "opened again, the backpack is empty");
+    let _ = runtime.screen_input(&with_pack, player.0, &empty, &input("close", 0));
     // Another runtime's block, which this runtime reads as air, isn't its to write over: a
     // backpack placed against the ground under it doesn't take its place.
     let mut blocks = HashMap::new();
@@ -539,6 +633,31 @@ fn neoforge_backpack_opens_and_places() {
     assert!(
         broke.0,
         "a survival player can't break the placed backpack: {broke:?}"
+    );
+    // The dropped backpack carries the stack in it; placed again as Horizon holds it (the whole
+    // stack's SNBT), the placed one still has it.
+    let dropped = &broke.2.spawned.first().expect("the broken backpack drops itself").snbt;
+    assert!(dropped.contains("cobblestone"), "the drop lost the backpack's contents: {dropped}");
+    ENTITIES.lock().unwrap().take();
+    let again = runtime
+        .use_block_in_world(
+            &world,
+            player,
+            overworld,
+            [20, 63, 20],
+            1,
+            [20.5, 64.0, 20.5],
+            dropped,
+            1,
+            false,
+            stance(true),
+        )
+        .unwrap();
+    let placed_again: Vec<_> = again.outcome.block_entities.iter().map(|e| e.snbt.clone()).collect();
+    println!("placed again: {placed_again:?}");
+    assert!(
+        placed_again.iter().any(|e| e.contains("cobblestone")),
+        "placed again, the backpack is empty: {again:?}"
     );
     let by_code = runtime.drawn_by_code().unwrap();
     assert!(

@@ -30,6 +30,9 @@ pub(super) fn soon() {
 
 /// Drawn by the server half, for the window: a position's quads, or `None` (gone).
 type Drawn = ([i32; 3], Option<Vec<CodeQuad>>);
+/// Sections to mesh again after a model drawn by code came in: (section, ticks left).
+static REMESH: std::sync::Mutex<Vec<((i32, i32, i32), u8)>> = std::sync::Mutex::new(Vec::new());
+
 static PENDING: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
 
 impl super::super::Game<'_> {
@@ -117,17 +120,18 @@ impl super::super::Game<'_> {
             server.drawn.remove(&pos);
             out.push((pos, None));
         }
-        if !changed.is_empty() {
-            let Ok(mut runtime) = RUNTIME.try_lock() else {
-                return;
-            };
-            let Some(runtime) = runtime.as_mut() else {
-                return;
-            };
+        // A busy runtime draws them next time; the blocks gone are taken out all the same.
+        if let Ok(mut runtime) = RUNTIME.try_lock()
+            && let Some(runtime) = runtime.as_mut()
+        {
             for (pos, key, name) in changed {
                 server.drawn.insert(pos, key);
                 runtime.for_id(&name);
                 match runtime.render_block_in_world(&level, &dimension, pos) {
+                    // Nothing drawn (its block entity not there yet): asked again next time.
+                    Ok(quads) if quads.is_empty() => {
+                        server.drawn.remove(&pos);
+                    }
                     Ok(quads) => out.push((pos, Some(quads))),
                     Err(e) => log::warn!("1.21.1 mods: the block at {pos:?} didn't draw: {e}"),
                 }
@@ -143,18 +147,33 @@ impl super::super::Game<'_> {
 
     /// The window: the blocks drawn by code since, into the mesher, their sections meshed again.
     pub(in crate::game) fn java121_drawn_models(&mut self) {
+        let min_y = self.world.layout().min_y();
+        // A section meshed while its model was on the way (its block came first) has it left
+        // out: such sections are meshed again a few ticks on, and later once more.
+        {
+            let mut again = REMESH.lock().unwrap_or_else(|e| e.into_inner());
+            again.retain_mut(|(section, ticks)| {
+                *ticks -= 1;
+                if matches!(*ticks, 0 | 10) {
+                    self.world.dirty_sections.insert(*section);
+                }
+                *ticks > 0
+            });
+        }
         let drawn = std::mem::take(&mut *PENDING.lock().unwrap_or_else(|e| e.into_inner()));
         if drawn.is_empty() {
             return;
         }
-        let min_y = self.world.layout().min_y();
+        let mut again = REMESH.lock().unwrap_or_else(|e| e.into_inner());
         for (pos, quads) in drawn {
             let model = quads.map(|q| self.baked_from_121_code(&q));
             horizon_client::mesher::set_code_model(pos, model);
             let [x, y, z] = pos;
-            self.world
-                .dirty_sections
-                .insert((x >> 4, (y - min_y) >> 4, z >> 4));
+            let section = (x >> 4, (y - min_y) >> 4, z >> 4);
+            self.world.dirty_sections.insert(section);
+            if !again.iter().any(|(s, _)| *s == section) {
+                again.push((section, 14));
+            }
         }
     }
 

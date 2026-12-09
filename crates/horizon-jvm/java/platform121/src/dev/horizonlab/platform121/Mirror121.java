@@ -1090,7 +1090,7 @@ public final class Mirror121 {
         player.setXRot((float) pitch);
         player.gameMode.changeGameModeForPlayer(creative ? net.minecraft.world.level.GameType.CREATIVE : net.minecraft.world.level.GameType.SURVIVAL);
         var h = hand == 1 ? net.minecraft.world.InteractionHand.OFF_HAND : net.minecraft.world.InteractionHand.MAIN_HAND;
-        var stack = new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse(item)), count);
+        var stack = stackOf(item, count);
         player.setItemInHand(h, stack);
         var hit = new net.minecraft.world.phys.BlockHitResult(new net.minecraft.world.phys.Vec3(hx, hy, hz),
                 net.minecraft.core.Direction.from3DDataValue(face), new BlockPos(x, y, z), false);
@@ -1691,9 +1691,11 @@ public final class Mirror121 {
             var stack = net.minecraft.world.item.ItemStack.EMPTY;
             if (slot != null && slot.isJsonArray()) {
                 var a = slot.getAsJsonArray();
-                stack = new net.minecraft.world.item.ItemStack(
-                        BuiltInRegistries.ITEM.get(ResourceLocation.parse(a.get(0).getAsString())), a.get(1).getAsInt());
-                if (a.get(2).getAsInt() > 0) stack.setDamageValue(a.get(2).getAsInt());
+                // The whole stack when Horizon gave it (one with components: a backpack's contents).
+                stack = a.size() > 3 ? stackOf(a.get(3).getAsString(), a.get(1).getAsInt())
+                        : new net.minecraft.world.item.ItemStack(
+                                BuiltInRegistries.ITEM.get(ResourceLocation.parse(a.get(0).getAsString())), a.get(1).getAsInt());
+                if (a.size() <= 3 && a.get(2).getAsInt() > 0) stack.setDamageValue(a.get(2).getAsInt());
             }
             given[i] = key(stack);
             if (!key(items.get(i)).equals(given[i])) items.set(i, stack);
@@ -1701,10 +1703,38 @@ public final class Mirror121 {
         return given;
     }
 
-    /** A stack as Horizon tells one apart: its item, count and damage. */
+    /** A stack as Horizon tells one apart: its item, count and damage, and its components. */
     private static String key(net.minecraft.world.item.ItemStack stack) {
         if (stack.isEmpty()) return "";
-        return BuiltInRegistries.ITEM.getKey(stack.getItem()) + "," + stack.getCount() + "," + stack.getDamageValue();
+        return BuiltInRegistries.ITEM.getKey(stack.getItem()) + "," + stack.getCount() + "," + stack.getDamageValue()
+                + "," + stack.getComponentsPatch();
+    }
+
+    /**
+     * A stack Horizon gave: an item's id, or the whole stack as SNBT ({@code {id, count,
+     * components}}) when it has components, read with the game's own codec; its item alone
+     * when the components don't read.
+     */
+    static net.minecraft.world.item.ItemStack stackOf(String item, int count) {
+        if (item == null || item.isEmpty()) return net.minecraft.world.item.ItemStack.EMPTY;
+        if (!item.startsWith("{")) {
+            return new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse(item)), count);
+        }
+        net.minecraft.nbt.CompoundTag tag;
+        try {
+            tag = net.minecraft.nbt.TagParser.parseTag(item);
+        } catch (Exception e) {
+            System.err.println("Mirror121: a stack Horizon gave didn't read: " + e);
+            return net.minecraft.world.item.ItemStack.EMPTY;
+        }
+        var parsed = net.minecraft.world.item.ItemStack.parse(Registries121.provider(), tag);
+        if (parsed.isPresent()) {
+            var stack = parsed.get();
+            stack.setCount(count);
+            return stack;
+        }
+        System.err.println("Mirror121: a stack's components didn't read, its item alone: " + item);
+        return new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse(tag.getString("id"))), count);
     }
 
     /**
