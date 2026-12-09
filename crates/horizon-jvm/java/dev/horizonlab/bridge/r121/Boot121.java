@@ -159,6 +159,9 @@ public final class Boot121 implements RemoteRuntime {
             case "entityAt":
             case "setSlot":
             case "breakBlock":
+            // What the mods keep on players (their attachments), saved with the world.
+            case "savePlayers":
+            case "loadPlayers":
                 return mirror(method, args);
             case "standalone":
                 // Tests: the mirror keeps its own blocks, no Horizon behind it.
