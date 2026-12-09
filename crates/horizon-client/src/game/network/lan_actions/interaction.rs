@@ -322,8 +322,22 @@ impl Game<'_> {
             }
             let logged = self.world.block_log.as_ref().map_or(0, Vec::len);
             let heard = self.audio.capture.as_ref().map_or(0, Vec::len);
+            let tick = self.ticks;
             let used = self
                 .as_guest_at(gi, conn, |g| {
+                    // The player's game has no Java mods' code to know the main hand's click on
+                    // this block was taken, so it sends the off hand's too, as for a click that
+                    // passed. A modded game never would: the off hand's is dropped (else an
+                    // empty off hand picks up the Traveler's Backpack just placed or opened).
+                    if hand == Hand::Off && java_used_take(conn, hit.pos, tick) {
+                        return (false, true, false);
+                    }
+                    let java = |swing: bool| {
+                        if hand == Hand::Main {
+                            java_used_mark(conn, hit.pos, tick);
+                        }
+                        (swing, true, false)
+                    };
                     // ServerPlayerGameMode.useItemOn's head: a Java mod may take the click.
                     let face_index = match hit.face {
                         [0, -1, 0] => 0,
@@ -336,21 +350,21 @@ impl Game<'_> {
                     if let Some(swing) =
                         g.java_use_block(hit.pos, face_index, hit.point, hand == Hand::Off)
                     {
-                        return (swing, true, false);
+                        return java(swing);
                     }
                     // The same for the 1.20.1 mods' code (their own JVM).
                     #[cfg(feature = "java-mods-120")]
                     if let Some(swing) =
                         g.java120_use_block(hit.pos, face_index, hit.point, hand == Hand::Off)
                     {
-                        return (swing, true, false);
+                        return java(swing);
                     }
                     // And the 1.21.1 mods' (their own JVM).
                     #[cfg(feature = "java-mods-121")]
                     if let Some(swing) =
                         g.java121_use_block(hit.pos, face_index, hit.point, hand == Hand::Off)
                     {
-                        return (swing, true, false);
+                        return java(swing);
                     }
                     let attempt = g.was_block_placement_attempt(hand);
                     let saved = (g.forced_hit, g.guest_use);
@@ -761,4 +775,23 @@ impl Game<'_> {
         }
         Ok(true)
     }
+}
+
+/// The last click on a block the Java mods' code took with a player's main hand: connection,
+/// block and tick. Its off-hand twin in the same tick is dropped (`guest_use_item_on`).
+static JAVA_USED: std::sync::Mutex<Option<(u32, [i32; 3], u64)>> = std::sync::Mutex::new(None);
+
+fn java_used_mark(conn: u32, pos: [i32; 3], tick: u64) {
+    *JAVA_USED.lock().unwrap_or_else(|e| e.into_inner()) = Some((conn, pos, tick));
+}
+
+/// Whether the main hand's click on `pos` was taken by the Java mods this tick or the last (forgotten once asked).
+fn java_used_take(conn: u32, pos: [i32; 3], tick: u64) -> bool {
+    let mut used = JAVA_USED.lock().unwrap_or_else(|e| e.into_inner());
+    // The two packets come in the same client tick: the same server tick, or the next.
+    if used.is_some_and(|(c, p, t)| c == conn && p == pos && tick.saturating_sub(t) <= 1) {
+        *used = None;
+        return true;
+    }
+    false
 }
