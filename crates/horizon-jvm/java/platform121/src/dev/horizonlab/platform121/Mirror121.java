@@ -1817,6 +1817,288 @@ public final class Mirror121 {
      * mod's bad tick doesn't stop the rest. How many were ticked.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
+    /**
+     * A Horizon hopper (or dropper) pushes one item of {@code stacks} (its slots, in order, as
+     * {@code [[id, count, damage(, snbt)] | null, ...]}) into the mod's block at (x, y, z)
+     * through {@code face}: the slot whose item went in, -1 when none fit, -2 when the block holds
+     * no items there. The block entity's change goes back as every call's does.
+     */
+    public static Object[] hopperInsert(String dimension, int x, int y, int z, int face, String stacks) {
+        begin0();
+        try {
+            return new Object[] {Loader121.get().hopperInsert(level(dimension), new BlockPos(x, y, z), face, stacks(stacks))};
+        } catch (RuntimeException | LinkageError e) {
+            hopperFailed(x, y, z, e);
+            return new Object[] {Hoppers121.NO_STORAGE};
+        } finally {
+            finish();
+        }
+    }
+
+    /**
+     * A Horizon hopper pulls one item out of the mod's block at (x, y, z) through {@code face}:
+     * the first it offers that the hopper has room for. A code (0 moved, -1 nothing, -2 no
+     * storage) and the item as SNBT.
+     */
+    public static Object[] hopperExtract(String dimension, int x, int y, int z, int face, boolean anyRoom, String partial) {
+        begin0();
+        try {
+            ServerLevel level = level(dimension);
+            var one = Loader121.get().hopperExtract(level, new BlockPos(x, y, z), face, anyRoom, stacks(partial));
+            if (one == null) return new Object[] {Hoppers121.NO_STORAGE, ""};
+            if (one.isEmpty()) return new Object[] {Hoppers121.NOTHING, ""};
+            return new Object[] {0, one.save(level.registryAccess()).toString()};
+        } catch (RuntimeException | LinkageError e) {
+            hopperFailed(x, y, z, e);
+            return new Object[] {Hoppers121.NO_STORAGE, ""};
+        } finally {
+            finish();
+        }
+    }
+
+    private static final java.util.Set<String> HOPPER_FAILED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** A block whose storage threw: said once per position; to Horizon it holds no items. */
+    private static void hopperFailed(int x, int y, int z, Throwable e) {
+        if (HOPPER_FAILED.add(x + " " + y + " " + z)) {
+            System.err.println("Mirror121: a hopper at the block at " + x + " " + y + " " + z + " could not move items: " + e);
+        }
+    }
+
+    /** Stacks as Horizon gives a hopper's: an empty one for each null. */
+    private static java.util.List<net.minecraft.world.item.ItemStack> stacks(String json) {
+        var out = new java.util.ArrayList<net.minecraft.world.item.ItemStack>();
+        var slots = com.google.gson.JsonParser.parseString(json == null || json.isEmpty() ? "[]" : json).getAsJsonArray();
+        for (var slot : slots) {
+            if (slot != null && slot.isJsonArray()) {
+                var a = slot.getAsJsonArray();
+                var stack = stackOf(a.size() > 3 ? a.get(3).getAsString() : a.get(0).getAsString(), a.get(1).getAsInt());
+                if (a.size() <= 3 && a.get(2).getAsInt() > 0) stack.setDamageValue(a.get(2).getAsInt());
+                out.add(stack);
+            } else {
+                out.add(net.minecraft.world.item.ItemStack.EMPTY);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * A mob Horizon runs died at (x, y, z) (its type {@code type}; {@code damage} its damage
+     * type; {@code player} the killer's UUID and {@code name}, empty for none, holding
+     * {@code weapon}): the mods hear it (NeoForge's LivingDeathEvent then LivingDropsEvent,
+     * Fabric's death events) and say what it drops of {@code drops} (SNBT each), which they may
+     * add to or take from. A death a mod cancelled answers its drops untouched.
+     */
+    public static Object[] mobDied(String dimension, String type, double x, double y, double z, String damage,
+            String player, String name, String weapon, String[] drops) {
+        begin0();
+        try {
+            ServerLevel level = level(dimension);
+            var kind = BuiltInRegistries.ENTITY_TYPE.get(ResourceLocation.parse(type));
+            if (!(kind.create(level) instanceof net.minecraft.world.entity.LivingEntity mob)) return new Object[] {drops};
+            mob.setPos(x, y, z);
+            net.minecraft.server.level.ServerPlayer killer = player.isEmpty() ? null : player(player, name, level);
+            if (killer != null && !weapon.isEmpty()) {
+                killer.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, stackOf(weapon, 1));
+            }
+            var source = killer != null ? level.damageSources().playerAttack(killer) : damageSource(level, damage);
+            if (Loader121.get().livingDeath(mob, source)) return new Object[] {drops};
+            var entities = new java.util.ArrayList<net.minecraft.world.entity.item.ItemEntity>();
+            for (String drop : drops) {
+                var stack = stackOf(drop, 1);
+                if (drop.startsWith("{")) {
+                    try {
+                        stack.setCount(net.minecraft.nbt.TagParser.parseTag(drop).getInt("count"));
+                    } catch (Exception e) {
+                        // keeps 1
+                    }
+                }
+                if (!stack.isEmpty()) entities.add(new net.minecraft.world.entity.item.ItemEntity(level, x, y, z, stack));
+            }
+            var left = Loader121.get().livingDrops(mob, source, entities, killer != null);
+            if (left == null) return new Object[] {new String[0]};
+            var out = new java.util.ArrayList<String>();
+            for (var item : left) {
+                if (!item.getItem().isEmpty()) out.add(item.getItem().save(level.registryAccess()).toString());
+            }
+            return new Object[] {out.toArray(new String[0])};
+        } catch (RuntimeException | LinkageError e) {
+            if (EVENT_FAILED.add("mobDied " + type)) System.err.println("Mirror121: the death of a " + type + " failed: " + e);
+            return new Object[] {drops};
+        } finally {
+            finish();
+        }
+    }
+
+    /** A damage type's source with no entity behind it; generic for one the level lacks. */
+    private static net.minecraft.world.damagesource.DamageSource damageSource(ServerLevel level, String damage) {
+        try {
+            var key = net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DAMAGE_TYPE,
+                    ResourceLocation.parse(damage));
+            return new net.minecraft.world.damagesource.DamageSource(level.registryAccess()
+                    .registryOrThrow(net.minecraft.core.registries.Registries.DAMAGE_TYPE).getHolderOrThrow(key));
+        } catch (RuntimeException e) {
+            return level.damageSources().generic();
+        }
+    }
+
+    /**
+     * A player's take of a result Horizon made: {@code kind} "crafted" (a crafting grid's,
+     * {@code grid} its cells as SNBT or empty, row by row) or "smelted" (a furnace's), or a
+     * ground item "picked" up at (x, y, z). The mods hear it (NeoForge's ItemCraftedEvent,
+     * ItemSmeltedEvent, ItemEntityPickupEvent.Post); what they did goes back as every call's.
+     */
+    public static Object[] playerTook(String dimension, String kind, String player, String name, String stack,
+            double x, double y, double z, String[] grid) {
+        begin0();
+        try {
+            ServerLevel level = level(dimension);
+            var who = player(player, name, level);
+            var taken = stackOf(stack, 1);
+            if (stack.startsWith("{")) {
+                try {
+                    taken.setCount(net.minecraft.nbt.TagParser.parseTag(stack).getInt("count"));
+                } catch (Exception e) {
+                    // keeps 1
+                }
+            }
+            switch (kind) {
+                case "crafted" -> {
+                    var cells = new net.minecraft.world.SimpleContainer(Math.max(grid.length, 1));
+                    for (int i = 0; i < grid.length; i++) {
+                        if (!grid[i].isEmpty()) cells.setItem(i, stackOf(grid[i], 1));
+                    }
+                    Loader121.get().itemCrafted(who, taken, cells);
+                }
+                case "smelted" -> Loader121.get().itemSmelted(who, taken);
+                case "picked" -> Loader121.get().itemPickedUp(who,
+                        new net.minecraft.world.entity.item.ItemEntity(level, x, y, z, taken.copy()), taken);
+                default -> {}
+            }
+            return new Object[] {"ok"};
+        } catch (RuntimeException | LinkageError e) {
+            if (EVENT_FAILED.add(kind)) System.err.println("Mirror121: a player's " + kind + " take failed: " + e);
+            return new Object[] {"ok"};
+        } finally {
+            finish();
+        }
+    }
+
+    /** A player tames an animal Horizon runs (NeoForge's AnimalTameEvent): true when a mod cancelled it. */
+    public static Object[] animalTamed(String dimension, String type, double x, double y, double z, String player, String name) {
+        begin0();
+        try {
+            ServerLevel level = level(dimension);
+            var kind = BuiltInRegistries.ENTITY_TYPE.get(ResourceLocation.parse(type));
+            if (!(kind.create(level) instanceof net.minecraft.world.entity.animal.Animal animal)) return new Object[] {false};
+            animal.setPos(x, y, z);
+            return new Object[] {Loader121.get().animalTame(animal, player(player, name, level))};
+        } catch (RuntimeException | LinkageError e) {
+            if (EVENT_FAILED.add("tame " + type)) System.err.println("Mirror121: taming a " + type + " failed: " + e);
+            return new Object[] {false};
+        } finally {
+            finish();
+        }
+    }
+
+    private static final java.util.Set<String> EVENT_FAILED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** How many global loot modifiers the mods have (NeoForge's): none, and Horizon asks no more. */
+    public static Object[] lootModifiers() {
+        Server121.data();
+        return new Object[] {Loader121.get().lootModifiers()};
+    }
+
+    /**
+     * Horizon rolled loot table {@code table} (a block broken, a mob's death, a chest filled):
+     * {@code items} (SNBT each) after the mods' global loot modifiers, as {@code
+     * LootTable.getRandomItems} hands them its roll. The context as the roll's: where
+     * ({@code origin}), the block ({@code block} its state, at {@code bx by bz}; empty for none),
+     * the mob ({@code entity} its type; empty for none), the player ({@code player} a mirror
+     * player's UUID; empty), the tool or weapon ({@code tool} SNBT or id; empty), an explosion's
+     * radius (negative: none). The items, changed or not.
+     */
+    public static Object[] modifyLoot(String dimension, String table, double ox, double oy, double oz,
+            String block, int bx, int by, int bz, String entity, String player, String tool, double explosion,
+            String[] items) {
+        begin0();
+        try {
+            ServerLevel level = level(dimension);
+            var stacks = new it.unimi.dsi.fastutil.objects.ObjectArrayList<net.minecraft.world.item.ItemStack>();
+            for (String item : items) {
+                var stack = stackOf(item, 1);
+                if (item.startsWith("{")) {
+                    try {
+                        stack.setCount(net.minecraft.nbt.TagParser.parseTag(item).getInt("count"));
+                    } catch (Exception e) {
+                        // keeps 1
+                    }
+                }
+                if (!stack.isEmpty()) stacks.add(stack);
+            }
+            var params = new net.minecraft.world.level.storage.loot.LootParams.Builder(level)
+                    .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.ORIGIN,
+                            new net.minecraft.world.phys.Vec3(ox, oy, oz));
+            net.minecraft.server.level.ServerPlayer who = player.isEmpty() ? null : PLAYERS.get(java.util.UUID.fromString(player));
+            var held = tool.isEmpty() ? net.minecraft.world.item.ItemStack.EMPTY : stackOf(tool, 1);
+            net.minecraft.world.level.storage.loot.parameters.LootContextParamSet set;
+            if (!block.isEmpty()) {
+                BlockState state;
+                try {
+                    state = net.minecraft.commands.arguments.blocks.BlockStateParser.parseForBlock(
+                            BuiltInRegistries.BLOCK.asLookup(), block, false).blockState();
+                } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
+                    throw new IllegalArgumentException(block + ": " + e.getMessage());
+                }
+                params.withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.BLOCK_STATE, state)
+                        .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.TOOL, held);
+                if (who != null) {
+                    who.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, held);
+                    params.withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.THIS_ENTITY, who);
+                }
+                if (explosion >= 0) params.withParameter(
+                        net.minecraft.world.level.storage.loot.parameters.LootContextParams.EXPLOSION_RADIUS, (float) explosion);
+                set = net.minecraft.world.level.storage.loot.parameters.LootContextParamSets.BLOCK;
+            } else if (!entity.isEmpty()) {
+                var type = BuiltInRegistries.ENTITY_TYPE.get(ResourceLocation.parse(entity));
+                var mob = type.create(level);
+                if (mob == null) return new Object[] {items};
+                mob.setPos(ox, oy, oz);
+                params.withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.THIS_ENTITY, mob);
+                if (who != null) {
+                    who.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, held);
+                    params.withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.DAMAGE_SOURCE,
+                                    level.damageSources().playerAttack(who))
+                            .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.ATTACKING_ENTITY, who)
+                            .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.DIRECT_ATTACKING_ENTITY, who)
+                            .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.LAST_DAMAGE_PLAYER, who);
+                } else {
+                    params.withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.DAMAGE_SOURCE,
+                            level.damageSources().generic());
+                }
+                set = net.minecraft.world.level.storage.loot.parameters.LootContextParamSets.ENTITY;
+            } else {
+                if (who != null) params.withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.THIS_ENTITY, who);
+                set = net.minecraft.world.level.storage.loot.parameters.LootContextParamSets.CHEST;
+            }
+            var id = ResourceLocation.parse(table);
+            // The table's id is the loader's to set on the context (NeoForge's modifyLoot does).
+            var context = new net.minecraft.world.level.storage.loot.LootContext.Builder(params.create(set))
+                    .create(java.util.Optional.empty());
+            var out = Loader121.get().modifyLoot(id, stacks, context);
+            String[] answer = new String[out.size()];
+            for (int i = 0; i < answer.length; i++) answer[i] = out.get(i).isEmpty() ? "" : out.get(i).save(level.registryAccess()).toString();
+            return new Object[] {answer};
+        } catch (RuntimeException | LinkageError e) {
+            if (LOOT_FAILED.add(table)) System.err.println("Mirror121: the loot modifiers on " + table + " failed: " + e);
+            return new Object[] {items};
+        } finally {
+            finish();
+        }
+    }
+
+    private static final java.util.Set<String> LOOT_FAILED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     public static Object[] tickBlockEntities(String dimension, int[] positions) {
         begin0();
         ServerLevel level = level(dimension);

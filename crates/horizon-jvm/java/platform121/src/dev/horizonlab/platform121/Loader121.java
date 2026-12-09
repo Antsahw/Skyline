@@ -43,6 +43,75 @@ public interface Loader121 {
     }
 
     /** This loader's name, which keys what it saves. */
+    /**
+     * One item of the first of {@code stacks} (a Horizon hopper's slots, in order) that the
+     * block at {@code pos} takes through {@code face}, as the loader's own hopper asks (Fabric's
+     * Transfer API, NeoForge's item handler capability): its index; -1 when none fits, -2 when
+     * the block holds no items there.
+     */
+    default int hopperInsert(net.minecraft.server.level.ServerLevel level, net.minecraft.core.BlockPos pos, int face,
+            java.util.List<net.minecraft.world.item.ItemStack> stacks) {
+        return Hoppers121.insert(Hoppers121.container(level, pos, face), face, stacks);
+    }
+
+    /**
+     * One item out of the block at {@code pos} through {@code face}: the first it offers that
+     * the hopper has room for ({@code anyRoom}: an empty slot; else one of {@code partial}). The
+     * item; empty when none moved; null when the block holds no items there.
+     */
+    default net.minecraft.world.item.ItemStack hopperExtract(net.minecraft.server.level.ServerLevel level,
+            net.minecraft.core.BlockPos pos, int face, boolean anyRoom, java.util.List<net.minecraft.world.item.ItemStack> partial) {
+        return Hoppers121.extract(Hoppers121.container(level, pos, face), face, anyRoom, partial);
+    }
+
+    /** An item's burn time in a furnace (vanilla's fuel map, which Fabric's FuelRegistry fills). */
+    default int burnTime(net.minecraft.world.item.Item item) {
+        return net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity.getFuel().getOrDefault(item, 0);
+    }
+
+    /** An item's chance to add a composter layer (vanilla's map, which Fabric's registry fills). */
+    default float compostChance(net.minecraft.world.item.Item item) {
+        return net.minecraft.world.level.block.ComposterBlock.COMPOSTABLES.getFloat(item.asItem());
+    }
+
+    /** How many global loot modifiers the loader has (NeoForge's); none, Horizon asks no more. */
+    default int lootModifiers() {
+        return 0;
+    }
+
+    /** What a loot table's roll becomes after the loader's global loot modifiers (NeoForge's). */
+    default java.util.List<net.minecraft.world.item.ItemStack> modifyLoot(net.minecraft.resources.ResourceLocation table,
+            it.unimi.dsi.fastutil.objects.ObjectArrayList<net.minecraft.world.item.ItemStack> items,
+            net.minecraft.world.level.storage.loot.LootContext context) {
+        return items;
+    }
+
+    /** A mob Horizon runs died (NeoForge's LivingDeathEvent, Fabric's AFTER_DEATH): true when a mod canceled it. */
+    default boolean livingDeath(net.minecraft.world.entity.LivingEntity entity, net.minecraft.world.damagesource.DamageSource source) {
+        return false;
+    }
+
+    /** Its drops, as the mods leave them (NeoForge's LivingDropsEvent): null when they took them all. */
+    default java.util.Collection<net.minecraft.world.entity.item.ItemEntity> livingDrops(net.minecraft.world.entity.LivingEntity entity,
+            net.minecraft.world.damagesource.DamageSource source, java.util.Collection<net.minecraft.world.entity.item.ItemEntity> drops,
+            boolean recentlyHit) {
+        return drops;
+    }
+
+    /** A player took a crafting grid's result (NeoForge's ItemCraftedEvent). */
+    default void itemCrafted(ServerPlayer player, net.minecraft.world.item.ItemStack stack, net.minecraft.world.Container grid) {}
+
+    /** A player took a furnace's result (NeoForge's ItemSmeltedEvent). */
+    default void itemSmelted(ServerPlayer player, net.minecraft.world.item.ItemStack stack) {}
+
+    /** A player picked up a ground item (NeoForge's ItemEntityPickupEvent.Post). */
+    default void itemPickedUp(ServerPlayer player, net.minecraft.world.entity.item.ItemEntity item, net.minecraft.world.item.ItemStack original) {}
+
+    /** A player tamed an animal Horizon runs (NeoForge's AnimalTameEvent): true when a mod canceled it. */
+    default boolean animalTame(net.minecraft.world.entity.animal.Animal animal, ServerPlayer player) {
+        return false;
+    }
+
     default String name() { return "fabric"; }
 
     /** What the mods keep on a player (data attachments), or null for nothing. */

@@ -165,6 +165,27 @@ final class Render121 {
      */
     static String drawItems(java.nio.file.Path dir) {
         setUp();
+        // An item drawn by code may look at the client's player (Create's linked controller and
+        // worldshaper, by the hand that holds them): a stand-in with a player's empty hands.
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        var hadPlayer = mc.player;
+        if (mc.player == null) {
+            try {
+                var level = Mirror121.level("minecraft:overworld");
+                mc.player = Mirror121.clientPlayerLike(
+                        Mirror121.player("00000000-0000-0000-0000-000000000000", "Horizon", level), null);
+            } catch (RuntimeException | LinkageError e) {
+                // drawn without one
+            }
+        }
+        try {
+            return drawItemsWithPlayer(dir);
+        } finally {
+            mc.player = hadPlayer;
+        }
+    }
+
+    private static String drawItemsWithPlayer(java.nio.file.Path dir) {
         JsonObject out = new JsonObject();
         Set<String> textures = new HashSet<>();
         int custom = 0;

@@ -11,6 +11,22 @@ impl Game<'_> {
         explosion: Option<f32>,
         drops: &mut Vec<ItemStack>,
     ) {
+        // The 1.21.1 mods' global loot modifiers (Farmer's Delight's straw from grass cut with a
+        // knife) on the roll, before the native mods hear it.
+        #[cfg(feature = "java-mods-121")]
+        {
+            let items = match &self.world_tables {
+                Some(tables) => &tables.items,
+                None => self.res.items(),
+            };
+            let table = items
+                .block_loot_table(self.pack.assets.registry, state)
+                .map(|t| t.to_string());
+            if let Some(table) = table {
+                let origin = pos.map(|c| f64::from(c) + 0.5);
+                self.java121_modify_loot(&table, origin, Some((pos, state)), None, player, tool, explosion, drops);
+            }
+        }
         if !mod_api::__private::listened(mod_api::HookId::LootDrops) {
             return;
         }

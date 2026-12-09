@@ -198,7 +198,11 @@ final class NeoLoader121 implements Loader121 {
 
     /** NeoForge has no event after a break (its BreakEvent comes before): nothing to tell. */
     @Override
-    public void afterBreak(ServerLevel level, ServerPlayer player, BlockPos pos, BlockState state) {}
+    public void afterBreak(ServerLevel level, ServerPlayer player, BlockPos pos, BlockState state) {
+        // NeoForge's break event comes before the break; Horizon broke it already, so its
+        // listeners (a vein miner, a tree feller) hear it now, and cancelling changes nothing.
+        post(new net.neoforged.neoforge.event.level.BlockEvent.BreakEvent(level, pos, state, player));
+    }
 
     @Override
     public void serverTickStart(MinecraftServer server) {
@@ -449,5 +453,122 @@ final class NeoLoader121 implements Loader121 {
                 });
         ((net.neoforged.neoforge.network.handling.IPayloadHandler) registration.handler()).handle(payload, context);
         return true;
+    }
+
+    /** NeoForge's item handler capability on that face, as its patch of vanilla's hopper asks; a plain Container else. */
+    private static net.neoforged.neoforge.items.IItemHandler itemHandler(net.minecraft.server.level.ServerLevel level,
+            net.minecraft.core.BlockPos pos, int face) {
+        return level.getCapability(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK, pos,
+                net.minecraft.core.Direction.from3DDataValue(face));
+    }
+
+    @Override
+    public int hopperInsert(net.minecraft.server.level.ServerLevel level, net.minecraft.core.BlockPos pos, int face,
+            java.util.List<net.minecraft.world.item.ItemStack> stacks) {
+        var target = itemHandler(level, pos, face);
+        if (target == null) return Loader121.super.hopperInsert(level, pos, face, stacks);
+        for (int i = 0; i < stacks.size(); i++) {
+            var stack = stacks.get(i);
+            if (stack.isEmpty()) continue;
+            var one = stack.copyWithCount(1);
+            for (int slot = 0; slot < target.getSlots(); slot++) {
+                if (target.insertItem(slot, one, true).isEmpty()) {
+                    target.insertItem(slot, one, false);
+                    return i;
+                }
+            }
+        }
+        return Hoppers121.NOTHING;
+    }
+
+    @Override
+    public net.minecraft.world.item.ItemStack hopperExtract(net.minecraft.server.level.ServerLevel level,
+            net.minecraft.core.BlockPos pos, int face, boolean anyRoom, java.util.List<net.minecraft.world.item.ItemStack> partial) {
+        var source = itemHandler(level, pos, face);
+        if (source == null) return Loader121.super.hopperExtract(level, pos, face, anyRoom, partial);
+        for (int slot = 0; slot < source.getSlots(); slot++) {
+            var offered = source.extractItem(slot, 1, true);
+            if (offered.isEmpty()) continue;
+            if (!anyRoom && partial.stream().noneMatch(r -> net.minecraft.world.item.ItemStack.isSameItemSameComponents(r, offered))) continue;
+            var taken = source.extractItem(slot, 1, false);
+            if (!taken.isEmpty()) return taken;
+        }
+        return net.minecraft.world.item.ItemStack.EMPTY;
+    }
+
+    /** NeoForge's: the item's own burn time (its furnace_fuels data map entry, or its code's). */
+    @Override
+    public int burnTime(net.minecraft.world.item.Item item) {
+        int time = new net.minecraft.world.item.ItemStack(item).getBurnTime(null);
+        return time > 0 ? time : Loader121.super.burnTime(item);
+    }
+
+    /** NeoForge's compostables data map, then vanilla's map. */
+    @Override
+    public float compostChance(net.minecraft.world.item.Item item) {
+        var data = item.builtInRegistryHolder().getData(net.neoforged.neoforge.registries.datamaps.builtin.NeoForgeDataMaps.COMPOSTABLES);
+        return data != null ? data.chance() : Loader121.super.compostChance(item);
+    }
+
+    /** NeoForge's loot modifier manager (loaded with the server's data), when there is one. */
+    private static net.neoforged.neoforge.common.loot.LootModifierManager lootModifierManager() {
+        try {
+            var get = net.neoforged.neoforge.common.NeoForgeEventHandler.class.getDeclaredMethod("getLootModifierManager");
+            get.setAccessible(true);
+            return (net.neoforged.neoforge.common.loot.LootModifierManager) get.invoke(null);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    @Override
+    public int lootModifiers() {
+        var manager = lootModifierManager();
+        return manager == null ? 0 : manager.getAllLootMods().size();
+    }
+
+    @Override
+    public java.util.List<net.minecraft.world.item.ItemStack> modifyLoot(net.minecraft.resources.ResourceLocation table,
+            it.unimi.dsi.fastutil.objects.ObjectArrayList<net.minecraft.world.item.ItemStack> items,
+            net.minecraft.world.level.storage.loot.LootContext context) {
+        return net.neoforged.neoforge.common.CommonHooks.modifyLoot(table, items, context);
+    }
+
+    @Override
+    public boolean livingDeath(net.minecraft.world.entity.LivingEntity entity, net.minecraft.world.damagesource.DamageSource source) {
+        var event = new net.neoforged.neoforge.event.entity.living.LivingDeathEvent(entity, source);
+        post(event);
+        return event.isCanceled();
+    }
+
+    @Override
+    public java.util.Collection<net.minecraft.world.entity.item.ItemEntity> livingDrops(net.minecraft.world.entity.LivingEntity entity,
+            net.minecraft.world.damagesource.DamageSource source, java.util.Collection<net.minecraft.world.entity.item.ItemEntity> drops,
+            boolean recentlyHit) {
+        var event = new net.neoforged.neoforge.event.entity.living.LivingDropsEvent(entity, source, drops, recentlyHit);
+        post(event);
+        return event.isCanceled() ? null : event.getDrops();
+    }
+
+    @Override
+    public void itemCrafted(ServerPlayer player, net.minecraft.world.item.ItemStack stack, net.minecraft.world.Container grid) {
+        post(new net.neoforged.neoforge.event.entity.player.PlayerEvent.ItemCraftedEvent(player, stack, grid));
+    }
+
+    @Override
+    public void itemSmelted(ServerPlayer player, net.minecraft.world.item.ItemStack stack) {
+        post(new net.neoforged.neoforge.event.entity.player.PlayerEvent.ItemSmeltedEvent(player, stack));
+    }
+
+    @Override
+    public void itemPickedUp(ServerPlayer player, net.minecraft.world.entity.item.ItemEntity item, net.minecraft.world.item.ItemStack original) {
+        post(new net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent.Post(player, item, original));
+    }
+
+    @Override
+    public boolean animalTame(net.minecraft.world.entity.animal.Animal animal, ServerPlayer player) {
+        var event = new net.neoforged.neoforge.event.entity.living.AnimalTameEvent(animal, player);
+        post(event);
+        return event.isCanceled();
     }
 }

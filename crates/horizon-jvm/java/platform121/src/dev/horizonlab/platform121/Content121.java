@@ -407,6 +407,31 @@ public final class Content121 {
                         skipped.merge(type.toString(), 1, Integer::sum);
                     }
                 }
+                // What 26.3 keeps as components and 1.21.1 kept beside the item: a mod's fuel
+                // (Fabric's FuelRegistry, NeoForge's furnace_fuels data map) and its compost chance.
+                if (!"minecraft".equals(id.getNamespace())) {
+                    int burn = 0;
+                    float compost = 0;
+                    try {
+                        burn = Loader121.get().burnTime(item);
+                        compost = Loader121.get().compostChance(item);
+                    } catch (RuntimeException | LinkageError e) {
+                        skipped.merge("fuel", 1, Integer::sum);
+                    }
+                    if (burn > 0) {
+                        json.name("minecraft:cooking_fuel");
+                        json.beginObject();
+                        json.name("burn_time").value(burn);
+                        json.name("speed_multiplier").value(1.0);
+                        json.endObject();
+                    }
+                    if (compost > 0) {
+                        json.name("minecraft:compostable");
+                        json.beginObject();
+                        json.name("layers").value(compost);
+                        json.endObject();
+                    }
+                }
                 json.endObject();
                 json.endObject();
             }

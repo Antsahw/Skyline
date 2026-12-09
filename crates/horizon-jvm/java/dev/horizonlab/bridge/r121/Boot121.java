@@ -162,6 +162,13 @@ public final class Boot121 implements RemoteRuntime {
             // What the mods keep on players (their attachments), saved with the world.
             case "savePlayers":
             case "loadPlayers":
+            case "hopperInsert":
+            case "hopperExtract":
+            case "lootModifiers":
+            case "modifyLoot":
+            case "mobDied":
+            case "playerTook":
+            case "animalTamed":
                 return mirror(method, args);
             case "standalone":
                 // Tests: the mirror keeps its own blocks, no Horizon behind it.

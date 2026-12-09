@@ -26,6 +26,20 @@ impl Game<'_> {
         player: Option<mod_api::PlayerRef>,
         drops: &mut Vec<LootStack>,
     ) {
+        // The 1.21.1 mods' global loot modifiers (Farmer's Delight's foods in a dungeon chest).
+        #[cfg(feature = "java-mods-121")]
+        {
+            let mut stacks: Vec<ItemStack> = drops
+                .iter()
+                .map(horizon_client::structure_blocks::loot_item_with_components)
+                .collect();
+            let before = stacks.clone();
+            let opener = player.map(|p| p.uuid());
+            self.java121_modify_loot(table, origin, None, None, opener, None, None, &mut stacks);
+            if stacks != before {
+                *drops = stacks.into_iter().map(stack_to_loot).collect();
+            }
+        }
         if !mod_api::__private::listened(mod_api::HookId::ContainerLootFilled) {
             return;
         }
@@ -84,7 +98,14 @@ impl GameLevel<'_> {
             trim_placement_stacks(&mut stacks, self.items);
             *drops = stacks
                 .into_iter()
-                .map(|stack| {
+                .map(stack_to_loot)
+                .collect();
+        }
+    }
+}
+
+/// A stack as a container's loot holds one (the components a placed stack keeps).
+pub(in crate::game) fn stack_to_loot(stack: ItemStack) -> LootStack {
                     let mut loot = LootStack {
                         item: stack.item.to_string(),
                         count: 0,
@@ -115,8 +136,4 @@ impl GameLevel<'_> {
                             .collect();
                     }
                     loot
-                })
-                .collect();
-        }
-    }
-}
+                }

@@ -478,6 +478,7 @@ fn join_booted(mut booted: Vec<(Loader121, Runtime121)>, resources: &Path) {
         Err(e) => log::warn!("1.21.1 mods: Horizon's block states are not known: {e}"),
     }
     log::info!("1.21.1 mods: their code runs");
+    loot::forget();
     mobs::know_types(&mut runtime);
     if let Some(old) = RUNTIME
         .lock()
@@ -707,6 +708,12 @@ pub(in crate::game) fn use_block(
 mod screens;
 #[path = "java_mods_121/drawn.rs"]
 mod drawn;
+#[path = "java_mods_121/hoppers.rs"]
+mod hoppers;
+#[path = "java_mods_121/loot.rs"]
+pub(in crate::game) mod loot;
+#[path = "java_mods_121/events.rs"]
+mod events;
 #[path = "java_mods_121/mobs.rs"]
 pub(in crate::game) mod mobs;
 #[path = "java_mods_121/block_renders.rs"]
@@ -1038,7 +1045,10 @@ impl super::Game<'_> {
             let Some(runtime) = guard.as_mut() else {
                 return;
             };
-            runtime.for_id(&state);
+            // A vanilla block's break goes to both runtimes' mods; a mod's to its own.
+            if owns(&state) {
+                runtime.for_id(&state);
+            }
             runtime.after_break_in_world(
                 &Level121(super::java_mods_120::Level(self)),
                 (&actor, &name),

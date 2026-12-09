@@ -21,7 +21,7 @@ use crate::wire::Value;
 use std::path::{Path, PathBuf};
 
 /// The version of what this module writes: bump it when the facts or the carry-over change.
-const FORMAT: u32 = 6;
+const FORMAT: u32 = 7;
 
 /// The stamp of a set of jars: their names, sizes and modification times, and [`FORMAT`]. The
 /// bridge's own platform jar is written again by every `build121.sh` run: by what is in it.
@@ -111,6 +111,12 @@ pub fn build(
             &namespaces
         }
     ));
+    let mapped = data_map_items(&facts, jars);
+    if mapped > 0 {
+        log(format!(
+            "1.21.1 mods' content: {mapped} fuel or compost value(s) from their data maps"
+        ));
+    }
     if let Some(resources) = resources {
         vanilla_as_in_26_3(&facts, resources)?;
     }
@@ -257,4 +263,137 @@ fn loot_added(json: &str) -> std::collections::BTreeMap<String, Vec<serde_json::
             }
         })
         .collect()
+}
+
+/// NeoForge's item data maps that 26.3 keeps as item components, read from the jars (the
+/// runtime's are filled only once a world's data loads, after the facts are written): a mod's
+/// `furnace_fuels` (`minecraft:cooking_fuel`) and `compostables` (`minecraft:compostable`) of
+/// its items, written into their facts where the runtime gave none. Tag keys are left out.
+/// How many values were written.
+pub(crate) fn data_map_items(facts: &Path, jars: &[PathBuf]) -> usize {
+    use std::io::Read;
+    let Some(mut json) = std::fs::read_to_string(facts)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+    else {
+        return 0;
+    };
+    let mut values: Vec<(String, &'static str, serde_json::Value)> = Vec::new();
+    for jar in jars {
+        let Ok(bytes) = std::fs::read(jar) else {
+            continue;
+        };
+        let Ok(mut zip) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else {
+            continue;
+        };
+        let names: Vec<String> = zip
+            .file_names()
+            .filter(|n| {
+                n.starts_with("data/")
+                    && (n.ends_with("/data_maps/item/furnace_fuels.json")
+                        || n.ends_with("/data_maps/item/compostables.json"))
+            })
+            .map(str::to_owned)
+            .collect();
+        for name in names {
+            let mut text = String::new();
+            let Ok(mut entry) = zip.by_name(&name) else {
+                continue;
+            };
+            if entry.read_to_string(&mut text).is_err() {
+                continue;
+            }
+            let Ok(map) = serde_json::from_str::<serde_json::Value>(&text) else {
+                continue;
+            };
+            let fuel = name.ends_with("furnace_fuels.json");
+            let mut take = |id: &str, v: &serde_json::Value| {
+                if id.starts_with('#') {
+                    return;
+                }
+                let value = if fuel {
+                    v.get("burn_time").and_then(serde_json::Value::as_i64).map(|t| {
+                        serde_json::json!({"burn_time": t, "speed_multiplier": 1.0})
+                    })
+                } else {
+                    v.get("chance")
+                        .and_then(serde_json::Value::as_f64)
+                        .map(|c| serde_json::json!({"layers": c}))
+                };
+                if let Some(value) = value {
+                    let component = if fuel { "minecraft:cooking_fuel" } else { "minecraft:compostable" };
+                    values.push((id.to_owned(), component, value));
+                }
+            };
+            match map.get("values") {
+                Some(serde_json::Value::Object(entries)) => {
+                    for (id, v) in entries {
+                        take(id, v);
+                    }
+                }
+                Some(serde_json::Value::Array(entries)) => {
+                    for e in entries {
+                        if let (Some(id), Some(v)) = (e.get("id").and_then(|i| i.as_str()), e.get("value")) {
+                            take(id, v);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut written = 0;
+    let Some(items) = json.get_mut("items").and_then(serde_json::Value::as_object_mut) else {
+        return 0;
+    };
+    for (id, component, value) in values {
+        let Some(components) = items
+            .get_mut(&id)
+            .and_then(|i| i.get_mut("components"))
+            .and_then(serde_json::Value::as_object_mut)
+        else {
+            continue;
+        };
+        if !components.contains_key(component) {
+            components.insert(component.to_owned(), value);
+            written += 1;
+        }
+    }
+    if written > 0 {
+        let _ = std::fs::write(facts, json.to_string());
+    }
+    written
+}
+
+#[cfg(test)]
+mod data_map_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn fuels_and_compostables_from_a_jars_data_maps_become_components() {
+        let dir = std::env::temp_dir().join(format!("horizon-datamaps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let jar = dir.join("mod.jar");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&jar).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("data/m/data_maps/item/furnace_fuels.json", options).unwrap();
+        zip.write_all(br##"{"values": {"m:peat": {"burn_time": 800}, "#c:logs": {"burn_time": 300}}}"##)
+            .unwrap();
+        zip.start_file("data/m/data_maps/item/compostables.json", options).unwrap();
+        zip.write_all(br#"{"values": [{"id": "m:leaf", "value": {"chance": 0.3}}]}"#).unwrap();
+        zip.finish().unwrap();
+        let facts = dir.join("facts.json");
+        std::fs::write(
+            &facts,
+            r#"{"items": {"m:peat": {"components": {}}, "m:leaf": {"components": {}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(data_map_items(&facts, &[jar]), 2);
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&facts).unwrap()).unwrap();
+        assert_eq!(json["items"]["m:peat"]["components"]["minecraft:cooking_fuel"]["burn_time"], 800);
+        assert_eq!(json["items"]["m:leaf"]["components"]["minecraft:compostable"]["layers"], 0.3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

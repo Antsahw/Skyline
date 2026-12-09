@@ -239,6 +239,208 @@ impl Runtime121 {
         Ok((values, out))
     }
 
+    /// A mob Horizon runs died: the mods hear it (NeoForge's LivingDeathEvent and
+    /// LivingDropsEvent, Fabric's death events) and say what of `drops` (SNBT each) it drops.
+    /// `killer`: the player's UUID and name, holding `weapon` (SNBT or id).
+    #[allow(clippy::too_many_arguments)]
+    pub fn mob_died_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        kind: &str,
+        pos: [f64; 3],
+        damage: &str,
+        killer: Option<(&str, &str)>,
+        weapon: Option<&str>,
+        drops: Vec<String>,
+    ) -> Result<(Vec<String>, Outcome), String> {
+        let (uuid, name) = killer.unwrap_or(("", ""));
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::Str(kind.to_owned()),
+            Value::F64(pos[0]),
+            Value::F64(pos[1]),
+            Value::F64(pos[2]),
+            Value::Str(damage.to_owned()),
+            Value::Str(uuid.to_owned()),
+            Value::Str(name.to_owned()),
+            Value::Str(weapon.unwrap_or_default().to_owned()),
+            Value::Strs(drops),
+        ];
+        let (values, outcome) = self.in_world(world, "mobDied", &args)?;
+        match values.into_iter().next() {
+            Some(Value::Strs(items)) => Ok((items, outcome)),
+            other => Err(format!("mobDied: answer {other:?}")),
+        }
+    }
+
+    /// A player took what Horizon made: `kind` "crafted" (a crafting grid's result; `grid` its
+    /// cells, SNBT or empty), "smelted" (a furnace's) or "picked" (a ground item at `pos`). The
+    /// mods hear it (NeoForge's ItemCraftedEvent, ItemSmeltedEvent, ItemEntityPickupEvent.Post).
+    #[allow(clippy::too_many_arguments)]
+    pub fn player_took_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        kind: &str,
+        player: (&str, &str),
+        stack: &str,
+        pos: [f64; 3],
+        grid: Vec<String>,
+    ) -> Result<Outcome, String> {
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::Str(kind.to_owned()),
+            Value::Str(player.0.to_owned()),
+            Value::Str(player.1.to_owned()),
+            Value::Str(stack.to_owned()),
+            Value::F64(pos[0]),
+            Value::F64(pos[1]),
+            Value::F64(pos[2]),
+            Value::Strs(grid),
+        ];
+        let (_, outcome) = self.in_world(world, "playerTook", &args)?;
+        Ok(outcome)
+    }
+
+    /// A player tames an animal Horizon runs (NeoForge's AnimalTameEvent): true when a mod
+    /// cancelled it.
+    pub fn animal_tamed_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        kind: &str,
+        pos: [f64; 3],
+        player: (&str, &str),
+    ) -> Result<(bool, Outcome), String> {
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::Str(kind.to_owned()),
+            Value::F64(pos[0]),
+            Value::F64(pos[1]),
+            Value::F64(pos[2]),
+            Value::Str(player.0.to_owned()),
+            Value::Str(player.1.to_owned()),
+        ];
+        let (values, outcome) = self.in_world(world, "animalTamed", &args)?;
+        match values.first() {
+            Some(Value::Bool(b)) => Ok((*b, outcome)),
+            Some(Value::Str(b)) => Ok((b == "true", outcome)),
+            other => Err(format!("animalTamed: answer {other:?}")),
+        }
+    }
+
+    /// How many global loot modifiers the mods have (NeoForge's; Fabric has none).
+    pub fn loot_modifiers(&mut self) -> Result<i32, String> {
+        let mut handler = NoWorld;
+        match self.call_values_with("lootModifiers", &[], &mut handler)?.first() {
+            Some(Value::I32(n)) => Ok(*n),
+            other => Err(format!("lootModifiers: answer {other:?}")),
+        }
+    }
+
+    /// A loot table's roll (`items`, SNBT each) after the mods' global loot modifiers: the
+    /// context as the roll's (see platform121's `Mirror121.modifyLoot`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn modify_loot_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        table: &str,
+        origin: [f64; 3],
+        block: Option<(&str, [i32; 3])>,
+        entity: Option<&str>,
+        player: Option<&str>,
+        tool: Option<&str>,
+        explosion: Option<f32>,
+        items: Vec<String>,
+    ) -> Result<(Vec<String>, Outcome), String> {
+        let (state, at) = block.unwrap_or(("", [0, 0, 0]));
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::Str(table.to_owned()),
+            Value::F64(origin[0]),
+            Value::F64(origin[1]),
+            Value::F64(origin[2]),
+            Value::Str(state.to_owned()),
+            Value::I32(at[0]),
+            Value::I32(at[1]),
+            Value::I32(at[2]),
+            Value::Str(entity.unwrap_or_default().to_owned()),
+            Value::Str(player.unwrap_or_default().to_owned()),
+            Value::Str(tool.unwrap_or_default().to_owned()),
+            Value::F64(explosion.map_or(-1.0, f64::from)),
+            Value::Strs(items),
+        ];
+        let (values, outcome) = self.in_world(world, "modifyLoot", &args)?;
+        match values.into_iter().next() {
+            Some(Value::Strs(items)) => Ok((items, outcome)),
+            other => Err(format!("modifyLoot: answer {other:?}")),
+        }
+    }
+
+    /// A Horizon hopper (or dropper) pushes one item of `stacks` (its slots in order; the
+    /// stacks as [`crate::mirror120::inventory_json`]'s slots: `[id, count, damage(, snbt)]` or
+    /// null) into the mods' block at `pos` through `face`: the slot whose item went in.
+    pub fn hopper_insert_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        pos: [i32; 3],
+        face: u8,
+        stacks_json: &str,
+    ) -> Result<(crate::mirror120::Hopper<usize>, Outcome), String> {
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::I32(pos[0]),
+            Value::I32(pos[1]),
+            Value::I32(pos[2]),
+            Value::I32(i32::from(face)),
+            Value::Str(stacks_json.to_owned()),
+        ];
+        let (values, outcome) = self.in_world(world, "hopperInsert", &args)?;
+        use crate::mirror120::Hopper;
+        let hopper = match values.first() {
+            Some(Value::I32(i)) if *i >= 0 => Hopper::Moved(*i as usize),
+            Some(Value::I32(-1)) => Hopper::Nothing,
+            Some(Value::I32(_)) => Hopper::NoStorage,
+            other => return Err(format!("hopperInsert: answer 0 is {other:?}")),
+        };
+        Ok((hopper, outcome))
+    }
+
+    /// A Horizon hopper pulls one item out of the mods' block at `pos` through `face`: the
+    /// first it offers that fits (`any_room`: an empty slot; else one of `partial_json`'s
+    /// stacks). [`crate::mirror120::Hopper::Moved`] carries the item as 1.21.1 SNBT.
+    pub fn hopper_extract_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        pos: [i32; 3],
+        face: u8,
+        any_room: bool,
+        partial_json: &str,
+    ) -> Result<(crate::mirror120::Hopper<String>, Outcome), String> {
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::I32(pos[0]),
+            Value::I32(pos[1]),
+            Value::I32(pos[2]),
+            Value::I32(i32::from(face)),
+            Value::Bool(any_room),
+            Value::Str(partial_json.to_owned()),
+        ];
+        let (values, outcome) = self.in_world(world, "hopperExtract", &args)?;
+        use crate::mirror120::Hopper;
+        let hopper = match (values.first(), values.get(1).and_then(Value::as_str)) {
+            (Some(Value::I32(0)), Some(item)) if !item.is_empty() => Hopper::Moved(item.to_owned()),
+            (Some(Value::I32(-1)), _) => Hopper::Nothing,
+            (Some(Value::I32(_)), _) => Hopper::NoStorage,
+            (other, _) => return Err(format!("hopperExtract: answer 0 is {other:?}")),
+        };
+        Ok((hopper, outcome))
+    }
+
     /// Places a block state (by name) in Horizon's world through the level's own `setBlock`, as a
     /// mod's code does; whether it changed, and what the call did.
     pub fn place_in_world(

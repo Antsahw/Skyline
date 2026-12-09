@@ -250,4 +250,60 @@ final class FabricLoader121 implements Loader121 {
     public boolean clientReceive(String channel, byte[] body) {
         return FabricPackets121.clientReceive(channel, body);
     }
+
+    /** Fabric Transfer API's {@code ItemStorage.SIDED}, as its patch of vanilla's hopper asks (it wraps a plain Container too). */
+    @Override
+    public int hopperInsert(net.minecraft.server.level.ServerLevel level, net.minecraft.core.BlockPos pos, int face,
+            List<net.minecraft.world.item.ItemStack> stacks) {
+        var target = net.fabricmc.fabric.api.transfer.v1.item.ItemStorage.SIDED.find(level, pos,
+                net.minecraft.core.Direction.from3DDataValue(face));
+        if (target == null || !target.supportsInsertion()) return Hoppers121.NO_STORAGE;
+        for (int i = 0; i < stacks.size(); i++) {
+            var stack = stacks.get(i);
+            if (stack.isEmpty()) continue;
+            try (var tx = net.fabricmc.fabric.api.transfer.v1.transaction.Transaction.openOuter()) {
+                if (target.insert(net.fabricmc.fabric.api.transfer.v1.item.ItemVariant.of(stack), 1, tx) == 1) {
+                    tx.commit();
+                    return i;
+                }
+            }
+        }
+        return Hoppers121.NOTHING;
+    }
+
+    @Override
+    public net.minecraft.world.item.ItemStack hopperExtract(net.minecraft.server.level.ServerLevel level,
+            net.minecraft.core.BlockPos pos, int face, boolean anyRoom, List<net.minecraft.world.item.ItemStack> partial) {
+        var source = net.fabricmc.fabric.api.transfer.v1.item.ItemStorage.SIDED.find(level, pos,
+                net.minecraft.core.Direction.from3DDataValue(face));
+        if (source == null || !source.supportsExtraction()) return null;
+        // What it holds first: a storage isn't changed while it is iterated.
+        var offered = new ArrayList<net.fabricmc.fabric.api.transfer.v1.item.ItemVariant>();
+        for (var view : source.nonEmptyViews()) {
+            var resource = view.getResource();
+            if (!resource.isBlank() && !offered.contains(resource)) offered.add(resource);
+        }
+        for (var resource : offered) {
+            var one = resource.toStack(1);
+            if (!anyRoom && partial.stream().noneMatch(r -> net.minecraft.world.item.ItemStack.isSameItemSameComponents(r, one))) continue;
+            try (var tx = net.fabricmc.fabric.api.transfer.v1.transaction.Transaction.openOuter()) {
+                if (source.extract(resource, 1, tx) == 1) {
+                    tx.commit();
+                    return one;
+                }
+            }
+        }
+        return net.minecraft.world.item.ItemStack.EMPTY;
+    }
+
+    /** Fabric's ServerLivingEntityEvents: ALLOW_DEATH (false cancels), then AFTER_DEATH. */
+    @Override
+    public boolean livingDeath(net.minecraft.world.entity.LivingEntity entity, net.minecraft.world.damagesource.DamageSource source) {
+        if (!net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.ALLOW_DEATH.invoker()
+                .allowDeath(entity, source, entity.getMaxHealth())) {
+            return true;
+        }
+        net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.AFTER_DEATH.invoker().afterDeath(entity, source);
+        return false;
+    }
 }

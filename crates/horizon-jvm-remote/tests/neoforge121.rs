@@ -245,6 +245,85 @@ fn neoforge_runs_the_mirror_in_horizons_world() {
         assert!(namespaces.split(',').any(|n| n == "create"), "{namespaces}");
     }
     let _ = std::fs::remove_file(&facts);
+    if delight {
+        // Farmer's Delight's global loot modifiers on Horizon's rolls: its foods in a dungeon
+        // chest, straw from grass cut with a knife (one in five).
+        let modifiers = runtime.loot_modifiers().unwrap();
+        println!("loot modifiers: {modifiers}");
+        assert!(modifiers > 10, "Farmer's Delight's loot modifiers aren't loaded: {modifiers}");
+        let (chest, _) = runtime
+            .modify_loot_in_world(
+                &world,
+                overworld,
+                "minecraft:chests/simple_dungeon",
+                [0.5, 64.5, 0.5],
+                None,
+                None,
+                None,
+                None,
+                None,
+                vec!["{count:2,id:\"minecraft:bone\"}".into()],
+            )
+            .unwrap();
+        println!("a dungeon chest: {chest:?}");
+        assert!(chest.iter().any(|s| s.contains("farmersdelight:")), "{chest:?}");
+        assert!(chest.iter().any(|s| s.contains("minecraft:bone")), "{chest:?}");
+        let mut straw = 0;
+        for _ in 0..60 {
+            let (grass, _) = runtime
+                .modify_loot_in_world(
+                    &world,
+                    overworld,
+                    "minecraft:blocks/short_grass",
+                    [3.5, 64.5, 3.5],
+                    Some(("minecraft:short_grass", [3, 64, 3])),
+                    None,
+                    None,
+                    Some("farmersdelight:flint_knife"),
+                    None,
+                    Vec::new(),
+                )
+                .unwrap();
+            straw += grass.iter().filter(|s| s.contains("farmersdelight:straw")).count();
+        }
+        println!("straw from 60 grass cut with a knife: {straw}");
+        assert!(straw > 0, "a knife on grass never gave straw");
+    }
+    // Horizon's own gameplay told as NeoForge's events: a zombie's death and drops, a crafted
+    // and a picked up stack, a tamed wolf.
+    let killer = ("11111111-2222-3333-4444-777777777777", "Hunter");
+    let (drops, _) = runtime
+        .mob_died_in_world(
+            &world,
+            overworld,
+            "minecraft:zombie",
+            [2.5, 64.0, 2.5],
+            "minecraft:player_attack",
+            Some(killer),
+            Some("minecraft:iron_sword"),
+            vec!["{count:2,id:\"minecraft:rotten_flesh\"}".into()],
+        )
+        .unwrap();
+    println!("a zombie's drops after the mods: {drops:?}");
+    assert!(drops.iter().any(|d| d.contains("rotten_flesh")), "{drops:?}");
+    runtime
+        .player_took_in_world(
+            &world,
+            overworld,
+            "crafted",
+            killer,
+            "{count:4,id:\"minecraft:oak_planks\"}",
+            [0.0; 3],
+            vec!["minecraft:oak_log".into(), String::new(), String::new(), String::new()],
+        )
+        .unwrap();
+    runtime
+        .player_took_in_world(&world, overworld, "picked", killer, "minecraft:apple", [2.0, 64.0, 2.0], Vec::new())
+        .unwrap();
+    let (cancelled, _) = runtime
+        .animal_tamed_in_world(&world, overworld, "minecraft:wolf", [4.5, 64.0, 4.5], killer)
+        .unwrap();
+    assert!(!cancelled);
     runtime.stop();
 }
 
@@ -561,6 +640,21 @@ fn neoforge_backpack_opens_and_places() {
     let kept = ENTITIES.lock().unwrap().as_ref().unwrap()[&(state.pos[0], state.pos[1], state.pos[2])].clone();
     println!("the backpack's block entity now: {kept}");
     assert!(kept.contains("cobblestone"), "the stack put in isn't kept in the backpack: {kept}");
+    // A hopper under it takes from it (NeoForge's item handler capability), one above feeds it.
+    let pulled = runtime
+        .hopper_extract_in_world(&with_pack, overworld, state.pos, 0, true, "[]")
+        .unwrap();
+    keep_entities(&pulled.1);
+    println!("a hopper pulled: {:?}", pulled.0);
+    assert!(
+        matches!(&pulled.0, horizon_jvm_remote::mirror120::Hopper::Moved(item) if item.contains("cobblestone")),
+        "a hopper can't take out of the backpack: {pulled:?}"
+    );
+    let pushed = runtime
+        .hopper_insert_in_world(&with_pack, overworld, state.pos, 1, r#"[null,["minecraft:cobblestone",3,0]]"#)
+        .unwrap();
+    keep_entities(&pushed.1);
+    assert_eq!(pushed.0, horizon_jvm_remote::mirror120::Hopper::Moved(1), "{pushed:?}");
     // Ticked and opened again, the stack is still in it.
     let ticked = runtime
         .tick_block_entities_in_world(&with_pack, overworld, &[state.pos])

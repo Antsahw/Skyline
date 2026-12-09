@@ -18,6 +18,10 @@ impl Game<'_> {
         stack: Option<&ItemStack>,
         amount_removed: u32,
     ) {
+        #[cfg(feature = "java-mods-121")]
+        if let Some(taken) = stack {
+            self.java121_player_took("smelted", player, taken, [0.0; 3], &[]);
+        }
         self.fire_item_smelted(player, player_entity_id, stack, amount_removed);
     }
 }

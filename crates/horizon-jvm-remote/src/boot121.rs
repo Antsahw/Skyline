@@ -124,9 +124,7 @@ pub fn start(config: &Fabric120) -> Result<(Runtime121, String), String> {
     }
     let mut class_path = vec![config.bridge.clone()];
     class_path.extend(launch.class_path.iter().cloned());
-    // Fabric Loader opens a window of its own (a forked Swing error dialog) when the mods don't
-    // resolve; Horizon reports that itself, so no window comes up.
-    let mut jvm_args = vec![format!("-Xmx{}", config.max_heap), "-Dfabric.noGui=true".to_owned()];
+    let mut jvm_args = vec![format!("-Xmx{}", config.max_heap)];
     jvm_args.extend(new_java_options(java_major(&config.java)));
     jvm_args.extend(config.jvm_args.iter().cloned());
     let child_config = child::Config {
@@ -588,6 +586,32 @@ impl Runtime121 {
         }
         if command == "loadEntities" {
             return self.load_entities_split(&args, handler);
+        }
+        // A roll's items (a mob's drops) pass through both runtimes' mods in turn, the first's
+        // answer the second's items.
+        if command == "modifyLoot" || command == "mobDied" {
+            self.hint = None;
+            let first = self.inner.call_values(command, &args, handler)?;
+            let Some(extra) = self.extra.as_mut() else {
+                return Ok(first);
+            };
+            let mut args = args.clone();
+            if let (Some(last), Some(Value::Strs(items))) = (args.last_mut(), first.first()) {
+                *last = Value::Strs(items.clone());
+            }
+            return extra.dispatch_alone(command, &args, handler);
+        }
+        // A vanilla block broken: both runtimes' mods hear it (a vein miner in either).
+        if command == "afterBreak"
+            && self.hint.is_none()
+            && args.iter().any(|a| matches!(a, Value::Str(s) if s.starts_with("minecraft:")))
+        {
+            let first = self.inner.call_values(command, &args, handler)?;
+            let second = match self.extra.as_mut() {
+                Some(extra) => extra.dispatch_alone(command, &args, handler)?,
+                None => Vec::new(),
+            };
+            return Ok(merge_answers(command, first, second));
         }
         if MENU.contains(&command) {
             let extra = self.hint.take().unwrap_or(self.menu_extra);

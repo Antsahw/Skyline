@@ -16,6 +16,15 @@ impl Game<'_> {
         kind: &str,
         cancel: &mut bool,
     ) {
+        #[cfg(feature = "java-mods-121")]
+        {
+            let at = self.mobs.iter().find(|m| m.id == entity).map(|m| [m.position.x, m.position.y, m.position.z]);
+            if let Some(at) = at
+                && self.java121_animal_tamed(kind, at, tamer)
+            {
+                *cancel = true;
+            }
+        }
         self.fire_animal_tame(tamer, tamer_entity_id, entity, kind, cancel);
     }
 }

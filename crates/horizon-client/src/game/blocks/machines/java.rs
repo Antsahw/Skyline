@@ -19,6 +19,10 @@ impl Game<'_> {
         if let Some(moved) = self.java120_hopper_insert(pos, face, stacks) {
             return Some(moved);
         }
+        #[cfg(feature = "java-mods-121")]
+        if let Some(moved) = self.java121_hopper_insert(pos, face, stacks) {
+            return Some(moved);
+        }
         None
     }
 
@@ -35,6 +39,10 @@ impl Game<'_> {
         }
         #[cfg(feature = "java-mods-120")]
         if let Some(moved) = self.java120_hopper_extract(pos, face, any_room, partial) {
+            return Some(moved);
+        }
+        #[cfg(feature = "java-mods-121")]
+        if let Some(moved) = self.java121_hopper_extract(pos, face, any_room, partial) {
             return Some(moved);
         }
         None

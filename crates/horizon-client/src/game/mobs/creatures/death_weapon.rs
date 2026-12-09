@@ -349,6 +349,36 @@ impl Game<'_> {
             }
         }
         let table = drops::death_loot_table(m, death.mob_drops).filter(|t| loot.has_table(t));
+        // The 1.21.1 mods' global loot modifiers (Farmer's Delight's ham from a pig killed with
+        // a knife) on the roll, before the native mods hear it.
+        #[cfg(feature = "java-mods-121")]
+        if let Some(table) = &table {
+            let held = accepted.as_ref().and_then(|hit| hit.weapon.clone());
+            self.java121_modify_loot(
+                table,
+                [m.position.x, m.position.y, m.position.z],
+                None,
+                Some(&*kind),
+                player_uuid,
+                held.as_ref(),
+                None,
+                &mut stacks,
+            );
+        }
+        // Their death events (NeoForge's LivingDeathEvent and LivingDropsEvent), the drops theirs to change.
+        #[cfg(feature = "java-mods-121")]
+        {
+            let held = accepted.as_ref().and_then(|hit| hit.weapon.clone());
+            let damage = m.last_damage.map_or("minecraft:generic", |(d, _)| source_damage_type(d));
+            self.java121_mob_died(
+                &kind,
+                [m.position.x, m.position.y, m.position.z],
+                damage,
+                player_uuid,
+                held.as_ref(),
+                &mut stacks,
+            );
+        }
         let context = LootDrops::from(mod_api::__private::built::LootDrops {
             damage_source: hurt,
             weapon: weapon.as_ref(),

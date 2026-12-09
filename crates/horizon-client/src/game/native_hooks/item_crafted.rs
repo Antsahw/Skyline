@@ -21,6 +21,8 @@ impl Game<'_> {
         stack: &ItemStack,
         inputs: &[Option<ItemStack>],
     ) {
+        #[cfg(feature = "java-mods-121")]
+        self.java121_player_took("crafted", player, stack, [0.0; 3], inputs);
         self.fire_item_crafted(player, recipe, stack, inputs);
     }
 }

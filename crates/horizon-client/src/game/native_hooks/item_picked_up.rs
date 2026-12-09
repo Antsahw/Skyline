@@ -47,6 +47,8 @@ impl Game<'_> {
         original: &ItemStack,
         remaining: &mut Option<ItemStack>,
     ) {
+        #[cfg(feature = "java-mods-121")]
+        self.java121_player_took("picked", player, original, [0.0; 3], &[]);
         self.fire_item_picked_up_post(player, item, original, remaining);
     }
 
