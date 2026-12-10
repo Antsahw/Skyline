@@ -98,8 +98,16 @@ def main():
     out = os.path.join(a.out, FORGE)
     lib_dir = os.path.join(out, "libraries")
     jobs, class_path = [], []
+    # One version per group:artifact: lwjgl3ify's first, then Forge's, then Mojang's (the order
+    # they are read below), as a launcher's inheriting profiles override.
+    seen = set()
 
-    def lib(url, rel, sha1=None):
+    def lib(url, rel, sha1=None, name=None):
+        if name:
+            ga = ":".join(name.split("@")[0].split(":")[:2] + name.split("@")[0].split(":")[3:4])
+            if ga in seen:
+                return
+            seen.add(ga)
         path = os.path.join(lib_dir, rel)
         jobs.append((url, path, sha1))
         if path not in class_path:
@@ -130,10 +138,10 @@ def main():
                     continue
                 art = (l.get("downloads") or {}).get("artifact")
                 if art and art.get("url"):
-                    lib(art["url"], art.get("path") or maven_path(l["name"]), art.get("sha1"))
+                    lib(art["url"], art.get("path") or maven_path(l["name"]), art.get("sha1"), l.get("name"))
                 elif "name" in l:
                     base = l.get("url") or MOJANG_LIBS
-                    lib(base.rstrip("/") + "/" + maven_path(l["name"]), maven_path(l["name"]))
+                    lib(base.rstrip("/") + "/" + maven_path(l["name"]), maven_path(l["name"]), None, l["name"])
     if main_class is None:
         raise SystemExit(f"{mmc_zip}: no mainClass in its patches (lwjgl3ify's zip layout changed?)")
 
@@ -147,11 +155,14 @@ def main():
         name = l["name"]
         if name.startswith("net.minecraftforge:forge:") or is_lwjgl2(name):
             continue
+        # Natives, OS rules and the server-only or Twitch entries are Mojang's to give (or no one's).
+        if "natives" in l or "rules" in l or name.startswith("tv.twitch:") or l.get("clientreq") is False:
+            continue
         if name.startswith(("org.ow2.asm:", "net.minecraft:launchwrapper:")):
             # RetroFuturaBootstrap and lwjgl3ify bring their own (newer ASM, no launchwrapper).
             continue
         base = l.get("url") or MOJANG_LIBS
-        lib(base.rstrip("/") + "/" + maven_path(name), maven_path(name))
+        lib(base.rstrip("/") + "/" + maven_path(name), maven_path(name), None, name)
     tweakers += [a for a in forge_vj.get("minecraftArguments", "").split() if "Tweak" in a and "." in a]
 
     # 3. Mojang's 1.7.10: the client and its libraries but LWJGL 2.
@@ -159,11 +170,11 @@ def main():
     entry = next(v for v in manifest["versions"] if v["id"] == MINECRAFT)
     vj = json.loads(get(entry["url"]))
     for l in vj["libraries"]:
-        if is_lwjgl2(l["name"]) or "natives" in l:
+        if is_lwjgl2(l["name"]) or "natives" in l or l["name"].startswith("tv.twitch:"):
             continue
         art = (l.get("downloads") or {}).get("artifact")
         if art and art.get("url"):
-            lib(art["url"], art["path"], art.get("sha1"))
+            lib(art["url"], art["path"], art.get("sha1"), l["name"])
     client = vj["downloads"]["client"]
     client_jar = os.path.join(out, "versions", f"{MINECRAFT}.jar")
     jobs.append((client["url"], client_jar, client["sha1"]))
