@@ -20,6 +20,8 @@ final class Foreign121 {
 
     /** {@code tag} with every stack of an unknown item wrapped (in place). */
     static CompoundTag in(CompoundTag tag) {
+        Tag root = swap(tag, true);
+        if (root instanceof CompoundTag c) return c;
         walk(tag, true);
         return tag;
     }
@@ -38,6 +40,9 @@ final class Foreign121 {
     static String out(CompoundTag tag) {
         if (!tag.toString().contains(KEY)) return tag.toString();
         CompoundTag copy = tag.copy();
+        // The stack itself may be one carried (a planks stack taken out of a backpack).
+        Tag root = swap(copy, false);
+        if (root instanceof CompoundTag c) copy = c;
         walk(copy, false);
         return copy.toString();
     }

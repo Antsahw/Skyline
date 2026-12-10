@@ -1188,6 +1188,8 @@ public final class Mirror121 {
         if (player.containerMenu != menuBefore && player.containerMenu != player.inventoryMenu) {
             menu = String.valueOf(BuiltInRegistries.MENU.getKey(player.containerMenu.getType()));
             if (!stack.isEmpty()) Screens121.openedByItem(player.containerMenu);
+            // The screen works on this stack object: it stays the player's while it is open.
+            HELD_OPEN.put(player, after);
             var named = TITLES.get(player);
             title = named == null ? "" : net.minecraft.network.chat.Component.Serializer.toJson(named, Registries121.provider());
         }
@@ -1762,6 +1764,10 @@ public final class Mirror121 {
     }
 
     /** Horizon's inventory onto the player: each slot's key as given, to tell which changed. */
+    /** The stack a screen opened from the hand works on, per player, while that screen is open. */
+    private static final java.util.Map<net.minecraft.server.level.ServerPlayer, net.minecraft.world.item.ItemStack> HELD_OPEN =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
     private static String[] takeInventory(net.minecraft.server.level.ServerPlayer player, String json) {
         var items = player.getInventory().items;
         var slots = com.google.gson.JsonParser.parseString(json == null || json.isEmpty() ? "[]" : json).getAsJsonArray();
@@ -1785,6 +1791,28 @@ public final class Mirror121 {
             }
             given[i] = key(stack);
             made[i] = stack;
+        }
+        // A backpack opened from the hand: the slot holding its item keeps the object its screen
+        // changes (Horizon's copy of it may read a little differently), so its changes are seen.
+        var open = HELD_OPEN.get(player);
+        if (open != null && player.containerMenu == player.inventoryMenu) {
+            HELD_OPEN.remove(player);
+            open = null;
+        }
+        if (open != null && !open.isEmpty()) {
+            int at = -1;
+            for (int i = 0; i < given.length; i++) {
+                if (items.get(i) == open && made[i].is(open.getItem())) { at = i; break; }
+            }
+            if (at < 0) {
+                for (int i = 0; i < given.length; i++) {
+                    if (made[i].is(open.getItem()) && made[i].getCount() == open.getCount()) { at = i; break; }
+                }
+            }
+            if (at >= 0) {
+                made[at] = open;
+                given[at] = key(open);
+            }
         }
         // A slot whose stack is the same as given keeps its own object; one that isn't takes a
         // like stack from another slot before a new one: a backpack opened from the hand lives on
