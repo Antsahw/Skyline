@@ -21,7 +21,7 @@ Writes into OUT/<forge version>/:
 Not yet run end to end: the release file names below are lwjgl3ify's and UniMixins' as of
 2026-12; check them on the first run (it stops with the URL that failed).
 """
-import argparse, concurrent.futures as cf, hashlib, json, os, platform, urllib.error, urllib.request, zipfile
+import argparse, concurrent.futures as cf, hashlib, json, os, platform, time, urllib.error, urllib.request, zipfile
 
 MINECRAFT = "1.7.10"
 FORGE = "10.13.4.1614"
@@ -47,11 +47,18 @@ FORGE_MAVEN = "https://maven.minecraftforge.net/"
 
 def get(url):
     req = urllib.request.Request(url, headers={"User-Agent": "horizon-bridge-1710"})
-    try:
-        with urllib.request.urlopen(req, timeout=180) as r:
-            return r.read()
-    except urllib.error.URLError as e:
-        raise SystemExit(f"fetching {url}: {e}")
+    # A missing file stops at once; a network hiccup (DNS, a reset, 429) is tried again.
+    for attempt in range(6):
+        try:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code != 429 and e.code < 500 or attempt == 5:
+                raise SystemExit(f"fetching {url}: {e}")
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            if attempt == 5:
+                raise SystemExit(f"fetching {url}: {e}")
+        time.sleep(2 ** attempt)
 
 
 def digest(path, algo="sha1"):
@@ -219,7 +226,7 @@ def main():
         objs = json.load(open(idx))["objects"].values()
         obj_jobs = [(f"https://resources.download.minecraft.net/{o['hash'][:2]}/{o['hash']}",
                      os.path.join(out, "assets", "objects", o["hash"][:2], o["hash"]), o["hash"]) for o in objs]
-        with cf.ThreadPoolExecutor(16) as ex:
+        with cf.ThreadPoolExecutor(8) as ex:
             list(ex.map(lambda j: save(*j), obj_jobs))
         print(f"asset objects: {len(obj_jobs)}")
 
