@@ -1831,7 +1831,7 @@ impl Game<'_> {
     /// and the running command's own chat capture, so a call inside another capture leaves
     /// the outer one as it was. With `capture`, the source is not silent and the feedback
     /// comes back as the second value.
-    pub(super) fn run_console_command(
+    pub(in crate::game) fn run_console_command(
         &mut self,
         line: &str,
         capture: bool,

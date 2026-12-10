@@ -504,6 +504,7 @@ fn remember_tints(cache: &Path) {
 
 fn remember_namespaces(loader: Loader121, folders: &[PathBuf]) {
     events::forget_listened();
+    redstone::forget();
     // The namespaces under each content mod's `assets/` (as the 1.20.1 side reads them), not the
     // folders' names: every carried-over folder is called `carry`, so by name no block or item
     // was ever theirs and no click, tick or block entity reached their code.
@@ -715,6 +716,8 @@ mod hoppers;
 pub(in crate::game) mod loot;
 #[path = "java_mods_121/events.rs"]
 pub(crate) mod events;
+#[path = "java_mods_121/redstone.rs"]
+mod redstone;
 #[path = "java_mods_121/mobs.rs"]
 pub(in crate::game) mod mobs;
 #[path = "java_mods_121/block_renders.rs"]
@@ -830,6 +833,8 @@ impl super::Game<'_> {
             return;
         }
         self.java121_events_tick();
+        self.java121_neighbours_tick();
+        self.java121_redstone_tick();
         let registry = self.pack.assets.registry;
         // Their block entities, which Horizon keeps as `BlockEntity::Mod`, of blocks that are
         // the 1.21.1 mods' own.
@@ -1159,6 +1164,34 @@ impl horizon_jvm_remote::mirror120::World120 for Level121<'_, '_> {
     fn light(&self, dimension: &str, x: i32, y: i32, z: i32) -> Option<u8> {
         self.0.light(dimension, x, y, z)
     }
+
+    fn entities_in(&self, dimension: &str, [x0, y0, z0, x1, y1, z1]: [f64; 6]) -> Vec<horizon_jvm_remote::mirror120::NearEntity> {
+        let game = (self.0).0;
+        if dimension != game.dim.id() {
+            return Vec::new();
+        }
+        let inside = |p: &horizon_core::geometry::Vec3| p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1 && p.z >= z0 && p.z <= z1;
+        let mut out = Vec::new();
+        for m in game.mobs.iter().filter(|m| !m.removed && inside(&m.position)).take(256) {
+            out.push(horizon_jvm_remote::mirror120::NearEntity {
+                id: m.id as i32,
+                kind: m.kind.id.clone(),
+                pos: [m.position.x, m.position.y, m.position.z],
+                health: m.health,
+                stack: String::new(),
+            });
+        }
+        for d in game.dropped.iter().filter(|d| inside(&d.position)).take(256) {
+            out.push(horizon_jvm_remote::mirror120::NearEntity {
+                id: d.id as i32,
+                kind: "minecraft:item".to_owned(),
+                pos: [d.position.x, d.position.y, d.position.z],
+                health: d.health as f32,
+                stack: super::java_mods_120::screens::stack_snbt(&d.stack),
+            });
+        }
+        out
+    }
 }
 
 /// A stack a 1.21.1 mod wrote (`ItemStack.save`: `{id, count, components}`), brought up to the
@@ -1211,6 +1244,33 @@ impl super::Game<'_> {
         if !out.set.is_empty() && out.set.len() <= 16 {
             for s in &out.set {
                 log::info!("1.21.1 mods: their code set {:?} to {}", s.pos, s.state);
+            }
+        }
+        if !out.set.is_empty() {
+            redstone::changed(out.set.iter().map(|s| s.pos));
+        }
+        // What their code did to Horizon's own entities it found (a vacuum hopper's items, a
+        // grinder's mobs).
+        for change in &out.entities {
+            self.java121_entity_change(change);
+        }
+        // What their code did to the scoreboard, done to Horizon's.
+        for line in &out.scoreboard {
+            let (ok, _) = self.run_console_command(line, false);
+            if !ok {
+                log::info!("1.21.1 mods: their scoreboard change didn't take in Horizon's: {line}");
+            }
+        }
+        // Criteria their code met for the player here (a mod's own trigger).
+        if !out.advancements.is_empty() {
+            let me = self.java120_actor();
+            for (player, id, criterion) in &out.advancements {
+                if *player != me {
+                    continue;
+                }
+                if !self.grant_advancement_by_id(id, criterion) {
+                    log::info!("1.21.1 mods: {id}'s {criterion} met, not an advancement Horizon has (or already met)");
+                }
             }
         }
         self.apply_java120(dimension, &out.set, &out.block_entities, &[]);
@@ -1511,6 +1571,59 @@ impl super::Game<'_> {
         match went {
             Ok(out) => self.apply_java121(&dimension, &out),
             Err(e) => log::warn!("1.21.1 mods: before breaking {name}: {e}"),
+        }
+    }
+}
+
+impl super::Game<'_> {
+    /// A change the 1.21.1 mods' code made to one of Horizon's entities, made here.
+    fn java121_entity_change(&mut self, change: &horizon_jvm_remote::mirror121::EntityChange) {
+        use horizon_jvm_remote::mirror121::EntityChange;
+        let id = |i: &i32| u32::try_from(*i).ok();
+        match change {
+            EntityChange::Removed(i) => {
+                let Some(i) = id(i) else { return };
+                if let Some(at) = self.dropped.iter().position(|d| d.id == i) {
+                    self.remove_dropped(at);
+                } else {
+                    self.remove_mob_now(i, false);
+                }
+            }
+            EntityChange::Item(i, snbt) => {
+                let Some(i) = id(i) else { return };
+                match (snbt.is_empty(), stack_from_121(snbt)) {
+                    (false, Some(stack)) if stack.count > 0 && !stack.item.is_empty() => {
+                        if let Some(item) = self.dropped_item_mut(i) {
+                            item.stack = stack;
+                        }
+                    }
+                    _ => {
+                        if let Some(at) = self.dropped.iter().position(|d| d.id == i) {
+                            self.remove_dropped(at);
+                        }
+                    }
+                }
+            }
+            EntityChange::Hurt(i, amount, kind) => {
+                let Some(i) = id(i) else { return };
+                if self.mobs.iter().any(|m| m.id == i && !m.removed) {
+                    self.hurt_target(super::commands::Target::Mob(i), *amount, kind, None, None, None);
+                }
+            }
+            EntityChange::Moved(i, pos, velocity) => {
+                let Some(i) = id(i) else { return };
+                let (p, v) = (
+                    horizon_core::geometry::Vec3::new(pos[0], pos[1], pos[2]),
+                    horizon_core::geometry::Vec3::new(velocity[0], velocity[1], velocity[2]),
+                );
+                if let Some(item) = self.dropped_item_mut(i) {
+                    item.position = p;
+                    item.velocity = v;
+                } else if let Some(m) = self.mobs.iter_mut().find(|m| m.id == i && !m.removed) {
+                    m.position = p;
+                    m.velocity = v;
+                }
+            }
         }
     }
 }

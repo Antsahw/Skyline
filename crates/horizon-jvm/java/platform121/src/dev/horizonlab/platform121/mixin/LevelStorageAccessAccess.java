@@ -17,6 +17,10 @@ public interface LevelStorageAccessAccess {
     @Accessor("levelDirectory")
     void horizon$setLevelDirectory(LevelStorageSource.LevelDirectory directory);
 
+    @Mutable
+    @Accessor("levelId")
+    void horizon$setLevelId(String id);
+
     /** The paths it has worked out (getLevelPath's cache): empty to begin with, as a new one's. */
     @Mutable
     @Accessor("resources")

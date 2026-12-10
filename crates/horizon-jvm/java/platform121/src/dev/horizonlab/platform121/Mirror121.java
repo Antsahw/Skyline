@@ -483,7 +483,7 @@ public final class Mirror121 {
      */
     private static java.util.List<Object[]> sentByScreen;
 
-    static synchronized void emit(String name, Object[] args) {
+    public static synchronized void emit(String name, Object[] args) {
         if (sentByScreen != null && name.equals("serverPacket")) {
             sentByScreen.add(args);
             return;
@@ -619,6 +619,7 @@ public final class Mirror121 {
      * as opaque NBT), compared as this side writes them.
      */
     public static synchronized void finish() {
+        HorizonEntities121.flush();
         for (var level : ENTITIES.entrySet()) {
             String dimension = dimension(level.getKey());
             for (var made : level.getValue().entrySet()) {
@@ -2017,6 +2018,92 @@ public final class Mirror121 {
         } finally {
             finish();
         }
+    }
+
+    /**
+     * Horizon updated the neighbours of these positions (x, y, z each), and a mod's block is
+     * among them: each mod's block beside one hears it as vanilla's neighbour updater tells it,
+     * its shape updated for the side that changed ({@code updateShape}, replaced or broken when
+     * its shape says so), then its {@code neighborChanged} (a mod's lamp lit by a lever flipped
+     * beside it). How many heard.
+     */
+    public static Object[] neighbours(String dimension, int[] positions) {
+        begin0();
+        try {
+            ServerLevel level = level(dimension);
+            int heard = 0;
+            for (int i = 0; i + 2 < positions.length; i += 3) {
+                BlockPos source = new BlockPos(positions[i], positions[i + 1], positions[i + 2]);
+                BlockState from = level.getBlockState(source);
+                for (net.minecraft.core.Direction side : net.minecraft.core.Direction.values()) {
+                    BlockPos at = source.relative(side);
+                    BlockState state = level.getBlockState(at);
+                    if (state.isAir() || "minecraft".equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace())) continue;
+                    try {
+                        BlockState shaped = state.updateShape(side.getOpposite(), from, level, at, source);
+                        if (shaped != state) {
+                            net.minecraft.world.level.block.Block.updateOrDestroy(state, shaped, level, at, 3);
+                        }
+                        level.getBlockState(at).handleNeighborChanged(level, at, from.getBlock(), source, false);
+                        heard++;
+                    } catch (RuntimeException | LinkageError e) {
+                        if (EVENT_FAILED.add("neighbour " + state.getBlock()))
+                            System.err.println("Mirror121: " + state + " failed hearing its neighbour: " + e);
+                    }
+                }
+            }
+            return new Object[] {heard};
+        } finally {
+            finish();
+        }
+    }
+
+    /**
+     * The redstone each block at {@code positions} gives toward each side, twelve numbers a
+     * position: {@code getSignal} then {@code getDirectSignal}, for the sides in vanilla's order.
+     * Only the mods' own blocks answer (a vanilla block's is Horizon's own).
+     */
+    public static Object[] blockSignals(String dimension, int[] positions) {
+        begin0();
+        try {
+            ServerLevel level = level(dimension);
+            int count = positions.length / 3;
+            int[] out = new int[count * 12];
+            for (int i = 0; i < count; i++) {
+                BlockPos pos = new BlockPos(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
+                try {
+                    BlockState state = blockState(level, pos);
+                    if (net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace().equals("minecraft")) continue;
+                    for (net.minecraft.core.Direction side : net.minecraft.core.Direction.values()) {
+                        int d = side.get3DDataValue();
+                        out[i * 12 + d] = state.getSignal(level, pos, side);
+                        out[i * 12 + 6 + d] = state.getDirectSignal(level, pos, side);
+                    }
+                } catch (RuntimeException | LinkageError e) {
+                    if (EVENT_FAILED.add("signal " + pos)) System.err.println("Mirror121: the redstone at " + pos + " failed: " + e);
+                }
+            }
+            return new Object[] {out};
+        } finally {
+            finish();
+        }
+    }
+
+    /** The mods' block states that are redstone sources ({@code isSignalSource}), as states are named. */
+    public static Object[] signalSources() {
+        Server121.data();
+        var out = new java.util.ArrayList<String>();
+        for (var block : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
+            if (net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).getNamespace().equals("minecraft")) continue;
+            for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+                try {
+                    if (state.isSignalSource()) out.add(BlockStateParser.serialize(state));
+                } catch (RuntimeException | LinkageError e) {
+                    // a block that can't say is not one
+                }
+            }
+        }
+        return new Object[] {out.toArray(new String[0])};
     }
 
     /** Which of Horizon's events ({@code names}) some mod listens to ({@link Loader121#listened}). */

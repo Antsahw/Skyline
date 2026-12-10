@@ -734,7 +734,7 @@ impl Game<'_> {
     }
 
     /// Item entity `i` leaves the level (`Entity.discard`); mods hear it.
-    pub(super) fn remove_dropped(&mut self, i: usize) -> ItemEntity {
+    pub(in crate::game) fn remove_dropped(&mut self, i: usize) -> ItemEntity {
         let e = self.dropped.remove(i);
         self.native_entity_left(e.id);
         e
@@ -758,7 +758,7 @@ impl Game<'_> {
     }
 
     /// The dropped item entity `id`, if it is still in the level.
-    pub(super) fn dropped_item_mut(&mut self, id: u32) -> Option<&mut ItemEntity> {
+    pub(in crate::game) fn dropped_item_mut(&mut self, id: u32) -> Option<&mut ItemEntity> {
         self.dropped.iter_mut().rev().find(|d| d.id == id)
     }
 

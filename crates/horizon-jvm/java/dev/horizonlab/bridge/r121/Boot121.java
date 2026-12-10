@@ -171,6 +171,9 @@ public final class Boot121 implements RemoteRuntime {
             case "animalTamed":
             case "listened":
             case "event":
+            case "blockSignals":
+            case "neighbours":
+            case "signalSources":
                 return mirror(method, args);
             case "standalone":
                 // Tests: the mirror keeps its own blocks, no Horizon behind it.

@@ -48,7 +48,7 @@ Overall: about 91% (2026-11-29). Each milestone's share is a rough count of its 
 | | What | Done |
 |---|---|---|
 | M1 | Fabric 1.21.1 boots hidden in its own JVM and reports | 100% |
-| M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, commands, real mods | 90% |
+| M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, commands, real mods | 100% |
 | M3 | Horizon's game hooked to it: content, clicks, random and scheduled ticks, break hooks, commands, items, payloads | 90% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 94% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 80% |
@@ -56,16 +56,16 @@ Overall: about 91% (2026-11-29). Each milestone's share is a rough count of its 
 | M7 | NeoForge 1.21.1 as another child | 97% (runs beside Fabric; its loader's systems and Horizon's gameplay as its events; a real pack untested; Traveler's Backpack on hold) |
 | M8 | A real pack played end to end; performance; the bugs that shows | 0% |
 
-### M2 (88%)
+### M2 (100%)
 - [x] carry-over of content, block/block entity mirror, server and data packs, players, game-mode use
 - [x] block/block entity ticks, menus and clicks, item and xp drops, payload networking, lifecycle events
 - [x] block states Horizon lacks (both ways)
-- [ ] mob entities in the mirror, entity reads/writes
-- [ ] fluids, redstone power, neighbour updates out to Horizon
+- [x] mob entities in the mirror (M5), and Horizon's own entities as their code finds them in a box (`HorizonEntities121`: its mobs and dropped items as kept stand-ins at their place with their health or stack; what the code did to them, removed, a stack taken or shrunk, hurt, moved, goes back: `EntityChange`). A stand-in doesn't die in the mirror: Horizon's mob takes the hit. Tested with commands on a box (`damage`, `tp`, `kill`)
+- [x] redstone and neighbour updates (2026-12-10): the mods' sources (`signalSources`: 426 states with Create) and what their blocks give each side (`blockSignals`), asked when their code sets a block or Horizon's redstone reads one nobody asked about, kept in the table the 1.20.1 glue keeps (`java_mods_121/redstone.rs`; a powered redstone contact gives 15); Horizon's neighbour updates beside their blocks reach `updateShape` and `neighborChanged` (`neighbours`); fluids as M5 has them
 - [x] sounds and particles the mods' code plays (the lever's click reaches Horizon's `play_sound`)
 - [x] commands: the game's and the mods' run as a player in Horizon's world (`command_in_world`: result, what it said, what it did); their names and tree (`command_names`, `command_tree`) for Horizon's command tree; a hollow chunk cache answers `hasChunk`
-- [ ] advancements, scoreboard
-- [ ] chunk generator stub (the last tolerated `SERVER_STARTED` listener)
+- [x] advancements and scoreboard: a mirror player's advancements are real (the server's listeners, so a mod's own trigger finds them; never saved) and a criterion met is granted in Horizon's (`PlayerAdvancementsMixin`, `grant_advancement_by_id`); objectives added and scores set by their code are done to Horizon's scoreboard as its commands (`ServerScoreboardMixin`)
+- [x] every `SERVER_STARTED` listener of the 12-mod pack runs: the server has a dedicated server's properties (defaults) and its world storage (the mirror's)
 
 ### M3 (90%)
 - [x] feature `java-mods-121`, content from the cache or made, runtime kept

@@ -41,7 +41,16 @@ public abstract class PlayerListMixin {
 
     @Inject(method = "getPlayerAdvancements", at = @At("HEAD"), cancellable = true)
     private void horizon$advancements(ServerPlayer player, CallbackInfoReturnable<PlayerAdvancements> cir) {
-        cir.setReturnValue(horizon$advancements.computeIfAbsent(player.getUUID(),
-                id -> dev.horizonlab.platform121.Mirror121.make(PlayerAdvancements.class)));
+        cir.setReturnValue(horizon$advancements.computeIfAbsent(player.getUUID(), id -> {
+            // A real one, with the server's advancements' listeners (a mod's trigger finds the
+            // player), never read or written: Horizon keeps the player's real progress.
+            try {
+                var file = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "horizon-no-advancements", id + ".json");
+                return new PlayerAdvancements(server.getFixerUpper(), (PlayerList) (Object) this, server.getAdvancements(), file, player);
+            } catch (RuntimeException | LinkageError e) {
+                System.err.println("PlayerListMixin: " + player.getGameProfile().getName() + "'s advancements are hollow: " + e);
+                return dev.horizonlab.platform121.Mirror121.make(PlayerAdvancements.class);
+            }
+        }));
     }
 }

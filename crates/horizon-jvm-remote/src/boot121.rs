@@ -766,6 +766,11 @@ fn merge_value(command: &str, a: Value, b: Value) -> Value {
             }
             Value::Strs(a)
         }
+        // The redstone of the same positions, asked of both runtimes: each gives its own
+        // blocks' and nothing for the other's.
+        (Value::I32s(a), Value::I32s(b)) if command == "blockSignals" && a.len() == b.len() => {
+            Value::I32s(a.into_iter().zip(b).map(|(a, b)| a.max(b)).collect())
+        }
         (Value::I32s(mut a), Value::I32s(b)) => {
             a.extend(b);
             Value::I32s(a)

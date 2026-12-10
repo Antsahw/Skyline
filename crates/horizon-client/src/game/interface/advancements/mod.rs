@@ -2753,6 +2753,17 @@ fn decorate_name(d: &adv::Display) -> Text {
     text_of(&component).with_component(component)
 }
 impl Game<'_> {
+    /// Criterion `criterion` of advancement `id` granted, as a Java mod's code awarded it on
+    /// its side: false when Horizon has no such advancement or nothing changed.
+    pub(in crate::game) fn grant_advancement_by_id(&mut self, id: &str, criterion: &str) -> bool {
+        let Some(index) = self.adv.tree.list.iter().position(|a| a.id == id) else {
+            return false;
+        };
+        if !self.adv.tree.list[index].criteria.iter().any(|c| c.name == criterion) {
+            return false;
+        }
+        self.grant_advancement(index, Some(criterion))
+    }
     /// `AdvancementCommands.Action.GRANT` on one advancement (or one of
     /// its criteria): false when nothing changed.
     pub(super) fn grant_advancement(&mut self, index: usize, criterion: Option<&str>) -> bool {

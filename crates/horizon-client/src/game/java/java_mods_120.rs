@@ -1618,7 +1618,7 @@ pub(in crate::game) mod mobs;
 #[path = "java_mods_120/neighbours.rs"]
 mod neighbours;
 #[path = "java_mods_120/redstone.rs"]
-mod redstone;
+pub(in crate::game) mod redstone;
 pub(in crate::game) use breaking::Break120;
 #[path = "java_mods_120/hoppers.rs"]
 mod hoppers;

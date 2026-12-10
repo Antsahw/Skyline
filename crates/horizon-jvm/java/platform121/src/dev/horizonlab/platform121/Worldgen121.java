@@ -282,13 +282,14 @@ public final class Worldgen121 {
     private static net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager templates;
     private static net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess storage;
 
-    private static synchronized net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess storage() {
+    static synchronized net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess storage() {
         if (storage == null) {
             storage = Mirror121.make(net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess.class);
             var access = (dev.horizonlab.platform121.mixin.LevelStorageAccessAccess) storage;
             access.horizon$setLevelDirectory(new net.minecraft.world.level.storage.LevelStorageSource.LevelDirectory(
                     java.nio.file.Path.of("horizon-mirror")));
             access.horizon$setResources(new java.util.concurrent.ConcurrentHashMap<>());
+            access.horizon$setLevelId("horizon-mirror");
         }
         return storage;
     }

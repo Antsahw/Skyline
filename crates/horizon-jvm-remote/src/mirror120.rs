@@ -59,6 +59,22 @@ pub trait World120 {
     fn biome(&self, _dimension: &str, _x: i32, _y: i32, _z: i32) -> Option<String> {
         None
     }
+    /// Horizon's own entities (mobs, dropped items) in a box (min x, y, z, max x, y, z), for a
+    /// mod's code that looks for them; none where Horizon doesn't say.
+    fn entities_in(&self, _dimension: &str, _bounds: [f64; 6]) -> Vec<NearEntity> {
+        Vec::new()
+    }
+}
+
+/// One of Horizon's entities as a mod's code finds it: its id, type, place, health and, for a
+/// dropped item, its stack (SNBT as 1.21.1 reads it; empty otherwise).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NearEntity {
+    pub id: i32,
+    pub kind: String,
+    pub pos: [f64; 3],
+    pub health: f32,
+    pub stack: String,
 }
 
 /// The chunks Horizon's generator is decorating, for a mod's feature placed in them

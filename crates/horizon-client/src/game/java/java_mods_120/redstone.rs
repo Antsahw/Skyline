@@ -51,8 +51,36 @@ pub(super) fn sources_known(loader: horizon_jvm_remote::boot120::Loader) -> bool
     KNOWN[loader.index()].load(std::sync::atomic::Ordering::SeqCst)
 }
 
+/// More of the mods' states that are sources (the 1.21.1 runtime's, which keeps no
+/// per-loader flag here).
+pub(in crate::game) fn add_sources(states: impl IntoIterator<Item = u32>) {
+    SOURCES
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashSet::new)
+        .extend(states);
+}
+
+/// Positions of sources Horizon's redstone read and nobody had asked the mods about (a world
+/// just loaded): asked at the next tick of the runtime that owns them.
+static MISSED: Mutex<Vec<[i32; 3]>> = Mutex::new(Vec::new());
+
+/// The positions [`MISSED`] holds, taken.
+pub(in crate::game) fn take_missed() -> Vec<[i32; 3]> {
+    std::mem::take(&mut *MISSED.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Positions not taken back (another runtime's).
+pub(in crate::game) fn put_back_missed(positions: Vec<[i32; 3]>) {
+    if !positions.is_empty() {
+        let mut missed = MISSED.lock().unwrap_or_else(|e| e.into_inner());
+        missed.extend(positions);
+        missed.truncate(4096);
+    }
+}
+
 /// Keeps what a block gives (or, with `None`, forgets it); whether that changed.
-pub(super) fn keep(pos: [i32; 3], value: Option<(BlockStateId, [u8; 12])>) -> bool {
+pub(in crate::game) fn keep(pos: [i32; 3], value: Option<(BlockStateId, [u8; 12])>) -> bool {
     let mut all = SIGNALS.lock().unwrap_or_else(|e| e.into_inner());
     let all = all.get_or_insert_with(HashMap::new);
     let before = all.get(&pos).map(|(_, s)| *s);
@@ -93,13 +121,24 @@ impl super::super::Game<'_> {
             Some((at, signals)) if *at == state => {
                 i32::from(signals[side(direction) + if direct { 6 } else { 0 }])
             }
-            _ => vanilla,
+            _ => {
+                drop(all);
+                // A mod's source no one asked about yet: asked at the next tick.
+                if !vanilla_source(state) {
+                    let mut missed = MISSED.lock().unwrap_or_else(|e| e.into_inner());
+                    let at = [pos.x, pos.y, pos.z];
+                    if missed.len() < 4096 && !missed.contains(&at) {
+                        missed.push(at);
+                    }
+                }
+                vanilla
+            }
         }
     }
 
     /// The blocks around `pos` hear that what it gives changed: its neighbours, and theirs
     /// (a strong signal reaches through a block), as `RedStoneWireBlock` updates them.
-    pub(super) fn java120_signal_changed(&mut self, [x, y, z]: [i32; 3]) {
+    pub(in crate::game) fn java120_signal_changed(&mut self, [x, y, z]: [i32; 3]) {
         let at = BlockPos::new(x, y, z);
         let state = self.world.block(x, y, z);
         self.with_level(|b, level, ticks| {
@@ -117,4 +156,13 @@ impl super::super::Game<'_> {
             }
         });
     }
+}
+
+/// Whether `state` is not one of the mods' sources (nothing to ask about).
+fn vanilla_source(state: BlockStateId) -> bool {
+    !SOURCES
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|s| s.contains(&state.0))
 }

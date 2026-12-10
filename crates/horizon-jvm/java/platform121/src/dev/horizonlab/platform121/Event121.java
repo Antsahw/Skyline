@@ -94,6 +94,11 @@ public final class Event121 {
      */
     private static final java.util.Map<Integer, Entity> STAND_INS = new java.util.HashMap<>();
 
+    /** Whether `entity` stands in for one of Horizon's mobs. */
+    public static synchronized boolean isStandIn(Entity entity) {
+        return STAND_INS.containsValue(entity);
+    }
+
     /** Horizon's mob {@code id} is gone: its stand-in goes too. */
     public static synchronized void forget(int id) {
         STAND_INS.remove(id);

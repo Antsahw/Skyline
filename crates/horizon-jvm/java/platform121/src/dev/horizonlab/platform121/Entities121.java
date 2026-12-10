@@ -32,11 +32,15 @@ final class Entities121 implements LevelEntityGetter<Entity> {
     private static final Set<String> FAILED = new HashSet<>();
 
     private final List<Entity> entities = new ArrayList<>();
+    /** Its level: Horizon's own entities in it are asked for by box. */
+    private final Level level;
 
-    private Entities121() {}
+    private Entities121(Level level) {
+        this.level = level;
+    }
 
     static synchronized Entities121 of(Level level) {
-        return LEVELS.computeIfAbsent(level, l -> new Entities121());
+        return LEVELS.computeIfAbsent(level, Entities121::new);
     }
 
     /** Whether `entity` is a mod's: not vanilla's (Horizon's) and not a player. */
@@ -212,12 +216,18 @@ final class Entities121 implements LevelEntityGetter<Entity> {
     @Override
     public void get(AABB box, Consumer<Entity> consumer) {
         for (Entity e : getAll()) if (e.getBoundingBox().intersects(box)) consumer.accept(e);
+        if (level != null) for (Entity e : HorizonEntities121.in(level, box)) consumer.accept(e);
     }
 
     @Override
     public <U extends Entity> void get(EntityTypeTest<Entity, U> test, AABB box, AbortableIterationConsumer<U> consumer) {
         for (Entity e : getAll()) {
             if (!e.getBoundingBox().intersects(box)) continue;
+            U u = test.tryCast(e);
+            if (u != null && consumer.accept(u).shouldAbort()) return;
+        }
+        if (level == null) return;
+        for (Entity e : HorizonEntities121.in(level, box)) {
             U u = test.tryCast(e);
             if (u != null && consumer.accept(u).shouldAbort()) return;
         }

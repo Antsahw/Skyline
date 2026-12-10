@@ -125,6 +125,34 @@ final class Server121 {
                 com.mojang.serialization.Lifecycle.stable());
         serverAccess.horizon$setWorldData(worldData);
         serverAccess.horizon$setScoreboard(new net.minecraft.server.ServerScoreboard(access));
+        // Its world's storage, the mirror's (a mod asks the world's name, or its folder).
+        try {
+            for (var field : net.minecraft.server.MinecraftServer.class.getDeclaredFields()) {
+                if (field.getType() != net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess.class) continue;
+                var unsafe = Mirror121.unsafe();
+                unsafe.putObject(access, unsafe.objectFieldOffset(field), Worldgen121.storage());
+            }
+        } catch (RuntimeException | LinkageError e) {
+            System.err.println("Server121: the server's storage wasn't set: " + e);
+        }
+        // A dedicated server's properties, as a server.properties of defaults (mods read them
+        // when the server has started: its view distance, whether it is online).
+        try {
+            for (var field : DedicatedServer.class.getDeclaredFields()) {
+                if (field.getType() != net.minecraft.server.dedicated.DedicatedServerSettings.class) continue;
+                var file = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "horizon-server.properties");
+                try {
+                    if (!java.nio.file.Files.exists(file)) java.nio.file.Files.writeString(file, "");
+                } catch (java.io.IOException e) {
+                    // read as defaults all the same
+                }
+                var settings = new net.minecraft.server.dedicated.DedicatedServerSettings(file);
+                var unsafe = Mirror121.unsafe();
+                unsafe.putObject(access, unsafe.objectFieldOffset(field), settings);
+            }
+        } catch (RuntimeException | LinkageError e) {
+            System.err.println("Server121: the server's properties weren't made: " + e);
+        }
         serverAccess.horizon$setLevels(Mirror121.serverLevels());
         var list = Mirror121.make(net.minecraft.server.dedicated.DedicatedPlayerList.class);
         var listAccess = (dev.horizonlab.platform121.mixin.PlayerListAccess) list;

@@ -13,7 +13,7 @@ fn snbt(stack: &ItemStack) -> String {
 
 impl super::super::Game<'_> {
     /// Whether a 1.21.1 runtime runs (on the server).
-    fn java121_up(&self) -> bool {
+    pub(in crate::game) fn java121_up(&self) -> bool {
         self.remote.is_none() && super::NAMESPACES.read().unwrap_or_else(|e| e.into_inner()).is_some()
     }
 

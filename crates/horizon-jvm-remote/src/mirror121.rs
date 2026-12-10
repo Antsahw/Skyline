@@ -24,6 +24,27 @@ pub struct Outcome {
     /// The payloads the mods' client half sent (`ClientPlayNetworking.send`), for Horizon to give
     /// the receivers of the server half (`player` is empty: whoever's client half it is).
     pub server_packets: Vec<Packet121>,
+    /// Advancement criteria the mods' code met for a player (`award`: a mod's own trigger):
+    /// the player's UUID, the advancement and the criterion.
+    pub advancements: Vec<(String, String, String)>,
+    /// What the mods' code did to the scoreboard, as the command that does it in Horizon's
+    /// (`scoreboard objectives add`, `scoreboard players set`).
+    pub scoreboard: Vec<String>,
+    /// What the mods' code did to Horizon's own entities it found (`HorizonEntities121`).
+    pub entities: Vec<EntityChange>,
+}
+
+/// A change the mods' code made to one of Horizon's entities, by its id.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EntityChange {
+    /// Gone (taken, discarded).
+    Removed(i32),
+    /// A dropped item's stack now (SNBT; empty: none left).
+    Item(i32, String),
+    /// Hurt by this much, of this damage type.
+    Hurt(i32, f32, String),
+    /// Moved to here, moving so.
+    Moved(i32, [f64; 3], [f64; 3]),
 }
 
 /// A custom payload a mod sent a player: its channel id and the bytes of the payload as the mod's
@@ -109,6 +130,27 @@ impl Handler for InWorld<'_> {
                         .map_or(Value::Null, Value::Str),
                 ])
             }
+            "entitiesIn" => {
+                let bounds = [
+                    float(&args, 1)?,
+                    float(&args, 2)?,
+                    float(&args, 3)?,
+                    float(&args, 4)?,
+                    float(&args, 5)?,
+                    float(&args, 6)?,
+                ];
+                let near = self.world.entities_in(dimension, bounds);
+                let mut numbers = Vec::with_capacity(near.len() * 4);
+                for e in &near {
+                    numbers.extend([e.pos[0], e.pos[1], e.pos[2], f64::from(e.health)]);
+                }
+                Ok(vec![
+                    Value::I32s(near.iter().map(|e| e.id).collect()),
+                    Value::Strs(near.iter().map(|e| e.kind.clone()).collect()),
+                    Value::F64s(numbers),
+                    Value::Strs(near.into_iter().map(|e| e.stack).collect()),
+                ])
+            }
             "light" => {
                 let (x, y, z) = (int(&args, 1)?, int(&args, 2)?, int(&args, 3)?);
                 let light = self.world.light(dimension, x, y, z).unwrap_or(0xF0);
@@ -157,6 +199,34 @@ impl Handler for InWorld<'_> {
                     state: text(&args, 4)?.to_owned(),
                     flags: int(&args, 5)?,
                 }),
+                "objective" => self.out.scoreboard.push(format!(
+                    "scoreboard objectives add {} {}",
+                    text(&args, 0)?,
+                    text(&args, 1)?
+                )),
+                "score" => self.out.scoreboard.push(format!(
+                    "scoreboard players set {} {} {}",
+                    quoted_holder(text(&args, 0)?),
+                    text(&args, 1)?,
+                    int(&args, 2)?
+                )),
+                "entityRemoved" => self.out.entities.push(EntityChange::Removed(int(&args, 1)?)),
+                "entityItem" => self.out.entities.push(EntityChange::Item(int(&args, 1)?, text(&args, 2)?.to_owned())),
+                "entityHurt" => self.out.entities.push(EntityChange::Hurt(
+                    int(&args, 1)?,
+                    float(&args, 2)? as f32,
+                    text(&args, 3)?.to_owned(),
+                )),
+                "entityMoved" => self.out.entities.push(EntityChange::Moved(
+                    int(&args, 1)?,
+                    [float(&args, 2)?, float(&args, 3)?, float(&args, 4)?],
+                    [float(&args, 5)?, float(&args, 6)?, float(&args, 7)?],
+                )),
+                "advancement" => self.out.advancements.push((
+                    text(&args, 0)?.to_owned(),
+                    text(&args, 1)?.to_owned(),
+                    text(&args, 2)?.to_owned(),
+                )),
                 "setBlockEntity" => self.out.block_entities.push(SetBlockEntity {
                     dimension: text(&args, 0)?.to_owned(),
                     pos: [int(&args, 1)?, int(&args, 2)?, int(&args, 3)?],
@@ -327,6 +397,50 @@ impl Runtime121 {
             Some(Value::Bool(b)) => Ok((*b, outcome)),
             Some(Value::Str(b)) => Ok((b == "true", outcome)),
             other => Err(format!("animalTamed: answer {other:?}")),
+        }
+    }
+
+    /// The redstone each block at `positions` (x, y, z each) gives toward each side: per
+    /// position `getSignal` for the six sides in vanilla's order (down, up, north, south, west,
+    /// east), then `getDirectSignal`.
+    pub fn block_signals_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        positions: &[i32],
+    ) -> Result<Vec<[u8; 12]>, String> {
+        let args = [Value::Str(dimension.to_owned()), Value::I32s(positions.to_vec())];
+        let (values, _) = self.in_world(world, "blockSignals", &args)?;
+        let Some(Value::I32s(flat)) = values.first() else {
+            return Err(format!("blockSignals: answer 0 is {:?}", values.first()));
+        };
+        Ok(flat.chunks_exact(12).map(|c| std::array::from_fn(|i| c[i].clamp(0, 15) as u8)).collect())
+    }
+
+    /// Horizon updated the neighbours of `positions` (x, y, z each): the mods' blocks beside them
+    /// hear it (their shape for that side, then `neighborChanged`). How many heard, and what
+    /// their code did.
+    pub fn neighbours_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        positions: &[i32],
+    ) -> Result<(i32, Outcome), String> {
+        let args = [Value::Str(dimension.to_owned()), Value::I32s(positions.to_vec())];
+        let (values, out) = self.in_world(world, "neighbours", &args)?;
+        match values.first() {
+            Some(Value::I32(n)) => Ok((*n, out)),
+            other => Err(format!("neighbours: answer 0 is {other:?}")),
+        }
+    }
+
+    /// The mods' block states that are redstone sources (`isSignalSource`).
+    pub fn signal_sources(&mut self) -> Result<Vec<String>, String> {
+        let mut handler = NoWorld;
+        match self.call_values_with("signalSources", &[], &mut handler)?.into_iter().next() {
+            Some(Value::Strs(states)) => Ok(states),
+            Some(Value::Null) | None => Ok(Vec::new()),
+            other => Err(format!("signalSources: answer {other:?}")),
         }
     }
 
@@ -1442,5 +1556,15 @@ impl Runtime121 {
     ) -> Result<Outcome, String> {
         let (_, outcome) = self.in_world(world, "serverTick", &[Value::I64(game_time)])?;
         Ok(outcome)
+    }
+}
+
+/// A score holder's name as a command reads it: quoted when it isn't a plain word (a fake
+/// player's "#total" or a name with spaces).
+fn quoted_holder(name: &str) -> String {
+    if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.+#$".contains(c)) {
+        name.to_owned()
+    } else {
+        format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
     }
 }

@@ -34,6 +34,8 @@ impl LevelAccess for GameLevel<'_> {
         Game::java_neighbours_updated(source, |p| self.block_state(p));
         #[cfg(feature = "java-mods-120")]
         Game::java120_neighbours_updated(source, |p| self.block_state(p));
+        #[cfg(feature = "java-mods-121")]
+        Game::java121_neighbours_updated(source, |p| self.block_state(p));
     }
     fn infiniburn(&self) -> Option<&horizon_world::level::data::BlockSet> {
         self.world.infiniburn.as_deref()

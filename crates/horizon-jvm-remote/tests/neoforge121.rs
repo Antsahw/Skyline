@@ -251,20 +251,27 @@ fn neoforge_runs_the_mirror_in_horizons_world() {
         let modifiers = runtime.loot_modifiers().unwrap();
         println!("loot modifiers: {modifiers}");
         assert!(modifiers > 10, "Farmer's Delight's loot modifiers aren't loaded: {modifiers}");
-        let (chest, _) = runtime
-            .modify_loot_in_world(
-                &world,
-                overworld,
-                "minecraft:chests/simple_dungeon",
-                [0.5, 64.5, 0.5],
-                None,
-                None,
-                None,
-                None,
-                None,
-                vec!["{count:2,id:\"minecraft:bone\"}".into()],
-            )
-            .unwrap();
+        // Its chest loot rolls by chance: a few chests until one has some.
+        let mut chest = Vec::new();
+        for _ in 0..20 {
+            (chest, _) = runtime
+                .modify_loot_in_world(
+                    &world,
+                    overworld,
+                    "minecraft:chests/simple_dungeon",
+                    [0.5, 64.5, 0.5],
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    vec!["{count:2,id:\"minecraft:bone\"}".into()],
+                )
+                .unwrap();
+            if chest.iter().any(|s| s.contains("farmersdelight:")) {
+                break;
+            }
+        }
         println!("a dungeon chest: {chest:?}");
         assert!(chest.iter().any(|s| s.contains("farmersdelight:")), "{chest:?}");
         assert!(chest.iter().any(|s| s.contains("minecraft:bone")), "{chest:?}");
@@ -356,6 +363,82 @@ fn neoforge_runs_the_mirror_in_horizons_world() {
         println!("{name}: {out}");
         assert!(!out.contains("\"error\""), "{name}: {out}");
     }
+    // Their blocks' redstone, for Horizon's own: Create's sources, and what a position gives.
+    let sources = runtime.signal_sources().unwrap();
+    println!("redstone sources of the mods: {} states, e.g. {:?}", sources.len(), sources.first());
+    assert!(sources.iter().any(|s| s.starts_with("create:")), "Create has no redstone sources?");
+    let mut powered = HashMap::new();
+    powered.insert((10, 64, 10), "create:redstone_contact[facing=north,powered=true]".to_owned());
+    let lit = Fake { blocks: powered, sounds: Default::default() };
+    let signals = runtime.block_signals_in_world(&lit, overworld, &[10, 64, 10, 1, 64, 0]).unwrap();
+    println!("a powered redstone contact gives {:?}", signals[0]);
+    assert_eq!(signals.len(), 2);
+    assert!(signals[0].iter().any(|s| *s > 0), "a powered contact gives nothing: {signals:?}");
+    assert_eq!(signals[1], [0; 12]);
+    // An advancement their side awards reaches Horizon (a mod's own trigger goes the same way).
+    let (_, said, out) = runtime
+        .command_in_world(&lit, killer, overworld, [0.0, 64.0, 0.0], 4, "advancement grant @s only farmersdelight:main/root")
+        .unwrap();
+    println!("advancement grant: {said:?} -> {:?}", out.advancements);
+    assert!(
+        out.advancements.iter().any(|(p, id, _)| p == killer.0 && id == "farmersdelight:main/root"),
+        "{:?}",
+        out.advancements
+    );
+    // The scoreboard their side changes reaches Horizon's as its commands.
+    let mut lines = Vec::new();
+    for command in ["scoreboard objectives add mined dummy", "scoreboard players set Hunter mined 3"] {
+        let (_, _, out) = runtime.command_in_world(&lit, killer, overworld, [0.0, 64.0, 0.0], 4, command).unwrap();
+        lines.extend(out.scoreboard);
+    }
+    println!("scoreboard: {lines:?}");
+    assert_eq!(lines, ["scoreboard objectives add mined dummy", "scoreboard players set Hunter mined 3"]);
+    // Horizon's own entities as their code finds them in a box, and what it did to them.
+    struct Near(Fake);
+    impl World120 for Near {
+        fn block_state(&self, d: &str, x: i32, y: i32, z: i32) -> Option<String> {
+            self.0.block_state(d, x, y, z)
+        }
+        fn entities_in(&self, _: &str, [x0, y0, z0, x1, y1, z1]: [f64; 6]) -> Vec<horizon_jvm_remote::mirror120::NearEntity> {
+            let all = vec![
+                horizon_jvm_remote::mirror120::NearEntity {
+                    id: 501,
+                    kind: "minecraft:item".into(),
+                    pos: [1.5, 64.0, 1.5],
+                    health: 5.0,
+                    stack: "{count:3,id:\"minecraft:apple\"}".into(),
+                },
+                horizon_jvm_remote::mirror120::NearEntity {
+                    id: 502,
+                    kind: "minecraft:zombie".into(),
+                    pos: [2.5, 64.0, 2.5],
+                    health: 20.0,
+                    stack: String::new(),
+                },
+            ];
+            all.into_iter()
+                .filter(|e| e.pos[0] >= x0 && e.pos[0] <= x1 && e.pos[1] >= y0 && e.pos[1] <= y1 && e.pos[2] >= z0 && e.pos[2] <= z1)
+                .collect()
+        }
+    }
+    let near = Near(Fake { blocks: HashMap::new(), sounds: Default::default() });
+    let mut changes = Vec::new();
+    for command in [
+        "damage @e[type=minecraft:zombie,distance=..10,limit=1] 5 minecraft:magic",
+        "tp @e[type=minecraft:item,distance=..10,limit=1] 1.5 66 1.5",
+        "kill @e[type=minecraft:item,distance=..10]",
+    ] {
+        let (_, said, out) = runtime.command_in_world(&near, killer, overworld, [1.0, 64.0, 1.0], 4, command).unwrap();
+        println!("{command}: {said:?} -> {:?}", out.entities);
+        changes.extend(out.entities);
+    }
+    use horizon_jvm_remote::mirror121::EntityChange;
+    assert!(changes.iter().any(|c| matches!(c, EntityChange::Hurt(502, a, _) if (*a - 5.0).abs() < 0.01)), "{changes:?}");
+    assert!(changes.iter().any(|c| matches!(c, EntityChange::Moved(501, p, _) if (p[1] - 66.0).abs() < 0.01)), "{changes:?}");
+    assert!(changes.iter().any(|c| matches!(c, EntityChange::Removed(501))), "{changes:?}");
+    // A neighbour of theirs changed: the contact hears it.
+    let (heard, _) = runtime.neighbours_in_world(&lit, overworld, &[11, 64, 10]).unwrap();
+    assert_eq!(heard, 1, "the contact beside the change didn't hear it");
     let (out, _) = runtime.event_in_world(&world, overworld, "explosionDetonate", &sample.to_string()).unwrap();
     assert!(out.contains("[1,64,1]"), "the blocks the explosion keeps: {out}");
     runtime.stop();
