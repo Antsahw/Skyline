@@ -34,28 +34,42 @@ world on the Java side; Horizon stays the game).
   shapes recorded from the Tessellator as quads (the shape is fixed per block+meta for most
   blocks), and dynamic renderers recorded per frame like the 1.21.1 block entity renderers.
 
-## What the two targets need (expected; measure with the scanner)
+## What the two targets need (measured)
 
-Run the scanner on the pack's `mods/` folder (reads class files, runs nothing):
+`scan1710.py` on `mods-java-1.7.10/` (LOTR Legacy + Electrical Age, 2026-12-10: 2 jars, 5939
+classes; reads class files, runs nothing):
 
 ```sh
-python3 -I tools/java_bridge/scan1710.py ~/path/to/SimplyLOTR/mods --tsv /tmp/lotr.tsv
-python3 -I tools/java_bridge/scan1710.py ~/path/to/ELN/mods --tsv /tmp/eln.tsv
+python3 -I tools/java_bridge/scan1710.py mods-java-1.7.10
 ```
 
-Until it has run, these are expectations from what the mods are, not counts:
-
 | Need | LOTR Legacy | Electrical Age |
-|---|---|---|
-| Blocks/items, crafting tables of its own | hundreds of each; faction crafting tables | many, mostly multi-function "six-node"/"transparent node" blocks |
-| Tile entities | many (ovens, forges, chests, beacons, plates) | nearly every block; simulation state per node |
-| A dimension of its own | **Middle-earth**: own `WorldProvider`, `WorldChunkManager`, ~100 biomes from a fixed map image, roads, waypoints | no |
-| Entities | a very large NPC set (factions, traders, hired units, mounts), banners | few |
-| Player data | alignment per faction, fellowships, waypoints, mini-quests (`WorldSavedData`, per-player files) | none to speak of |
-| Rendering | custom entity models, armour, banners, TESRs, a map screen | `.obj` models with its own loader, animated TESRs, wires drawn per side |
-| Own threads | few | **the circuit simulator** runs on its own; its results go to blocks |
-| Coremods / ASM | likely (check `coremod_manifest`) | check |
-| Networking | `SimpleNetworkWrapper` packets for GUIs, alignment, map | packets for every GUI and node state |
+|---|---:|---:|
+| Block classes / item classes (items are mostly plain `Item` instances, so fewer classes) | 294 / 60 | 15 / 2 |
+| Tile entities / TESRs | 35 / 23 | 12 / 2 |
+| Container GUIs (their own `GuiContainer`s) | 48 | 42 |
+| Mobs / entity renderers / entity models | 449 / 29 / most of 53 | 1 / 0 |
+| `IItemRenderer`s (items drawn by code) | 9 | **127** |
+| Biomes / world features / structures / dimensions | **167 / 551 / 2 / 3** (Middle-earth, its chunk generator and biome source, its world type) | 0 / 0 / 0 / 0 (one ore `IWorldGenerator`) |
+| Network messages (`IMessage`) | 148 | 7 |
+| GL11 calls / Tessellator / RenderBlocks | 204 / 51 / 15 | 152 / 1 / 0 |
+| `.obj`/`.b3d` model files | 0 | 150 |
+| Own threads | 7 | 7 (the circuit simulator) |
+| Coremod | 1 (its manifest names a loading plugin; 2 class transformers) | 0 |
+| Energy APIs | none | RF 1, IC2 EU 1 |
+| Forge/FML event handlers | 111 handlers of 80 event types between them: ticks (server, client, render, player), world load/save/unload, block break/place, `PlayerInteractEvent`, GUI open/draw, overlay text, key input, sounds, `EntityConstructing` |  |
+
+What this says:
+
+- **LOTR is a world mod first**: 449 mob classes and 167 biomes with 551 world features. Its
+  coremod must run under RetroFuturaBootstrap (phase 1 learns that first). Middle-earth (phase 7)
+  is most of its work.
+- **ELN is a rendering mod first**: 127 items and most of its blocks draw through code with raw
+  GL and 150 `.obj` models. So for ELN, phase 4 (recording renderers) matters more than content.
+- Both are GUI-heavy (90 container screens): the hidden GL context with frames read back (phase 5)
+  serves both.
+- Few event types compared with 1.12 packs (80 vs 362): firing them where Horizon fires
+  Fabric/NeoForge ones is small.
 
 ## Phases (each a worker round with a regress test, as before)
 
