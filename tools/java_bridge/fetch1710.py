@@ -21,7 +21,7 @@ Writes into OUT/<forge version>/:
 Not yet run end to end: the release file names below are lwjgl3ify's and UniMixins' as of
 2026-12; check them on the first run (it stops with the URL that failed).
 """
-import argparse, concurrent.futures as cf, hashlib, json, os, urllib.error, urllib.request, zipfile
+import argparse, concurrent.futures as cf, hashlib, json, os, platform, urllib.error, urllib.request, zipfile
 
 MINECRAFT = "1.7.10"
 FORGE = "10.13.4.1614"
@@ -90,6 +90,31 @@ def is_lwjgl2(name):
     return name.startswith(("org.lwjgl.lwjgl:", "net.java.jinput:", "net.java.jutils:"))
 
 
+def skipped(l):
+    """A library entry this game doesn't take, from any list (lwjgl3ify's patches carry
+    MultiMC's own 1.7.10 component too): natives (LWJGL 3 brings its own), OS-ruled entries,
+    Twitch's (1.7.10's stream, never on Linux) and LWJGL 2."""
+    name = l.get("name", "")
+    return ("natives" in l or not allowed(l) or name.startswith("tv.twitch:") or is_lwjgl2(name))
+
+
+def os_name():
+    return {"Linux": "linux", "Darwin": "osx", "Windows": "windows"}[platform.system()]
+
+
+def allowed(l):
+    """The entry's OS rules, as a launcher reads them (LWJGL 3's natives-linux jar on Linux)."""
+    rules = l.get("rules")
+    if not rules:
+        return True
+    ok = False
+    for r in rules:
+        o = r.get("os", {})
+        if "name" not in o or o["name"] == os_name():
+            ok = r.get("action") == "allow"
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.expanduser("~/.cache/horizon-1710"))
@@ -134,7 +159,7 @@ def main():
             jvm_args += p.get("+jvmArgs", [])
             tweakers += p.get("+tweakers", [])
             for l in p.get("libraries", []) + p.get("mavenFiles", []):
-                if l.get("MMC-hint") == "local":
+                if l.get("MMC-hint") == "local" or skipped(l):
                     continue
                 art = (l.get("downloads") or {}).get("artifact")
                 if art and art.get("url"):
@@ -155,8 +180,7 @@ def main():
         name = l["name"]
         if name.startswith("net.minecraftforge:forge:") or is_lwjgl2(name):
             continue
-        # Natives, OS rules and the server-only or Twitch entries are Mojang's to give (or no one's).
-        if "natives" in l or "rules" in l or name.startswith("tv.twitch:") or l.get("clientreq") is False:
+        if skipped(l) or l.get("clientreq") is False:
             continue
         if name.startswith(("org.ow2.asm:", "net.minecraft:launchwrapper:")):
             # RetroFuturaBootstrap and lwjgl3ify bring their own (newer ASM, no launchwrapper).
@@ -170,7 +194,7 @@ def main():
     entry = next(v for v in manifest["versions"] if v["id"] == MINECRAFT)
     vj = json.loads(get(entry["url"]))
     for l in vj["libraries"]:
-        if is_lwjgl2(l["name"]) or "natives" in l or l["name"].startswith("tv.twitch:"):
+        if skipped(l):
             continue
         art = (l.get("downloads") or {}).get("artifact")
         if art and art.get("url"):
