@@ -7,7 +7,7 @@ priority = 100
 # game's item panel (`draw_mod_browser`) and uses the game's own inventory,
 # recipe and tooltip code.
 [compatibility]
-horizon_revision = "fdc87aecdbd116bf1e08adcd062fcbaea8c2e2ca"
+horizon_revision = "47d65b67c37f713ebe62a916a9db3db00a044e71"
 
 [[module]]
 id = "runtime"
@@ -61,45 +61,8 @@ source = "defer.rs"
 
 # Options > Mods: the mod's row, keys and settings page.
 [[injection]]
-id = "list"
-hook = "mods"
-hook_version = 1
-kind = "HEAD"
-helper = "h_list.rs"
-bindings = [
-  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
-  { name = "mods", ty = "&mut Vec<crate::game::native_hooks::NativeMod>", value = "&mut *mods" },
-]
-
-[[injection]]
-id = "settings"
-hook = "settings"
-hook_version = 1
-kind = "HEAD"
-helper = "h_settings.rs"
-bindings = [
-  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
-  { name = "mod_id", ty = "&str", value = "mod_id" },
-  { name = "buttons", ty = "&mut Vec<String>", value = "&mut *buttons" },
-]
-
-[[injection]]
-id = "settings_click"
-hook = "settings_click"
-hook_version = 1
-kind = "HEAD"
-helper = "h_settings_click.rs"
-bindings = [
-  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
-  { name = "mod_id", ty = "&str", value = "mod_id" },
-  { name = "button", ty = "usize", value = "button" },
-]
-
-# Once a frame: the item and recipe tables, and what the screen hooks asked for.
-[[injection]]
 id = "frame"
-hook = "frame"
-hook_version = 1
+target = "horizon_client::game::native_hooks::render_frame_pre::Game<'_>::native_render_frame_pre"
 kind = "HEAD"
 helper = "h_frame.rs"
 bindings = [
@@ -129,13 +92,12 @@ bindings = []
 
 [[injection]]
 id = "press"
-hook = "screen_mouse_button_pressed_pre"
-hook_version = 1
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_button_pressed_pre"
 kind = "HEAD"
 helper = "h_press.rs"
 bindings = [
   { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
-  { name = "screen", ty = "&horizon_client::mod_api::NativeScreenView<'_>", value = "screen" },
+  { name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen" },
   { name = "button", ty = "i32", value = "button" },
   { name = "modifiers", ty = "u32", value = "modifiers" },
   { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
@@ -143,39 +105,36 @@ bindings = [
 
 [[injection]]
 id = "release"
-hook = "screen_mouse_button_released_pre"
-hook_version = 1
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_button_released_pre"
 kind = "HEAD"
 helper = "h_release.rs"
 bindings = [
   { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
-  { name = "screen", ty = "&horizon_client::mod_api::NativeScreenView<'_>", value = "screen" },
+  { name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen" },
   { name = "button", ty = "i32", value = "button" },
   { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
 ]
 
 [[injection]]
 id = "scroll"
-hook = "screen_mouse_scrolled_pre"
-hook_version = 1
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_scrolled_pre"
 kind = "HEAD"
 helper = "h_scroll.rs"
 bindings = [
   { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
-  { name = "screen", ty = "&horizon_client::mod_api::NativeScreenView<'_>", value = "screen" },
+  { name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen" },
   { name = "scroll", ty = "[f64; 2]", value = "scroll" },
   { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
 ]
 
 [[injection]]
 id = "key"
-hook = "screen_key_pressed_pre"
-hook_version = 1
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_key_pressed_pre"
 kind = "HEAD"
 helper = "h_key.rs"
 bindings = [
   { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
-  { name = "screen", ty = "&horizon_client::mod_api::NativeScreenView<'_>", value = "screen" },
+  { name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen" },
   { name = "key", ty = "&str", value = "key" },
   { name = "modifiers", ty = "u32", value = "modifiers" },
   { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
@@ -183,13 +142,12 @@ bindings = [
 
 [[injection]]
 id = "char"
-hook = "screen_char_typed_pre"
-hook_version = 1
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_char_typed_pre"
 kind = "HEAD"
 helper = "h_char.rs"
 bindings = [
   { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
-  { name = "screen", ty = "&horizon_client::mod_api::NativeScreenView<'_>", value = "screen" },
+  { name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen" },
   { name = "c", ty = "char", value = "c" },
   { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
 ]
@@ -197,8 +155,7 @@ bindings = [
 # The mod's name at the foot of item tooltips.
 [[injection]]
 id = "tooltip"
-hook = "tooltip"
-hook_version = 1
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_tooltip"
 kind = "HEAD"
 helper = "h_tooltip.rs"
 bindings = [
@@ -213,7 +170,7 @@ bindings = [
 # of lines, a creative tab's name), or a stack's whole tooltip.
 [[injection]]
 id = "screen_inventory"
-target = "horizon_client::game::Game<'_>::draw_inventory"
+target = "horizon_client::game::inventory_slots::Game<'_>::draw_inventory"
 kind = "HEAD"
 helper = "h_screen_inventory.rs"
 bindings = []
@@ -246,7 +203,7 @@ bindings = [
 
 [[injection]]
 id = "tooltip_stack_begin"
-target = "horizon_client::game::stations::Game<'_>::draw_stack_tooltip_with"
+target = "horizon_client::game::stations::tooltip::Game<'_>::draw_stack_tooltip"
 kind = "HEAD"
 helper = "h_tooltip_stack_begin.rs"
 bindings = [
@@ -255,7 +212,7 @@ bindings = [
 
 [[injection]]
 id = "tooltip_stack_end"
-target = "horizon_client::game::stations::Game<'_>::draw_stack_tooltip_with"
+target = "horizon_client::game::stations::tooltip::Game<'_>::draw_stack_tooltip"
 kind = "RETURN"
 helper = "h_tooltip_stack_end.rs"
 bindings = [
@@ -268,39 +225,36 @@ bindings = [
 # The pointer dragged with a button held, and keys let go: the config screen's.
 [[injection]]
 id = "drag"
-hook = "screen_mouse_dragged_pre"
-hook_version = 1
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_dragged_pre"
 kind = "HEAD"
 helper = "h_drag.rs"
 bindings = [
   { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
-  { name = "screen", ty = "&horizon_client::mod_api::NativeScreenView<'_>", value = "screen" },
+  { name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen" },
   { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
 ]
 
 [[injection]]
 id = "key_released"
-hook = "screen_key_released_pre"
-hook_version = 1
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_key_released_pre"
 kind = "HEAD"
 helper = "h_key_released.rs"
 bindings = [
   { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
-  { name = "screen", ty = "&horizon_client::mod_api::NativeScreenView<'_>", value = "screen" },
+  { name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen" },
   { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
 ]
 
 # JEI's config screen over the Options screen, while it is open on JEI's page.
 [[injection]]
 id = "render"
-hook = "screen_render_post"
-hook_version = 1
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_render_post"
 kind = "HEAD"
 helper = "h_render.rs"
 bindings = [
   { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
-  { name = "batch", ty = "&mut horizon_client::hud::HudBatch", value = "&mut *batch" },
-  { name = "screen", ty = "&horizon_client::mod_api::NativeScreenView<'_>", value = "screen" },
+  { name = "batch", ty = "&mut horizon_client::hud::HudBatch", value = "&mut *draw" },
+  { name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen" },
 ]
 
 # The Options screen stays hidden under it.

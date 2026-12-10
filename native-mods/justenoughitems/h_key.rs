@@ -1,7 +1,7 @@
 // A key over a screen: the config screen's, else the search box, R, U, A and the page keys.
 fn justenoughitems_key(
     game: &crate::game::Game<'_>,
-    screen: &horizon_client::mod_api::NativeScreenView<'_>,
+    screen: &mod_api::ScreenView<'_>,
     key: &str,
     modifiers: u32,
     canceled: &mut bool,

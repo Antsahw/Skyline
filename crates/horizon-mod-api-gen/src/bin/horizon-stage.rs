@@ -283,6 +283,20 @@ fn surface_diff(args: &[PathBuf]) -> ! {
     std::process::exit(i32::from(failed))
 }
 
+/// `horizon-stage materialize ROOT`: the game's generated module lists written into the copy of
+/// the source at ROOT as plain modules, as the launcher does before horizon-mixins reads a source
+/// (it follows module declarations, not `include!`s of OUT_DIR). Never run on a working tree.
+fn materialize(args: &[PathBuf]) {
+    let [root] = args else {
+        eprintln!("usage: horizon-stage materialize ROOT");
+        std::process::exit(2)
+    };
+    if let Err(error) = horizon_mod_api_gen::materialize_game_modules(root) {
+        eprintln!("horizon-stage materialize: {error}");
+        std::process::exit(1);
+    }
+}
+
 fn main() {
     // The uses scan parses in a child, this program started again: run its part and exit.
     let entry = mod_surface::child::child_entry();
@@ -291,6 +305,7 @@ fn main() {
         Some("uses") => return uses_command(entry, &args[1..]),
         Some("fits") => fits_command(&args[1..]),
         Some("surface-diff") => surface_diff(&args[1..]),
+        Some("materialize") => return materialize(&args[1..]),
         _ => {}
     }
     match &args[..] {

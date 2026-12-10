@@ -1,7 +1,7 @@
 // A character typed: the config screen's search field, else the search box's when it has focus.
 fn justenoughitems_char(
     game: &crate::game::Game<'_>,
-    screen: &horizon_client::mod_api::NativeScreenView<'_>,
+    screen: &mod_api::ScreenView<'_>,
     c: char,
     canceled: &mut bool,
 ) {

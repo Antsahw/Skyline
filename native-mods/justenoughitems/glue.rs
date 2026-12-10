@@ -13,7 +13,7 @@ use super::justenoughitems_options::Opened;
 use super::{Game, Screen};
 use horizon_client::clipboard::Clipboard as _;
 use horizon_client::items::ItemStack;
-use horizon_client::mod_api::NativeScreenView;
+use mod_api::ScreenView as NativeScreenView;
 use horizon_client::ui::EditBox;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -193,7 +193,8 @@ pub(super) fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
 }
 
 pub(super) fn on(game: &Game<'_>) -> bool {
-    game.native_on(jei::ID)
+    let _ = game;
+    true
 }
 
 /// The item as `/give` writes it, damage and count aside.
@@ -232,7 +233,7 @@ fn stack_of(key: &str) -> Option<ItemStack> {
 
 pub(super) fn settings(game: &Game<'_>, state: &mut State) -> Settings {
     if state.settings.is_none() {
-        let s = Settings::read(|k| game.native_setting(jei::ID, k));
+        let s = Settings::read(|k| game.setting(jei::ID, k));
         MOD_NAME.with(|c| c.set(s.mod_name));
         state.settings = Some(s);
     }
@@ -251,7 +252,7 @@ pub(super) fn set_settings(game: &Game<'_>, state: &mut State, new: Settings) {
     let old = settings(game, state).stored();
     for (key, value) in new.stored() {
         if !old.contains(&(key, value)) {
-            game.native_set_setting(jei::ID, key, value);
+            game.set_setting(jei::ID, key, value);
         }
     }
     MOD_NAME.with(|c| c.set(new.mod_name));
@@ -568,7 +569,7 @@ fn made(key: &str) -> Option<ItemStack> {
 /// grindstone's disenchanting (`GrindstoneRecipeMaker`).
 fn made_up_recipes(game: &Game<'_>, b: &mut Builder<'_, '_>, listed: &[ItemStack], out: &mut Vec<Recipe>) {
     let items = game.res.items();
-    let e = game.enchantments();
+    let e = &world_stations!(game).enchantments;
     let one = |b: &mut Builder<'_, '_>, s: &ItemStack| Stack::one(b.id(s));
     let has = |id: &str| items.get(id).is_some();
     // Tipped arrows: eight arrows round a lingering potion.
@@ -798,7 +799,7 @@ fn extra_recipes(game: &Game<'_>, b: &mut Builder<'_, '_>, list: &[u32], out: &m
     // Anvil: two worn ones joined (a quarter left each, 12% bonus), and a
     // broken one mended by a quarter with its material; the grindstone joins
     // two worn ones with a 5% bonus, its result only drawn.
-    let e = game.enchantments();
+    let e = &world_stations!(game).enchantments;
     let mut grind = Vec::new();
     for stack in &listed {
         let max = items.get(&stack.item).map_or(0, |i| i.max_damage);
@@ -1054,9 +1055,7 @@ fn give(game: &mut Game<'_>, id: u32, count: u32) {
     let max = game.res.items().get(&stack.item).map_or(64, |i| i.max_stack.max(1));
     let count = count.clamp(1, max);
     if game.creative {
-        let mut stack = stack;
-        stack.count = count;
-        let _ = game.give(stack);
+        let _ = game.recipe_give(&stack.item, count);
     } else {
         game.send_command(&format!("give @s {key} {count}"));
     }
@@ -1113,7 +1112,7 @@ fn transfer(game: &mut Game<'_>, recipe: usize, all: bool) {
     // The grid back into the inventory.
     for slot in 100..100 + size * size {
         if game.slot_view(slot).is_some() {
-            game.menu_click(Some(slot), 0, Input::QuickMove);
+            game.click_open_inventory(Some(slot), 0, Input::QuickMove);
         }
     }
     if (100..100 + size * size).any(|slot| game.slot_view(slot).is_some()) {
@@ -1166,7 +1165,7 @@ fn transfer(game: &mut Game<'_>, recipe: usize, all: bool) {
             if stack_key(&stack) != key {
                 continue;
             }
-            game.menu_click(Some(source), 0, Input::Pickup);
+            game.click_open_inventory(Some(source), 0, Input::Pickup);
             let mut placed = 0;
             while placed < left {
                 let Some(carried) = game.carried.as_ref().map(|c| c.count) else {
@@ -1174,15 +1173,15 @@ fn transfer(game: &mut Game<'_>, recipe: usize, all: bool) {
                 };
                 // The whole held stack when it all goes, else one at a time.
                 if carried <= left - placed {
-                    game.menu_click(Some(cell), 0, Input::Pickup);
+                    game.click_open_inventory(Some(cell), 0, Input::Pickup);
                     placed += carried;
                 } else {
-                    game.menu_click(Some(cell), 1, Input::Pickup);
+                    game.click_open_inventory(Some(cell), 1, Input::Pickup);
                     placed += 1;
                 }
             }
             if game.carried.is_some() {
-                game.menu_click(Some(source), 0, Input::Pickup);
+                game.click_open_inventory(Some(source), 0, Input::Pickup);
             }
             left -= placed;
         }
@@ -1209,7 +1208,7 @@ fn slot_key(game: &mut Game<'_>, key: SlotKey, at: (f32, f32)) {
     let Some(size) = game.renderer.as_ref().map(|r| [r.config.width, r.config.height]) else {
         return;
     };
-    let batch = horizon_client::hud::HudBatch::new(size);
+    let batch = horizon_client::hud::HudBatch::new(size, game.settings.gui_scale_inputs());
     let Some(slot) = game.slot_at(&batch, at.0, at.1) else {
         return;
     };
@@ -1441,7 +1440,7 @@ fn bound(game: &Game<'_>, name: &str) -> String {
         .iter()
         .find(|k| k.0 == name)
         .map_or("key.keyboard.unknown", |k| k.2);
-    game.native_mod_key(jei::ID, name, default)
+    game.mod_key(jei::ID, name).map_or_else(|| default.to_owned(), |k| k.0)
 }
 
 /// A key over a container screen (`screen_key_pressed_pre`): true when the
@@ -1632,66 +1631,6 @@ pub(super) fn hide_tooltip() -> bool {
 }
 
 // ---- Options > Mods ------------------------------------------------------------
-
-/// The row on Options > Mods, with the mod's keys.
-pub(super) fn mods(game: &Game<'_>, mods: &mut Vec<super::native_hooks::NativeMod>) {
-    let ru = jei::russian(&horizon_client::lang::code());
-    let _ = game;
-    mods.push(super::native_hooks::NativeMod {
-        id: jei::ID.into(),
-        title: format!("{} {}", jei::NAME, jei::VERSION),
-        description: jei::tr(ru, "description").into(),
-        keys: jei::KEYS
-            .iter()
-            .map(|(name, label, default)| {
-                [name.to_string(), jei::tr(ru, label).to_string(), default.to_string()]
-            })
-            .collect(),
-    });
-}
-
-/// The settings page's buttons: Mod Menu's "Configure..." first (JEI's config
-/// screen), then the switches and the bookmarks.
-pub(super) fn settings_buttons(game: &mut Game<'_>, mod_id: &str, buttons: &mut Vec<String>) {
-    if mod_id != jei::ID {
-        return;
-    }
-    let ru = jei::russian(&horizon_client::lang::code());
-    buttons.push(jei::tr(ru, "modmenu_configure").to_owned());
-    let game: &Game<'_> = game;
-    with(|st| {
-        let s = settings(game, st);
-        for key in Settings::KEYS {
-            let state = jei::tr(ru, if s.get(key) { "on" } else { "off" });
-            buttons.push(format!("{}: {state}", jei::tr(ru, key)));
-        }
-        let count = bookmarks(st).keys.len();
-        buttons.push(format!("{} ({count})", jei::tr(ru, "clear_bookmarks")));
-    });
-}
-
-pub(super) fn settings_click(game: &mut Game<'_>, mod_id: &str, button: usize) {
-    if mod_id != jei::ID {
-        return;
-    }
-    // The first button and Mod Menu's Configure: JEI's config screen.
-    if button == 0 || button == super::justenoughitems_options::MODMENU_CONFIGURE {
-        let mode = if button == 0 { Opened::Page } else { Opened::ModMenu };
-        super::justenoughitems_options::open(game, mode);
-        return;
-    }
-    let button = button - 1;
-    let game: &Game<'_> = game;
-    with(|st| {
-        if let Some(key) = Settings::KEYS.get(button) {
-            let on = !settings(game, st).get(key);
-            set_setting(game, st, key, on);
-        } else if button == Settings::KEYS.len() {
-            bookmarks(st).keys.clear();
-            save_bookmarks(st);
-        }
-    });
-}
 
 /// The search box, made on first use.
 pub(super) fn search_box(state: &mut State) -> &mut EditBox {

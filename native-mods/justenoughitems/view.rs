@@ -625,8 +625,8 @@ fn category_size(game: &Game<'_>, ru: bool, c: Category) -> (f32, f32) {
 /// A category's title: JEI's, or the game's own block name.
 fn title(game: &Game<'_>, ru: bool, c: Category) -> String {
     match c {
-        Category::Anvil => game.translate("block.minecraft.anvil", jei::category_title(ru, c)),
-        Category::Smithing => game.translate("block.minecraft.smithing_table", jei::category_title(ru, c)),
+        Category::Anvil => game.translate("block.minecraft.anvil").unwrap_or_else(|| (jei::category_title(ru, c)).to_string()),
+        Category::Smithing => game.translate("block.minecraft.smithing_table").unwrap_or_else(|| (jei::category_title(ru, c)).to_string()),
         _ => jei::category_title(ru, c).to_owned(),
     }
 }
@@ -1106,7 +1106,7 @@ fn draw_recipe(
             // The cost of the book shown now (the shown output's).
             let cost = r.costs.get(link.index(r.costs.len(), millis)).copied().unwrap_or(r.cost);
             if cost > 0 {
-                let template = game.translate("container.repair.cost", "Enchantment Cost: %1$s");
+                let template = game.translate("container.repair.cost").unwrap_or_else(|| ("Enchantment Cost: %1$s").to_string());
                 let t = template.replace("%1$s", &cost.to_string()).replace("%s", &cost.to_string());
                 let tw = width(game, &t);
                 let color = if game.creative || cost < 40 { GREEN } else { GREEN_ERROR };

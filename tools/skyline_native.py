@@ -25,6 +25,7 @@ code with your rights: build only mods whose source you trust.
 """
 
 import argparse
+import re
 import filecmp
 import json
 import os
@@ -85,7 +86,7 @@ def source_files():
     for name in out.decode().split("\0"):
         path = ROOT / name
         # horizon-mixins refuses links; mods' own folder isn't game source.
-        if name and not name.startswith("native-mods/") and path.is_file() and not path.is_symlink():
+        if name and not name.startswith(("native-mods/", "prof/")) and path.is_file() and not path.is_symlink():
             yield name
 
 
@@ -97,6 +98,46 @@ def copy_source(to, revision):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, dest)
     (to / ".horizon-revision").write_text(revision + "\n", encoding="utf-8")
+
+
+def materialize(source):
+    """The game's generated module lists (`include!(concat!(env!("OUT_DIR"), …))`) written out
+    as plain `mod` items, since horizon-mixins does not follow includes."""
+    run(["cargo", "run", "-q", "-p", "horizon-mod-api-gen", "--bin", "horizon-stage",
+         "--target-dir", ROOT / "target", "--", "materialize", source], cwd=ROOT)
+
+
+PATH_UP = re.compile(r'^#\[path\s*=\s*"((?:\.\./)+[^"]+)"\]', re.M)
+
+
+def fix_up_paths(source):
+    """horizon-mixins refuses `#[path]`s with `..`: each such file of the client's source is
+    copied under `__up__/` beside the module that names it, and the path points there."""
+    src = (source / "crates" / "horizon-client" / "src").resolve()
+    root = source.resolve()
+    for f in [p for p in src.rglob("*.rs") if "__up__" not in p.parts]:
+        text = f.read_text(encoding="utf-8")
+        if '#[path = "../' not in text:
+            continue
+        base = f.parent
+
+        def fix(m):
+            target = (base / m.group(1)).resolve()
+            if not target.is_file():
+                return m.group(0)
+            here = Path("__up__") / target.relative_to(root)
+            dest = base / here
+            if not dest.exists():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(target, dest)
+                kids = target.with_suffix("")
+                if kids.is_dir() and not dest.with_suffix("").exists():
+                    shutil.copytree(kids, dest.with_suffix(""))
+            return f'#[path = "{here.as_posix()}"]'
+
+        new = PATH_UP.sub(fix, text)
+        if new != text:
+            f.write_text(new, encoding="utf-8")
 
 
 def copy_mods(mods, to, revision):
@@ -173,7 +214,7 @@ def main():
     ap.add_argument("--release", action="store_true", help="the release profile instead of fast")
     # java-mods-dev: the 26.3 bridge runs outside the launcher with HORIZON_JAVA_MODS=1
     # (it implies java-mods); a player's build comes from the launcher, not from here.
-    ap.add_argument("--features", default="java-mods-dev,java-mods-120")
+    ap.add_argument("--features", default="java-mods-dev,java-mods-120,java-mods-121")
     ap.add_argument("-j", "--jobs", help="Cargo's build jobs")
     args = ap.parse_args()
 
@@ -187,6 +228,8 @@ def main():
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         tmp = Path(tmp)
         copy_source(tmp / "source", revision)
+        materialize(tmp / "source")
+        fix_up_paths(tmp / "source")
         copy_mods(mods, tmp / "mods", revision)
         run([exe, "apply", "--workspace", tmp / "source", "--mods", tmp / "mods", "--out", tmp / "out"])
         sync(tmp / "out", WORK / "stage")

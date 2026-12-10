@@ -896,7 +896,7 @@ pub(super) fn is_open() -> bool {
 pub(super) fn open(game: &Game<'_>) {
     let ru = jei::russian(&horizon_client::lang::code());
     let stored = |key: &str, default: i32, min: i32| {
-        game.native_setting(jei::ID, key)
+        game.setting(jei::ID, key)
             .and_then(|v| v.trim().parse::<i32>().ok())
             .map_or(default, |v| v.clamp(min, MAX_WINDOW_SIZE))
     };
@@ -1633,8 +1633,8 @@ impl ConfigScreen {
                 if let Some((w, h)) = self.custom.take() {
                     let (w, h) = (w.clamp(MIN_WINDOW_WIDTH, MAX_WINDOW_SIZE), h.clamp(MIN_WINDOW_HEIGHT, MAX_WINDOW_SIZE));
                     self.window = (w, h);
-                    game.native_set_setting(jei::ID, "mezz_window_width", &w.to_string());
-                    game.native_set_setting(jei::ID, "mezz_window_height", &h.to_string());
+                    game.set_setting(jei::ID, "mezz_window_width", &w.to_string());
+                    game.set_setting(jei::ID, "mezz_window_height", &h.to_string());
                 }
             }
             Press::Divider { .. } => {
@@ -1642,7 +1642,7 @@ impl ConfigScreen {
                     && w != self.nav_width
                 {
                     self.nav_width = w.clamp(MIN_NAVIGATION_WIDTH, MAX_WINDOW_SIZE);
-                    game.native_set_setting(jei::ID, "mezz_navigation_width", &self.nav_width.to_string());
+                    game.set_setting(jei::ID, "mezz_navigation_width", &self.nav_width.to_string());
                 }
             }
             Press::ContentBar => self.content_scroll.drag = None,

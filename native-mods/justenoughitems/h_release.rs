@@ -1,7 +1,7 @@
 // A mouse button let go: taken when the config screen or the overlays took its press.
 fn justenoughitems_release(
     game: &crate::game::Game<'_>,
-    screen: &horizon_client::mod_api::NativeScreenView<'_>,
+    screen: &mod_api::ScreenView<'_>,
     button: i32,
     canceled: &mut bool,
 ) {

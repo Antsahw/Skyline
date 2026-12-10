@@ -11,7 +11,7 @@ use super::justenoughitems_config as config;
 use super::{Game, Screen};
 use horizon_client::clipboard::Clipboard as _;
 use horizon_client::hud::{HudBatch, rgba};
-use horizon_client::mod_api::NativeScreenView;
+use mod_api::ScreenView as NativeScreenView;
 use horizon_client::options_ui::Page;
 use std::cell::Cell;
 
@@ -210,8 +210,6 @@ pub(super) fn char_typed(game: &Game<'_>, screen: &NativeScreenView<'_>, c: char
 
 // ---- the icon and Mod Menu's metadata ---------------------------------------------------
 
-/// JEI's icon.
-const ICON: &[u8] = horizon_client::native_data!("justenoughitems", "icon.png");
 
 /// What Mod Menu shows of the mod, from JEI's `fabric.mod.json` (its
 /// environment is "*", so no Client badge).
@@ -247,7 +245,7 @@ fn write_data(game: &Game<'_>) {
         return;
     }
     let meta = modmenu_json();
-    for (name, bytes) in [("icon.png", ICON), ("modmenu.json", meta.as_bytes())] {
+    for (name, bytes) in [("modmenu.json", meta.as_bytes())] {
         let path = dir.join(name);
         if std::fs::read(&path).ok().as_deref() != Some(bytes) {
             let _ = std::fs::write(&path, bytes);
