@@ -500,6 +500,20 @@ impl Game<'_> {
                     self.with_hand(hand, Game::swing_arm);
                     return true;
                 }
+                // A 1.21.1 mod's the same: its code places it, or doesn't (a backpack opens
+                // instead), so no ghost of it shows for a moment.
+                #[cfg(feature = "java-mods-121")]
+                if !reacts
+                    && held
+                        .as_ref()
+                        .is_some_and(|s| crate::game::java_mods_121::owns(&s.item))
+                {
+                    if let Some(r) = self.remote.as_mut() {
+                        r.placing = None;
+                    }
+                    self.with_hand(hand, Game::swing_arm);
+                    return true;
+                }
                 let placed = if reacts {
                     None
                 } else {

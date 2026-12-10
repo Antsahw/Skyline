@@ -1766,19 +1766,52 @@ public final class Mirror121 {
         var items = player.getInventory().items;
         var slots = com.google.gson.JsonParser.parseString(json == null || json.isEmpty() ? "[]" : json).getAsJsonArray();
         String[] given = new String[Math.min(slots.size(), items.size())];
+        var made = new net.minecraft.world.item.ItemStack[given.length];
         for (int i = 0; i < given.length; i++) {
             var slot = slots.get(i);
             var stack = net.minecraft.world.item.ItemStack.EMPTY;
             if (slot != null && slot.isJsonArray()) {
                 var a = slot.getAsJsonArray();
                 // The whole stack when Horizon gave it (one with components: a backpack's contents).
+                String id = a.get(0).getAsString();
+                var known = ResourceLocation.tryParse(id);
+                // An item this game lacks (another runtime's, a 26.3 mod's) is carried as paper
+                // holding it, so it can go into a backpack and come back out as itself.
                 stack = a.size() > 3 ? stackOf(a.get(3).getAsString(), a.get(1).getAsInt())
-                        : new net.minecraft.world.item.ItemStack(
-                                BuiltInRegistries.ITEM.get(ResourceLocation.parse(a.get(0).getAsString())), a.get(1).getAsInt());
+                        : known == null || !BuiltInRegistries.ITEM.containsKey(known)
+                                ? stackOf("{id:\"" + id.replace("\"", "") + "\",count:" + a.get(1).getAsInt() + "}", a.get(1).getAsInt())
+                                : new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.get(known), a.get(1).getAsInt());
                 if (a.size() <= 3 && a.get(2).getAsInt() > 0) stack.setDamageValue(a.get(2).getAsInt());
             }
             given[i] = key(stack);
-            if (!key(items.get(i)).equals(given[i])) items.set(i, stack);
+            made[i] = stack;
+        }
+        // A slot whose stack is the same as given keeps its own object; one that isn't takes a
+        // like stack from another slot before a new one: a backpack opened from the hand lives on
+        // in the object its screen holds, which the hand's slot here may not have been (the
+        // runtime's selected slot isn't Horizon's), and its contents change in that object.
+        var before = new java.util.ArrayList<net.minecraft.world.item.ItemStack>(items);
+        var used = new boolean[before.size()];
+        var placed = new boolean[given.length];
+        for (int i = 0; i < given.length; i++) {
+            if (key(before.get(i)).equals(given[i])) {
+                used[i] = true;
+                placed[i] = true;
+            }
+        }
+        for (int i = 0; i < given.length; i++) {
+            if (placed[i]) continue;
+            net.minecraft.world.item.ItemStack stack = made[i];
+            if (!given[i].isEmpty()) {
+                for (int j = 0; j < before.size(); j++) {
+                    if (!used[j] && key(before.get(j)).equals(given[i])) {
+                        used[j] = true;
+                        stack = before.get(j);
+                        break;
+                    }
+                }
+            }
+            items.set(i, stack);
         }
         return given;
     }
