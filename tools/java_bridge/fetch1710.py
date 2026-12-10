@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Fetch Forge 1.7.10 (10.13.4.1614) with lwjgl3ify and Mojang's 1.7.10 client for the bridge's
+1.7.10 side (docs/java-bridge-1710.md).
+
+    python3 -I tools/java_bridge/fetch1710.py [--out ~/.cache/horizon-1710] [--no-assets]
+
+1.7.10 needs Java 8 and LWJGL 2 as Mojang shipped it. lwjgl3ify (GTNewHorizons) runs it on
+modern Java (the bridge's 25) with LWJGL 3: its RetroFuturaBootstrap replaces launchwrapper and
+its forgePatches jar patches FML for Java 9+. Its MultiMC/Prism zip lists every library it needs
+(patches/*.json, MultiMC's component format); this script reads them, so the versions below are
+the only pins. Everything lands outside the repo (Mojang's, Forge's and lwjgl3ify's jars are
+never committed).
+
+Writes into OUT/<forge version>/:
+  libraries/...           Mojang's 1.7.10 libraries (without LWJGL 2), Forge's, lwjgl3ify's
+  versions/1.7.10.jar     Mojang's client
+  mods/                   the jars a 1.7.10 game needs beside the user's (lwjgl3ify, UniMixins)
+  assets/                 the 1.7.10 asset index and objects
+  launch.json             {"class_path", "main_class", "jvm_args", "tweakers", "assets", ...}
+
+Not yet run end to end: the release file names below are lwjgl3ify's and UniMixins' as of
+2026-12; check them on the first run (it stops with the URL that failed).
+"""
+import argparse, concurrent.futures as cf, hashlib, json, os, urllib.error, urllib.request, zipfile
+
+MINECRAFT = "1.7.10"
+FORGE = "10.13.4.1614"
+FORGE_UNIVERSAL = (
+    "https://maven.minecraftforge.net/net/minecraftforge/forge/"
+    f"{MINECRAFT}-{FORGE}-{MINECRAFT}/forge-{MINECRAFT}-{FORGE}-{MINECRAFT}-universal.jar"
+)
+LWJGL3IFY = "3.0.35"
+LWJGL3IFY_RELEASE = f"https://github.com/GTNewHorizons/lwjgl3ify/releases/download/{LWJGL3IFY}/"
+LWJGL3IFY_FILES = {
+    "multimc": f"lwjgl3ify-{LWJGL3IFY}-multimc.zip",
+    "mod": f"lwjgl3ify-{LWJGL3IFY}.jar",
+}
+UNIMIXINS = "0.1.23"
+UNIMIXINS_URL = (
+    "https://github.com/LegacyModdingMC/UniMixins/releases/download/"
+    f"{UNIMIXINS}/+unimixins-all-1.7.10-{UNIMIXINS}.jar"
+)
+MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+MOJANG_LIBS = "https://libraries.minecraft.net/"
+FORGE_MAVEN = "https://maven.minecraftforge.net/"
+
+
+def get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "horizon-bridge-1710"})
+    try:
+        with urllib.request.urlopen(req, timeout=180) as r:
+            return r.read()
+    except urllib.error.URLError as e:
+        raise SystemExit(f"fetching {url}: {e}")
+
+
+def digest(path, algo="sha1"):
+    h = hashlib.new(algo)
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def save(url, path, sha1=None):
+    if os.path.exists(path) and (sha1 is None or digest(path) == sha1):
+        return path
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    data = get(url)
+    if sha1 and hashlib.sha1(data).hexdigest() != sha1:
+        raise SystemExit(f"SHA-1 mismatch: {url}")
+    with open(path + ".tmp", "wb") as f:
+        f.write(data)
+    os.replace(path + ".tmp", path)
+    return path
+
+
+def maven_path(coord):
+    """`group:artifact:version[:classifier][@ext]` as a repository path."""
+    ext = "jar"
+    if "@" in coord:
+        coord, ext = coord.split("@", 1)
+    parts = coord.split(":")
+    group, artifact, version = parts[:3]
+    classifier = f"-{parts[3]}" if len(parts) > 3 else ""
+    return f"{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}{classifier}.{ext}"
+
+
+def is_lwjgl2(name):
+    return name.startswith(("org.lwjgl.lwjgl:", "net.java.jinput:", "net.java.jutils:"))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default=os.path.expanduser("~/.cache/horizon-1710"))
+    ap.add_argument("--no-assets", action="store_true", help="skip the asset objects (sounds, music)")
+    a = ap.parse_args()
+    out = os.path.join(a.out, FORGE)
+    lib_dir = os.path.join(out, "libraries")
+    jobs, class_path = [], []
+
+    def lib(url, rel, sha1=None):
+        path = os.path.join(lib_dir, rel)
+        jobs.append((url, path, sha1))
+        if path not in class_path:
+            class_path.append(path)
+
+    # 1. lwjgl3ify's component list: LWJGL 3, RetroFuturaBootstrap, the forgePatches jar, the
+    # JVM flags (java9args) and its main class.
+    mmc_zip = save(LWJGL3IFY_RELEASE + LWJGL3IFY_FILES["multimc"], os.path.join(out, LWJGL3IFY_FILES["multimc"]))
+    main_class, jvm_args, tweakers = None, [], []
+    with zipfile.ZipFile(mmc_zip) as z:
+        for name in z.namelist():
+            if name.startswith("libraries/") and name.endswith(".jar"):
+                # Jars it carries itself (the forgePatches jar): first on the class path, so its
+                # patched classes shadow Forge's.
+                path = os.path.join(lib_dir, "lwjgl3ify", os.path.basename(name))
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as f:
+                    f.write(z.read(name))
+                class_path.insert(0, path)
+        patches = [n for n in z.namelist() if n.startswith("patches/") and n.endswith(".json")]
+        for name in patches:
+            p = json.loads(z.read(name))
+            main_class = p.get("mainClass", main_class)
+            jvm_args += p.get("+jvmArgs", [])
+            tweakers += p.get("+tweakers", [])
+            for l in p.get("libraries", []) + p.get("mavenFiles", []):
+                if l.get("MMC-hint") == "local":
+                    continue
+                art = (l.get("downloads") or {}).get("artifact")
+                if art and art.get("url"):
+                    lib(art["url"], art.get("path") or maven_path(l["name"]), art.get("sha1"))
+                elif "name" in l:
+                    base = l.get("url") or MOJANG_LIBS
+                    lib(base.rstrip("/") + "/" + maven_path(l["name"]), maven_path(l["name"]))
+    if main_class is None:
+        raise SystemExit(f"{mmc_zip}: no mainClass in its patches (lwjgl3ify's zip layout changed?)")
+
+    # 2. Forge: its universal jar and the libraries its version.json names.
+    universal = save(FORGE_UNIVERSAL, os.path.join(lib_dir, maven_path(
+        f"net.minecraftforge:forge:{MINECRAFT}-{FORGE}-{MINECRAFT}:universal")))
+    class_path.append(universal)
+    with zipfile.ZipFile(universal) as z:
+        forge_vj = json.loads(z.read("version.json"))
+    for l in forge_vj.get("libraries", []):
+        name = l["name"]
+        if name.startswith("net.minecraftforge:forge:") or is_lwjgl2(name):
+            continue
+        if name.startswith(("org.ow2.asm:", "net.minecraft:launchwrapper:")):
+            # RetroFuturaBootstrap and lwjgl3ify bring their own (newer ASM, no launchwrapper).
+            continue
+        base = l.get("url") or MOJANG_LIBS
+        lib(base.rstrip("/") + "/" + maven_path(name), maven_path(name))
+    tweakers += [a for a in forge_vj.get("minecraftArguments", "").split() if "Tweak" in a and "." in a]
+
+    # 3. Mojang's 1.7.10: the client and its libraries but LWJGL 2.
+    manifest = json.loads(get(MANIFEST))
+    entry = next(v for v in manifest["versions"] if v["id"] == MINECRAFT)
+    vj = json.loads(get(entry["url"]))
+    for l in vj["libraries"]:
+        if is_lwjgl2(l["name"]) or "natives" in l:
+            continue
+        art = (l.get("downloads") or {}).get("artifact")
+        if art and art.get("url"):
+            lib(art["url"], art["path"], art.get("sha1"))
+    client = vj["downloads"]["client"]
+    client_jar = os.path.join(out, "versions", f"{MINECRAFT}.jar")
+    jobs.append((client["url"], client_jar, client["sha1"]))
+    class_path.append(client_jar)
+
+    # 4. The mods a 1.7.10 game needs beside the user's.
+    mods_dir = os.path.join(out, "mods")
+    jobs.append((LWJGL3IFY_RELEASE + LWJGL3IFY_FILES["mod"], os.path.join(mods_dir, LWJGL3IFY_FILES["mod"]), None))
+    jobs.append((UNIMIXINS_URL, os.path.join(mods_dir, os.path.basename(UNIMIXINS_URL)), None))
+
+    with cf.ThreadPoolExecutor(4) as ex:
+        list(ex.map(lambda j: save(*j), jobs))
+    print(f"libraries and jars: {len(jobs)}")
+
+    ai = vj["assetIndex"]
+    idx = save(ai["url"], os.path.join(out, "assets", "indexes", ai["id"] + ".json"), ai["sha1"])
+    if not a.no_assets:
+        objs = json.load(open(idx))["objects"].values()
+        obj_jobs = [(f"https://resources.download.minecraft.net/{o['hash'][:2]}/{o['hash']}",
+                     os.path.join(out, "assets", "objects", o["hash"][:2], o["hash"]), o["hash"]) for o in objs]
+        with cf.ThreadPoolExecutor(16) as ex:
+            list(ex.map(lambda j: save(*j), obj_jobs))
+        print(f"asset objects: {len(obj_jobs)}")
+
+    launch = {
+        "minecraft": MINECRAFT,
+        "forge": FORGE,
+        "lwjgl3ify": LWJGL3IFY,
+        "unimixins": UNIMIXINS,
+        "main_class": main_class,
+        "jvm_args": jvm_args,
+        "tweakers": sorted(set(tweakers)),
+        "class_path": class_path,
+        "mods": mods_dir,
+        "assets": os.path.join(out, "assets"),
+        "asset_index": ai["id"],
+        "java_major": 21,
+    }
+    with open(os.path.join(out, "launch.json"), "w") as f:
+        json.dump(launch, f, indent=1)
+    print(os.path.join(out, "launch.json"))
+
+
+if __name__ == "__main__":
+    main()
