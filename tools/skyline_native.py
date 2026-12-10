@@ -236,10 +236,12 @@ def main():
     link_local(WORK / "stage")
     profile = "release" if args.release else "fast"
     rebuild_platform_if_left_out(WORK / "stage", ROOT / "target" / profile)
-    cmd = ["cargo", "build", "--locked", "--profile", profile, "-p", "horizon-client",
+    # The binary is horizon-game's; the Java bridge's features are horizon-client's.
+    cmd = ["cargo", "build", "--locked", "--profile", profile, "-p", "horizon-game",
            "--bin", "horizon-client", "--target-dir", ROOT / "target"]
     if args.features:
-        cmd += ["--features", args.features]
+        cmd += ["--features", ",".join(f if "/" in f else f"horizon-client/{f}"
+                                       for f in args.features.split(",") if f)]
     if args.jobs:
         cmd += ["-j", args.jobs]
     run(cmd, cwd=WORK / "stage")
