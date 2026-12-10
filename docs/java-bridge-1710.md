@@ -71,6 +71,24 @@ What this says:
 - Few event types compared with 1.12 packs (80 vs 362): firing them where Horizon fires
   Fabric/NeoForge ones is small.
 
+## Phase 1 status: Forge 1.7.10 boots on Java 21 (2026-12-10)
+
+`fetch1710.py --no-assets` then `run1710.sh` (a normal window; Xvfb + Mesa llvmpipe in the cloud
+check): Forge 10.13.4.1614 under lwjgl3ify 3.0.35 (RetroFuturaBootstrap's
+`MainStartOnFirstThread`, LWJGL 3.4.2, UniMixins 0.1.23) on OpenJDK 21.
+
+- **LOTR Legacy 36.15 reaches the main menu**: its coremod (`LOTRLoadingPlugin`) and LOTR-UCP's
+  patch vanilla classes under RFB without trouble; FML loads 14 mods.
+- **Electrical Age 1.24.8 needs the RF API** (`cofh.api.energy.IEnergyHandler`, used
+  unconditionally in its pre-init): a pack gets it from CoFHCore/CoFHLib 1.7.10. Without it the
+  game stops in pre-init. Add CoFHCore (or CoFHLib) to `mods-java-1.7.10/`.
+- Traps found: lwjgl3ify's MultiMC components must be applied in their `order` (its
+  `MainStartOnFirstThread`, Forge's guava 17 over vanilla's 15); its component list is complete, so
+  Forge's own `version.json` and Mojang's library list aren't read.
+
+Next in phase 1: the hidden child (`forge1710.rs`, a hidden GLFW window), the platform mod
+`horizon1710` reporting the mods' blocks, items, biomes and entities back.
+
 ## Phases (each a worker round with a regress test, as before)
 
 0. **Foundation (this round).** This plan; `tools/java_bridge/fetch1710.py` (Mojang 1.7.10,

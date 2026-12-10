@@ -130,20 +130,17 @@ def main():
     out = os.path.join(a.out, FORGE)
     lib_dir = os.path.join(out, "libraries")
     jobs, class_path = [], []
-    # One version per group:artifact: lwjgl3ify's first, then Forge's, then Mojang's (the order
-    # they are read below), as a launcher's inheriting profiles override.
-    seen = set()
+    # One version per group:artifact[:classifier], the last component's winning, as a launcher
+    # merges components by their order (Forge's guava 17 over vanilla's 15).
+    libs = {}
 
     def lib(url, rel, sha1=None, name=None):
+        key = rel
         if name:
-            ga = ":".join(name.split("@")[0].split(":")[:2] + name.split("@")[0].split(":")[3:4])
-            if ga in seen:
-                return
-            seen.add(ga)
-        path = os.path.join(lib_dir, rel)
-        jobs.append((url, path, sha1))
-        if path not in class_path:
-            class_path.append(path)
+            parts = name.split("@")[0].split(":")
+            key = ":".join(parts[:2] + parts[3:4])
+        libs.pop(key, None)
+        libs[key] = (url, os.path.join(lib_dir, rel), sha1)
 
     # 1. lwjgl3ify's component list: LWJGL 3, RetroFuturaBootstrap, the forgePatches jar, the
     # JVM flags (java9args) and its main class.
@@ -159,9 +156,10 @@ def main():
                 with open(path, "wb") as f:
                     f.write(z.read(name))
                 class_path.insert(0, path)
-        patches = [n for n in z.namelist() if n.startswith("patches/") and n.endswith(".json")]
-        for name in patches:
-            p = json.loads(z.read(name))
+        patches = [json.loads(z.read(n)) for n in z.namelist() if n.startswith("patches/") and n.endswith(".json")]
+        # Applied as the launcher applies components: by their order, the highest last (its
+        # main class wins: lwjgl3ify's MainStartOnFirstThread over Forge's RFB Main).
+        for p in sorted(patches, key=lambda p: p.get("order", 0)):
             main_class = p.get("mainClass", main_class)
             jvm_args += p.get("+jvmArgs", [])
             tweakers += p.get("+tweakers", [])
@@ -177,35 +175,19 @@ def main():
     if main_class is None:
         raise SystemExit(f"{mmc_zip}: no mainClass in its patches (lwjgl3ify's zip layout changed?)")
 
-    # 2. Forge: its universal jar and the libraries its version.json names.
-    universal = save(FORGE_UNIVERSAL, os.path.join(lib_dir, maven_path(
-        f"net.minecraftforge:forge:{MINECRAFT}-{FORGE}-{MINECRAFT}:universal")))
-    class_path.append(universal)
-    with zipfile.ZipFile(universal) as z:
-        forge_vj = json.loads(z.read("version.json"))
-    for l in forge_vj.get("libraries", []):
-        name = l["name"]
-        if name.startswith("net.minecraftforge:forge:") or is_lwjgl2(name):
-            continue
-        if skipped(l) or l.get("clientreq") is False:
-            continue
-        if name.startswith(("org.ow2.asm:", "net.minecraft:launchwrapper:")):
-            # RetroFuturaBootstrap and lwjgl3ify bring their own (newer ASM, no launchwrapper).
-            continue
-        base = l.get("url") or MOJANG_LIBS
-        lib(base.rstrip("/") + "/" + maven_path(name), maven_path(name), None, name)
-    tweakers += [a for a in forge_vj.get("minecraftArguments", "").split() if "Tweak" in a and "." in a]
+    # 2. Forge's universal jar, when lwjgl3ify's Forge component didn't name it with a URL.
+    universal_rel = maven_path(f"net.minecraftforge:forge:{MINECRAFT}-{FORGE}-{MINECRAFT}:universal")
+    if not any(path.endswith(universal_rel) for _, path, _ in libs.values()):
+        lib(FORGE_UNIVERSAL, universal_rel, None, f"net.minecraftforge:forge:{MINECRAFT}-{FORGE}:universal")
+    for url, path, sha1 in libs.values():
+        jobs.append((url, path, sha1))
+        if path not in class_path:
+            class_path.append(path)
 
-    # 3. Mojang's 1.7.10: the client and its libraries but LWJGL 2.
+    # 3. Mojang's 1.7.10 client (its libraries are lwjgl3ify's Minecraft component's).
     manifest = json.loads(get(MANIFEST))
     entry = next(v for v in manifest["versions"] if v["id"] == MINECRAFT)
     vj = json.loads(get(entry["url"]))
-    for l in vj["libraries"]:
-        if skipped(l):
-            continue
-        art = (l.get("downloads") or {}).get("artifact")
-        if art and art.get("url"):
-            lib(art["url"], art["path"], art.get("sha1"), l["name"])
     client = vj["downloads"]["client"]
     client_jar = os.path.join(out, "versions", f"{MINECRAFT}.jar")
     jobs.append((client["url"], client_jar, client["sha1"]))
@@ -221,8 +203,8 @@ def main():
     print(f"libraries and jars: {len(jobs)}", flush=True)
 
     ai = vj["assetIndex"]
-    idx = save(ai["url"], os.path.join(out, "assets", "indexes", ai["id"] + ".json"), ai["sha1"])
     if not a.no_assets:
+        idx = save(ai["url"], os.path.join(out, "assets", "indexes", ai["id"] + ".json"), ai["sha1"])
         objs = json.load(open(idx))["objects"].values()
         obj_jobs = [(f"https://resources.download.minecraft.net/{o['hash'][:2]}/{o['hash']}",
                      os.path.join(out, "assets", "objects", o["hash"][:2], o["hash"]), o["hash"]) for o in objs]
