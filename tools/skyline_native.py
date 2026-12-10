@@ -170,6 +170,10 @@ def sync(src, dest):
         for f in files:
             if rel / f not in seen:
                 (dest / rel / f).unlink()
+    # Folders the source no longer has: the game's module discovery reads every folder.
+    for dirpath, dirs, files in os.walk(dest, topdown=False):
+        if Path(dirpath) != dest and not os.listdir(dirpath):
+            os.rmdir(dirpath)
 
 
 def link_local(stage):
