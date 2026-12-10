@@ -31,12 +31,14 @@ struct Flat;
 
 impl World120 for Flat {
     fn block_state(&self, _: &str, _: i32, y: i32, _: i32) -> Option<String> {
-        Some(match y {
-            ..=62 => "minecraft:stone",
-            63 => "minecraft:grass_block[snowy=false]",
-            _ => "minecraft:air",
-        }
-        .to_string())
+        Some(
+            match y {
+                ..=62 => "minecraft:stone",
+                63 => "minecraft:grass_block[snowy=false]",
+                _ => "minecraft:air",
+            }
+            .to_string(),
+        )
     }
 
     fn height(&self, _: &str, _: &str, _: i32, _: i32) -> Option<i32> {
@@ -243,21 +245,46 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
     };
     let player = "11111111-2222-3333-4444-555555555555";
     let opened = runtime
-        .use_block_in_world(&cutter, (player, "Tester"), overworld, [3, 64, 3], 1, [3.5, 65.0, 3.5], "minecraft:air", 0, false, None)
+        .use_block_in_world(
+            &cutter,
+            (player, "Tester"),
+            overworld,
+            [3, 64, 3],
+            1,
+            [3.5, 65.0, 3.5],
+            "minecraft:air",
+            0,
+            false,
+            None,
+        )
         .unwrap();
-    assert_eq!(opened.menu.as_ref().map(|m| m.0.as_str()), Some("minecraft:stonecutter"), "{opened:?}");
+    assert_eq!(
+        opened.menu.as_ref().map(|m| m.0.as_str()),
+        Some("minecraft:stonecutter"),
+        "{opened:?}"
+    );
     // Two cobblestone in the first inventory slot, and a click on the stonecutter's input slot
     // with it in hand: the stonecutter takes it, and the inventory slot empties.
-    let inventory = horizon_jvm_remote::mirror120::inventory_json(&[Some(("minecraft:cobblestone", 2, 0))]);
+    let inventory =
+        horizon_jvm_remote::mirror120::inventory_json(&[Some(("minecraft:cobblestone", 2, 0))]);
     let frame = runtime
-        .screen_frame(&cutter, player, &inventory, [3.5, 65.0, 5.5], (320, 240), (100, 100))
+        .screen_frame(
+            &cutter,
+            player,
+            &inventory,
+            [3.5, 65.0, 5.5],
+            (320, 240),
+            (100, 100),
+        )
         .unwrap()
         .expect("a screen for the stonecutter");
     let ops: Vec<serde_json::Value> = serde_json::from_str(&frame).unwrap();
     println!("{frame}");
     assert!(
         ops.iter().any(|o| o["op"] == "blit"
-            && o["texture"].as_str().is_some_and(|t| t.contains("stonecutter"))),
+            && o["texture"]
+                .as_str()
+                .is_some_and(|t| t.contains("stonecutter"))),
         "{frame}"
     );
     assert!(ops.iter().any(|o| o["op"] == "text"), "{frame}");
@@ -265,16 +292,31 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
     // (the click runs on the menu), which empties the inventory slot.
     let stone = ops
         .iter()
-        .find(|o| o["op"] == "item" && o["item"].as_str().is_some_and(|i| i.contains("cobblestone")))
+        .find(|o| {
+            o["op"] == "item"
+                && o["item"]
+                    .as_str()
+                    .is_some_and(|i| i.contains("cobblestone"))
+        })
         .unwrap_or_else(|| panic!("no cobblestone drawn: {frame}"));
-    let (x, y) = (stone["x"].as_i64().unwrap() + 8, stone["y"].as_i64().unwrap() + 8);
-    let click = |kind: &str| {
-        format!(r#"{{"kind": "{kind}", "x": {x}, "y": {y}, "button": 0, "mods": 1}}"#)
-    };
-    let pressed = runtime.screen_input(&cutter, player, &inventory, &click("press")).unwrap();
-    runtime.screen_input(&cutter, player, &inventory, &click("release")).unwrap();
+    let (x, y) = (
+        stone["x"].as_i64().unwrap() + 8,
+        stone["y"].as_i64().unwrap() + 8,
+    );
+    let click =
+        |kind: &str| format!(r#"{{"kind": "{kind}", "x": {x}, "y": {y}, "button": 0, "mods": 1}}"#);
+    let pressed = runtime
+        .screen_input(&cutter, player, &inventory, &click("press"))
+        .unwrap();
+    runtime
+        .screen_input(&cutter, player, &inventory, &click("release"))
+        .unwrap();
     assert!(pressed.open, "{pressed:?}");
-    assert_eq!(pressed.slots.first().map(|s| (s.0, s.1.is_none())), Some((0, true)), "{pressed:?}");
+    assert_eq!(
+        pressed.slots.first().map(|s| (s.0, s.1.is_none())),
+        Some((0, true)),
+        "{pressed:?}"
+    );
     let closed = runtime
         .screen_input(&cutter, player, &inventory, r#"{"kind": "close"}"#)
         .unwrap();
@@ -336,11 +378,17 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         .unwrap();
     assert!(took, "{blast:?}");
     assert!(
-        blast.set.iter().any(|s| s.pos == [8, 64, 0] && s.state.contains("air")),
+        blast
+            .set
+            .iter()
+            .any(|s| s.pos == [8, 64, 0] && s.state.contains("air")),
         "{blast:?}"
     );
     assert!(
-        blast.spawned.iter().any(|i| i.snbt.contains("farmersdelight:stove")),
+        blast
+            .spawned
+            .iter()
+            .any(|i| i.snbt.contains("farmersdelight:stove")),
         "{blast:?}"
     );
     // The click opens the pot's own menu, its title from the mod.
@@ -366,7 +414,14 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     // And the mod's own screen draws it: its texture, in the frame.
     let none = horizon_jvm_remote::mirror120::inventory_json(&[]);
     let frame = runtime
-        .screen_frame(&world, "11111111-2222-3333-4444-555555555555", &none, [0.5, 65.0, 2.5], (427, 240), (10, 10))
+        .screen_frame(
+            &world,
+            "11111111-2222-3333-4444-555555555555",
+            &none,
+            [0.5, 65.0, 2.5],
+            (427, 240),
+            (10, 10),
+        )
         .unwrap()
         .expect("the pot has a screen");
     println!("pot screen: {frame}");
@@ -401,21 +456,40 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     }
     // The furnace has ticked (its slot configuration is made then), and with the mods' client reload run RebornCore's theme is there and the furnace's screen draws.
     let furnace_frame = runtime
-        .screen_frame(&world, "11111111-2222-3333-4444-555555555555", &none, [4.5, 65.0, 0.5], (427, 240), (10, 10))
+        .screen_frame(
+            &world,
+            "11111111-2222-3333-4444-555555555555",
+            &none,
+            [4.5, 65.0, 0.5],
+            (427, 240),
+            (10, 10),
+        )
         .unwrap()
         .expect("the furnace has a screen");
-    println!("furnace screen: {}", &furnace_frame[..furnace_frame.len().min(400)]);
-    assert!(furnace_frame.contains("techreborn") || furnace_frame.contains("reborncore"), "{furnace_frame}");
+    println!(
+        "furnace screen: {}",
+        &furnace_frame[..furnace_frame.len().min(400)]
+    );
+    assert!(
+        furnace_frame.contains("techreborn") || furnace_frame.contains("reborncore"),
+        "{furnace_frame}"
+    );
     // The client's block models bake, and the mods' states drawn by code are found.
     let drawn = runtime.drawn_by_code().unwrap();
-    println!("drawn by code: {} state(s), e.g. {:?}", drawn.len(), drawn.first());
+    println!(
+        "drawn by code: {} state(s), e.g. {:?}",
+        drawn.len(),
+        drawn.first()
+    );
     if let Some(state) = drawn.first() {
         let id = state.split('[').next().unwrap().to_owned();
         let world = Fake {
             blocks: HashMap::from([((20, 64, 0), state.clone())]),
             sounds: Default::default(),
         };
-        let quads = runtime.render_block_in_world(&world, overworld, [20, 64, 0]).unwrap();
+        let quads = runtime
+            .render_block_in_world(&world, overworld, [20, 64, 0])
+            .unwrap();
         println!("{id}: {} quad(s)", quads.len());
     }
     // Every kind of block drawn by code, alone in the world with no block entity: how many give quads.
@@ -426,7 +500,10 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         if !seen.insert(id.clone()) {
             continue;
         }
-        let alone = Fake { blocks: HashMap::from([((20, 64, 0), state.clone())]), sounds: Default::default() };
+        let alone = Fake {
+            blocks: HashMap::from([((20, 64, 0), state.clone())]),
+            sounds: Default::default(),
+        };
         tried += 1;
         match runtime.render_block_in_world(&alone, overworld, [20, 64, 0]) {
             Ok(q) if !q.is_empty() => with_quads += 1,
@@ -443,22 +520,41 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     let drawn_entities = runtime
         .render_block_entities(&world, overworld, &[0, 64, 0, 4, 64, 0])
         .unwrap();
-    println!("block entity renderers: {}", &drawn_entities[..drawn_entities.len().min(300)]);
+    println!(
+        "block entity renderers: {}",
+        &drawn_entities[..drawn_entities.len().min(300)]
+    );
     // Blocks of Supplementaries whose block entity has a renderer, each alone in the world.
     let candidates = [
-        "supplementaries:pedestal", "supplementaries:jar", "supplementaries:globe", "supplementaries:wind_vane",
-        "supplementaries:clock_block", "supplementaries:blackboard", "supplementaries:notice_board",
-        "supplementaries:sign_post", "supplementaries:flag_white", "supplementaries:bellows",
-        "supplementaries:crank", "supplementaries:cannon", "supplementaries:item_shelf", "supplementaries:sconce",
+        "supplementaries:pedestal",
+        "supplementaries:jar",
+        "supplementaries:globe",
+        "supplementaries:wind_vane",
+        "supplementaries:clock_block",
+        "supplementaries:blackboard",
+        "supplementaries:notice_board",
+        "supplementaries:sign_post",
+        "supplementaries:flag_white",
+        "supplementaries:bellows",
+        "supplementaries:crank",
+        "supplementaries:cannon",
+        "supplementaries:item_shelf",
+        "supplementaries:sconce",
     ];
     let mut drew = Vec::new();
     for (n, id) in candidates.iter().enumerate() {
-        let alone = Fake { blocks: HashMap::from([((40 + n as i32 * 2, 64, 0), (*id).to_string())]), sounds: Default::default() };
+        let alone = Fake {
+            blocks: HashMap::from([((40 + n as i32 * 2, 64, 0), (*id).to_string())]),
+            sounds: Default::default(),
+        };
         let json = runtime
             .render_block_entities(&alone, overworld, &[40 + n as i32 * 2, 64, 0])
             .unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-        if parsed.as_object().is_some_and(|o| o.values().any(|m| m.as_array().is_some_and(|a| !a.is_empty()))) {
+        if parsed.as_object().is_some_and(|o| {
+            o.values()
+                .any(|m| m.as_array().is_some_and(|a| !a.is_empty()))
+        }) {
             drew.push(*id);
         }
     }
@@ -466,14 +562,27 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     // Mod Menu's screen opens with `/modmenu` and draws.
     let me = "11111111-2222-3333-4444-555555555555";
     let (result, _, _) = runtime
-        .command_in_world(&world, (me, "Tester"), overworld, [0.5, 65.0, 0.5], 4, "modmenu")
+        .command_in_world(
+            &world,
+            (me, "Tester"),
+            overworld,
+            [0.5, 65.0, 0.5],
+            4,
+            "modmenu",
+        )
         .unwrap();
     println!("/modmenu: {result}");
     assert_eq!(result, 1);
     assert_eq!(runtime.opened_screens_in_world(&world).unwrap(), [me]);
-    let menu = runtime.screen_frame(&world, me, "[]", [0.0; 3], (427, 240), (-1, -1)).unwrap().unwrap();
+    let menu = runtime
+        .screen_frame(&world, me, "[]", [0.0; 3], (427, 240), (-1, -1))
+        .unwrap()
+        .unwrap();
     println!("mod menu frame: {}", &menu[..menu.len().min(300)]);
-    assert!(menu.contains("\"text\"") || menu.contains("\"fill\""), "{menu}");
+    assert!(
+        menu.contains("\"text\"") || menu.contains("\"fill\""),
+        "{menu}"
+    );
     let _ = runtime.screen_input(&world, me, "[]", r#"{"kind":"key","key":256,"scancode":1}"#);
     // The mods' entity types are known, and one of them lives and ticks in the mirror level.
     let kinds = runtime.mod_entity_types().unwrap();
@@ -481,7 +590,9 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     assert!(!kinds.is_empty());
     let mut made = 0;
     for kind in kinds.iter().take(40) {
-        let (id, _) = runtime.spawn_entity_in_world(&world, overworld, kind, [8.5, 65.0, 8.5], 0.0).unwrap();
+        let (id, _) = runtime
+            .spawn_entity_in_world(&world, overworld, kind, [8.5, 65.0, 8.5], 0.0)
+            .unwrap();
         if id.is_some() {
             made += 1;
         }
@@ -490,15 +601,33 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     assert!(made > 0);
     let mut last = Vec::new();
     for _ in 0..5 {
-        last = runtime.tick_entities_in_world(&world, overworld, &[]).unwrap().0;
+        last = runtime
+            .tick_entities_in_world(&world, overworld, &[])
+            .unwrap()
+            .0;
     }
-    println!("entities after 5 ticks: {}, e.g. {:?}", last.len(), last.first().map(|e| (&e.kind, e.pos, e.health)));
+    println!(
+        "entities after 5 ticks: {}, e.g. {:?}",
+        last.len(),
+        last.first().map(|e| (&e.kind, e.pos, e.health))
+    );
     let alive: std::collections::HashSet<_> = last.iter().map(|e| e.kind.clone()).collect();
-    println!("not alive after 5 ticks: {:?}", kinds.iter().filter(|k| !alive.contains(*k)).collect::<Vec<_>>());
+    println!(
+        "not alive after 5 ticks: {:?}",
+        kinds
+            .iter()
+            .filter(|k| !alive.contains(*k))
+            .collect::<Vec<_>>()
+    );
     assert!(last.len() <= made && !last.is_empty());
     let looks = runtime.render_entities_in_world(&world, overworld).unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&looks).unwrap();
-    let drawn = parsed.as_object().unwrap().values().filter(|m| m.as_array().is_some_and(|a| !a.is_empty())).count();
+    let drawn = parsed
+        .as_object()
+        .unwrap()
+        .values()
+        .filter(|m| m.as_array().is_some_and(|a| !a.is_empty()))
+        .count();
     println!("entities drawn: {drawn} of {}", last.len());
     assert!(drawn > 0, "{}", &looks[..looks.len().min(300)]);
     // A natural spawn is asked of the runtime for each type; the call itself must not fail.
@@ -526,15 +655,29 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     // The mods' HUD: a frame is asked as a client draws one (what the mods' callbacks draw).
     let state = r#"{"dimension":"minecraft:overworld","health":20.0,"max_health":20.0,"absorption":0.0,"food":18,"saturation":2.5,"exhaustion":0.0,"air":300,"xp_level":3,"xp_progress":0.5,"hurtable":true}"#;
     let hud = runtime
-        .hud_frame_in_world(&world, "11111111-2222-3333-4444-555555555555", "Tester", state, 427, 240)
+        .hud_frame_in_world(
+            &world,
+            "11111111-2222-3333-4444-555555555555",
+            "Tester",
+            state,
+            427,
+            240,
+        )
         .unwrap();
-    println!("hud frame: {} chars, e.g. {}", hud.len(), &hud[..hud.len().min(160)]);
+    println!(
+        "hud frame: {} chars, e.g. {}",
+        hud.len(),
+        &hud[..hud.len().min(160)]
+    );
     assert!(hud.starts_with('['));
     // The mods' recipes of their own types are listed for the recipe viewers.
     let recipes = runtime.mod_recipes_in_world(&world).unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&recipes).unwrap();
     println!("mod recipes: {}", parsed.as_array().map_or(0, Vec::len));
-    assert!(parsed.as_array().is_some_and(|r| !r.is_empty()), "no recipes of the mods' own types");
+    assert!(
+        parsed.as_array().is_some_and(|r| !r.is_empty()),
+        "no recipes of the mods' own types"
+    );
     // The mods' own placed features are listed, and one places with the mods' own code on flat
     // ground (heights and biomes from Horizon).
     let types = runtime.mod_structure_types_in_world(&world).unwrap();
@@ -544,7 +687,11 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     println!("mod fluid blocks: {fluids:?}");
     let looks = runtime.fluid_looks_in_world(&world).unwrap();
     println!("fluid looks: {looks}");
-    assert!(runtime.fluid_changed_in_world(&Flat, "minecraft:overworld", &[0, 64, 0], 10).is_ok());
+    assert!(
+        runtime
+            .fluid_changed_in_world(&Flat, "minecraft:overworld", &[0, 64, 0], 10)
+            .is_ok()
+    );
     for t in &types {
         let r = runtime.structure_start_in_world(&Flat, "minecraft:overworld", t, 1234, [3, 4]);
         println!("structure start {t}: {r:?}");
@@ -571,27 +718,51 @@ fn real_mods_blocks_place_open_menus_and_tick() {
             placed_any += 1;
             blocks_set += out.set.len();
             if placed_any <= 3 {
-                println!("placed {feature}: {} blocks, e.g. {:?}", out.set.len(), out.set.first());
+                println!(
+                    "placed {feature}: {} blocks, e.g. {:?}",
+                    out.set.len(),
+                    out.set.first()
+                );
             }
         }
     }
-    println!("features that placed: {placed_any} of {} ({blocks_set} blocks)", features.len());
+    println!(
+        "features that placed: {placed_any} of {} ({blocks_set} blocks)",
+        features.len()
+    );
     assert!(placed_any > 0, "no mod feature placed on flat ground");
     // Their key bindings (the modded ones) are listed, and a press is taken.
     let keys = runtime.mod_keys_in_world(&world).unwrap();
     println!("mod keys: {keys:?}");
     runtime
-        .key_press_in_world(&world, "11111111-2222-3333-4444-555555555555", "Tester", keys.first().copied().unwrap_or(75), true)
+        .key_press_in_world(
+            &world,
+            "11111111-2222-3333-4444-555555555555",
+            "Tester",
+            keys.first().copied().unwrap_or(75),
+            true,
+        )
         .unwrap();
     // They are saved and, the runtime cleared, come back.
     let saved = runtime.save_entities_in_world(&world, overworld).unwrap();
     assert!(!saved.is_empty());
     runtime.clear_entities_in_world().unwrap();
-    assert!(runtime.tick_entities_in_world(&world, overworld, &[]).unwrap().0.is_empty());
-    let back = runtime.load_entities_in_world(&world, overworld, &saved).unwrap();
+    assert!(
+        runtime
+            .tick_entities_in_world(&world, overworld, &[])
+            .unwrap()
+            .0
+            .is_empty()
+    );
+    let back = runtime
+        .load_entities_in_world(&world, overworld, &saved)
+        .unwrap();
     println!("entities saved {} back {back}", saved.len());
     assert!(back > 0);
-    let last = runtime.tick_entities_in_world(&world, overworld, &[]).unwrap().0;
+    let last = runtime
+        .tick_entities_in_world(&world, overworld, &[])
+        .unwrap()
+        .0;
     // A player hits a living one of them: its health falls.
     if let Some(mob) = last.iter().find(|e| e.health.is_some()) {
         let before = mob.health.unwrap();
@@ -611,7 +782,10 @@ fn real_mods_blocks_place_open_menus_and_tick() {
             )
             .unwrap();
         assert_eq!(hit.result, 2);
-        let after = runtime.tick_entities_in_world(&world, overworld, &[]).unwrap().0;
+        let after = runtime
+            .tick_entities_in_world(&world, overworld, &[])
+            .unwrap()
+            .0;
         let now = after.iter().find(|e| e.id == mob.id).and_then(|e| e.health);
         println!("{} health {before} -> {now:?}", mob.kind);
         assert!(now.is_none_or(|h| h < before), "{before} -> {now:?}");
@@ -626,6 +800,25 @@ fn real_mods_blocks_place_open_menus_and_tick() {
             false,
         )
         .unwrap();
+    // Horizon's events as Fabric API's: which have handlers, and each told without failing.
+    let all = [
+        "incomingDamage", "damagePost", "attackEntity", "entityInteract", "rightClickBlock",
+        "leftClickBlock", "rightClickItem", "respawn", "loggedOut", "changedDimension", "entityJoin",
+    ];
+    println!("Fabric events the mods listen to: {:?}", runtime.listened_events(&all).unwrap());
+    let sample = serde_json::json!({
+        "player": "11111111-2222-3333-4444-555555555555", "name": "Tester",
+        "entity": "minecraft:zombie", "at": [2.5, 64.0, 2.5],
+        "target": "minecraft:cow", "targetAt": [3.5, 64.0, 3.5],
+        "pos": [1, 64, 1], "face": 1, "hand": "main", "stack": "minecraft:stick",
+        "damage": "minecraft:generic", "amount": 4.0, "original": 5.0,
+        "from": "minecraft:overworld", "to": "minecraft:the_nether",
+    });
+    for name in all {
+        let (out, _) = runtime.event_in_world(&world, overworld, name, &sample.to_string()).unwrap();
+        println!("{name}: {out}");
+        assert!(!out.contains("\"error\""), "{name}: {out}");
+    }
     runtime.stop();
 }
 
@@ -692,24 +885,59 @@ fn a_mods_payloads_go_both_ways() {
     );
     // What the server sent the player reaches the mods' client half: its receiver takes it.
     let (taken, from_client) = runtime
-        .client_packet(&world, "11111111-2222-3333-4444-555555555555", "hello121:echo", &[4, b't', b'i', b'c', b'k'])
+        .client_packet(
+            &world,
+            "11111111-2222-3333-4444-555555555555",
+            "hello121:echo",
+            &[4, b't', b'i', b'c', b'k'],
+        )
         .unwrap();
     assert!(taken);
     // The client half answered the tick by sending the server a payload of its own.
     assert_eq!(from_client.server_packets.len(), 1, "{from_client:?}");
     assert_eq!(from_client.server_packets[0].channel, "hello121:echo");
     assert_eq!(from_client.server_packets[0].body[1..], *b"reply");
-    assert!(!runtime.client_packet(&world, "11111111-2222-3333-4444-555555555555", "hello121:nobody", &[0]).unwrap().0);
+    assert!(
+        !runtime
+            .client_packet(
+                &world,
+                "11111111-2222-3333-4444-555555555555",
+                "hello121:nobody",
+                &[0]
+            )
+            .unwrap()
+            .0
+    );
     // A screen the client half opens itself (a config screen) is drawn and closes as one.
     let me = "11111111-2222-3333-4444-555555555555";
-    assert!(runtime.client_packet(&world, me, "hello121:echo", &[6, b's', b'c', b'r', b'e', b'e', b'n']).unwrap().0);
+    assert!(
+        runtime
+            .client_packet(
+                &world,
+                me,
+                "hello121:echo",
+                &[6, b's', b'c', b'r', b'e', b'e', b'n']
+            )
+            .unwrap()
+            .0
+    );
     assert_eq!(runtime.opened_screens_in_world(&world).unwrap(), [me]);
-    let panel = runtime.screen_frame(&world, me, "[]", [0.0; 3], (427, 240), (-1, -1)).unwrap().unwrap();
+    let panel = runtime
+        .screen_frame(&world, me, "[]", [0.0; 3], (427, 240), (-1, -1))
+        .unwrap()
+        .unwrap();
     println!("free screen: {panel}");
     assert!(panel.contains("\"fill\""), "{panel}");
-    let esc = runtime.screen_input(&world, me, "[]", r#"{"kind":"key","key":256,"scancode":1}"#).unwrap();
+    let esc = runtime
+        .screen_input(&world, me, "[]", r#"{"kind":"key","key":256,"scancode":1}"#)
+        .unwrap();
     assert!(!esc.open, "Escape closes it");
-    assert!(runtime.screen_frame(&world, me, "[]", [0.0; 3], (427, 240), (-1, -1)).unwrap().is_none());
+    assert!(
+        runtime
+            .screen_frame(&world, me, "[]", [0.0; 3], (427, 240), (-1, -1))
+            .unwrap()
+            .is_none()
+    );
     // A channel nobody registered is not taken.
     let (taken, _) = runtime
         .receive_packet_in_world(
@@ -760,17 +988,28 @@ fn real_mods_content_is_carried_with_its_assets() {
     println!("block tints: {tints}");
     let delight = find("farmersdelight");
     let has = |root: &PathBuf, tail: &str| {
-        walk(root).iter().any(|p| p.to_string_lossy().ends_with(tail))
+        walk(root)
+            .iter()
+            .any(|p| p.to_string_lossy().ends_with(tail))
     };
-    assert!(has(delight, "models/block/stove.json") || has(delight, "blockstates/stove.json"), "no stove model in {delight:?}");
-    assert!(has(delight, "textures/block/stove_top.png") || has(delight, "textures/gui/cooking_pot.png"), "no textures in {delight:?}");
+    assert!(
+        has(delight, "models/block/stove.json") || has(delight, "blockstates/stove.json"),
+        "no stove model in {delight:?}"
+    );
+    assert!(
+        has(delight, "textures/block/stove_top.png")
+            || has(delight, "textures/gui/cooking_pot.png"),
+        "no textures in {delight:?}"
+    );
 }
 
 fn walk(root: &std::path::Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(read) = std::fs::read_dir(&dir) else { continue };
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for entry in read.flatten() {
             let path = entry.path();
             if path.is_dir() {

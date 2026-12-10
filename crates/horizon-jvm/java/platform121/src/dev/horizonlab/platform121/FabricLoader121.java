@@ -306,4 +306,14 @@ final class FabricLoader121 implements Loader121 {
         net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.AFTER_DEATH.invoker().afterDeath(entity, source);
         return false;
     }
+
+    @Override
+    public String[] listened(String[] names) {
+        return FabricEvents121.listened(names);
+    }
+
+    @Override
+    public void event(String name, Event121 event) {
+        FabricEvents121.event(name, event);
+    }
 }

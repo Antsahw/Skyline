@@ -63,6 +63,9 @@ fn pack_files(world_tables: &Option<WorldTables>) -> horizon_world::loot::PackOv
     }
 }
 include!(concat!(env!("OUT_DIR"), "/game_modules.rs"));
+/// The 1.21.1 mods' events, for the engine's hooks outside the game module (entry.rs).
+#[cfg(feature = "java-mods-121")]
+pub(crate) use java_mods_121::events as java121_events;
 mod host;
 mod native_hooks;
 use event_loop::EventLoopCtl;

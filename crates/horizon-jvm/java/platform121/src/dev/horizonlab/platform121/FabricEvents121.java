@@ -1,0 +1,137 @@
+package dev.horizonlab.platform121;
+
+import java.util.ArrayList;
+import java.util.Map;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
+import net.fabricmc.fabric.api.event.Event;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseEntityCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.LivingEntity;
+
+/**
+ * Horizon's events as Fabric API's (the same names as {@code NeoEvents121}): the ones Fabric
+ * has. Horizon asks which have listeners ({@link #listened}) and tells only those.
+ */
+final class FabricEvents121 {
+    private FabricEvents121() {}
+
+    private static final Map<String, Event<?>[]> EVENTS = Map.ofEntries(
+            Map.entry("incomingDamage", new Event<?>[] {ServerLivingEntityEvents.ALLOW_DAMAGE}),
+            Map.entry("damagePost", new Event<?>[] {ServerLivingEntityEvents.AFTER_DAMAGE}),
+            Map.entry("attackEntity", new Event<?>[] {AttackEntityCallback.EVENT}),
+            Map.entry("entityInteract", new Event<?>[] {UseEntityCallback.EVENT}),
+            Map.entry("rightClickBlock", new Event<?>[] {UseBlockCallback.EVENT}),
+            Map.entry("leftClickBlock", new Event<?>[] {AttackBlockCallback.EVENT}),
+            Map.entry("rightClickItem", new Event<?>[] {UseItemCallback.EVENT}),
+            Map.entry("respawn", new Event<?>[] {ServerPlayerEvents.AFTER_RESPAWN}),
+            Map.entry("loggedOut", new Event<?>[] {ServerPlayerEvents.LEAVE}),
+            Map.entry("changedDimension", new Event<?>[] {ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD}),
+            Map.entry("entityJoin", new Event<?>[] {ServerEntityEvents.ENTITY_LOAD}));
+
+    private static java.lang.reflect.Field handlers;
+
+    /** How many handlers a Fabric event has: -1 when it can't say. */
+    static int handlers(Event<?> event) {
+        try {
+            if (handlers == null) {
+                handlers = Class.forName("net.fabricmc.fabric.impl.base.event.ArrayBackedEvent").getDeclaredField("handlers");
+                handlers.setAccessible(true);
+            }
+            return ((Object[]) handlers.get(event)).length;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return -1;
+        }
+    }
+
+    static String[] listened(String[] names) {
+        var out = new ArrayList<String>();
+        for (String name : names) {
+            var events = EVENTS.get(name);
+            if (events == null) continue;
+            for (var event : events) {
+                if (handlers(event) != 0) {
+                    out.add(name);
+                    break;
+                }
+            }
+        }
+        return out.toArray(new String[0]);
+    }
+
+    private static void result(Event121 e, InteractionResult result) {
+        if (result != InteractionResult.PASS) {
+            e.cancel(true);
+            e.set("result", result.name());
+        }
+    }
+
+    static void event(String name, Event121 e) {
+        switch (name) {
+            case "incomingDamage" -> {
+                LivingEntity living = e.living();
+                if (living == null) return;
+                e.cancel(!ServerLivingEntityEvents.ALLOW_DAMAGE.invoker().allowDamage(living, e.source(), e.f("amount")));
+            }
+            case "damagePost" -> {
+                LivingEntity living = e.living();
+                if (living == null) return;
+                ServerLivingEntityEvents.AFTER_DAMAGE.invoker().afterDamage(living, e.source(), e.f("original"), e.f("amount"), false);
+            }
+            case "attackEntity" -> {
+                var target = e.target();
+                if (target == null) return;
+                var player = e.playerOrThrow();
+                player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, e.stack());
+                result(e, AttackEntityCallback.EVENT.invoker().interact(player, e.level, net.minecraft.world.InteractionHand.MAIN_HAND, target, null));
+            }
+            case "entityInteract" -> {
+                var target = e.target();
+                if (target == null) return;
+                var player = e.playerOrThrow();
+                player.setItemInHand(e.hand(), e.stack());
+                result(e, UseEntityCallback.EVENT.invoker().interact(player, e.level, e.hand(), target, null));
+            }
+            case "rightClickBlock" -> {
+                var player = e.playerOrThrow();
+                player.setItemInHand(e.hand(), e.stack());
+                var pos = e.pos();
+                var hit = new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(pos), e.face(), pos, false);
+                result(e, UseBlockCallback.EVENT.invoker().interact(player, e.level, e.hand(), hit));
+            }
+            case "leftClickBlock" -> {
+                var player = e.playerOrThrow();
+                player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, e.stack());
+                result(e, AttackBlockCallback.EVENT.invoker().interact(player, e.level, net.minecraft.world.InteractionHand.MAIN_HAND, e.pos(), e.face()));
+            }
+            case "rightClickItem" -> {
+                var player = e.playerOrThrow();
+                player.setItemInHand(e.hand(), e.stack());
+                result(e, UseItemCallback.EVENT.invoker().interact(player, e.level, e.hand()).getResult());
+            }
+            case "respawn" -> {
+                var player = e.playerOrThrow();
+                ServerPlayerEvents.AFTER_RESPAWN.invoker().afterRespawn(player, player, !e.flag("conquered"));
+            }
+            case "loggedOut" -> ServerPlayerEvents.LEAVE.invoker().onLeave(e.playerOrThrow());
+            case "changedDimension" -> {
+                var server = e.level.getServer();
+                var from = server.getLevel(e.dimension("from"));
+                var to = server.getLevel(e.dimension("to"));
+                if (from != null && to != null)
+                    ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.invoker().afterChangeWorld(e.playerOrThrow(), from, to);
+            }
+            case "entityJoin" -> {
+                var entity = e.entity();
+                if (entity != null) ServerEntityEvents.ENTITY_LOAD.invoker().onLoad(entity, e.level);
+            }
+            default -> {}
+        }
+    }
+}

@@ -714,7 +714,7 @@ mod hoppers;
 #[path = "java_mods_121/loot.rs"]
 pub(in crate::game) mod loot;
 #[path = "java_mods_121/events.rs"]
-pub(in crate::game) mod events;
+pub(crate) mod events;
 #[path = "java_mods_121/mobs.rs"]
 pub(in crate::game) mod mobs;
 #[path = "java_mods_121/block_renders.rs"]

@@ -270,6 +270,17 @@ pub(crate) fn install_client_hooks() {
             game::api_values::stacked_on_other(context, event, canceled);
         },
         living_heal: |context, entity, amount, cancel| {
+            // The 1.21.1 mods' LivingHealEvent.
+            #[cfg(feature = "java-mods-121")]
+            if let Some(a) = crate::game::java121_events::living_event_detached("heal", entity, None, serde_json::json!({"amount": *amount})) {
+                if crate::game::java121_events::canceled(&a) {
+                    *cancel = true;
+                    return;
+                }
+                if let Some(n) = crate::game::java121_events::number(&a, "amount") {
+                    *amount = n as f32;
+                }
+            }
             if !mod_api::__private::listened(mod_api::HookId::LivingHeal) {
                 return;
             }
@@ -292,6 +303,20 @@ pub(crate) fn install_client_hooks() {
             mod_api::dispatch_player_login_profile(player, name, properties);
         },
         farmland_trample: |context, entity, pos, state, distance, cancel| {
+            // The 1.21.1 mods' BlockEvent.FarmlandTrampleEvent.
+            #[cfg(feature = "java-mods-121")]
+            if crate::game::java121_events::living_event_detached(
+                "trample",
+                entity,
+                None,
+                serde_json::json!({"pos": pos, "state": "minecraft:farmland", "distance": distance}),
+            )
+            .is_some_and(|a| crate::game::java121_events::canceled(&a))
+            {
+                *cancel = true;
+                return;
+            }
+            let _ = state;
             if !mod_api::__private::listened(mod_api::HookId::FarmlandTrample) {
                 return;
             }
@@ -350,6 +375,25 @@ pub(crate) fn install_client_hooks() {
             );
         },
         living_fall: |context, entity, kind, distance, multiplier, cancel| {
+            // The 1.21.1 mods' LivingFallEvent.
+            #[cfg(feature = "java-mods-121")]
+            if let Some(a) = crate::game::java121_events::living_event_detached(
+                "fall",
+                entity,
+                Some(kind),
+                serde_json::json!({"distance": *distance, "multiplier": *multiplier}),
+            ) {
+                if crate::game::java121_events::canceled(&a) {
+                    *cancel = true;
+                    return;
+                }
+                if let Some(n) = crate::game::java121_events::number(&a, "distance") {
+                    *distance = n;
+                }
+                if let Some(n) = crate::game::java121_events::number(&a, "multiplier") {
+                    *multiplier = n as f32;
+                }
+            }
             if !mod_api::__private::listened(mod_api::HookId::LivingFall) {
                 return;
             }
@@ -358,6 +402,11 @@ pub(crate) fn install_client_hooks() {
             mod_api::dispatch_living_fall(&context, entity, kind, distance, multiplier, cancel);
         },
         living_jump: |context, entity, kind| {
+            // The 1.21.1 mods' LivingJumpEvent, for mobs (a player's comes from its own hook).
+            #[cfg(feature = "java-mods-121")]
+            if crate::game::java121_events::known_player(entity as i32).is_none() {
+                crate::game::java121_events::living_event_detached("jump", entity, Some(kind), serde_json::json!({}));
+            }
             if !mod_api::__private::listened(mod_api::HookId::LivingJump) {
                 return;
             }

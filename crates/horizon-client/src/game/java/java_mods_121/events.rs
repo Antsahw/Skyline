@@ -171,7 +171,7 @@ pub(in crate::game) fn forget_listened() {
 }
 
 /// Whether some 1.21.1 mod listens to event `name` (false until the runtime said).
-pub(in crate::game) fn listens(name: &str) -> bool {
+pub(crate) fn listens(name: &str) -> bool {
     LISTENED
         .read()
         .unwrap_or_else(|e| e.into_inner())
@@ -201,20 +201,20 @@ pub(in crate::game) fn remember_listened(runtime: &mut horizon_jvm_remote::boot1
 }
 
 /// Player entity `id` as the mods know them: UUID, name and dimension.
-pub(in crate::game) fn known_player(id: i32) -> Option<(String, String, String)> {
+pub(crate) fn known_player(id: i32) -> Option<(String, String, String)> {
     PLAYERS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|p| p.get(&id).cloned())
 }
 
 /// The mods' answer to an event, as JSON: `cancel` and the event's own fields.
-pub(in crate::game) type Answer = serde_json::Map<String, serde_json::Value>;
+pub(crate) type Answer = serde_json::Map<String, serde_json::Value>;
 
 /// Whether an answer cancels.
-pub(in crate::game) fn canceled(answer: &Answer) -> bool {
+pub(crate) fn canceled(answer: &Answer) -> bool {
     answer.get("cancel").and_then(serde_json::Value::as_bool).unwrap_or(false)
 }
 
 /// A number the mods answered for `key`.
-pub(in crate::game) fn number(answer: &Answer, key: &str) -> Option<f64> {
+pub(crate) fn number(answer: &Answer, key: &str) -> Option<f64> {
     answer.get(key).and_then(serde_json::Value::as_f64).filter(|n| n.is_finite())
 }
 
@@ -433,7 +433,8 @@ impl super::super::Game<'_> {
         off: bool,
         stack: Option<&ItemStack>,
     ) -> Option<Answer> {
-        if !listens(name) {
+        // A 1.21.1 mod's own block: its click runs in their runtime, events and all.
+        if !listens(name) || self.java121_owns(self.world.block(pos[0], pos[1], pos[2])) {
             return None;
         }
         let mut json = serde_json::json!({
@@ -551,4 +552,31 @@ impl super::super::Game<'_> {
         self.java121_actor_json(&mut extra);
         self.java121_event(name, extra)
     }
+}
+
+/// Event `name` about living entity `entity` (`kind` when Horizon knows it; a player it knows
+/// by id is told as the player), with `extra`'s keys, told detached: these come from deep in
+/// Horizon's movement and health code. `None` without a listener or an entity to name.
+pub(crate) fn living_event_detached(
+    name: &str,
+    entity: u32,
+    kind: Option<&str>,
+    mut extra: serde_json::Value,
+) -> Option<Answer> {
+    if !listens(name) {
+        return None;
+    }
+    let mut dimension = super::super::java_mods_120::items::ticking_dimension();
+    if let Some((uuid, player, at)) = known_player(entity as i32) {
+        extra["entity"] = "minecraft:player".into();
+        extra["player"] = uuid.into();
+        extra["name"] = player.into();
+        dimension = at;
+    } else {
+        extra["entity"] = kind.filter(|k| *k != "minecraft:player")?.into();
+    }
+    if dimension.is_empty() {
+        return None;
+    }
+    event_detached(&dimension, name, extra)
 }
