@@ -800,6 +800,35 @@ fn real_mods_blocks_place_open_menus_and_tick() {
             false,
         )
         .unwrap();
+    // A mod's spawn egg used on the ground makes its mob in the runtime.
+    let ground = Fake { blocks: HashMap::from([((20, 63, 20), "minecraft:stone".to_string())]), sounds: Default::default() };
+    let plunderers = |all: &[horizon_jvm_remote::mirror120::ModEntity]| all.iter().filter(|e| e.kind == "supplementaries:plunderer").count();
+    let before = plunderers(&runtime.tick_entities_in_world(&ground, overworld, &[]).unwrap().0);
+    let egg = runtime
+        .use_block_in_world(
+            &ground,
+            ("11111111-2222-3333-4444-555555555555", "Tester"),
+            overworld,
+            [20, 63, 20],
+            1,
+            [20.5, 64.0, 20.5],
+            "supplementaries:plunderer_spawn_egg",
+            1,
+            false,
+            None,
+        )
+        .unwrap();
+    let after = runtime.tick_entities_in_world(&ground, overworld, &[]).unwrap().0;
+    println!("the spawn egg: result {}, plunderers {} -> {}", egg.result, before, plunderers(&after));
+    assert_eq!(plunderers(&after), before + 1, "the egg made no plunderer: {egg:?}");
+    // Horizon replaced the pot (a piston, a fluid): its going runs with the block entity the
+    // mirror kept from the click.
+    // Horizon's copy holds a stack: the pot drops it as it goes.
+    let held = r#"{id:"farmersdelight:cooking_pot",Inventory:{Items:[{Slot:0b,count:3,id:"minecraft:carrot"}]}}"#;
+    let (had, gone) = runtime.removed_in_world(&world, overworld, [0, 64, 0], pot, "minecraft:air", held).unwrap();
+    println!("the pot's going: kept {had}, {gone:?}");
+    assert!(had, "the pot's block entity wasn't made");
+    assert!(gone.spawned.iter().any(|i| i.snbt.contains("minecraft:carrot")), "{gone:?}");
     // Horizon's events as Fabric API's: which have handlers, and each told without failing.
     let all = [
         "incomingDamage", "damagePost", "attackEntity", "entityInteract", "rightClickBlock",

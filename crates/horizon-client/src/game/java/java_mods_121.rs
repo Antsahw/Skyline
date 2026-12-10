@@ -717,7 +717,7 @@ pub(in crate::game) mod loot;
 #[path = "java_mods_121/events.rs"]
 pub(crate) mod events;
 #[path = "java_mods_121/redstone.rs"]
-mod redstone;
+pub(crate) mod redstone;
 #[path = "java_mods_121/mobs.rs"]
 pub(in crate::game) mod mobs;
 #[path = "java_mods_121/block_renders.rs"]
@@ -835,6 +835,7 @@ impl super::Game<'_> {
         self.java121_events_tick();
         self.java121_neighbours_tick();
         self.java121_redstone_tick();
+        self.java121_replaced_tick();
         let registry = self.pack.assets.registry;
         // Their block entities, which Horizon keeps as `BlockEntity::Mod`, of blocks that are
         // the 1.21.1 mods' own.
@@ -1081,6 +1082,7 @@ impl super::Game<'_> {
         if self.remote.is_some() {
             return false;
         }
+        redstone::handled(pos);
         let name = super::java_mods_120::state_name(
             self.pack.assets.registry,
             self.world.block(pos[0], pos[1], pos[2]),
@@ -1248,6 +1250,9 @@ impl super::Game<'_> {
         }
         if !out.set.is_empty() {
             redstone::changed(out.set.iter().map(|s| s.pos));
+            for s in &out.set {
+                redstone::handled(s.pos);
+            }
         }
         // What their code did to Horizon's own entities it found (a vacuum hopper's items, a
         // grinder's mobs).
@@ -1550,6 +1555,7 @@ impl super::Game<'_> {
         if !owns(&name) {
             return;
         }
+        redstone::handled(pos);
         let dimension = self.dim.id().to_owned();
         let actor = self.java120_actor();
         let player = self.acting_player_name().to_owned();

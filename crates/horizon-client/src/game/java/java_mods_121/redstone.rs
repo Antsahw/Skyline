@@ -176,3 +176,82 @@ impl super::super::Game<'_> {
         }
     }
 }
+
+/// Their blocks Horizon replaced (a piston, a fluid, a block it set), for their own going at
+/// the next tick: position, the state it was, the state now.
+static REPLACED: Mutex<Vec<([i32; 3], u32, u32, String)>> = Mutex::new(Vec::new());
+/// Positions whose block's going already ran this tick (a player's break, an explosion, their
+/// own code's change): not run again.
+static HANDLED: Mutex<Vec<[i32; 3]>> = Mutex::new(Vec::new());
+
+/// `LevelAccess::observe_block_changed`: one of their blocks gave way to another block;
+/// `entity` its block entity as Horizon still holds it.
+pub(crate) fn block_replaced(pos: [i32; 3], old: u32, new: u32, entity: impl FnOnce() -> Option<String>) {
+    let Some(ours) = OURS.get() else {
+        return;
+    };
+    if !ours.get(old as usize).copied().unwrap_or(false) || old == new {
+        return;
+    }
+    let mut replaced = REPLACED.lock().unwrap_or_else(|e| e.into_inner());
+    if replaced.len() < 4096 {
+        replaced.push((pos, old, new, entity().unwrap_or_default()));
+    }
+}
+
+/// The block at `pos` had its going run already (or its change is their own code's).
+pub(in crate::game) fn handled(pos: [i32; 3]) {
+    let mut handled = HANDLED.lock().unwrap_or_else(|e| e.into_inner());
+    if handled.len() < 1 << 16 {
+        handled.push(pos);
+    }
+}
+
+impl super::super::Game<'_> {
+    /// Their blocks Horizon replaced since the last tick have their going run (a chest of
+    /// theirs a piston broke drops what it held), unless it already ran.
+    pub(in crate::game) fn java121_replaced_tick(&mut self) {
+        if !self.java121_up() {
+            return;
+        }
+        let replaced = std::mem::take(&mut *REPLACED.lock().unwrap_or_else(|e| e.into_inner()));
+        let handled = std::mem::take(&mut *HANDLED.lock().unwrap_or_else(|e| e.into_inner()));
+        if replaced.is_empty() {
+            return;
+        }
+        let registry = self.pack.assets.registry;
+        let dimension = self.dim.id().to_owned();
+        let name = |id: u32| super::super::java_mods_120::state_name(registry, horizon_world::registry::BlockStateId(id));
+        let block = |n: &str| n.split('[').next().unwrap_or(n).to_owned();
+        for (pos, old, new, entity) in replaced {
+            if handled.contains(&pos) {
+                continue;
+            }
+            let (old, new) = (name(old), name(new));
+            // The same block in another state (a lit furnace going out) isn't a going.
+            if block(&old) == block(&new) {
+                continue;
+            }
+            let went = {
+                let Some(mut guard) = super::lock_runtime_for(std::time::Duration::from_millis(50)) else {
+                    continue;
+                };
+                let Some(runtime) = guard.as_mut() else {
+                    return;
+                };
+                runtime.removed_in_world(
+                    &super::Level121(super::super::java_mods_120::Level(self)),
+                    &dimension,
+                    pos,
+                    &old,
+                    &new,
+                    &entity,
+                )
+            };
+            match went {
+                Ok((_, out)) => self.apply_java121(&dimension, &out),
+                Err(e) => log::warn!("1.21.1 mods: the going of {old} at {pos:?}: {e}"),
+            }
+        }
+    }
+}

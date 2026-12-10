@@ -49,10 +49,10 @@ Overall: about 91% (2026-11-29). Each milestone's share is a rough count of its 
 |---|---|---|
 | M1 | Fabric 1.21.1 boots hidden in its own JVM and reports | 100% |
 | M2 | The world mirror: reads, writes, block entities, players, ticks, menus, items, commands, real mods | 100% |
-| M3 | Horizon's game hooked to it: content, clicks, random and scheduled ticks, break hooks, commands, items, payloads | 90% |
+| M3 | Horizon's game hooked to it: content, clicks, random and scheduled ticks, break hooks, commands, items, payloads | 95% |
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 94% |
-| M5 | Entities and mobs, fluids, worldgen, recipes and loot | 80% |
-| M6 | Screens: a menu's slots and a mod's screen shown and synced | 96% |
+| M5 | Entities and mobs, fluids, worldgen, recipes and loot | 95% |
+| M6 | Screens: a menu's slots and a mod's screen shown and synced | 99% |
 | M7 | NeoForge 1.21.1 as another child | 97% (runs beside Fabric; its loader's systems and Horizon's gameplay as its events; a real pack untested; Traveler's Backpack on hold) |
 | M8 | A real pack played end to end; performance; the bugs that shows | 0% |
 
@@ -67,7 +67,7 @@ Overall: about 91% (2026-11-29). Each milestone's share is a rough count of its 
 - [x] advancements and scoreboard: a mirror player's advancements are real (the server's listeners, so a mod's own trigger finds them; never saved) and a criterion met is granted in Horizon's (`PlayerAdvancementsMixin`, `grant_advancement_by_id`); objectives added and scores set by their code are done to Horizon's scoreboard as its commands (`ServerScoreboardMixin`)
 - [x] every `SERVER_STARTED` listener of the 12-mod pack runs: the server has a dedicated server's properties (defaults) and its world storage (the mirror's)
 
-### M3 (90%)
+### M3 (95%)
 - [x] feature `java-mods-121`, content from the cache or made, runtime kept
 - [x] right-click on a mod's block or item (`java121_use_block`)
 - [x] ticking the mods' block entities and the server tick events from the game loop (`tick_java121`)
@@ -76,12 +76,12 @@ Overall: about 91% (2026-11-29). Each milestone's share is a rough count of its 
 - [x] recipes of vanilla types carry as 26.3 reads them (the mods' own recipe types need their runtime: M5)
 - [x] a mod block's own going before Horizon removes it (`playerWillDestroy`, `onRemove`: a container drops what it holds; `java121_before_break`); placing runs through the mods' own `useItemOn`
 - [x] explosions take the mods' blocks by their own code (loot with the blast radius, wasExploded)
-- [~] pistons and fluids and the mods' blocks: blocks with a block entity are not pushable (Horizon's rule: only blocks whose native part says so are carried), others move as any block does and drop by their loot table; a mod's own `onRemove` is not run for blocks a piston destroys or a fluid replaces (explosions and player breaks do run it)
+- [x] pistons and fluids and the mods' blocks: blocks with a block entity are not pushable (Horizon's rule: only blocks whose native part says so are carried), others move as any block does and drop by their loot table; a mod's block Horizon replaces any other way (a piston's head, a fluid, a block set) has its own `onRemove` run at the next tick with the block entity Horizon held (`removed`, `java_mods_121/redstone.rs`: a cooking pot's carrots drop), not twice after a player's break, an explosion or their own code's change
 - [x] random ticks of the mods' blocks near the player at vanilla's density (`tick_java121_random`; a wheat plant grows in the mirror test, reading Horizon's light through `Light121`)
 - [x] scheduled block and fluid ticks the mods ask for (`scheduleTick`): kept in the runtime (`Ticks121`), run when due on each `server_tick_in_world(world, game_time)` (a button's release in the mirror test); a mod block's `onPlace` runs when its code places it. Saved with the level (`data/skyline/ticks121.json`) and restored on the first tick in it
 - [x] payloads: the runtime's packets reach the mods' client half in the child JVM (ClientPlayNetworking receivers); Horizon's own client packets to the runtime already worked
 - [x] payloads a mod's client half sends back (`ClientPlayNetworking.send` is a mixin: encoded with the C2S codec, run through the server half's receiver on the next tick; tested with the hello121 fixture)
-- [ ] a real remote client's packets (other players' client halves)
+- [ ] a real remote client's packets (other players' client halves): their client half is the host's (one headless client stands in for every player, as the 1.20.1 glue does); a guest's own Horizon runs no runtime of its own to give them to
 - [x] commands in the client: a player's line for a mod's command runs in the runtime as them, the tree is merged into Horizon's (`KEY_121`), what it said goes to their chat (shared with the 1.20.1 glue)
 - [ ] a game test of the whole path (needs a machine that builds the client)
 
@@ -96,26 +96,26 @@ Overall: about 91% (2026-11-29). Each milestone's share is a rough count of its 
 - [x] code-drawn blocks without a block entity render through the same path (tested alone in a world: 14 kinds drawn by code, 0 fail, 10 give quads; the other 4 are empty without their block entity or neighbours)
 - [x] block entity renderers draw real block entities (tested alone in a world: globe, wind vane, clock, flag, bellows and cannon of Supplementaries give geometry; of 14 tried, the others have no renderer or nothing to show empty)
 - [ ] looks right in the game: needs a GPU machine (Anthony's laptop) to check
-### M5 (80%) entities and mobs (types known), fluids, features and structures, recipes, loot tables
+### M5 (95%) entities and mobs (types known), fluids, features and structures, recipes, loot tables
 - [x] the mods' entity types listed (18 from the real mods); a mirror level holds the mods' entities (`Entities121`): they spawn as /summon makes them (finalizeSpawn), tick through their own code on Horizon's blocks (collisions read the level, the broadcasts and raids are stubbed), and are told as numbers (position, rotation, box, health). Tested: 18 spawn from the real mods, they fall and tick
 - [x] the mods' entities drawn by their own renderers (`Render121.renderEntities`: 13 of 15 from the real mods draw), `/summon` of their types, and the server half's tick sends them with the 1.20.1 mobs' message (`java_mods_121/mobs.rs`), which the window draws
 - [x] a player's attack or use on a mod's mob runs the game's own `attack` / `interactOn` in the runtime (`entityAction`, `java121_entity_action`; tested: a hat stand breaks), its drops land as items
 - [x] the mobs are saved with the level (`entities121.json`) and brought back before its first tick (tested: 14 saved, 15 back with passengers)
 - [x] natural spawns of the mods' types where Horizon's spawner picks them from a biome's list (`spawnNatural`: the type's and the mob's own checks; 1 of 18 took on the test's flat spot)
-- [x] chunk-generation spawns of the mods' types (`spawnGenerated`, `java121_spawn_generated`: surface, placement, rules, chunk-generation `finalizeSpawn`; 1 type took on the test's flat spot, as the natural spawns); [ ] spawn eggs on the ground
+- [x] chunk-generation spawns of the mods' types (`spawnGenerated`, `java121_spawn_generated`: surface, placement, rules, chunk-generation `finalizeSpawn`; 1 type took on the test's flat spot, as the natural spawns); spawn eggs on the ground (a mirror level's local difficulty without a chunk, and a stand-in chunk for code that asks for one outright: a plunderer egg made a plunderer)
 - [x] Horizon's players are present in the mirror level while the mobs tick (`ServerLevel.players`: checkDespawn, goals that look for a player)
 - [x] the mods' mobs' renderers (18 of 18 renderers are made, 15 of 15 living entities draw, model layers included); projectiles: the cannonball and rope arrow live and tick; the three not alive after 5 ticks (`falling_ash`, `pearl_marker`, `slingshot_projectile`) remove themselves when spawned bare (no owner, block or target), as their code says
 - [x] the mods' recipes of their own types listed for the recipe viewers (`Recipes121`: 1755 from the real mods, with station, time, experience, container; `java_mods_121::tick_java121` adds them beside the 1.20.1 runtimes')
 - [x] the mods' placed features: listed (`modFeatures`: 43 from the real mods), placed by the mods' code on the chunks Horizon decorates (`Worldgen121.place`, `Generator121`, heights and biomes asked of Horizon, ore veins through `MirrorSection121`; 10 of 43 place on flat overworld ground, the rest are for other dimensions or need terrain) and wired into Horizon's generator (`install_121`); not yet seen in a real world
 - [x] the mods' structures start and place through Horizon's generator (types, placement types, start, place)
 - [x] the mods' fluids flow by their own code (Horizon's water leaves them; ticks scheduled on change) and draw with their own sprites
-### M6 (96%) menus shown (slot sync, clicks back), mods' screens, tooltips
+### M6 (99%) menus shown (slot sync, clicks back), mods' screens, tooltips
 - [x] a recorder for `GuiGraphics` (`Graphics121`, `GuiGraphicsMixin`): fill, gradient, blit, GUI sprites (whole and part), text, items, decorations, tooltips, scissor
 - [x] a headless client (allocated `Minecraft`, measuring font, default options, no GL, no narrator)
 - [x] the screen of the player's open menu from `MenuScreens`' registry (vanilla's and the mods'), drawn per frame; tested with the stonecutter
 - [x] input: press, release, drag, move, scroll, key, char, close; a slot click runs on the server's menu; the 36 inventory slots go both ways (tested: shift-click into the stonecutter)
 - [x] the client shows it (`java_mods_121/screens.rs`, sharing the 1.20.1 glue's input translation and the 26.3 drawing code)
-- [x] nine-sliced and tiled GUI sprites follow their .mcmeta (`Graphics121.sprite`); tinted blits carry their tint (sprites drawn under `RenderSystem` shader colour: not yet)
+- [x] nine-sliced and tiled GUI sprites follow their .mcmeta (`Graphics121.sprite`); tinted blits carry their tint, and fills and blits drawn under `RenderSystem`'s shader colour carry it too (`Graphics121.shaded`)
 - [x] a real mod's screen checked in a frame: Farmer's Delight's cooking pot (its texture, the recipe book button, the empty-bowl slot sprite, labels); the recipe book itself is inert (no client player/recipe book here)
 - [x] a menu's block entity stays the same object while its menu is open (RebornCore's `stillValid` compares it)
 - [x] client resource reload: vanilla and the mods' client packs in a resource manager, the mods' Fabric reload listeners run (13 with the real mods), GUI sprites as named stand-ins; Tech Reborn's iron furnace screen draws with RebornCore's theme (its machine ticks first: Fabric's block-entity load event is fired too)

@@ -26,6 +26,17 @@ public abstract class LevelMixin {
         if (horizon$mirror()) cir.setReturnValue(Mirror121.blockState((Level) (Object) this, pos));
     }
 
+    /**
+     * The local difficulty (a spawn egg's mob, a spawner's): the world's, without the chunk's
+     * inhabited time, which the mirror has no chunk to keep.
+     */
+    @Inject(method = "getCurrentDifficultyAt", at = @At("HEAD"), cancellable = true)
+    private void horizon$difficulty(BlockPos pos, CallbackInfoReturnable<net.minecraft.world.DifficultyInstance> cir) {
+        if (!horizon$mirror()) return;
+        Level level = (Level) (Object) this;
+        cir.setReturnValue(new net.minecraft.world.DifficultyInstance(level.getDifficulty(), level.getDayTime(), 0L, level.getMoonBrightness()));
+    }
+
     @Inject(method = "getFluidState", at = @At("HEAD"), cancellable = true)
     private void horizon$fluidState(BlockPos pos, CallbackInfoReturnable<FluidState> cir) {
         if (horizon$mirror()) cir.setReturnValue(Mirror121.blockState((Level) (Object) this, pos).getFluidState());

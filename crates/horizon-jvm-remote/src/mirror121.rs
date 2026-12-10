@@ -434,6 +434,31 @@ impl Runtime121 {
         }
     }
 
+    /// Horizon replaced one of the mods' blocks at `pos` (`old`) by `new`: its own going runs
+    /// (`onRemove`: a container drops what it holds). Whether the mirror had its block entity,
+    /// and what their code did.
+    pub fn removed_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        pos: [i32; 3],
+        old: &str,
+        new: &str,
+        entity: &str,
+    ) -> Result<(bool, Outcome), String> {
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::I32(pos[0]),
+            Value::I32(pos[1]),
+            Value::I32(pos[2]),
+            Value::Str(old.to_owned()),
+            Value::Str(new.to_owned()),
+            Value::Str(entity.to_owned()),
+        ];
+        let (values, out) = self.in_world(world, "removed", &args)?;
+        Ok((matches!(values.first(), Some(Value::Bool(true))), out))
+    }
+
     /// The mods' block states that are redstone sources (`isSignalSource`).
     pub fn signal_sources(&mut self) -> Result<Vec<String>, String> {
         let mut handler = NoWorld;

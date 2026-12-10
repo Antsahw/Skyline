@@ -62,10 +62,29 @@ public final class Graphics121 {
         return stack.save(Registries121.provider()).toString();
     }
 
+    /**
+     * `argb` under the shader colour a mod set ({@code RenderSystem.setShaderColor}: a faded
+     * button, a tinted slot), as the GUI shaders' ColorModulator multiplies it.
+     */
+    static int shaded(int argb) {
+        float[] c;
+        try {
+            c = com.mojang.blaze3d.systems.RenderSystem.getShaderColor();
+        } catch (RuntimeException | LinkageError e) {
+            return argb;
+        }
+        if (c == null || c.length < 4 || (c[0] == 1f && c[1] == 1f && c[2] == 1f && c[3] == 1f)) return argb;
+        int a = Math.round(((argb >>> 24) & 0xFF) * Math.max(0f, Math.min(1f, c[3])));
+        int r = Math.round(((argb >>> 16) & 0xFF) * Math.max(0f, Math.min(1f, c[0])));
+        int g = Math.round(((argb >>> 8) & 0xFF) * Math.max(0f, Math.min(1f, c[1])));
+        int b = Math.round((argb & 0xFF) * Math.max(0f, Math.min(1f, c[2])));
+        return a << 24 | r << 16 | g << 8 | b;
+    }
+
     public void fill(int x0, int y0, int x1, int y1, int color) {
         JsonObject o = op("fill");
         rect(o, Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
-        o.addProperty("color", color);
+        o.addProperty("color", shaded(color));
     }
 
     public void gradient(int x0, int y0, int x1, int y1, int top, int bottom) {
@@ -92,7 +111,8 @@ public final class Graphics121 {
         o.addProperty("v0", v0);
         o.addProperty("u1", u1);
         o.addProperty("v1", v1);
-        if (tint != -1) o.addProperty("color", tint);
+        int shaded = shaded(tint);
+        if (shaded != -1) o.addProperty("color", shaded);
     }
 
     /** A sprite's scaling from its .mcmeta: {kind (0 stretch, 1 nine slice, 2 tile), w, h, l, t, r, b}. */

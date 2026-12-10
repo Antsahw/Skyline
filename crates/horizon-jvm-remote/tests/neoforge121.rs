@@ -436,6 +436,11 @@ fn neoforge_runs_the_mirror_in_horizons_world() {
     assert!(changes.iter().any(|c| matches!(c, EntityChange::Hurt(502, a, _) if (*a - 5.0).abs() < 0.01)), "{changes:?}");
     assert!(changes.iter().any(|c| matches!(c, EntityChange::Moved(501, p, _) if (p[1] - 66.0).abs() < 0.01)), "{changes:?}");
     assert!(changes.iter().any(|c| matches!(c, EntityChange::Removed(501))), "{changes:?}");
+    // Horizon replaced one of their blocks (a piston, a fluid): its going runs.
+    let (had, _) = runtime
+        .removed_in_world(&lit, overworld, [10, 64, 10], "create:redstone_contact[facing=north,powered=true]", "minecraft:water[level=0]", "")
+        .unwrap();
+    assert!(!had, "the mirror kept no block entity for a contact");
     // A neighbour of theirs changed: the contact hears it.
     let (heard, _) = runtime.neighbours_in_world(&lit, overworld, &[11, 64, 10]).unwrap();
     assert_eq!(heard, 1, "the contact beside the change didn't hear it");

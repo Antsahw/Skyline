@@ -173,6 +173,7 @@ public final class Boot121 implements RemoteRuntime {
             case "event":
             case "blockSignals":
             case "neighbours":
+            case "removed":
             case "signalSources":
                 return mirror(method, args);
             case "standalone":

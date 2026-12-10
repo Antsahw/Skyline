@@ -18,6 +18,18 @@ public abstract class ServerChunkCacheMixin {
         cir.setReturnValue(true);
     }
 
+    /**
+     * A chunk asked for outright (not by its blocks, which the level answers): an empty stand-in
+     * at its place, kept a while, rather than a load the hollow cache can't do (it threw).
+     */
+    @Inject(method = "getChunk(IILnet/minecraft/world/level/chunk/status/ChunkStatus;Z)Lnet/minecraft/world/level/chunk/ChunkAccess;",
+            at = @At("HEAD"), cancellable = true)
+    private void horizon$chunk(int x, int z, net.minecraft.world.level.chunk.status.ChunkStatus status, boolean load,
+            CallbackInfoReturnable<net.minecraft.world.level.chunk.ChunkAccess> cir) {
+        var level = ((dev.horizonlab.platform121.mixin.ServerChunkCacheAccess) this).horizon$getLevel();
+        cir.setReturnValue(load ? dev.horizonlab.platform121.Mirror121.standInChunk(level, x, z) : null);
+    }
+
     @Inject(method = "getChunkNow", at = @At("HEAD"), cancellable = true)
     private void horizon$chunkNow(int x, int z, CallbackInfoReturnable<net.minecraft.world.level.chunk.LevelChunk> cir) {
         cir.setReturnValue(null);

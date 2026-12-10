@@ -86,6 +86,16 @@ impl LevelAccess for GameLevel<'_> {
         }
     }
     fn observe_block_changed(&self, pos: BlockPos, old: BlockStateId, new: BlockStateId) {
+        // One of the 1.21.1 mods' blocks gave way: its own going at the next tick.
+        #[cfg(feature = "java-mods-121")]
+        if self.native_authoritative {
+            crate::game::java_mods_121::redstone::block_replaced([pos.x, pos.y, pos.z], old.0, new.0, || {
+                let key = (pos.x, pos.y, pos.z);
+                let entity = self.world.block_entities.get(&key)?;
+                let tag = horizon_client::save::block_entity_data(key, entity, &self.facts.get(old).name, None);
+                Some(horizon_world::snbt_text::to_snbt(&tag))
+            });
+        }
         if self.native_authoritative {
             self.native_block_changed(self.dimension, pos, old, new);
         }

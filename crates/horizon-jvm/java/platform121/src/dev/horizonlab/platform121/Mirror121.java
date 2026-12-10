@@ -676,6 +676,24 @@ public final class Mirror121 {
         READS.computeIfAbsent(level, l -> new HashMap<>()).put(key(pos), state);
     }
 
+    private static final Map<Long, net.minecraft.world.level.chunk.LevelChunk> STAND_IN_CHUNKS = new java.util.LinkedHashMap<>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Long, net.minecraft.world.level.chunk.LevelChunk> eldest) {
+            return size() > 256;
+        }
+    };
+
+    /** An empty chunk at {@code x}, {@code z} of `level` for code that asks for a chunk itself. */
+    public static synchronized net.minecraft.world.level.chunk.LevelChunk standInChunk(Level level, int x, int z) {
+        long k = net.minecraft.world.level.ChunkPos.asLong(x, z) ^ ((long) System.identityHashCode(level) << 1);
+        var chunk = STAND_IN_CHUNKS.get(k);
+        if (chunk == null || chunk.getLevel() != level) {
+            chunk = new net.minecraft.world.level.chunk.LevelChunk(level, new net.minecraft.world.level.ChunkPos(x, z));
+            STAND_IN_CHUNKS.put(k, chunk);
+        }
+        return chunk;
+    }
+
     /** A heightmap's height at a column as Horizon says it (the level's bottom where it doesn't). */
     public static synchronized int height(Level level, net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z) {
         if (standalone) return level.getMinBuildHeight();
@@ -2015,6 +2033,44 @@ public final class Mirror121 {
         } catch (RuntimeException | LinkageError e) {
             if (EVENT_FAILED.add("tame " + type)) System.err.println("Mirror121: taming a " + type + " failed: " + e);
             return new Object[] {false};
+        } finally {
+            finish();
+        }
+    }
+
+    /**
+     * Horizon replaced a mod's block at a position by another (a piston's head, a fluid that
+     * washed it away, a block Horizon set): its own going runs ({@code onRemove}: a container
+     * drops what it holds), with the block entity the mirror last kept there. True when it ran.
+     */
+    public static Object[] removed(String dimension, int x, int y, int z, String oldState, String newState, String entity) {
+        begin0();
+        try {
+            ServerLevel level = level(dimension);
+            BlockPos pos = new BlockPos(x, y, z);
+            BlockState old = state(oldState), now = state(newState);
+            long k = key(pos);
+            seen(level, pos, old);
+            // Horizon's copy, as it held it when the block went; else the mirror's own.
+            BlockEntity kept = entity.isEmpty() ? null : load(level, pos, entity);
+            if (kept == null) kept = KEPT.getOrDefault(level, Map.of()).get(k);
+            if (kept != null) {
+                ENTITIES.computeIfAbsent(level, l -> new HashMap<>()).put(k, kept);
+            }
+            try {
+                old.onRemove(level, pos, now, false);
+            } catch (RuntimeException | LinkageError e) {
+                if (EVENT_FAILED.add("removed " + old.getBlock())) System.err.println("Mirror121: " + old + " going failed: " + e);
+            }
+            seen(level, pos, now);
+            var made = ENTITIES.get(level);
+            if (made != null) made.remove(k);
+            var keptHere = KEPT.get(level);
+            if (keptHere != null) {
+                var gone = keptHere.remove(k);
+                if (gone != null) KEPT_TAG.remove(gone);
+            }
+            return new Object[] {kept != null};
         } finally {
             finish();
         }
