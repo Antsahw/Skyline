@@ -218,7 +218,7 @@ def main():
 
     with cf.ThreadPoolExecutor(4) as ex:
         list(ex.map(lambda j: save(*j), jobs))
-    print(f"libraries and jars: {len(jobs)}")
+    print(f"libraries and jars: {len(jobs)}", flush=True)
 
     ai = vj["assetIndex"]
     idx = save(ai["url"], os.path.join(out, "assets", "indexes", ai["id"] + ".json"), ai["sha1"])
@@ -226,9 +226,13 @@ def main():
         objs = json.load(open(idx))["objects"].values()
         obj_jobs = [(f"https://resources.download.minecraft.net/{o['hash'][:2]}/{o['hash']}",
                      os.path.join(out, "assets", "objects", o["hash"][:2], o["hash"]), o["hash"]) for o in objs]
+        print(f"asset objects: {len(obj_jobs)} (sounds, music; the game boots without them)", flush=True)
+        done = 0
         with cf.ThreadPoolExecutor(8) as ex:
-            list(ex.map(lambda j: save(*j), obj_jobs))
-        print(f"asset objects: {len(obj_jobs)}")
+            for _ in ex.map(lambda j: save(*j), obj_jobs):
+                done += 1
+                if done % 100 == 0 or done == len(obj_jobs):
+                    print(f"  {done}/{len(obj_jobs)}", flush=True)
 
     launch = {
         "minecraft": MINECRAFT,
