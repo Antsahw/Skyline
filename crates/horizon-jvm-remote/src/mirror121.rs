@@ -330,6 +330,37 @@ impl Runtime121 {
         }
     }
 
+    /// Which of Horizon's events (`names`: "incomingDamage", "rightClickBlock"...) some mod
+    /// listens to (NeoForge's bus; Fabric's runtime says none).
+    pub fn listened_events(&mut self, names: &[&str]) -> Result<Vec<String>, String> {
+        let mut handler = NoWorld;
+        let args = [Value::Strs(names.iter().map(|n| (*n).to_owned()).collect())];
+        match self.call_values_with("listened", &args, &mut handler)?.into_iter().next() {
+            Some(Value::Strs(names)) => Ok(names),
+            Some(Value::Null) | None => Ok(Vec::new()),
+            other => Err(format!("listened: answer {other:?}")),
+        }
+    }
+
+    /// One of Horizon's events told to the mods as their loader's (`Event121`): `json` what
+    /// Horizon says of it; the answer what they changed (JSON, `{}` for nothing), and what
+    /// their code did to the world.
+    pub fn event_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        name: &str,
+        json: &str,
+    ) -> Result<(String, Outcome), String> {
+        let args = [Value::Str(dimension.to_owned()), Value::Str(name.to_owned()), Value::Str(json.to_owned())];
+        let (values, outcome) = self.in_world(world, "event", &args)?;
+        match values.into_iter().next() {
+            Some(Value::Str(out)) => Ok((out, outcome)),
+            Some(Value::Null) | None => Ok(("{}".to_owned(), outcome)),
+            other => Err(format!("event: answer {other:?}")),
+        }
+    }
+
     /// How many global loot modifiers the mods have (NeoForge's; Fabric has none).
     pub fn loot_modifiers(&mut self) -> Result<i32, String> {
         let mut handler = NoWorld;

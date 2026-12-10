@@ -1082,7 +1082,7 @@ impl Game<'_> {
     ) -> (Finalized, spawning::LocalDifficulty) {
         let at = [mob.position.x, mob.position.y, mob.position.z];
         let difficulty = self.local_difficulty(at);
-        if !mod_api::__private::listened(mod_api::HookId::FinalizeSpawn) {
+        if !mod_api::__private::listened(mod_api::HookId::FinalizeSpawn) && !java121_finalizes() {
             return (Finalized::Done, difficulty);
         }
         let kind = mob.kind.id.clone();
@@ -1134,7 +1134,7 @@ impl Game<'_> {
         spawner: Option<mod_api::SpawnSource>,
     ) -> (Finalized, spawning::LocalDifficulty) {
         let difficulty = self.local_difficulty(at);
-        if !mod_api::__private::listened(mod_api::HookId::FinalizeSpawn) {
+        if !mod_api::__private::listened(mod_api::HookId::FinalizeSpawn) && !java121_finalizes() {
             return (Finalized::Done, difficulty);
         }
         self.finalize_spawn_lent(kind, at, reason, spawner, difficulty, None, &mut None)
@@ -1152,6 +1152,22 @@ impl Game<'_> {
         mob: Option<&mut Mob>,
         group: &mut Option<Group>,
     ) -> (Finalized, spawning::LocalDifficulty) {
+        // The 1.21.1 mods' FinalizeSpawnEvent (java_mods_121/events.rs), for Horizon's own
+        // mobs, told detached: the mob is lent out.
+        #[cfg(feature = "java-mods-121")]
+        if kind.starts_with("minecraft:")
+            && crate::game::java_mods_121::events::event_detached(
+                self.dim.id(),
+                "finalizeSpawn",
+                serde_json::json!({"entity": kind, "at": at, "reason": spawn_reason_name(reason)}),
+            )
+            .is_some_and(|a| crate::game::java_mods_121::events::canceled(&a))
+        {
+            return (Finalized::Cancelled, difficulty);
+        }
+        if !mod_api::__private::listened(mod_api::HookId::FinalizeSpawn) {
+            return (Finalized::Done, difficulty);
+        }
         let mut heard = mod_api::Difficulty::from(difficulty);
         let (mut spawn_cancelled, mut skip) = (false, false);
         let given = group
@@ -10543,3 +10559,28 @@ pub(in crate::game) mod prep;
 #[cfg(test)]
 #[path = "frame_projectile_tests.rs"]
 mod frame_projectile_tests;
+
+/// Whether the 1.21.1 mods listen to `FinalizeSpawnEvent`.
+fn java121_finalizes() -> bool {
+    #[cfg(feature = "java-mods-121")]
+    return crate::game::java_mods_121::events::listens("finalizeSpawn");
+    #[cfg(not(feature = "java-mods-121"))]
+    false
+}
+
+/// A spawn reason as `MobSpawnType` names it (`NATURAL`, `SPAWN_EGG`).
+#[cfg(feature = "java-mods-121")]
+fn spawn_reason_name(reason: SpawnReason) -> String {
+    let name = format!("{reason:?}");
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_uppercase() && i > 0 {
+            out.push('_');
+        }
+        out.push(c.to_ascii_uppercase());
+    }
+    match out.as_str() {
+        "SPAWN_ITEM_USE" => "SPAWN_EGG".to_owned(),
+        _ => out,
+    }
+}

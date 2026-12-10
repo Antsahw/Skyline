@@ -503,6 +503,7 @@ fn remember_tints(cache: &Path) {
 }
 
 fn remember_namespaces(loader: Loader121, folders: &[PathBuf]) {
+    events::forget_listened();
     // The namespaces under each content mod's `assets/` (as the 1.20.1 side reads them), not the
     // folders' names: every carried-over folder is called `carry`, so by name no block or item
     // was ever theirs and no click, tick or block entity reached their code.
@@ -713,7 +714,7 @@ mod hoppers;
 #[path = "java_mods_121/loot.rs"]
 pub(in crate::game) mod loot;
 #[path = "java_mods_121/events.rs"]
-mod events;
+pub(in crate::game) mod events;
 #[path = "java_mods_121/mobs.rs"]
 pub(in crate::game) mod mobs;
 #[path = "java_mods_121/block_renders.rs"]
@@ -828,6 +829,7 @@ impl super::Game<'_> {
         if self.remote.is_some() {
             return;
         }
+        self.java121_events_tick();
         let registry = self.pack.assets.registry;
         // Their block entities, which Horizon keeps as `BlockEntity::Mod`, of blocks that are
         // the 1.21.1 mods' own.
@@ -866,6 +868,7 @@ impl super::Game<'_> {
                 }
             }
             drop(loaded);
+            events::remember_listened(runtime);
             let mut players = LOADED_PLAYERS.lock().unwrap_or_else(|e| e.into_inner());
             if players.as_ref().map(|(r, _)| r) != Some(&root) {
                 let json = std::fs::read_to_string(players_path(&root)).unwrap_or_else(|_| "{}".into());

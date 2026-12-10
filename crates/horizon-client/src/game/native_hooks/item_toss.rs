@@ -29,6 +29,18 @@ impl Game<'_> {
         v: [f64; 3],
         thrower: Option<[i32; 4]>,
     ) -> Option<u32> {
+        // The 1.21.1 mods' ItemTossEvent (java_mods_121/events.rs): canceled, the stack is gone.
+        #[cfg(feature = "java-mods-121")]
+        if thrower.is_some() && crate::game::java_mods_121::events::listens("itemToss") {
+            let mut json = serde_json::json!({"stack": crate::game::java_mods_120::screens::stack_snbt(&thrown)});
+            self.java121_actor_json(&mut json);
+            if self
+                .java121_event("itemToss", json)
+                .is_some_and(|a| crate::game::java_mods_121::events::canceled(&a))
+            {
+                return None;
+            }
+        }
         let (id, _) = self.try_push_item_entity(thrown, at, Some(v), 40, None)?;
         if let Some(item) = self.dropped_item_mut(id) {
             item.thrower = thrower;

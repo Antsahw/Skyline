@@ -214,6 +214,20 @@ impl Game<'_> {
                         let state = g.world.block(a.pos[0], a.pos[1], a.pos[2]);
                         // Java mods first (Fabric's AttackBlockCallback, java_server.rs).
                         let mut canceled = g.java_attack_block(a.pos, i32::from(a.direction));
+                        // The 1.21.1 mods' LeftClickBlock (java_mods_121/events.rs).
+                        #[cfg(feature = "java-mods-121")]
+                        if !canceled {
+                            let held = g.held().cloned();
+                            canceled = g
+                                .java121_block_click(
+                                    "leftClickBlock",
+                                    a.pos,
+                                    crate::game::java_mods_121::events::face_normal(i32::from(a.direction)),
+                                    false,
+                                    held.as_ref(),
+                                )
+                                .is_some_and(|x| crate::game::java_mods_121::events::canceled(&x));
+                        }
                         g.native_left_click_block(a.pos, face, state, &mut canceled);
                         canceled
                     });

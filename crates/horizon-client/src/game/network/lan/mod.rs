@@ -2149,7 +2149,21 @@ impl Game<'_> {
                     let mut cancel = false;
                     let mut replies = Vec::new();
                     let mut engine_replies = Vec::new();
-                    if mod_api::__private::listened(mod_api::HookId::ServerChat)
+                    // The 1.21.1 mods' ServerChatEvent (java_mods_121/events.rs).
+                    #[cfg(feature = "java-mods-121")]
+                    if let Some(answer) = self.java121_player_event(
+                        "chat",
+                        sender,
+                        &name,
+                        serde_json::json!({"text": raw}),
+                    ) {
+                        if crate::game::java_mods_121::events::canceled(&answer) {
+                            cancel = true;
+                        } else if let Some(now) = answer.get("text").and_then(|t| t.as_str()) {
+                            text = Text::untrusted(now.to_owned());
+                        }
+                    }
+                    if !cancel && mod_api::__private::listened(mod_api::HookId::ServerChat)
                         && let Ok(mut api_text) = text.try_into_api()
                     {
                         self.native_server_chat(mod_api::__private::ServerChatCall {

@@ -49,7 +49,7 @@ final class NeoLoader121 implements Loader121 {
     static volatile Minecraft real;
 
     /** An event on NeoForge's bus: a listener that throws is said and left, as Server121.fire does. */
-    private static void post(net.neoforged.bus.api.Event event) {
+    static void post(net.neoforged.bus.api.Event event) {
         try {
             NeoForge.EVENT_BUS.post(event);
         } catch (RuntimeException | LinkageError e) {
@@ -570,5 +570,15 @@ final class NeoLoader121 implements Loader121 {
         var event = new net.neoforged.neoforge.event.entity.living.AnimalTameEvent(animal, player);
         post(event);
         return event.isCanceled();
+    }
+
+    @Override
+    public String[] listened(String[] names) {
+        return NeoEvents121.listened(names);
+    }
+
+    @Override
+    public void event(String name, Event121 event) {
+        NeoEvents121.event(name, event);
     }
 }

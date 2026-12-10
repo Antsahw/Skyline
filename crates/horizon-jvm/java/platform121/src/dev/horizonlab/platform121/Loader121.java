@@ -112,6 +112,17 @@ public interface Loader121 {
         return false;
     }
 
+    /**
+     * Which of the events Horizon can tell ({@code names}, Horizon's names: "incomingDamage",
+     * "rightClickBlock"...) some mod listens to; Horizon tells only those.
+     */
+    default String[] listened(String[] names) {
+        return new String[0];
+    }
+
+    /** One of Horizon's events ({@link Event121}), told as the loader's: what the mods changed goes in its {@code out}. */
+    default void event(String name, Event121 event) {}
+
     default String name() { return "fabric"; }
 
     /** What the mods keep on a player (data attachments), or null for nothing. */

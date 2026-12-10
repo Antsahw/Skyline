@@ -5,7 +5,7 @@ use super::*;
 
 impl Game<'_> {
     /// The stack in the hand that acts (`getItemInHand(hand)`).
-    pub(super) fn held(&self) -> Option<&ItemStack> {
+    pub(in crate::game) fn held(&self) -> Option<&ItemStack> {
         self.stack_in(self.held_slot())
     }
 

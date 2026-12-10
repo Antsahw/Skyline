@@ -1931,7 +1931,7 @@ public final class Mirror121 {
     }
 
     /** A damage type's source with no entity behind it; generic for one the level lacks. */
-    private static net.minecraft.world.damagesource.DamageSource damageSource(ServerLevel level, String damage) {
+    static net.minecraft.world.damagesource.DamageSource damageSource(ServerLevel level, String damage) {
         try {
             var key = net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DAMAGE_TYPE,
                     ResourceLocation.parse(damage));
@@ -1996,6 +1996,38 @@ public final class Mirror121 {
         } catch (RuntimeException | LinkageError e) {
             if (EVENT_FAILED.add("tame " + type)) System.err.println("Mirror121: taming a " + type + " failed: " + e);
             return new Object[] {false};
+        } finally {
+            finish();
+        }
+    }
+
+    /** Which of Horizon's events ({@code names}) some mod listens to ({@link Loader121#listened}). */
+    public static Object[] listened(String[] names) {
+        Server121.data();
+        try {
+            return new Object[] {Loader121.get().listened(names)};
+        } catch (RuntimeException | LinkageError e) {
+            System.err.println("Mirror121: the mods' listeners couldn't be read: " + e);
+            return new Object[] {new String[0]};
+        }
+    }
+
+    /**
+     * One of Horizon's events, told to the mods as their loader's ({@link Event121}): {@code json}
+     * what Horizon says of it; the answer what they changed, as JSON ({@code {}} for nothing).
+     */
+    public static Object[] event(String dimension, String name, String json) {
+        begin0();
+        try {
+            var in = com.google.gson.JsonParser.parseString(json.isEmpty() ? "{}" : json).getAsJsonObject();
+            var event = new Event121(level(dimension), in);
+            Loader121.get().event(name, event);
+            return new Object[] {event.out.toString()};
+        } catch (RuntimeException | LinkageError e) {
+            if (EVENT_FAILED.add("event " + name)) System.err.println("Mirror121: the " + name + " event failed: " + e);
+            var failed = new com.google.gson.JsonObject();
+            failed.addProperty("error", String.valueOf(e));
+            return new Object[] {failed.toString()};
         } finally {
             finish();
         }

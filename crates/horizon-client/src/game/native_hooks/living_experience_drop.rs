@@ -17,6 +17,28 @@ impl Game<'_> {
         amount: &mut i32,
         cancel: &mut bool,
     ) {
+        // The 1.21.1 mods' LivingExperienceDropEvent (java_mods_121/events.rs).
+        #[cfg(feature = "java-mods-121")]
+        if crate::game::java_mods_121::events::listens("xpDrop") {
+            let mut json = serde_json::json!({"entity": kind, "amount": *amount});
+            if let Some(at) = self.java121_mob_at(entity as i32) {
+                json["at"] = serde_json::json!(at);
+            }
+            if let Some(player) = attacking_player {
+                json["player"] = crate::game::java_mods_120::uuid_string(player).into();
+                json["name"] = self.acting_player_name().into();
+            }
+            if let Some(answer) = self.java121_event("xpDrop", json) {
+                use crate::game::java_mods_121::events::{canceled, number};
+                if canceled(&answer) {
+                    *cancel = true;
+                    return;
+                }
+                if let Some(n) = number(&answer, "amount") {
+                    *amount = n as i32;
+                }
+            }
+        }
         self.fire_living_experience_drop(entity, kind, attacking_player, original, amount, cancel);
     }
 }

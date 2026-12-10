@@ -601,6 +601,32 @@ impl Runtime121 {
             }
             return extra.dispatch_alone(command, &args, handler);
         }
+        // An event: the first runtime's changes are what the second hears (a damage amount
+        // lowered by one mod and halved by another), and the answers merge.
+        if command == "event" {
+            self.hint = None;
+            let first = self.inner.call_values(command, &args, handler)?;
+            let Some(extra) = self.extra.as_mut() else {
+                return Ok(first);
+            };
+            let mut args = args.clone();
+            let changed = first.first().and_then(Value::as_str).unwrap_or("{}").to_owned();
+            if let (Some(Value::Str(json)), Ok(serde_json::Value::Object(changes))) =
+                (args.last_mut(), serde_json::from_str::<serde_json::Value>(&changed))
+            {
+                if let Ok(serde_json::Value::Object(mut input)) = serde_json::from_str::<serde_json::Value>(json) {
+                    for (k, v) in changes {
+                        if k != "cancel" {
+                            input.insert(k, v);
+                        }
+                    }
+                    *json = serde_json::Value::Object(input).to_string();
+                }
+            }
+            let second = extra.dispatch_alone(command, &args, handler)?;
+            let second = second.first().and_then(Value::as_str).unwrap_or("{}").to_owned();
+            return Ok(vec![Value::Str(chain_event_answers(&changed, &second))]);
+        }
         // A vanilla block broken: both runtimes' mods hear it (a vein miner in either).
         if command == "afterBreak"
             && self.hint.is_none()
@@ -794,6 +820,23 @@ fn merge_text(command: &str, a: String, b: String) -> String {
     }
 }
 
+/// An event's two answers, the second told after the first's changes: the second's values
+/// stand, and either's cancel cancels.
+fn chain_event_answers(first: &str, second: &str) -> String {
+    let parse = |s: &str| match serde_json::from_str::<serde_json::Value>(s) {
+        Ok(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    let (mut out, second) = (parse(first), parse(second));
+    let canceled = out.get("cancel").and_then(serde_json::Value::as_bool).unwrap_or(false)
+        || second.get("cancel").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    out.extend(second);
+    if canceled {
+        out.insert("cancel".to_owned(), serde_json::Value::Bool(true));
+    }
+    serde_json::Value::Object(out).to_string()
+}
+
 fn merge_json(a: &mut serde_json::Value, b: serde_json::Value) {
     use serde_json::Value as J;
     match (a, b) {
@@ -815,6 +858,14 @@ fn merge_json(a: &mut serde_json::Value, b: serde_json::Value) {
 #[cfg(test)]
 mod tests {
     use super::choose_java;
+
+    #[test]
+    fn an_events_second_answer_stands_and_either_cancel_cancels() {
+        let out: serde_json::Value =
+            serde_json::from_str(&super::chain_event_answers(r#"{"cancel":true,"amount":3.0}"#, r#"{"amount":1.5}"#)).unwrap();
+        assert_eq!(out["amount"], 1.5);
+        assert_eq!(out["cancel"], true);
+    }
 
     #[test]
     fn java_25_is_preferred_and_the_newest_of_21_to_24_is_next() {

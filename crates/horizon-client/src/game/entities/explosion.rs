@@ -1484,6 +1484,22 @@ impl Game<'_> {
         &mut self,
         start: &ExplosionStart<'_>,
     ) -> bool {
+        // The 1.21.1 mods' ExplosionEvent.Start (java_mods_121/events.rs).
+        #[cfg(feature = "java-mods-121")]
+        if self
+            .java121_event(
+                "explosionStart",
+                serde_json::json!({
+                    "at": start.center,
+                    "radius": start.radius,
+                    "fire": start.fire,
+                    "keep": matches!(start.interaction, mod_api::BlockInteraction::Keep),
+                }),
+            )
+            .is_some_and(|a| crate::game::java_mods_121::events::canceled(&a))
+        {
+            return true;
+        }
         if !mod_api::__private::listened(mod_api::HookId::ExplosionStart) {
             return false;
         }

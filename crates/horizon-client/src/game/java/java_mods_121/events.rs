@@ -141,3 +141,414 @@ impl super::super::Game<'_> {
         }
     }
 }
+
+// ---- Horizon's events, told as the mods' loader's (NeoEvents121) ----
+
+/// The events Horizon can tell the 1.21.1 mods, by the names `NeoEvents121` knows them.
+const EVENTS: &[&str] = &[
+    "incomingDamage", "damagePre", "damagePost", "attackEntity", "entityInteract", "rightClickBlock",
+    "leftClickBlock", "rightClickItem", "blockPlaced", "cropGrowPre", "cropGrowPost", "bonemeal",
+    "explosionStart", "explosionDetonate", "xpChange", "xpDrop", "chat", "loggedOut", "respawn",
+    "changedDimension", "playerTick", "entityJoin", "finalizeSpawn", "breakSpeed", "harvestCheck",
+    "itemToss", "heal", "fall", "jump", "trample",
+];
+
+/// Which of [`EVENTS`] some mod listens to, once the runtime said; `None` until then.
+static LISTENED: std::sync::RwLock<Option<std::collections::HashSet<&'static str>>> = std::sync::RwLock::new(None);
+
+/// What the mods did in events told with no game at hand (a hit in the middle of a mob's
+/// tick): applied at the next tick of their level.
+static PENDING: std::sync::Mutex<Vec<(String, horizon_jvm_remote::mirror121::Outcome)>> = std::sync::Mutex::new(Vec::new());
+
+/// The players Horizon runs, by entity id: their UUID, name and dimension, for events told
+/// with no game at hand.
+static PLAYERS: std::sync::Mutex<Option<std::collections::HashMap<i32, (String, String, String)>>> =
+    std::sync::Mutex::new(None);
+
+/// Forgets which events have listeners (a runtime started again).
+pub(in crate::game) fn forget_listened() {
+    *LISTENED.write().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Whether some 1.21.1 mod listens to event `name` (false until the runtime said).
+pub(in crate::game) fn listens(name: &str) -> bool {
+    LISTENED
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|names| names.contains(name))
+}
+
+/// Asks the runtime which events have listeners, once.
+pub(in crate::game) fn remember_listened(runtime: &mut horizon_jvm_remote::boot121::Runtime121) {
+    if LISTENED.read().unwrap_or_else(|e| e.into_inner()).is_some() {
+        return;
+    }
+    match runtime.listened_events(EVENTS) {
+        Ok(names) => {
+            let set: std::collections::HashSet<&'static str> =
+                EVENTS.iter().copied().filter(|e| names.iter().any(|n| n == e)).collect();
+            if !set.is_empty() {
+                log::info!("1.21.1 mods listen to: {}", set.iter().copied().collect::<Vec<_>>().join(", "));
+            }
+            *LISTENED.write().unwrap_or_else(|e| e.into_inner()) = Some(set);
+        }
+        Err(e) => {
+            log::warn!("1.21.1 mods: which events they listen to: {e}");
+            *LISTENED.write().unwrap_or_else(|e| e.into_inner()) = Some(Default::default());
+        }
+    }
+}
+
+/// Player entity `id` as the mods know them: UUID, name and dimension.
+pub(in crate::game) fn known_player(id: i32) -> Option<(String, String, String)> {
+    PLAYERS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|p| p.get(&id).cloned())
+}
+
+/// The mods' answer to an event, as JSON: `cancel` and the event's own fields.
+pub(in crate::game) type Answer = serde_json::Map<String, serde_json::Value>;
+
+/// Whether an answer cancels.
+pub(in crate::game) fn canceled(answer: &Answer) -> bool {
+    answer.get("cancel").and_then(serde_json::Value::as_bool).unwrap_or(false)
+}
+
+/// A number the mods answered for `key`.
+pub(in crate::game) fn number(answer: &Answer, key: &str) -> Option<f64> {
+    answer.get(key).and_then(serde_json::Value::as_f64).filter(|n| n.is_finite())
+}
+
+fn parse(out: &str) -> Answer {
+    match serde_json::from_str::<serde_json::Value>(out) {
+        Ok(serde_json::Value::Object(map)) => map,
+        _ => Answer::new(),
+    }
+}
+
+/// No world to read: an event told in the middle of something that holds the world.
+struct Unread;
+
+impl horizon_jvm_remote::mirror120::World120 for Unread {
+    fn block_state(&self, _: &str, _: i32, _: i32, _: i32) -> Option<String> {
+        None
+    }
+}
+
+/// Event `name` told with no game at hand, in `dimension`: the mods read no blocks, and what
+/// their code did lands at the next tick. `None` when no mod listens or the runtime is busy.
+pub(in crate::game) fn event_detached(dimension: &str, name: &str, json: serde_json::Value) -> Option<Answer> {
+    if !listens(name) {
+        return None;
+    }
+    let mut guard = super::RUNTIME.try_lock().ok()?;
+    let runtime = guard.as_mut()?;
+    match runtime.event_in_world(&Unread, dimension, name, &json.to_string()) {
+        Ok((out, outcome)) => {
+            drop(guard);
+            PENDING.lock().unwrap_or_else(|e| e.into_inner()).push((dimension.to_owned(), outcome));
+            Some(parse(&out))
+        }
+        Err(e) => {
+            log::warn!("1.21.1 mods: the {name} event: {e}");
+            None
+        }
+    }
+}
+
+impl super::super::Game<'_> {
+    /// Event `name` told to the 1.21.1 mods as their loader's: `json` what Horizon says of it
+    /// (`Event121`'s keys). What their code did lands here; the answer is what they changed.
+    /// `None` when no mod listens, on a client, or with the runtime busy past a moment.
+    pub(in crate::game) fn java121_event(&mut self, name: &str, json: serde_json::Value) -> Option<Answer> {
+        if !self.java121_up() || !listens(name) {
+            return None;
+        }
+        let dimension = self.dim.id().to_owned();
+        let answer = {
+            let mut guard = lock_runtime_for(BUSY_WAIT)?;
+            let runtime = guard.as_mut()?;
+            runtime.event_in_world(&Level121(super::super::java_mods_120::Level(self)), &dimension, name, &json.to_string())
+        };
+        match answer {
+            Ok((out, outcome)) => {
+                self.apply_java121(&dimension, &outcome);
+                Some(parse(&out))
+            }
+            Err(e) => {
+                log::warn!("1.21.1 mods: the {name} event: {e}");
+                None
+            }
+        }
+    }
+
+    /// The acting player as events name them: `player` and `name`.
+    pub(in crate::game) fn java121_actor_json(&self, json: &mut serde_json::Value) {
+        json["player"] = self.java120_actor().into();
+        json["name"] = self.acting_player_name().into();
+    }
+
+    /// The players here, remembered for events told with no game at hand, and what such
+    /// events' code did, applied. Each tick of the mods' level.
+    pub(in crate::game) fn java121_events_tick(&mut self) {
+        let dimension = self.dim.id().to_owned();
+        {
+            let mut players = PLAYERS.lock().unwrap_or_else(|e| e.into_inner());
+            let players = players.get_or_insert_with(Default::default);
+            if let Some(p) = self.player.as_ref() {
+                let owner = self.level.player_uuid.map_or_else(
+                    || horizon_protocol::crypto::offline_uuid(super::super::chat::PLAYER_NAME),
+                    |[a, b, c, d]| {
+                        (u128::from(a as u32) << 96)
+                            | (u128::from(b as u32) << 64)
+                            | (u128::from(c as u32) << 32)
+                            | u128::from(d as u32)
+                    },
+                );
+                players.insert(
+                    p.entity_id,
+                    (
+                        super::super::java_mods_120::uuid_string(owner),
+                        super::super::chat::PLAYER_NAME.to_owned(),
+                        dimension.clone(),
+                    ),
+                );
+            }
+            if let Some(host) = self.lan.as_ref() {
+                for g in &host.hub.guests {
+                    players.insert(
+                        g.entity_id,
+                        (super::super::java_mods_120::uuid_string(g.uuid), g.name.clone(), dimension.clone()),
+                    );
+                }
+            }
+        }
+        // NeoForge's PlayerTickEvent, for each player here.
+        if listens("playerTick") {
+            let here: Vec<(String, String)> = PLAYERS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map(|p| p.values().filter(|(_, _, d)| *d == dimension).map(|(u, n, _)| (u.clone(), n.clone())).collect())
+                .unwrap_or_default();
+            for (uuid, name) in here {
+                self.java121_event("playerTick", serde_json::json!({"player": uuid, "name": name}));
+            }
+        }
+        let pending: Vec<_> = {
+            let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+            let (here, elsewhere): (Vec<_>, Vec<_>) = pending.drain(..).partition(|(d, _)| *d == dimension);
+            *pending = elsewhere;
+            here
+        };
+        for (dimension, outcome) in pending {
+            self.apply_java121(&dimension, &outcome);
+        }
+    }
+}
+
+/// A hit Horizon's damage code runs (`Hurting`), told as NeoForge's damage event `name`
+/// ("incomingDamage", "damagePre", "damagePost") with the damage it started with and what it
+/// is now. No game is at hand: told detached ([`event_detached`]).
+pub(in crate::game) fn hurt_event(
+    name: &str,
+    hurting: &horizon_client::health::Hurting<'_>,
+    attack: &horizon_client::health::Attack,
+    original: f32,
+    amount: f32,
+) -> Option<Answer> {
+    use horizon_client::health::Hurting;
+    if !listens(name) {
+        return None;
+    }
+    let mob_source;
+    let (kind, source, pos, player) = match hurting {
+        Hurting::Player(id, source) => ("minecraft:player", source, None, Some(*id)),
+        Hurting::Mob(mob, damage) => {
+            mob_source = horizon_client::health::mob_source(damage, attack);
+            (mob.kind.id.as_str(), &mob_source, Some([mob.position.x, mob.position.y, mob.position.z]), None)
+        }
+        Hurting::Dragon(_, source) => ("minecraft:ender_dragon", source, None, None),
+        Hurting::ArmorStand(_, source) => ("minecraft:armor_stand", source, None, None),
+        Hurting::Entity(_, kind, source) => (*kind, source, None, None),
+    };
+    let mut json = serde_json::json!({
+        "entity": kind,
+        "damage": source.damage_type,
+        "amount": amount,
+        "original": original,
+    });
+    let mut dimension = super::super::java_mods_120::items::ticking_dimension();
+    if let Some(id) = player {
+        let (uuid, name, at) = known_player(id)?;
+        json["player"] = uuid.into();
+        json["name"] = name.into();
+        dimension = at;
+    }
+    if let Some(pos) = pos.or(source.position) {
+        json["at"] = serde_json::json!(pos);
+    }
+    if let Some((uuid, name, _)) = (source.causing != 0).then(|| known_player(source.causing)).flatten() {
+        json["attacker"] = uuid.into();
+        json["attackerName"] = name.into();
+    }
+    if dimension.is_empty() {
+        return None;
+    }
+    event_detached(&dimension, name, json)
+}
+
+/// `Direction.from3DDataValue`'s normal.
+pub(in crate::game) fn face_normal(index: i32) -> [i32; 3] {
+    match index {
+        0 => [0, -1, 0],
+        2 => [0, 0, -1],
+        3 => [0, 0, 1],
+        4 => [-1, 0, 0],
+        5 => [1, 0, 0],
+        _ => [0, 1, 0],
+    }
+}
+
+/// A face's normal as `Direction.get3DDataValue` numbers it: down, up, north, south, west, east.
+pub(in crate::game) fn face_index(normal: [i32; 3]) -> i32 {
+    match normal {
+        [0, -1, 0] => 0,
+        [0, 1, 0] => 1,
+        [0, 0, -1] => 2,
+        [0, 0, 1] => 3,
+        [-1, 0, 0] => 4,
+        [1, 0, 0] => 5,
+        _ => 1,
+    }
+}
+
+impl super::super::Game<'_> {
+    /// A player's click on a block with `stack` in a hand (`off`: the off hand), as NeoForge's
+    /// `RightClickBlock`/`LeftClickBlock` (`name`): the mods' answer.
+    pub(in crate::game) fn java121_block_click(
+        &mut self,
+        name: &str,
+        pos: [i32; 3],
+        face: [i32; 3],
+        off: bool,
+        stack: Option<&ItemStack>,
+    ) -> Option<Answer> {
+        if !listens(name) {
+            return None;
+        }
+        let mut json = serde_json::json!({
+            "pos": pos,
+            "face": face_index(face),
+            "hand": if off { "off" } else { "main" },
+            "stack": stack.map(snbt).unwrap_or_default(),
+        });
+        self.java121_actor_json(&mut json);
+        self.java121_event(name, json)
+    }
+}
+
+impl super::super::Game<'_> {
+    /// The block state at `pos` by name, as the mods read one.
+    pub(in crate::game) fn java121_state_at(&self, pos: [i32; 3]) -> String {
+        super::super::java_mods_120::state_name(self.pack.assets.registry, self.world.block(pos[0], pos[1], pos[2]))
+    }
+
+    /// Bone meal from `stack` used on `pos` (by the acting player when `by_player`), as
+    /// NeoForge's `BonemealEvent`: `Some(successful)` when a mod canceled it.
+    pub(in crate::game) fn java121_bonemeal(&mut self, pos: [i32; 3], by_player: bool, stack: &ItemStack) -> Option<bool> {
+        if !listens("bonemeal") {
+            return None;
+        }
+        let mut json = serde_json::json!({"pos": pos, "state": self.java121_state_at(pos), "stack": snbt(stack)});
+        if by_player {
+            self.java121_actor_json(&mut json);
+        }
+        let answer = self.java121_event("bonemeal", json)?;
+        canceled(&answer).then(|| answer.get("successful").and_then(serde_json::Value::as_bool).unwrap_or(false))
+    }
+}
+
+impl super::super::Game<'_> {
+    /// The acting player is about to set `state` at `pos` against `against`, as NeoForge's
+    /// `BlockEvent.EntityPlaceEvent`: true when a mod canceled it.
+    pub(in crate::game) fn java121_player_placed(
+        &mut self,
+        pos: horizon_core::position::BlockPos,
+        state: horizon_world::registry::BlockStateId,
+        against: horizon_world::registry::BlockStateId,
+    ) -> bool {
+        let registry = self.pack.assets.registry;
+        let mut json = serde_json::json!({
+            "pos": [pos.x, pos.y, pos.z],
+            "state": super::super::java_mods_120::state_name(registry, state),
+            "against": super::super::java_mods_120::state_name(registry, against),
+        });
+        self.java121_actor_json(&mut json);
+        self.java121_event("blockPlaced", json).is_some_and(|a| canceled(&a))
+    }
+}
+
+impl super::super::Game<'_> {
+    /// Event `name` about player `player` (`player_name`), with `extra`'s keys.
+    pub(in crate::game) fn java121_player_event(
+        &mut self,
+        name: &str,
+        player: u128,
+        player_name: &str,
+        mut extra: serde_json::Value,
+    ) -> Option<Answer> {
+        if !listens(name) {
+            return None;
+        }
+        extra["player"] = super::super::java_mods_120::uuid_string(player).into();
+        extra["name"] = player_name.into();
+        self.java121_event(name, extra)
+    }
+
+    /// Where mob `id` stands, if Horizon runs it.
+    pub(in crate::game) fn java121_mob_at(&self, id: i32) -> Option<[f64; 3]> {
+        self.mobs.iter().find(|m| m.id as i32 == id).map(|m| [m.position.x, m.position.y, m.position.z])
+    }
+
+    /// Event `name` about the acting player and entity `id` of type `kind` (`target`).
+    pub(in crate::game) fn java121_target_event(
+        &mut self,
+        name: &str,
+        id: i32,
+        kind: &str,
+        at: Option<[f64; 3]>,
+        mut extra: serde_json::Value,
+    ) -> Option<Answer> {
+        if !listens(name) {
+            return None;
+        }
+        extra["target"] = kind.into();
+        if let Some(at) = at.or_else(|| self.java121_mob_at(id)) {
+            extra["targetAt"] = serde_json::json!(at);
+        }
+        self.java121_actor_json(&mut extra);
+        self.java121_event(name, extra)
+    }
+}
+
+impl super::super::Game<'_> {
+    /// The acting player mining `pos` (`state`) with what they hold: NeoForge's
+    /// `PlayerEvent.BreakSpeed` ("breakSpeed", `amount` the speed) or `HarvestCheck`
+    /// ("harvestCheck", `success` whether it drops).
+    pub(in crate::game) fn java121_mining(
+        &mut self,
+        name: &str,
+        pos: [i32; 3],
+        state: horizon_world::registry::BlockStateId,
+        mut extra: serde_json::Value,
+    ) -> Option<Answer> {
+        if !listens(name) {
+            return None;
+        }
+        extra["pos"] = serde_json::json!(pos);
+        extra["state"] = super::super::java_mods_120::state_name(self.pack.assets.registry, state).into();
+        extra["stack"] = self.held().map(snbt).unwrap_or_default().into();
+        self.java121_actor_json(&mut extra);
+        self.java121_event(name, extra)
+    }
+}

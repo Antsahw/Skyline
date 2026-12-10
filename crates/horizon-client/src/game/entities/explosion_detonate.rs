@@ -23,6 +23,20 @@ impl Game<'_> {
         radius: f32,
         blocks: &mut Vec<[i32; 3]>,
     ) {
+        // The 1.21.1 mods' ExplosionEvent.Detonate (java_mods_121/events.rs): the blocks they
+        // leave are the ones it breaks.
+        #[cfg(feature = "java-mods-121")]
+        if radius >= 1.0e-5
+            && let Some(left) = self
+                .java121_event(
+                    "explosionDetonate",
+                    serde_json::json!({"at": center, "radius": radius, "blocks": blocks}),
+                )
+                .and_then(|a| a.get("blocks").cloned())
+                .and_then(|b| serde_json::from_value::<Vec<[i32; 3]>>(b).ok())
+        {
+            *blocks = left;
+        }
         // `ServerExplosion.hurtEntities` fires it only for a radius of at least 0.00001.
         if radius < 1.0e-5 || !mod_api::__private::listened(mod_api::HookId::ExplosionDetonate) {
             return;

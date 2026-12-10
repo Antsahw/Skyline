@@ -244,6 +244,11 @@ static MOB_HURT_UNHEARD: [std::sync::atomic::AtomicBool; 2] = [
     std::sync::atomic::AtomicBool::new(false),
 ];
 
+/// The level being ticked (`set_ticking_dimension`), empty before the first.
+pub(in crate::game) fn ticking_dimension() -> String {
+    TICKING.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 pub(in crate::game) fn set_ticking_dimension(dimension: &str) {
     let mut ticking = TICKING.lock().unwrap_or_else(|e| e.into_inner());
     if *ticking != dimension {

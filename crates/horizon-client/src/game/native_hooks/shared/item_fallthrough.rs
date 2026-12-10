@@ -44,6 +44,25 @@ impl Game<'_> {
         hand: Hand,
         stack: &ItemStack,
     ) -> Option<mod_api::InteractionResult> {
+        // The 1.21.1 mods' RightClickItem (java_mods_121/events.rs).
+        #[cfg(feature = "java-mods-121")]
+        if crate::game::java_mods_121::events::listens("rightClickItem") {
+            let mut json = serde_json::json!({
+                "hand": if matches!(hand, Hand::Off) { "off" } else { "main" },
+                "stack": crate::game::java_mods_120::screens::stack_snbt(stack),
+            });
+            self.java121_actor_json(&mut json);
+            if let Some(answer) = self.java121_event("rightClickItem", json)
+                && crate::game::java_mods_121::events::canceled(&answer)
+            {
+                return Some(match answer.get("result").and_then(|r| r.as_str()) {
+                    Some("SUCCESS") => mod_api::InteractionResult::Success,
+                    Some("CONSUME") | Some("SUCCESS_NO_ITEM_USED") => mod_api::InteractionResult::Consume,
+                    Some("FAIL") => mod_api::InteractionResult::Fail,
+                    _ => mod_api::InteractionResult::Pass,
+                });
+            }
+        }
         if !mod_api::__private::listened(mod_api::HookId::RightClickItem) {
             return None;
         }

@@ -18,6 +18,20 @@ impl Game<'_> {
         amount: &mut i32,
         cancel: &mut bool,
     ) {
+        // The 1.21.1 mods' PlayerXpEvent.XpChange (java_mods_121/events.rs).
+        #[cfg(feature = "java-mods-121")]
+        if let Some(answer) =
+            self.java121_player_event("xpChange", player, name, serde_json::json!({"amount": *amount}))
+        {
+            use crate::game::java_mods_121::events::{canceled, number};
+            if canceled(&answer) {
+                *cancel = true;
+                return;
+            }
+            if let Some(n) = number(&answer, "amount") {
+                *amount = n as i32;
+            }
+        }
         self.fire_player_xp_change(player, player_entity_id, name, amount, cancel);
     }
 }

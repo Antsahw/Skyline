@@ -229,6 +229,22 @@ impl LevelAccess for GameLevel<'_> {
         feature.filter(|_| !cancel).map(std::borrow::Cow::Owned)
     }
     fn crop_grow_pre(&mut self, pos: BlockPos, state: BlockStateId, vanilla: bool) -> bool {
+        // The 1.21.1 mods' CropGrowEvent.Pre (java_mods_121/events.rs), told detached: the
+        // level is mid-tick.
+        #[cfg(feature = "java-mods-121")]
+        if self.native_authoritative
+            && let Some(answer) = crate::game::java_mods_121::events::event_detached(
+                self.dimension.key().id(),
+                "cropGrowPre",
+                serde_json::json!({"pos": [pos.x, pos.y, pos.z], "state": &*self.facts.get(state).name}),
+            )
+        {
+            match answer.get("result").and_then(|r| r.as_str()) {
+                Some("GROW") => return true,
+                Some("DO_NOT_GROW") => return false,
+                _ => {}
+            }
+        }
         if !self.native_authoritative || !mod_api::__private::listened(mod_api::HookId::CropGrowPre)
         {
             return vanilla;
@@ -238,6 +254,19 @@ impl LevelAccess for GameLevel<'_> {
         result.or(vanilla)
     }
     fn crop_grow_post(&mut self, pos: BlockPos, original: BlockStateId) {
+        #[cfg(feature = "java-mods-121")]
+        if self.native_authoritative {
+            let state = self.block_state(pos);
+            crate::game::java_mods_121::events::event_detached(
+                self.dimension.key().id(),
+                "cropGrowPost",
+                serde_json::json!({
+                    "pos": [pos.x, pos.y, pos.z],
+                    "fromState": &*self.facts.get(original).name,
+                    "state": &*self.facts.get(state).name,
+                }),
+            );
+        }
         if self.native_authoritative && mod_api::__private::listened(mod_api::HookId::CropGrowPost)
         {
             let state = self.block_state(pos);

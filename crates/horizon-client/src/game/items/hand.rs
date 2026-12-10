@@ -517,6 +517,14 @@ impl Game<'_> {
     ) {
         let player = self.own_entity_id() as u32;
         self.native_can_harvest_block(player, pos, state, harvest);
+        // The 1.21.1 mods' PlayerEvent.HarvestCheck (java_mods_121/events.rs).
+        #[cfg(feature = "java-mods-121")]
+        if let Some(success) = self
+            .java121_mining("harvestCheck", pos, state, serde_json::json!({"success": *harvest}))
+            .and_then(|a| a.get("success").and_then(serde_json::Value::as_bool))
+        {
+            *harvest = success;
+        }
         if mod_api::__private::listened(mod_api::HookId::PlayerHarvestCheck) {
             self.native_player_harvest_check(player, pos, state.0, harvest);
         }
@@ -553,6 +561,16 @@ impl Game<'_> {
         };
         let mut speed = horizon_items::mining::destroy_speed(tool_speed, &player);
         let mut canceled = false;
+        // The 1.21.1 mods' PlayerEvent.BreakSpeed (java_mods_121/events.rs).
+        #[cfg(feature = "java-mods-121")]
+        if let Some(answer) = self.java121_mining("breakSpeed", pos, state, serde_json::json!({"amount": speed})) {
+            if crate::game::java_mods_121::events::canceled(&answer) {
+                return 0.0;
+            }
+            if let Some(n) = crate::game::java_mods_121::events::number(&answer, "amount") {
+                speed = n as f32;
+            }
+        }
         if mod_api::__private::listened(mod_api::HookId::PlayerBreakSpeed) {
             self.native_player_break_speed(
                 self.own_entity_id() as u32,

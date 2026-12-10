@@ -169,6 +169,8 @@ public final class Boot121 implements RemoteRuntime {
             case "mobDied":
             case "playerTook":
             case "animalTamed":
+            case "listened":
+            case "event":
                 return mirror(method, args);
             case "standalone":
                 // Tests: the mirror keeps its own blocks, no Horizon behind it.

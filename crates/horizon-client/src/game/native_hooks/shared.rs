@@ -1373,6 +1373,26 @@ pub(super) fn incoming_damage(
     if Game::java120_hurt_player(&hurting, amount) || Game::java120_hurt_mob(&hurting, amount) {
         return true;
     }
+    // The 1.21.1 mods' LivingIncomingDamageEvent (java_mods_121/events.rs).
+    #[cfg(feature = "java-mods-121")]
+    if let Some(answer) = crate::game::java_mods_121::events::hurt_event(
+        "incomingDamage",
+        &hurting,
+        level.attack(),
+        container.original(),
+        container.new_damage(),
+    ) {
+        use crate::game::java_mods_121::events::{canceled, number};
+        if canceled(&answer) {
+            return true;
+        }
+        if let Some(amount) = number(&answer, "amount") {
+            container.set_new_damage(amount as f32);
+        }
+        if let Some(ticks) = number(&answer, "invulnerability") {
+            container.set_post_attack_invulnerability_ticks(ticks as i32);
+        }
+    }
     if !mod_api::__private::listened(mod_api::HookId::LivingIncomingDamage) {
         return false;
     }
@@ -1404,6 +1424,19 @@ pub(super) fn damage_pre(
     hurting: Hurting<'_>,
     container: &mut DamageContainer,
 ) {
+    // The 1.21.1 mods' LivingDamageEvent.Pre.
+    #[cfg(feature = "java-mods-121")]
+    if let Some(amount) = crate::game::java_mods_121::events::hurt_event(
+        "damagePre",
+        &hurting,
+        level.attack(),
+        container.original(),
+        container.new_damage(),
+    )
+    .and_then(|a| crate::game::java_mods_121::events::number(&a, "amount"))
+    {
+        container.set_new_damage(amount as f32);
+    }
     if !mod_api::__private::listened(mod_api::HookId::LivingDamagePre) {
         return;
     }
@@ -1421,6 +1454,15 @@ pub(super) fn damage_post(
     hurting: Hurting<'_>,
     container: &DamageContainer,
 ) {
+    // The 1.21.1 mods' LivingDamageEvent.Post.
+    #[cfg(feature = "java-mods-121")]
+    crate::game::java_mods_121::events::hurt_event(
+        "damagePost",
+        &hurting,
+        level.attack(),
+        container.original(),
+        container.new_damage(),
+    );
     if !mod_api::__private::listened(mod_api::HookId::LivingDamagePost) {
         return;
     }
@@ -2405,6 +2447,27 @@ pub(super) struct BonemealAsk {
     pub check: Option<BonemealCheck>,
 }
 
+/// A Java mod's `InteractionResult` (its name, under `result`) as the hooks' own.
+#[cfg(feature = "java-mods-121")]
+fn java_interaction_result(answer: &crate::game::java_mods_121::events::Answer) -> mod_api::InteractionResult {
+    match answer.get("result").and_then(|r| r.as_str()).unwrap_or("") {
+        "SUCCESS" => mod_api::InteractionResult::Success,
+        "SUCCESS_NO_ITEM_USED" | "CONSUME" | "CONSUME_PARTIAL" => mod_api::InteractionResult::Consume,
+        "FAIL" => mod_api::InteractionResult::Fail,
+        _ => mod_api::InteractionResult::Pass,
+    }
+}
+
+/// A Java mod's `TriState` (`allow`, `deny`, `default`) under `key`.
+#[cfg(feature = "java-mods-121")]
+fn java_tri(answer: &crate::game::java_mods_121::events::Answer, key: &str) -> TriState {
+    match answer.get(key).and_then(|r| r.as_str()) {
+        Some("allow") => TriState::True,
+        Some("deny") => TriState::False,
+        _ => TriState::Default,
+    }
+}
+
 /// Where the game calls the hook points.
 impl Game<'_> {
     /// `BonemealEvent` for bone meal from `stack` on `pos`, used by the
@@ -2418,6 +2481,14 @@ impl Game<'_> {
         by_player: bool,
         stack: &mut ItemStack,
     ) -> BonemealAsk {
+        // The 1.21.1 mods' BonemealEvent (java_mods_121/events.rs).
+        #[cfg(feature = "java-mods-121")]
+        if let Some(successful) = self.java121_bonemeal([pos.x, pos.y, pos.z], by_player, stack) {
+            return BonemealAsk {
+                crop: Some(successful),
+                check: None,
+            };
+        }
         if !mod_api::__private::listened(mod_api::HookId::Bonemeal) {
             return BonemealAsk {
                 crop: None,
@@ -2491,7 +2562,11 @@ impl Game<'_> {
     /// Whether a mod canceled the block the player's `ctx` would place
     /// (`entity_place`): nothing is previewed unless a mod listens.
     pub(super) fn player_place_canceled(&mut self, ctx: &PlaceContext) -> bool {
-        if !mod_api::__private::listened(mod_api::HookId::EntityPlace) {
+        #[cfg(feature = "java-mods-121")]
+        let java = crate::game::java_mods_121::events::listens("blockPlaced");
+        #[cfg(not(feature = "java-mods-121"))]
+        let java = false;
+        if !java && !mod_api::__private::listened(mod_api::HookId::EntityPlace) {
             return false;
         }
         let Some(preview) =
@@ -2503,6 +2578,14 @@ impl Game<'_> {
         let against = self
             .world
             .block(against_pos.x, against_pos.y, against_pos.z);
+        // The 1.21.1 mods' BlockEvent.EntityPlaceEvent (java_mods_121/events.rs).
+        #[cfg(feature = "java-mods-121")]
+        if java && self.java121_player_placed(preview.pos, preview.state, against) {
+            return true;
+        }
+        if !mod_api::__private::listened(mod_api::HookId::EntityPlace) {
+            return false;
+        }
         let (_, entity) = self.native_clicker();
         self.place_canceled(
             entity.cast_unsigned(),
@@ -2563,6 +2646,17 @@ impl Game<'_> {
         stack: Option<&ItemStack>,
     ) -> BlockClickAnswer {
         let (mut use_block, mut use_item) = (TriState::Default, TriState::Default);
+        // The 1.21.1 mods' RightClickBlock (java_mods_121/events.rs).
+        #[cfg(feature = "java-mods-121")]
+        if let Some(answer) =
+            self.java121_block_click("rightClickBlock", hit.pos, hit.face, matches!(hand, Hand::Off), stack)
+        {
+            if crate::game::java_mods_121::events::canceled(&answer) {
+                return BlockClickAnswer::Canceled(java_interaction_result(&answer));
+            }
+            use_block = java_tri(&answer, "useBlock");
+            use_item = java_tri(&answer, "useItem");
+        }
         if !mod_api::__private::listened(mod_api::HookId::RightClickBlock) {
             return BlockClickAnswer::Go {
                 use_block,

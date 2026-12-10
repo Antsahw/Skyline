@@ -764,6 +764,27 @@ impl Game<'_> {
         stack: Option<&ItemStack>,
         result: &mut Option<mod_api::InteractionResult>,
     ) {
+        // The 1.21.1 mods' PlayerInteractEvent.EntityInteract (java_mods_121/events.rs).
+        #[cfg(feature = "java-mods-121")]
+        if let Some(answer) = self.java121_target_event(
+            "entityInteract",
+            entity,
+            kind,
+            None,
+            serde_json::json!({
+                "hand": if matches!(hand, Hand::Off) { "off" } else { "main" },
+                "stack": stack.map(crate::game::java_mods_120::screens::stack_snbt).unwrap_or_default(),
+            }),
+        ) && crate::game::java_mods_121::events::canceled(&answer)
+        {
+            *result = Some(match answer.get("result").and_then(|r| r.as_str()) {
+                Some("SUCCESS") => mod_api::InteractionResult::Success,
+                Some("CONSUME") | Some("SUCCESS_NO_ITEM_USED") => mod_api::InteractionResult::Consume,
+                Some("FAIL") => mod_api::InteractionResult::Fail,
+                _ => mod_api::InteractionResult::Pass,
+            });
+            return;
+        }
         self.fire_entity_interact(dimension, hand, entity, kind, stack, result);
     }
     /// A player left-clicks the block `state` at `pos`, `face` the face hit
@@ -1638,6 +1659,8 @@ impl Game<'_> {
         from: &str,
         to: &str,
     ) {
+        #[cfg(feature = "java-mods-121")]
+        self.java121_player_event("changedDimension", player, name, serde_json::json!({"from": from, "to": to}));
         self.fire_player_changed_dimension(player, name, from, to);
     }
     /// A player's client started (`flying`) or stopped flying (vanilla's
@@ -3198,6 +3221,11 @@ impl Game<'_> {
     }
     /// A guest's accepted movement made the server jump them from the ground. Server-side.
     pub(in crate::game) fn native_player_jump(&mut self, player: u128, name: &str) {
+        #[cfg(feature = "java-mods-121")]
+        if crate::game::java_mods_121::events::listens("jump") {
+            let uuid = crate::game::java_mods_120::uuid_string(player);
+            self.java121_player_event("jump", player, name, serde_json::json!({"entity": "minecraft:player", "player": uuid}));
+        }
         self.fire_player_jump(player, name);
     }
     /// A network or fake guest was kicked, after the hub recorded the rendered `reason`. The guest's state is
@@ -3594,6 +3622,15 @@ impl Game<'_> {
         pos: [f64; 3],
         canceled: &mut bool,
     ) {
+        // The 1.21.1 mods' AttackEntityEvent (java_mods_121/events.rs).
+        #[cfg(feature = "java-mods-121")]
+        if self
+            .java121_target_event("attackEntity", entity, kind, Some(pos), serde_json::json!({}))
+            .is_some_and(|a| crate::game::java_mods_121::events::canceled(&a))
+        {
+            *canceled = true;
+            return;
+        }
         self.fire_attack_entity(dimension, entity, kind, pos, canceled);
     }
     /// `dimension`'s level opened on the server (NeoForge's `LevelEvent.Load`,
@@ -3665,6 +3702,10 @@ impl Game<'_> {
     /// before it saves, with them still listed and able to get a last message.
     /// Server-side.
     pub(in crate::game) fn native_player_logged_out(&mut self, player: u128, name: &str) {
+        #[cfg(feature = "java-mods-121")]
+        if player != 0 {
+            self.java121_player_event("loggedOut", player, name, serde_json::json!({}));
+        }
         self.fire_player_logged_out(player, name);
     }
     /// `PlayerRespawnPositionEvent`: where `player` respawns, once the server found it. The
@@ -3681,6 +3722,8 @@ impl Game<'_> {
     /// food and experience reset, with their state swapped in. Once for each
     /// death that ends in a respawn, on a server; not for the End-exit one.
     pub(in crate::game) fn native_player_respawned(&mut self, player: u128, name: &str) {
+        #[cfg(feature = "java-mods-121")]
+        self.java121_player_event("respawn", player, name, serde_json::json!({}));
         self.fire_player_respawned(player, name);
     }
     /// A player was saved to the world's store (NeoForge's
@@ -3929,6 +3972,21 @@ impl Game<'_> {
         loaded_from_disk: bool,
         canceled: &mut bool,
     ) {
+        // The 1.21.1 mods' EntityJoinLevelEvent (java_mods_121/events.rs), for Horizon's own
+        // entities (theirs join in their runtime).
+        #[cfg(feature = "java-mods-121")]
+        if kind.starts_with("minecraft:")
+            && crate::game::java_mods_121::events::listens("entityJoin")
+            && self
+                .java121_event(
+                    "entityJoin",
+                    serde_json::json!({"entity": kind, "at": pos, "loaded": loaded_from_disk}),
+                )
+                .is_some_and(|a| crate::game::java_mods_121::events::canceled(&a))
+        {
+            *canceled = true;
+            return;
+        }
         self.fire_entity_join_level(dimension, entity, kind, pos, loaded_from_disk, canceled);
     }
     /// An entity mounts or dismounts a vehicle (NeoForge's `EntityMountEvent`, posted from

@@ -324,6 +324,38 @@ fn neoforge_runs_the_mirror_in_horizons_world() {
         .animal_tamed_in_world(&world, overworld, "minecraft:wolf", [4.5, 64.0, 4.5], killer)
         .unwrap();
     assert!(!cancelled);
+    // Every event Horizon tells, as NeoForge's: each is made and posted without failing.
+    let all = [
+        "incomingDamage", "damagePre", "damagePost", "attackEntity", "entityInteract", "rightClickBlock",
+        "leftClickBlock", "rightClickItem", "blockPlaced", "cropGrowPre", "cropGrowPost", "bonemeal",
+        "explosionStart", "explosionDetonate", "xpChange", "xpDrop", "chat", "loggedOut", "respawn",
+        "changedDimension", "playerTick", "entityJoin", "finalizeSpawn", "breakSpeed", "harvestCheck",
+        "itemToss", "heal", "fall", "jump", "trample",
+    ];
+    let listened = runtime.listened_events(&all).unwrap();
+    println!("events the mods listen to: {listened:?}");
+    assert!(!listened.is_empty(), "NeoForge and Create listen to none?");
+    let sample = serde_json::json!({
+        "player": killer.0, "name": killer.1,
+        "entity": "minecraft:zombie", "at": [2.5, 64.0, 2.5],
+        "target": "minecraft:cow", "targetAt": [3.5, 64.0, 3.5],
+        "pos": [1, 64, 1], "state": "minecraft:wheat[age=3]", "fromState": "minecraft:wheat[age=2]", "from": "minecraft:overworld",
+        "against": "minecraft:farmland", "face": 1, "hand": "main", "stack": "minecraft:bone_meal",
+        "damage": "minecraft:generic", "amount": 4.0, "original": 5.0, "text": "hello",
+        "to": "minecraft:the_nether", "radius": 3.0, "blocks": [[1, 64, 1], [2, 64, 1]],
+        "distance": 5.0, "reason": "NATURAL", "success": true,
+    });
+    for name in all {
+        let mut json = sample.clone();
+        if matches!(name, "xpChange" | "xpDrop") {
+            json["amount"] = 7.into();
+        }
+        let (out, _) = runtime.event_in_world(&world, overworld, name, &json.to_string()).unwrap();
+        println!("{name}: {out}");
+        assert!(!out.contains("\"error\""), "{name}: {out}");
+    }
+    let (out, _) = runtime.event_in_world(&world, overworld, "explosionDetonate", &sample.to_string()).unwrap();
+    assert!(out.contains("[1,64,1]"), "the blocks the explosion keeps: {out}");
     runtime.stop();
 }
 
