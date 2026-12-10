@@ -681,12 +681,13 @@ pub(in crate::game) fn use_block(
     stance: Option<horizon_jvm_remote::mirror120::Stance>,
 ) -> Option<horizon_jvm_remote::mirror121::Used121> {
     // `item` is an id, or a whole stack as SNBT (`{id:"...",...}`) when it has components.
+    // The stack's own id, not the first in it: a full backpack's SNBT names its contents first.
     let id = if item.starts_with('{') {
-        item.split("id:\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or(item)
+        super::java_mods_120::snbt_id(item).unwrap_or_default()
     } else {
-        item
+        item.to_owned()
     };
-    if !owns(clicked) && !owns(id) {
+    if !owns(clicked) && !owns(&id) {
         return None;
     }
     let Some(mut guard) = lock_runtime_for(BUSY_WAIT) else {

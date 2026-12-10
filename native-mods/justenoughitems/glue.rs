@@ -385,7 +385,7 @@ impl Builder<'_, '_> {
         let ingredient = Ingredient {
             lower_name: name.to_lowercase(),
             lower_id: id_text.to_lowercase(),
-            lower_mod: jei::mod_display_name(&namespace).to_lowercase(),
+            lower_mod: mod_name(self.game, &namespace).to_lowercase(),
             tags: self.tags.get(&id_text).cloned().unwrap_or_default(),
             tabs,
             stack: plain,
@@ -1613,6 +1613,43 @@ pub(super) fn closed() {
     COVERED.with(|c| c.set(false));
 }
 
+thread_local! {
+    /// Each namespace's mod name, as the Mods screen shows it, once looked up.
+    static NAMES: std::cell::RefCell<std::collections::HashMap<String, String>> = Default::default();
+}
+
+/// The name of the mod a namespace is (`Farmer's Delight` for `farmersdelight`), as `@` searches
+/// it and the tooltip shows it: a Java mod's or a Horizon mod's own title, without its version;
+/// a namespace no mod names, made readable.
+fn mod_name(game: &Game<'_>, namespace: &str) -> String {
+    if let Some(name) = NAMES.with(|n| n.borrow().get(namespace).cloned()) {
+        return name;
+    }
+    let mods = &game.settings.mods;
+    let title = if namespace == "minecraft" {
+        Some("Minecraft".to_owned())
+    } else {
+        mods.runtimes
+            .iter()
+            .flat_map(|r| r.mods.iter())
+            .find(|m| m.id == namespace)
+            .map(|m| m.title.clone())
+            .or_else(|| mods.installed.iter().find(|m| m.id == namespace).map(|m| m.title.clone()))
+    };
+    let name = title
+        .map(|t| {
+            let t = t.trim();
+            match t.rsplit_once(' ') {
+                Some((name, last)) if last.chars().next().is_some_and(|c| c.is_ascii_digit()) => name.trim().to_owned(),
+                _ => t.to_owned(),
+            }
+        })
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| jei::mod_display_name(namespace));
+    NAMES.with(|n| n.borrow_mut().insert(namespace.to_owned(), name.clone()));
+    name
+}
+
 /// The item tooltip (`tooltip`): the mod's name at its foot, blue and
 /// italic, as JEI adds it.
 pub(super) fn tooltip(stack: &ItemStack, lines: &mut Vec<(horizon_client::text::Text, u32)>) {
@@ -1620,7 +1657,9 @@ pub(super) fn tooltip(stack: &ItemStack, lines: &mut Vec<(horizon_client::text::
         return;
     }
     let namespace = stack.item.split(':').next().unwrap_or("minecraft");
-    let name = jei::mod_display_name(namespace);
+    let name = NAMES
+        .with(|n| n.borrow().get(namespace).cloned())
+        .unwrap_or_else(|| jei::mod_display_name(namespace));
     lines.push((horizon_client::text::Text::legacy(&format!("§9§o{name}")), u32::MAX));
 }
 

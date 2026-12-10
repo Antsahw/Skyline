@@ -1636,3 +1636,13 @@ mod ticks;
 pub(in crate::game) mod tooltips;
 #[path = "java_mods_120/worldgen.rs"]
 pub(in crate::game) mod worldgen;
+
+/// The top-level `id` of a stack's or entity's SNBT (`{components:{..},id:"ns:x"}`): not the
+/// first `id:` in the text, which a container's contents come before.
+pub(in crate::game) fn snbt_id(snbt: &str) -> Option<String> {
+    let (tag, _) = horizon_core::nbt::parse_snbt(snbt).ok()?;
+    match tag.get("id")? {
+        horizon_core::nbt::Tag::String(id) => id.to_string().ok(),
+        _ => None,
+    }
+}

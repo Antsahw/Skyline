@@ -107,11 +107,8 @@ fn stack_key(stack: &ItemStack) -> String {
 }
 
 /// The item id in a 1.20.1 stack's SNBT (`{Count:1b,id:"farmersdelight:stove"}`).
-fn stack_id(snbt: &str) -> &str {
-    snbt.split("id:\"")
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .unwrap_or_default()
+fn stack_id(snbt: &str) -> String {
+    super::snbt_id(snbt).unwrap_or_default()
 }
 
 fn texts(lines: &Value) -> Vec<Text> {
@@ -263,7 +260,7 @@ impl Game<'_> {
         };
         let advanced = input["advanced"].as_bool().unwrap_or(false);
         // The item's mod's runtime (its id, in the stack's NBT: `{id:"ns:path",...}`).
-        let _route = super::route_id(stack_id(stack));
+        let _route = super::route_id(&stack_id(stack));
         let answer = {
             let Some(mut guard) = wait_for_runtime() else {
                 return;

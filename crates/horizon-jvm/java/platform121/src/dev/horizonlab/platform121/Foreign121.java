@@ -42,6 +42,16 @@ final class Foreign121 {
         return copy.toString();
     }
 
+    /**
+     * The stack {@code c} carried whole as paper: for a stack whose item this game names but whose
+     * components it can't read (another runtime's item a stand-in stands for).
+     */
+    static net.minecraft.world.item.ItemStack carried(CompoundTag c) {
+        Tag wrapped = wrap(c);
+        return net.minecraft.world.item.ItemStack.parse(Registries121.provider(), wrapped)
+                .orElse(net.minecraft.world.item.ItemStack.EMPTY);
+    }
+
     private static void walk(Tag tag, boolean in) {
         if (tag instanceof CompoundTag c) {
             for (String key : c.getAllKeys().toArray(new String[0])) {
@@ -66,19 +76,7 @@ final class Foreign121 {
             if (!c.contains("id", Tag.TAG_STRING) || !(c.contains("count") || c.contains("Count"))) return null;
             ResourceLocation id = ResourceLocation.tryParse(c.getString("id"));
             if (id == null || BuiltInRegistries.ITEM.containsKey(id)) return null;
-            int count = Math.max(1, Math.min(99, c.contains("count") ? c.getInt("count") : c.getByte("Count")));
-            CompoundTag data = new CompoundTag();
-            data.put(KEY, c.copy());
-            CompoundTag components = new CompoundTag();
-            components.put("minecraft:custom_data", data);
-            components.putInt("minecraft:max_stack_size", count);
-            components.put("minecraft:item_name", StringTag.valueOf(
-                    "{\"text\":\"" + id.toString().replace("\"", "") + "\"}"));
-            CompoundTag wrapped = new CompoundTag();
-            wrapped.putString("id", "minecraft:paper");
-            wrapped.putInt("count", count);
-            wrapped.put("components", components);
-            return wrapped;
+            return wrap(c);
         }
         CompoundTag components = c.getCompound("components");
         CompoundTag data = components.getCompound("minecraft:custom_data");
@@ -88,5 +86,24 @@ final class Foreign121 {
         if (original.contains("Count")) original.putByte("Count", (byte) count);
         else original.putInt("count", count);
         return original;
+    }
+
+    private static CompoundTag wrap(CompoundTag c) {
+        {
+            String id = c.getString("id");
+            int count = Math.max(1, Math.min(99, c.contains("count") ? c.getInt("count") : c.getByte("Count")));
+            CompoundTag data = new CompoundTag();
+            data.put(KEY, c.copy());
+            CompoundTag components = new CompoundTag();
+            components.put("minecraft:custom_data", data);
+            components.putInt("minecraft:max_stack_size", count);
+            components.put("minecraft:item_name", StringTag.valueOf(
+                    "{\"text\":\"" + id.replace("\"", "") + "\"}"));
+            CompoundTag wrapped = new CompoundTag();
+            wrapped.putString("id", "minecraft:paper");
+            wrapped.putInt("count", count);
+            wrapped.put("components", components);
+            return wrapped;
+        }
     }
 }

@@ -1813,6 +1813,13 @@ public final class Mirror121 {
             stack.setCount(count);
             return stack;
         }
+        // Another runtime's item (a stand-in here) with components this game lacks: carried
+        // whole, so it comes back to Horizon as it went.
+        var carried = Foreign121.carried(tag);
+        if (!carried.isEmpty()) {
+            carried.setCount(Math.min(count, carried.getMaxStackSize()));
+            return carried;
+        }
         System.err.println("Mirror121: a stack's components didn't read, its item alone: " + item);
         return new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse(tag.getString("id"))), count);
     }
