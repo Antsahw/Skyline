@@ -733,7 +733,7 @@ const OWNED: &[&str] = &[
     "entityAction", "renderBlock", "renderEntities", "receivePacket", "clientPacket", "entityAt",
     "setSlot", "hopperInsert", "hopperExtract", "placeFeature", "placementChunk", "structureStart",
     "structurePlace", "spawnNatural", "spawnGenerated", "dropItem", "blockAt", "place", "command",
-    "removed",
+    "removed", "useItem",
 ];
 
 /// The commands about the menu a player has open: the runtime that opened it.

@@ -323,6 +323,7 @@ impl Game<'_> {
             let logged = self.world.block_log.as_ref().map_or(0, Vec::len);
             let heard = self.audio.capture.as_ref().map_or(0, Vec::len);
             let tick = self.ticks;
+            let java_took = std::cell::Cell::new(false);
             let used = self
                 .as_guest_at(gi, conn, |g| {
                     // The player's game has no Java mods' code to know the main hand's click on
@@ -336,6 +337,7 @@ impl Game<'_> {
                         if hand == Hand::Main {
                             java_used_mark(conn, hit.pos, tick);
                         }
+                        java_took.set(true);
                         (swing, true, false)
                     };
                     // ServerPlayerGameMode.useItemOn's head: a Java mod may take the click.
@@ -389,6 +391,14 @@ impl Game<'_> {
                 })
                 .ok();
             consumed = used.is_some_and(|u| u.1);
+            // A Java mod's code took the click: the player's game, which has no such code, may
+            // have predicted it as the item's own (a backpack placed as a block, the stack gone
+            // from the hand) and is told the inventory as it really is.
+            if java_took.get()
+                && let Some(host) = self.lan.as_mut()
+            {
+                host.hub.send_inventory(gi);
+            }
             let swung = used.map(|u| u.0);
             self.lan_swing_back(conn, swung);
             self.guest_use_sounds(conn, logged, heard);
@@ -466,6 +476,7 @@ impl Game<'_> {
             }
         }
         let heard = self.audio.capture.as_ref().map_or(0, Vec::len);
+        let java_item_took = std::cell::Cell::new(false);
         let used = self
             .as_guest_at(gi, conn, |g| {
                 // ServerPlayerGameMode.useItem's head: a Java mod may take the click.
@@ -476,6 +487,12 @@ impl Game<'_> {
                 // The same for a 1.20.1 mod's item.
                 #[cfg(feature = "java-mods-120")]
                 if let Some(swing) = g.java120_use_item(hand == Hand::Off) {
+                    return (swing, None, true);
+                }
+                // And a 1.21.1 mod's (their own JVM).
+                #[cfg(feature = "java-mods-121")]
+                if let Some(swing) = g.java121_use_item(hand == Hand::Off) {
+                    java_item_took.set(true);
                     return (swing, None, true);
                 }
                 // A horn's sound, inline instruments included.
@@ -496,6 +513,13 @@ impl Game<'_> {
             Some((swung, horn, consumed)) => (Some(swung), horn, consumed),
             None => (None, None, false),
         };
+        // A 1.21.1 mod's item took the use: their game may have predicted the item's own use
+        // (placed, eaten, thrown); it is told the inventory as it is.
+        if java_item_took.get()
+            && let Some(host) = self.lan.as_mut()
+        {
+            host.hub.send_inventory(gi);
+        }
         self.lan_swing_back(conn, swung);
         self.guest_instrument_sound(conn, heard, horn);
         Ok(consumed)

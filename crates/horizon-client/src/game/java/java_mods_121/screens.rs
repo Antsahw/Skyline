@@ -258,6 +258,13 @@ impl super::super::Game<'_> {
             Some(false) => {
                 open(|screens| screens.remove(&conn));
                 send_close(self.hub_host(), conn);
+                // What their game showed in the screen (a slot clicked it can't know was locked,
+                // the hand's backpack) is put right: the inventory as it is.
+                if let Some(host) = self.lan.as_mut()
+                    && let Some(gi) = host.hub.guests.iter().position(|g| g.conn == conn)
+                {
+                    host.hub.send_inventory(gi);
+                }
             }
             // The runtime was busy: the input is lost, as a dropped packet would be.
             None => {}

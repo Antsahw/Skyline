@@ -1155,6 +1155,49 @@ public final class Mirror121 {
     }
 
     /**
+     * A player uses an item at nothing, as vanilla's game mode does ({@code ServerPlayerGameMode.useItem}:
+     * the item's own use, a backpack or a guide book opening its screen, the loaders' events):
+     * the result code (0 pass, 1 consumed, 2 consumed with a swing), the held stack after it
+     * (as SNBT when it has components), and the menu it opened.
+     */
+    public static Object[] useItem(String uuid, String name, String dimension, int hand, String item, int count,
+            boolean creative, double px, double py, double pz, double yaw, double pitch, boolean sneaking) {
+        begin0();
+        ServerLevel level = level(dimension);
+        var player = player(uuid, name, level);
+        player.setShiftKeyDown(sneaking);
+        player.setPos(px, py, pz);
+        player.setYRot((float) yaw);
+        player.setXRot((float) pitch);
+        player.gameMode.changeGameModeForPlayer(creative ? net.minecraft.world.level.GameType.CREATIVE : net.minecraft.world.level.GameType.SURVIVAL);
+        var h = hand == 1 ? net.minecraft.world.InteractionHand.OFF_HAND : net.minecraft.world.InteractionHand.MAIN_HAND;
+        var stack = stackOf(item, count);
+        player.setItemInHand(h, stack);
+        var menuBefore = player.containerMenu;
+        TITLES.remove(player);
+        net.minecraft.world.InteractionResult result;
+        try {
+            result = player.gameMode.useItem(player, level, stack, h);
+        } finally {
+            finish();
+        }
+        var after = player.getItemInHand(h);
+        int code = !result.consumesAction() ? 0 : result.shouldSwing() ? 2 : 1;
+        String menu = "";
+        String title = "";
+        if (player.containerMenu != menuBefore && player.containerMenu != player.inventoryMenu) {
+            menu = String.valueOf(BuiltInRegistries.MENU.getKey(player.containerMenu.getType()));
+            if (!stack.isEmpty()) Screens121.openedByItem(player.containerMenu);
+            var named = TITLES.get(player);
+            title = named == null ? "" : net.minecraft.network.chat.Component.Serializer.toJson(named, Registries121.provider());
+        }
+        String held = after.isEmpty() ? "minecraft:air"
+                : after.getComponentsPatch().isEmpty() ? BuiltInRegistries.ITEM.getKey(after.getItem()).toString()
+                : after.save(Registries121.provider()).toString();
+        return new Object[] {code, held, after.getCount(), menu, title};
+    }
+
+    /**
      * A player broke the block at a position (it was {@code state}; Horizon removed it already):
      * Fabric's {@code PlayerBlockBreakEvents.AFTER} for the mods that listen (a vein miner, a
      * tree feller). What the listeners did goes back as every call's does.

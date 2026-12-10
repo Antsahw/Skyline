@@ -714,6 +714,51 @@ impl Runtime121 {
         }
     }
 
+    /// A player uses `item` (an id or SNBT, `count` of it, in the off hand when `off_hand`) at
+    /// nothing: the item's own use in the runtime (`ServerPlayerGameMode.useItem`). The held
+    /// stack after is an id, or SNBT when it has components.
+    #[allow(clippy::too_many_arguments)]
+    pub fn use_item_in_world(
+        &mut self,
+        world: &dyn World120,
+        player: (&str, &str),
+        dimension: &str,
+        off_hand: bool,
+        item: &str,
+        count: i32,
+        creative: bool,
+        stance: Option<crate::mirror120::Stance>,
+    ) -> Result<Used121, String> {
+        let sneaking = stance.is_some_and(|s| s.sneaking);
+        let (feet, yaw, pitch) = stance.map_or(([0.0, 64.0, 0.0], 0.0, 0.0), |s| (s.feet, f64::from(s.yaw), f64::from(s.pitch)));
+        let args = [
+            Value::Str(player.0.into()),
+            Value::Str(player.1.into()),
+            Value::Str(dimension.into()),
+            Value::I32(i32::from(off_hand)),
+            Value::Str(item.into()),
+            Value::I32(count),
+            Value::Bool(creative),
+            Value::F64(feet[0]),
+            Value::F64(feet[1]),
+            Value::F64(feet[2]),
+            Value::F64(yaw),
+            Value::F64(pitch),
+            Value::Bool(sneaking),
+        ];
+        let (values, outcome) = self.in_world(world, "useItem", &args)?;
+        match values.as_slice() {
+            [Value::I32(result), Value::Str(item), Value::I32(count), Value::Str(menu), Value::Str(title)] => Ok(Used121 {
+                result: *result,
+                item: item.clone(),
+                count: *count,
+                menu: (!menu.is_empty()).then(|| (menu.clone(), title.clone())),
+                outcome,
+            }),
+            other => Err(format!("useItem: unexpected answer {other:?}")),
+        }
+    }
+
     /// A payload the player's client half sent the server (`channel` and the payload's bytes as
     /// the mod's codec reads them), given to the receiver the mod registered. Whether one took
     /// it, and what the receiver did (its answers are in `outcome.packets`).

@@ -1633,3 +1633,85 @@ impl super::Game<'_> {
         }
     }
 }
+
+impl super::Game<'_> {
+    /// The player acting now right-clicks at nothing with one of the 1.21.1 mods' items in that
+    /// hand: the item's own use runs in their runtime (a backpack, a wand, a guide book opens).
+    /// `Some(swing)` when they took it; `None` for Horizon to go on.
+    pub(in crate::game) fn java121_use_item(&mut self, off_hand: bool) -> Option<bool> {
+        if self.remote.is_some() {
+            return None;
+        }
+        let hand = if off_hand { super::Hand::Off } else { super::Hand::Main };
+        let held = self.with_hand(hand, |g| g.held().cloned())?;
+        let item = held.item.to_string();
+        if !owns(&item) {
+            return None;
+        }
+        let given = if held.extra.is_some() { super::java_mods_120::screens::stack_snbt(&held) } else { item.clone() };
+        let count = held.count as i32;
+        let dimension = self.dim.id().to_owned();
+        let actor = self.java120_actor();
+        let name = self.acting_player_name().to_owned();
+        let creative = self.mode == horizon_client::command::args::GameMode::Creative;
+        let stance = self.java120_stance();
+        let used = {
+            let Some(mut guard) = lock_runtime_for(BUSY_WAIT) else {
+                log::warn!("1.21.1 mods: their runtime was busy; this use did nothing");
+                return None;
+            };
+            let runtime = guard.as_mut()?;
+            runtime.for_id(&item);
+            runtime.use_item_in_world(
+                &Level121(super::java_mods_120::Level(self)),
+                (&actor, &name),
+                &dimension,
+                off_hand,
+                &given,
+                count,
+                creative,
+                stance,
+            )
+        };
+        let used = match used {
+            Ok(used) => used,
+            Err(e) => {
+                log::warn!("1.21.1 mods: using {item}: {e}");
+                return None;
+            }
+        };
+        log::info!(
+            "1.21.1 mods: using {item} x{count}: result {}, now holding {} x{}",
+            used.result,
+            used.item.get(..80).unwrap_or(&used.item),
+            used.count
+        );
+        self.apply_java121(&dimension, &used.outcome);
+        if let Some((kind, _)) = &used.menu {
+            self.java121_opened(&actor, kind);
+        }
+        // The held stack as their code left it: SNBT read back whole, an id kept with what the
+        // stack had when it is the same item.
+        if (used.item.as_str(), used.count) != (given.as_str(), count) {
+            let after = if used.count <= 0 || used.item == "minecraft:air" {
+                Some(None)
+            } else if used.item.starts_with('{') {
+                stack_from_121(&used.item).map(Some)
+            } else {
+                Some(Some(horizon_client::items::ItemStack {
+                    item: used.item.as_str().into(),
+                    count: used.count as u32,
+                    damage: held.damage,
+                    extra: if used.item == item { held.extra.clone() } else { None },
+                }))
+            };
+            if let Some(after) = after {
+                self.with_hand(hand, |g| *g.held_mut() = after);
+            }
+        }
+        if used.result == 0 {
+            return None;
+        }
+        Some(used.result == 2)
+    }
+}

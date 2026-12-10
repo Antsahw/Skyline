@@ -69,7 +69,7 @@ Overall: about 91% (2026-11-29). Each milestone's share is a rough count of its 
 
 ### M3 (95%)
 - [x] feature `java-mods-121`, content from the cache or made, runtime kept
-- [x] right-click on a mod's block or item (`java121_use_block`)
+- [x] right-click on a mod's block or item (`java121_use_block`), and a mod's item used at nothing (`java121_use_item`, `useItem`: a backpack opens from a right-click in the air); after a click or use their code took, and after their screen closes, the player's game is sent its inventory as it is (it had predicted the item's own use: a backpack gone from the hand that was still there)
 - [x] ticking the mods' block entities and the server tick events from the game loop (`tick_java121`)
 - [x] block break: Fabric's `PlayerBlockBreakEvents.AFTER` (`java121_after_break`)
 - [x] items and block entities cross in 1.21.1's form: drops read at data version 3955 and brought up (`stack_from_121`); vanilla block entities go to the mods as 26.3 writes them, not 1.20.1's (`Level121`; component names 26.3 renamed are not mapped back yet)

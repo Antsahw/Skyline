@@ -621,11 +621,36 @@ fn neoforge_backpack_opens_and_places() {
     if std::env::var_os("HORIZON_FRAME").is_some() {
         std::fs::write("/tmp/backpack-frame.json", &frame).unwrap();
     }
-    // Its Equip button (10x10 at 283, 109 on a 427x240 screen) puts it on the player's back:
-    // the hand empties.
     let mut held: Vec<Option<(&str, i32, i32)>> = vec![None; 36];
     held[0] = Some(("travelersbackpack:standard", 1, 0));
     let hand = horizon_jvm_remote::mirror120::inventory_json(&held);
+    // Opened from the hand and closed (Escape): the backpack stays in the hand, as a stack
+    // Horizon reads back.
+    let _ = runtime.screen_frame(&world, player.0, &hand, [20.5, 64.0, 22.5], (427, 240), (10, 10));
+    let escape = serde_json::json!({"kind": "key", "key": 256, "scancode": 9, "mods": 0}).to_string();
+    let closed = runtime.screen_input(&world, player.0, &hand, &escape).unwrap();
+    println!("closed from the hand: open {}, slots {:?}", closed.open, closed.slots);
+    for (slot, stack) in &closed.slots {
+        if *slot == 0 {
+            let stack = stack.as_deref().expect("the hand emptied when the backpack closed");
+            assert!(stack.contains("travelersbackpack:standard"), "{stack}");
+        }
+    }
+    // Used at nothing (a right-click in the air): it opens all the same, and stays in the hand.
+    let in_air = runtime
+        .use_item_in_world(&world, player, overworld, false, "travelersbackpack:standard", 1, false, stance(false))
+        .unwrap();
+    println!("used in the air: result {}, holding {} x{}, menu {:?}", in_air.result, in_air.item, in_air.count, in_air.menu);
+    assert!(in_air.menu.is_some(), "{in_air:?}");
+    assert!(in_air.item.contains("travelersbackpack:standard") && in_air.count == 1, "{in_air:?}");
+    let _ = runtime.screen_input(&world, player.0, &hand, &escape).unwrap();
+    let reopened = runtime
+        .use_block_in_world(&world, player, overworld, [20, 63, 20], 1, [20.5, 64.0, 20.5], "travelersbackpack:standard", 1, true, stance(false))
+        .unwrap();
+    assert!(reopened.menu.is_some() || reopened.result != 0, "{reopened:?}");
+    let _ = runtime.screen_frame(&world, player.0, &hand, [20.5, 64.0, 22.5], (427, 240), (10, 10));
+    // Its Equip button (10x10 at 283, 109 on a 427x240 screen) puts it on the player's back:
+    // the hand empties.
     let _ = runtime.screen_frame(
         &world,
         player.0,
