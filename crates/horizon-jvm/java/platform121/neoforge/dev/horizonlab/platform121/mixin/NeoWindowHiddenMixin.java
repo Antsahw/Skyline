@@ -21,6 +21,16 @@ public abstract class NeoWindowHiddenMixin {
         if (System.getenv("HORIZON_REMOTE_CONNECT") != null) GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, GLFW.GLFW_FALSE);
     }
 
+    /**
+     * NeoForge's Window has FML make the window ({@code ImmediateWindowHandler.setupMinecraftWindow};
+     * with its early loading window off, the dummy provider creates it from the hints set now).
+     */
+    @Inject(method = "<init>", require = 0, at = @At(value = "INVOKE",
+            target = "Lnet/neoforged/fml/loading/ImmediateWindowHandler;setupMinecraftWindow(Ljava/util/function/IntSupplier;Ljava/util/function/IntSupplier;Ljava/util/function/Supplier;Ljava/util/function/LongSupplier;)J"))
+    private void horizon$hiddenHintNeo(CallbackInfo ci) {
+        if (System.getenv("HORIZON_REMOTE_CONNECT") != null) GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, GLFW.GLFW_FALSE);
+    }
+
     @Inject(method = "<init>", at = @At("RETURN"))
     private void horizon$hidden(CallbackInfo ci) {
         if (System.getenv("HORIZON_REMOTE_CONNECT") != null) GLFW.glfwHideWindow(((Window) (Object) this).getWindow());

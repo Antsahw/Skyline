@@ -85,6 +85,28 @@ pub fn mod_jars(folder: &Path) -> Vec<PathBuf> {
     jars
 }
 
+/// Turns off NeoForge's early loading window (`config/fml.toml`'s `earlyWindowControl`): FML
+/// opens it, shown, before any mod or mixin loads, which no hiding can reach (the window that
+/// flashed at every start). The client then makes its own window, hidden (`NeoWindowHiddenMixin`).
+fn no_early_window(game_dir: &Path) -> Result<(), String> {
+    let file = game_dir.join("config").join("fml.toml");
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let mut lines: Vec<String> = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("earlyWindowControl"))
+        .map(str::to_owned)
+        .collect();
+    // A top-level key: before any table.
+    let at = lines.iter().position(|l| l.trim_start().starts_with('[')).unwrap_or(lines.len());
+    lines.insert(at, "earlyWindowControl = false".to_owned());
+    let wanted = lines.join("\n") + "\n";
+    if wanted == text {
+        return Ok(());
+    }
+    std::fs::create_dir_all(file.parent().unwrap_or(game_dir)).map_err(|e| format!("{}: {e}", file.display()))?;
+    std::fs::write(&file, wanted).map_err(|e| format!("{}: {e}", file.display()))
+}
+
 /// Starts NeoForge's client with the mods and waits for the platform to connect. Returns the
 /// runtime and its report (JSON: the mods NeoForge loaded and what is registered).
 pub fn start(config: &NeoForge121) -> Result<(Runtime121, String), String> {
@@ -95,6 +117,7 @@ pub fn start(config: &NeoForge121) -> Result<(Runtime121, String), String> {
         "horizon-platform121-neoforge.jar",
         &config.mods,
     )?;
+    no_early_window(&config.game_dir)?;
     let mut jvm_args = vec![format!("-Xmx{}", config.max_heap)];
     jvm_args.extend(launch.jvm_args.iter().cloned());
     jvm_args.extend(config.jvm_args.iter().cloned());
@@ -131,6 +154,19 @@ pub fn start(config: &NeoForge121) -> Result<(Runtime121, String), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_early_window_is_turned_off_and_the_rest_kept() {
+        let dir = std::env::temp_dir().join(format!("horizon-neo-fml-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        std::fs::write(dir.join("config/fml.toml"), "earlyWindowControl = true\nmaxThreads = 2\n[dependencyOverrides]\n").unwrap();
+        no_early_window(&dir).unwrap();
+        let text = std::fs::read_to_string(dir.join("config/fml.toml")).unwrap();
+        assert_eq!(text, "maxThreads = 2\nearlyWindowControl = false\n[dependencyOverrides]\n");
+        no_early_window(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("config/fml.toml")).unwrap(), text);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_mods_folder_gives_its_jars_sorted() {
