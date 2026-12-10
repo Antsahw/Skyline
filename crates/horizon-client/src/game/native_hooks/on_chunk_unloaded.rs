@@ -19,6 +19,8 @@ impl Game<'_> {
     /// Not told when the world closes, which `native_world_lifecycle` tells.
     /// Server-side.
     pub(in crate::game) fn native_chunk_unload(&mut self, dimension: &str, chunk: [i32; 2]) {
+        #[cfg(feature = "java-mods-121")]
+        crate::game::java_mods_121::events::chunk_changed(dimension, chunk, false, false);
         self.fire_chunk_unload(dimension, chunk);
         if let Some(level) = self.level(dimension) {
             self.forget_composter_chunk(level.dimension(), chunk);

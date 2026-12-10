@@ -21,8 +21,10 @@ impl Game<'_> {
         #[cfg(feature = "java-mods-121")]
         if crate::game::java_mods_121::events::listens("xpDrop") {
             let mut json = serde_json::json!({"entity": kind, "amount": *amount});
+            json["id"] = entity.into();
             if let Some(at) = self.java121_mob_at(entity as i32) {
                 json["at"] = serde_json::json!(at);
+                self.java121_mob_fields(entity as i32, "", &mut json);
             }
             if let Some(player) = attacking_player {
                 json["player"] = crate::game::java_mods_120::uuid_string(player).into();

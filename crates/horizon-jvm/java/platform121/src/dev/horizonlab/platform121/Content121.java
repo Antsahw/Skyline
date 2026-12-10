@@ -159,9 +159,14 @@ public final class Content121 {
         private static net.minecraft.client.multiplayer.ClientLevel registryLevel() {
             try {
                 var level = Mirror121.make(net.minecraft.client.multiplayer.ClientLevel.class);
-                var field = net.minecraft.world.level.Level.class.getDeclaredField("registryAccess");
-                field.setAccessible(true);
-                field.set(level, Server121.registries());
+                // By its type: Fabric runs under intermediary names, NeoForge under Mojang's.
+                java.lang.reflect.Field field = null;
+                for (var f : net.minecraft.world.level.Level.class.getDeclaredFields()) {
+                    if (f.getType() == net.minecraft.core.RegistryAccess.class && !java.lang.reflect.Modifier.isStatic(f.getModifiers())) field = f;
+                }
+                if (field == null) throw new NoSuchFieldException("Level's RegistryAccess");
+                long offset = Mirror121.unsafe().objectFieldOffset(field);
+                Mirror121.unsafe().putObject(level, offset, Server121.registries());
                 return level;
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                 System.out.println("[horizon-platform121] a registry level can't be made: " + e);

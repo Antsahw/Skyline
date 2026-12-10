@@ -330,7 +330,7 @@ fn neoforge_runs_the_mirror_in_horizons_world() {
         "leftClickBlock", "rightClickItem", "blockPlaced", "cropGrowPre", "cropGrowPost", "bonemeal",
         "explosionStart", "explosionDetonate", "xpChange", "xpDrop", "chat", "loggedOut", "respawn",
         "changedDimension", "playerTick", "entityJoin", "finalizeSpawn", "breakSpeed", "harvestCheck",
-        "itemToss", "heal", "fall", "jump", "trample",
+        "itemToss", "heal", "fall", "jump", "trample", "entityTicks", "chunks",
     ];
     let listened = runtime.listened_events(&all).unwrap();
     println!("events the mods listen to: {listened:?}");
@@ -343,7 +343,9 @@ fn neoforge_runs_the_mirror_in_horizons_world() {
         "against": "minecraft:farmland", "face": 1, "hand": "main", "stack": "minecraft:bone_meal",
         "damage": "minecraft:generic", "amount": 4.0, "original": 5.0, "text": "hello",
         "to": "minecraft:the_nether", "radius": 3.0, "blocks": [[1, 64, 1], [2, 64, 1]],
-        "distance": 5.0, "reason": "NATURAL", "success": true,
+        "distance": 5.0, "reason": "NATURAL", "success": true, "id": 77, "health": 12.0,
+        "mobs": [{"id": 77, "entity": "minecraft:zombie", "at": [2.5, 64.0, 2.5], "health": 12.0}],
+        "chunks": [[0, 0, "new"], [1, 0, "load"], [2, 0, "unload"]],
     });
     for name in all {
         let mut json = sample.clone();

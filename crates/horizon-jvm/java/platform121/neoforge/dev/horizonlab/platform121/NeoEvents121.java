@@ -73,7 +73,11 @@ final class NeoEvents121 {
             Map.entry("heal", new Class<?>[] {LivingHealEvent.class}),
             Map.entry("fall", new Class<?>[] {LivingFallEvent.class}),
             Map.entry("jump", new Class<?>[] {LivingEvent.LivingJumpEvent.class}),
-            Map.entry("trample", new Class<?>[] {BlockEvent.FarmlandTrampleEvent.class}));
+            Map.entry("trample", new Class<?>[] {BlockEvent.FarmlandTrampleEvent.class}),
+            Map.entry("entityTicks", new Class<?>[] {net.neoforged.neoforge.event.tick.EntityTickEvent.Pre.class,
+                    net.neoforged.neoforge.event.tick.EntityTickEvent.Post.class}),
+            Map.entry("chunks", new Class<?>[] {net.neoforged.neoforge.event.level.ChunkEvent.Load.class,
+                    net.neoforged.neoforge.event.level.ChunkEvent.Unload.class}));
 
     private static java.lang.reflect.Method listenerList;
 
@@ -184,7 +188,11 @@ final class NeoEvents121 {
             }
             case "blockPlaced" -> {
                 var pos = e.pos();
+                // The snapshot is what was there; the level reads what is placed (NeoForge posts
+                // it once the block is set; Horizon asks before).
+                if (e.has("replaced")) Mirror121.seen(e.level, pos, Mirror121.state(e.str("replaced")));
                 var snapshot = BlockSnapshot.create(e.level.dimension(), e.level, pos);
+                if (e.has("state")) Mirror121.seen(e.level, pos, e.state());
                 var against = e.has("against") ? Mirror121.state(e.str("against")) : e.level.getBlockState(pos.below());
                 var placer = e.has("player") ? e.player() : e.entity();
                 cancel(e, post(new BlockEvent.EntityPlaceEvent(snapshot, against, placer)));
@@ -304,6 +312,38 @@ final class NeoEvents121 {
                 var entity = e.entity();
                 if (entity == null) return;
                 cancel(e, post(new BlockEvent.FarmlandTrampleEvent(e.level, e.pos(), e.state(), e.f("distance"), entity)));
+            }
+            case "entityTicks" -> {
+                // Horizon's mobs this tick (one call for all): each stand-in at the mob's place.
+                var canceled = new com.google.gson.JsonArray();
+                for (var m : e.in.getAsJsonArray("mobs")) {
+                    var mob = m.getAsJsonObject();
+                    var entity = Event121.standIn(e.level, mob.get("id").getAsInt(), mob.get("entity").getAsString());
+                    if (entity == null) continue;
+                    var at = mob.getAsJsonArray("at");
+                    entity.setPos(at.get(0).getAsDouble(), at.get(1).getAsDouble(), at.get(2).getAsDouble());
+                    if (mob.has("health") && entity instanceof LivingEntity living) living.setHealth(mob.get("health").getAsFloat());
+                    var pre = post(new net.neoforged.neoforge.event.tick.EntityTickEvent.Pre(entity));
+                    if (pre.isCanceled()) {
+                        canceled.add(mob.get("id").getAsInt());
+                        continue;
+                    }
+                    post(new net.neoforged.neoforge.event.tick.EntityTickEvent.Post(entity));
+                }
+                if (!canceled.isEmpty()) e.set("canceled", canceled);
+            }
+            case "chunks" -> {
+                // Chunks Horizon loaded and unloaded since the last tick: empty stand-ins at their place.
+                for (var c : e.in.getAsJsonArray("chunks")) {
+                    var chunk = c.getAsJsonArray();
+                    var level = new net.minecraft.world.level.chunk.LevelChunk(e.level,
+                            new net.minecraft.world.level.ChunkPos(chunk.get(0).getAsInt(), chunk.get(1).getAsInt()));
+                    switch (chunk.get(2).getAsString()) {
+                        case "new" -> post(new net.neoforged.neoforge.event.level.ChunkEvent.Load(level, true));
+                        case "load" -> post(new net.neoforged.neoforge.event.level.ChunkEvent.Load(level, false));
+                        default -> post(new net.neoforged.neoforge.event.level.ChunkEvent.Unload(level));
+                    }
+                }
             }
             default -> {}
         }

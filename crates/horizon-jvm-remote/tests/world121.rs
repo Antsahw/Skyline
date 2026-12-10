@@ -803,7 +803,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     // Horizon's events as Fabric API's: which have handlers, and each told without failing.
     let all = [
         "incomingDamage", "damagePost", "attackEntity", "entityInteract", "rightClickBlock",
-        "leftClickBlock", "rightClickItem", "respawn", "loggedOut", "changedDimension", "entityJoin",
+        "leftClickBlock", "rightClickItem", "respawn", "loggedOut", "changedDimension", "entityJoin", "chunks",
     ];
     println!("Fabric events the mods listen to: {:?}", runtime.listened_events(&all).unwrap());
     let sample = serde_json::json!({
@@ -812,7 +812,8 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         "target": "minecraft:cow", "targetAt": [3.5, 64.0, 3.5],
         "pos": [1, 64, 1], "face": 1, "hand": "main", "stack": "minecraft:stick",
         "damage": "minecraft:generic", "amount": 4.0, "original": 5.0,
-        "from": "minecraft:overworld", "to": "minecraft:the_nether",
+        "from": "minecraft:overworld", "to": "minecraft:the_nether", "id": 77,
+        "chunks": [[0, 0, "new"], [2, 0, "unload"]],
     });
     for name in all {
         let (out, _) = runtime.event_in_world(&world, overworld, name, &sample.to_string()).unwrap();

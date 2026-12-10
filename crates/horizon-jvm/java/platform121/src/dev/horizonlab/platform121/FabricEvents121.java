@@ -33,7 +33,9 @@ final class FabricEvents121 {
             Map.entry("respawn", new Event<?>[] {ServerPlayerEvents.AFTER_RESPAWN}),
             Map.entry("loggedOut", new Event<?>[] {ServerPlayerEvents.LEAVE}),
             Map.entry("changedDimension", new Event<?>[] {ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD}),
-            Map.entry("entityJoin", new Event<?>[] {ServerEntityEvents.ENTITY_LOAD}));
+            Map.entry("entityJoin", new Event<?>[] {ServerEntityEvents.ENTITY_LOAD}),
+            Map.entry("chunks", new Event<?>[] {net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.CHUNK_LOAD,
+                    net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.CHUNK_UNLOAD}));
 
     private static java.lang.reflect.Field handlers;
 
@@ -49,6 +51,35 @@ final class FabricEvents121 {
             return -1;
         }
     }
+
+    /**
+     * Each of an event's handlers in turn, one failing not keeping the others from hearing it
+     * (a handler that reads what the mirror's level never made).
+     */
+    @SuppressWarnings("unchecked")
+    static <T> void each(Event<T> event, java.util.function.Consumer<T> call) {
+        Object[] all;
+        try {
+            handlers(event);
+            all = handlers == null ? null : (Object[]) handlers.get(event);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            all = null;
+        }
+        if (all == null) {
+            call.accept(event.invoker());
+            return;
+        }
+        for (Object handler : all) {
+            try {
+                call.accept((T) handler);
+            } catch (RuntimeException | LinkageError e) {
+                if (FAILED.add(handler.getClass().getName()))
+                    System.err.println("FabricEvents121: " + handler.getClass().getName() + " failed: " + e);
+            }
+        }
+    }
+
+    private static final java.util.Set<String> FAILED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     static String[] listened(String[] names) {
         var out = new ArrayList<String>();
@@ -130,6 +161,17 @@ final class FabricEvents121 {
             case "entityJoin" -> {
                 var entity = e.entity();
                 if (entity != null) ServerEntityEvents.ENTITY_LOAD.invoker().onLoad(entity, e.level);
+            }
+            case "chunks" -> {
+                for (var c : e.in.getAsJsonArray("chunks")) {
+                    var chunk = c.getAsJsonArray();
+                    var level = new net.minecraft.world.level.chunk.LevelChunk(e.level,
+                            new net.minecraft.world.level.ChunkPos(chunk.get(0).getAsInt(), chunk.get(1).getAsInt()));
+                    if (chunk.get(2).getAsString().equals("unload"))
+                        each(net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.CHUNK_UNLOAD, h -> h.onChunkUnload(e.level, level));
+                    else
+                        each(net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.CHUNK_LOAD, h -> h.onChunkLoad(e.level, level));
+                }
             }
             default -> {}
         }

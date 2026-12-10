@@ -75,7 +75,7 @@ public final class Event121 {
 
     /** The entity the event is about: the player for {@code minecraft:player}, else a fresh one of its type at {@code at}. */
     public Entity entity() {
-        if (entity == null) entity = entity("entity", "at");
+        if (entity == null) entity = entity("entity", "at", "health", "customName", "id");
         return entity;
     }
 
@@ -84,16 +84,41 @@ public final class Event121 {
     }
 
     public Entity target() {
-        if (target == null) target = entity("target", "targetAt");
+        if (target == null) target = entity("target", "targetAt", "targetHealth", "targetCustomName", "targetId");
         return target;
     }
 
-    private Entity entity(String typeKey, String atKey) {
+    /**
+     * The stand-ins of Horizon's own mobs, by Horizon's entity id: one per mob, kept from event
+     * to event so what a mod keeps on it (its data, a capability's state) is still there.
+     */
+    private static final java.util.Map<Integer, Entity> STAND_INS = new java.util.HashMap<>();
+
+    /** Horizon's mob {@code id} is gone: its stand-in goes too. */
+    public static synchronized void forget(int id) {
+        STAND_INS.remove(id);
+    }
+
+    /** Horizon's mob {@code id} of type {@code type} in {@code level}, as its stand-in. */
+    static synchronized Entity standIn(ServerLevel level, int id, String type) {
+        var kept = STAND_INS.get(id);
+        if (kept != null && kept.level() == level && BuiltInRegistries.ENTITY_TYPE.getKey(kept.getType()).toString().equals(type)) return kept;
+        var kind = BuiltInRegistries.ENTITY_TYPE.getOptional(ResourceLocation.parse(type)).orElse(null);
+        Entity made = kind == null ? null : kind.create(level);
+        if (made == null) return null;
+        if (STAND_INS.size() > 4096) STAND_INS.clear();
+        STAND_INS.put(id, made);
+        return made;
+    }
+
+    private Entity entity(String typeKey, String atKey, String healthKey, String nameKey, String idKey) {
         String type = str(typeKey);
         if (type.isEmpty()) return null;
         Entity made;
         if (type.equals("minecraft:player")) {
             made = player();
+        } else if (has(idKey)) {
+            made = standIn(level, i(idKey), type);
         } else {
             var kind = BuiltInRegistries.ENTITY_TYPE.getOptional(ResourceLocation.parse(type)).orElse(null);
             made = kind == null ? null : kind.create(level);
@@ -101,6 +126,11 @@ public final class Event121 {
         if (made != null && has(atKey)) {
             var at = in.getAsJsonArray(atKey);
             made.setPos(at.get(0).getAsDouble(), at.get(1).getAsDouble(), at.get(2).getAsDouble());
+        }
+        // Horizon's mob as it stands, as far as the stand-in can be it.
+        if (made != null && !(made instanceof ServerPlayer)) {
+            if (has(healthKey) && made instanceof LivingEntity living) living.setHealth(f(healthKey));
+            if (has(nameKey)) made.setCustomName(net.minecraft.network.chat.Component.literal(str(nameKey)));
         }
         return made;
     }

@@ -150,7 +150,7 @@ const EVENTS: &[&str] = &[
     "leftClickBlock", "rightClickItem", "blockPlaced", "cropGrowPre", "cropGrowPost", "bonemeal",
     "explosionStart", "explosionDetonate", "xpChange", "xpDrop", "chat", "loggedOut", "respawn",
     "changedDimension", "playerTick", "entityJoin", "finalizeSpawn", "breakSpeed", "harvestCheck",
-    "itemToss", "heal", "fall", "jump", "trample",
+    "itemToss", "heal", "fall", "jump", "trample", "entityTicks", "chunks",
 ];
 
 /// Which of [`EVENTS`] some mod listens to, once the runtime said; `None` until then.
@@ -164,6 +164,24 @@ static PENDING: std::sync::Mutex<Vec<(String, horizon_jvm_remote::mirror121::Out
 /// with no game at hand.
 static PLAYERS: std::sync::Mutex<Option<std::collections::HashMap<i32, (String, String, String)>>> =
     std::sync::Mutex::new(None);
+
+/// Horizon's mobs here by entity id: their type, where they stand and their health, for events
+/// whose hook names only the id (a heal, a trample). Kept while a mod listens to one.
+static MOBS: std::sync::Mutex<Option<std::collections::HashMap<u32, (String, [f64; 3], f32)>>> =
+    std::sync::Mutex::new(None);
+
+/// Chunks loaded ("new", "load") and unloaded ("unload") since their level's last tick, told
+/// to the mods together then.
+static CHUNKS: std::sync::Mutex<Vec<(String, i32, i32, &'static str)>> = std::sync::Mutex::new(Vec::new());
+
+/// Chunk `chunk` of `dimension` loaded (`new`: just generated) or unloaded (`load` false),
+/// for the mods' chunk events at the next tick.
+pub(in crate::game) fn chunk_changed(dimension: &str, chunk: [i32; 2], load: bool, new: bool) {
+    if listens("chunks") {
+        let what = if !load { "unload" } else if new { "new" } else { "load" };
+        CHUNKS.lock().unwrap_or_else(|e| e.into_inner()).push((dimension.to_owned(), chunk[0], chunk[1], what));
+    }
+}
 
 /// Forgets which events have listeners (a runtime started again).
 pub(in crate::game) fn forget_listened() {
@@ -322,6 +340,42 @@ impl super::super::Game<'_> {
                 }
             }
         }
+        // Horizon's mobs by id, for the events whose hooks name only an id.
+        if listens("heal") || listens("trample") {
+            let map = self
+                .mobs
+                .iter()
+                .map(|m| (m.id, (m.kind.id.clone(), [m.position.x, m.position.y, m.position.z], m.health)))
+                .collect();
+            *MOBS.lock().unwrap_or_else(|e| e.into_inner()) = Some(map);
+        }
+        // The chunks loaded and unloaded here since the last tick, in one call.
+        let chunks: Vec<serde_json::Value> = {
+            let mut all = CHUNKS.lock().unwrap_or_else(|e| e.into_inner());
+            let (here, elsewhere): (Vec<_>, Vec<_>) = all.drain(..).partition(|c| c.0 == dimension);
+            *all = elsewhere;
+            here.into_iter().map(|(_, x, z, what)| serde_json::json!([x, z, what])).collect()
+        };
+        if !chunks.is_empty() {
+            self.java121_event("chunks", serde_json::json!({"chunks": chunks}));
+        }
+        // NeoForge's EntityTickEvent for Horizon's mobs, in one call (told after they ticked:
+        // a cancel can't stop a tick that happened).
+        if listens("entityTicks") && !self.mobs.is_empty() {
+            let mobs: Vec<serde_json::Value> = self
+                .mobs
+                .iter()
+                .map(|m| {
+                    serde_json::json!({
+                        "id": m.id,
+                        "entity": m.kind.id,
+                        "at": [m.position.x, m.position.y, m.position.z],
+                        "health": m.health,
+                    })
+                })
+                .collect();
+            self.java121_event("entityTicks", serde_json::json!({"mobs": mobs}));
+        }
         // NeoForge's PlayerTickEvent, for each player here.
         if listens("playerTick") {
             let here: Vec<(String, String)> = PLAYERS
@@ -361,10 +415,16 @@ pub(in crate::game) fn hurt_event(
         return None;
     }
     let mob_source;
+    let mut mob_fields = Vec::new();
     let (kind, source, pos, player) = match hurting {
         Hurting::Player(id, source) => ("minecraft:player", source, None, Some(*id)),
         Hurting::Mob(mob, damage) => {
             mob_source = horizon_client::health::mob_source(damage, attack);
+            mob_fields.push(("health", serde_json::json!(mob.health)));
+            mob_fields.push(("id", serde_json::json!(mob.id)));
+            if let Some(name) = &mob.custom_name {
+                mob_fields.push(("customName", serde_json::json!(name)));
+            }
             (mob.kind.id.as_str(), &mob_source, Some([mob.position.x, mob.position.y, mob.position.z]), None)
         }
         Hurting::Dragon(_, source) => ("minecraft:ender_dragon", source, None, None),
@@ -377,6 +437,9 @@ pub(in crate::game) fn hurt_event(
         "amount": amount,
         "original": original,
     });
+    for (k, v) in mob_fields {
+        json[k] = v;
+    }
     let mut dimension = super::super::java_mods_120::items::ticking_dimension();
     if let Some(id) = player {
         let (uuid, name, at) = known_player(id)?;
@@ -479,8 +542,10 @@ impl super::super::Game<'_> {
         against: horizon_world::registry::BlockStateId,
     ) -> bool {
         let registry = self.pack.assets.registry;
+        let replaced = self.world.block(pos.x, pos.y, pos.z);
         let mut json = serde_json::json!({
             "pos": [pos.x, pos.y, pos.z],
+            "replaced": super::super::java_mods_120::state_name(registry, replaced),
             "state": super::super::java_mods_120::state_name(registry, state),
             "against": super::super::java_mods_120::state_name(registry, against),
         });
@@ -511,6 +576,19 @@ impl super::super::Game<'_> {
         self.mobs.iter().find(|m| m.id as i32 == id).map(|m| [m.position.x, m.position.y, m.position.z])
     }
 
+    /// Mob `id`'s health and name, as `Event121` makes its stand-in (keys `prefix`ed: "target").
+    pub(in crate::game) fn java121_mob_fields(&self, id: i32, prefix: &str, json: &mut serde_json::Value) {
+        let Some(mob) = self.mobs.iter().find(|m| m.id as i32 == id) else {
+            return;
+        };
+        let key = |k: &str| if prefix.is_empty() { k.to_owned() } else { format!("{prefix}{}{}", k[..1].to_uppercase(), &k[1..]) };
+        json[key("health")] = mob.health.into();
+        json[key("id")] = mob.id.into();
+        if let Some(name) = &mob.custom_name {
+            json[key("customName")] = name.clone().into();
+        }
+    }
+
     /// Event `name` about the acting player and entity `id` of type `kind` (`target`).
     pub(in crate::game) fn java121_target_event(
         &mut self,
@@ -524,6 +602,7 @@ impl super::super::Game<'_> {
             return None;
         }
         extra["target"] = kind.into();
+        self.java121_mob_fields(id, "target", &mut extra);
         if let Some(at) = at.or_else(|| self.java121_mob_at(id)) {
             extra["targetAt"] = serde_json::json!(at);
         }
@@ -572,6 +651,13 @@ pub(crate) fn living_event_detached(
         extra["player"] = uuid.into();
         extra["name"] = player.into();
         dimension = at;
+    } else if let Some((mob_kind, at, health)) =
+        MOBS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&entity).cloned())
+    {
+        extra["entity"] = mob_kind.into();
+        extra["id"] = entity.into();
+        extra["at"] = serde_json::json!(at);
+        extra["health"] = health.into();
     } else {
         extra["entity"] = kind.filter(|k| *k != "minecraft:player")?.into();
     }

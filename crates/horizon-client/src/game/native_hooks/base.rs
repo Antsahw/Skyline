@@ -3684,6 +3684,8 @@ impl Game<'_> {
         chunk: [i32; 2],
         new: bool,
     ) {
+        #[cfg(feature = "java-mods-121")]
+        crate::game::java_mods_121::events::chunk_changed(dimension, chunk, true, new);
         self.fire_chunk_load(dimension, chunk, new);
     }
     /// `player` (`name`) joined the game (NeoForge's
@@ -3980,7 +3982,7 @@ impl Game<'_> {
             && self
                 .java121_event(
                     "entityJoin",
-                    serde_json::json!({"entity": kind, "at": pos, "loaded": loaded_from_disk}),
+                    serde_json::json!({"entity": kind, "id": entity, "at": pos, "loaded": loaded_from_disk}),
                 )
                 .is_some_and(|a| crate::game::java_mods_121::events::canceled(&a))
         {

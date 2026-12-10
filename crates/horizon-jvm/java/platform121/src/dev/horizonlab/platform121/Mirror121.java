@@ -103,7 +103,7 @@ public final class Mirror121 {
         }
     }
 
-    private static sun.misc.Unsafe unsafe() {
+    static sun.misc.Unsafe unsafe() {
         try {
             Field f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
             f.setAccessible(true);
@@ -170,13 +170,23 @@ public final class Mirror121 {
                 // NeoForge's getPartEntities whenever entities in a box are asked for).
                 boolean levelMap = made instanceof Level && c.getName().startsWith("net.minecraft.")
                         && field.getType() == it.unimi.dsi.fastutil.ints.Int2ObjectMap.class;
-                if (!neo && !patched && !levelMap) continue;
+                // Collections mods' mixins add to a level and make in its constructor (Fabric
+                // API's loadedChunks, which its chunk events keep).
+                var type = field.getType();
+                boolean levelCollection = made instanceof Level
+                        && (type == java.util.Set.class || type == java.util.Map.class || type == java.util.List.class);
+                if (!neo && !patched && !levelMap && !levelCollection) continue;
                 try {
                     var unsafe = unsafe();
                     long offset = unsafe.objectFieldOffset(field);
                     if (unsafe.getObject(made, offset) != null) continue;
                     if (levelMap) {
                         unsafe.putObject(made, offset, new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>());
+                        continue;
+                    }
+                    if (levelCollection) {
+                        unsafe.putObject(made, offset, type == java.util.Set.class ? new java.util.HashSet<>()
+                                : type == java.util.Map.class ? new java.util.HashMap<>() : new java.util.ArrayList<>());
                         continue;
                     }
                     var constructor = field.getType().getDeclaredConstructor();
@@ -655,6 +665,14 @@ public final class Mirror121 {
             read.put(k, state);
         }
         return state;
+    }
+
+    /**
+     * What the block at {@code pos} reads as for the rest of this call, without it being a write:
+     * an event told before Horizon sets it (a placed block, seen as placed).
+     */
+    public static synchronized void seen(Level level, BlockPos pos, BlockState state) {
+        READS.computeIfAbsent(level, l -> new HashMap<>()).put(key(pos), state);
     }
 
     /** A heightmap's height at a column as Horizon says it (the level's bottom where it doesn't). */
