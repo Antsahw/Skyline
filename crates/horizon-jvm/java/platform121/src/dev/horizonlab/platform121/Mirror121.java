@@ -524,7 +524,7 @@ public final class Mirror121 {
         var motion = dropped.getDeltaMovement();
         emit("spawnItem", new Object[] {
             dimension(level), dropped.getX(), dropped.getY(), dropped.getZ(), motion.x, motion.y, motion.z,
-            stack.save(Registries121.provider()).toString()
+            Foreign121.out((net.minecraft.nbt.CompoundTag) stack.save(Registries121.provider()))
         });
         return true;
     }
@@ -836,7 +836,7 @@ public final class Mirror121 {
             NO_ENTITY.computeIfAbsent(level, l -> new HashSet<>()).add(key);
             return null;
         }
-        keep(level, key, entity, entity.saveWithFullMetadata(Registries121.provider()).toString());
+        keep(level, key, entity, Foreign121.out(entity.saveWithFullMetadata(Registries121.provider())));
         return entity;
     }
 
@@ -881,7 +881,7 @@ public final class Mirror121 {
 
     private static BlockEntity load(Level level, BlockPos pos, String snbt) {
         try {
-            var tag = net.minecraft.nbt.TagParser.parseTag(snbt);
+            var tag = Foreign121.in(net.minecraft.nbt.TagParser.parseTag(snbt));
             BlockEntity entity = BlockEntity.loadStatic(pos.immutable(), blockState(level, pos), tag, Registries121.provider());
             if (entity != null) {
                 entity.setLevel(level);
@@ -1007,7 +1007,7 @@ public final class Mirror121 {
     public static Object[] entityAt(String dimension, int x, int y, int z) {
         begin0();
         BlockEntity entity = level(dimension).getBlockEntity(new BlockPos(x, y, z));
-        return new Object[] {entity == null ? "" : entity.saveWithFullMetadata(Registries121.provider()).toString()};
+        return new Object[] {entity == null ? "" : Foreign121.out(entity.saveWithFullMetadata(Registries121.provider()))};
     }
 
     /** Puts a stack into slot {@code slot} of the container block entity at a position, as a mod's code does. */
@@ -1193,7 +1193,7 @@ public final class Mirror121 {
         }
         String held = after.isEmpty() ? "minecraft:air"
                 : after.getComponentsPatch().isEmpty() ? BuiltInRegistries.ITEM.getKey(after.getItem()).toString()
-                : after.save(Registries121.provider()).toString();
+                : Foreign121.out((net.minecraft.nbt.CompoundTag) after.save(Registries121.provider()));
         return new Object[] {code, held, after.getCount(), menu, title};
     }
 
@@ -1755,7 +1755,7 @@ public final class Mirror121 {
         for (int i = 0; i < given.length && i < items.size(); i++) {
             var now = items.get(i);
             if (!key(now).equals(given[i])) {
-                changed.addProperty(Integer.toString(i), now.isEmpty() ? "" : now.save(Registries121.provider()).toString());
+                changed.addProperty(Integer.toString(i), now.isEmpty() ? "" : Foreign121.out((net.minecraft.nbt.CompoundTag) now.save(Registries121.provider())));
             }
         }
         return new Object[] {open, changed.toString()};
@@ -1802,7 +1802,7 @@ public final class Mirror121 {
         }
         net.minecraft.nbt.CompoundTag tag;
         try {
-            tag = net.minecraft.nbt.TagParser.parseTag(item);
+            tag = Foreign121.in(net.minecraft.nbt.TagParser.parseTag(item));
         } catch (Exception e) {
             System.err.println("Mirror121: a stack Horizon gave didn't read: " + e);
             return net.minecraft.world.item.ItemStack.EMPTY;
@@ -1927,7 +1927,7 @@ public final class Mirror121 {
             var one = Loader121.get().hopperExtract(level, new BlockPos(x, y, z), face, anyRoom, stacks(partial));
             if (one == null) return new Object[] {Hoppers121.NO_STORAGE, ""};
             if (one.isEmpty()) return new Object[] {Hoppers121.NOTHING, ""};
-            return new Object[] {0, one.save(level.registryAccess()).toString()};
+            return new Object[] {0, Foreign121.out((net.minecraft.nbt.CompoundTag) one.save(level.registryAccess()))};
         } catch (RuntimeException | LinkageError e) {
             hopperFailed(x, y, z, e);
             return new Object[] {Hoppers121.NO_STORAGE, ""};
@@ -1999,7 +1999,7 @@ public final class Mirror121 {
             if (left == null) return new Object[] {new String[0]};
             var out = new java.util.ArrayList<String>();
             for (var item : left) {
-                if (!item.getItem().isEmpty()) out.add(item.getItem().save(level.registryAccess()).toString());
+                if (!item.getItem().isEmpty()) out.add(Foreign121.out((net.minecraft.nbt.CompoundTag) item.getItem().save(level.registryAccess())));
             }
             return new Object[] {out.toArray(new String[0])};
         } catch (RuntimeException | LinkageError e) {
@@ -2323,7 +2323,7 @@ public final class Mirror121 {
                     .create(java.util.Optional.empty());
             var out = Loader121.get().modifyLoot(id, stacks, context);
             String[] answer = new String[out.size()];
-            for (int i = 0; i < answer.length; i++) answer[i] = out.get(i).isEmpty() ? "" : out.get(i).save(level.registryAccess()).toString();
+            for (int i = 0; i < answer.length; i++) answer[i] = out.get(i).isEmpty() ? "" : Foreign121.out((net.minecraft.nbt.CompoundTag) out.get(i).save(level.registryAccess()));
             return new Object[] {answer};
         } catch (RuntimeException | LinkageError e) {
             if (LOOT_FAILED.add(table)) System.err.println("Mirror121: the loot modifiers on " + table + " failed: " + e);

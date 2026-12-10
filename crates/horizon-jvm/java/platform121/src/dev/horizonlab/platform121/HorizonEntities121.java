@@ -51,7 +51,7 @@ final class HorizonEntities121 {
                 String stack = stacks[i];
                 if (entity instanceof ItemEntity item) {
                     item.setItem(stack.isEmpty() ? ItemStack.EMPTY
-                            : ItemStack.parseOptional(Registries121.provider(), net.minecraft.nbt.TagParser.parseTag(stack)));
+                            : ItemStack.parseOptional(Registries121.provider(), Foreign121.in(net.minecraft.nbt.TagParser.parseTag(stack))));
                     stack = save(item.getItem());
                 }
                 if (!TOUCHED.containsKey(entity)) TOUCHED.put(entity, new Seen(ids[i], health, stack, x, y, z));
@@ -64,7 +64,7 @@ final class HorizonEntities121 {
     }
 
     private static String save(ItemStack stack) {
-        return stack.isEmpty() ? "" : stack.save(Registries121.provider()).toString();
+        return stack.isEmpty() ? "" : Foreign121.out((net.minecraft.nbt.CompoundTag) stack.save(Registries121.provider()));
     }
 
     /** What the mods' code did to the stand-ins this call, told to Horizon; then forgotten. */

@@ -880,6 +880,10 @@ fn neoforge_backpack_opens_and_places() {
     let dropped = &broke.2.spawned.first().expect("the broken backpack drops itself").snbt;
     assert!(dropped.contains("cobblestone"), "the drop lost the backpack's contents: {dropped}");
     ENTITIES.lock().unwrap().take();
+    // With an item this game doesn't have in it too (another runtime's mod's): the stack still
+    // reads, and the item comes back as it was.
+    let dropped = &dropped.replacen("{item:{},slot:1}", "{item:{count:1,id:\"othermod:thing\"},slot:1}", 1);
+    assert!(dropped.contains("othermod:thing"), "{dropped}");
     let again = runtime
         .use_block_in_world(
             &world,
@@ -900,6 +904,25 @@ fn neoforge_backpack_opens_and_places() {
         placed_again.iter().any(|e| e.contains("cobblestone")),
         "placed again, the backpack is empty: {again:?}"
     );
+    // Placed full, it is drawn with its own texture and, broken, drops its contents again.
+    keep_entities(&again.outcome);
+    let full = again
+        .outcome
+        .set
+        .iter()
+        .find(|s| s.state.starts_with("travelersbackpack:"))
+        .expect("placed again");
+    let mut blocks = HashMap::new();
+    blocks.insert((full.pos[0], full.pos[1], full.pos[2]), full.state.clone());
+    let with_full = Fake { blocks, sounds: Default::default() };
+    let quads = runtime.render_block_in_world(&with_full, overworld, full.pos).unwrap();
+    println!("the full backpack: {} quad(s), sprites {:?}", quads.len(), quads.iter().map(|q| &q.sprite).collect::<std::collections::BTreeSet<_>>());
+    assert!(quads.iter().any(|q| q.sprite.contains("block/backpack/standard")), "the full backpack isn't drawn with its texture");
+    let broke = runtime
+        .break_block_in_world(&with_full, player, overworld, full.pos, ("minecraft:air", 0, 0, ""), false, stance(false))
+        .unwrap();
+    println!("broke full: {broke:?}");
+    assert!(broke.2.spawned.iter().any(|s| s.snbt.contains("cobblestone") && s.snbt.contains("othermod:thing") && !s.snbt.contains("horizon_foreign")), "the full backpack's drop lost its contents: {broke:?}");
     let by_code = runtime.drawn_by_code().unwrap();
     assert!(
         by_code

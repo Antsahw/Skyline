@@ -1123,9 +1123,9 @@ impl Game<'_> {
     /// box's edit: what the listeners leave of `field` goes back to the box
     /// before the character does. Whether they cancelled the character.
     fn screen_char_canceled(&mut self, c: char) -> bool {
-        if !mod_api::__private::listened(mod_api::HookId::ScreenCharTypedPre)
-            || !self.screen_hooks_open()
-        {
+        // Not gated on a listener: native mods (JEI's search box) hook
+        // `native_screen_char_typed_pre` itself, which registers none.
+        if !self.screen_hooks_open() {
             return false;
         }
         let modifiers = super::glfw_modifiers(self.modifiers);
