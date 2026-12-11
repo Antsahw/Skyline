@@ -1347,6 +1347,12 @@ impl ModChunkGenerator for Dimension1710 {
             return;
         };
         let reverse = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.reverse.clone()).unwrap_or_default();
+        let ups: std::collections::HashSet<String> = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.forward.keys().filter(|n| n.ends_with("_up")).cloned().collect()).unwrap_or_default();
+        // The palette's blocks by name, for a door's upper half to be put on its lower one.
+        let names: Vec<String> = palette
+            .split(';')
+            .map(|key| reverse.get(key).cloned().unwrap_or_default())
+            .collect();
         let states: Vec<Option<BlockStateId>> = palette
             .split(';')
             .map(|key| {
@@ -1363,6 +1369,7 @@ impl ModChunkGenerator for Dimension1710 {
         for (column, runs) in columns.split('|').enumerate() {
             let (x, z) = ((column / 16) as i32, (column % 16) as i32);
             let mut y = 0;
+            let mut below: Option<usize> = None;
             for run in runs.split(',') {
                 let Some((index, count)) = run.split_once(':') else {
                     continue;
@@ -1370,11 +1377,22 @@ impl ModChunkGenerator for Dimension1710 {
                 let (Ok(index), Ok(count)) = (index.parse::<usize>(), count.parse::<i32>()) else {
                     continue;
                 };
-                if let Some(Some(state)) = states.get(index) {
+                let mut state = states.get(index).copied().flatten();
+                // A door's upper half over its lower one: the upper block of that shape.
+                if let (Some(low), Some(up)) = (below, names.get(index))
+                    && up.ends_with("_up")
+                    && let Some(lower) = names.get(low)
+                    && !lower.ends_with("_up")
+                    && ups.contains(&format!("{lower}_up"))
+                {
+                    state = Some(chunk.state(&format!("{lower}_up")));
+                }
+                if let Some(state) = state {
                     for dy in 0..count {
-                        chunk.set_block([pos.x * 16 + x, min_y + y + dy, pos.z * 16 + z], *state);
+                        chunk.set_block([pos.x * 16 + x, min_y + y + dy, pos.z * 16 + z], state);
                     }
                 }
+                below = Some(index);
                 y += count;
             }
         }

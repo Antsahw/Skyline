@@ -380,4 +380,4 @@ side they are on. `FORMAT` 24. Head turning, armour layers and the renderers' sc
 The runtime samples a door's icon without its world, so the upper half (metadata 8+) came out as the lower half's block.
 Each lower variant now has a `<name>_up` block with the `_upper` icon and the lower's shape; the client puts it above a
 lower half (`java1710_upper`), and when a lower half turns or opens, the upper one follows. `FORMAT` 25. A door seen only
-through the generators' chunks (a structure's door) still gets the facing-0 upper half.
+in a generated chunk also gets the upper half of the lower half below it.
