@@ -15,6 +15,7 @@ pub mod child;
 pub mod content120;
 pub mod content121;
 pub mod forge120;
+pub mod forge1710;
 pub mod mirror120;
 pub mod mirror121;
 pub mod neoforge121;

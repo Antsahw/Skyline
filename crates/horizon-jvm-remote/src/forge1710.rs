@@ -1,0 +1,274 @@
+//! Forge 1.7.10 with unmodified mods, in a JVM of its own (`docs/java-bridge-1710.md`, phase 1).
+//! The game starts as lwjgl3ify's components start it on modern Java
+//! (`tools/java_bridge/fetch1710.py` wrote them to `launch.json`: RetroFuturaBootstrap's main
+//! class, FML's tweaker, LWJGL 3), with the bridge's platform (`tools/java_bridge/build1710.sh`'s
+//! `platform1710.jar`) on its class path as a coremod loaded by name. The platform hides the
+//! window and connects back; its first call (`start`) waits for every mod to load and answers
+//! with what they registered.
+//!
+//! Forge, lwjgl3ify and the game are run as they ship, never read or shipped: the player's
+//! machine fetches them.
+
+use crate::child::{self, Log};
+use crate::peer::{Handler, Peer};
+use crate::wire::Value;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// What `Horizon1710Plugin` says it runs.
+pub const RUNTIME: &str = "dev.horizonlab.platform1710.Runtime1710";
+/// The platform's coremod, loaded by name.
+pub const PLUGIN: &str = "dev.horizonlab.platform1710.Horizon1710Plugin";
+
+/// A Java the game runs on under lwjgl3ify (17 to 25): `HORIZON_1710_JAVA_HOME`, else an
+/// installed 25, 21 or 17, else the one the Fabric runtime uses.
+pub fn find_java() -> PathBuf {
+    if let Some(home) = std::env::var_os("HORIZON_1710_JAVA_HOME") {
+        return PathBuf::from(home).join("bin").join("java");
+    }
+    for version in ["25", "21", "17"] {
+        for dir in [
+            format!("/usr/lib/jvm/java-{version}-openjdk"),
+            format!("/usr/lib/jvm/java-{version}-openjdk-amd64"),
+            format!("/usr/lib/jvm/jdk-{version}"),
+        ] {
+            let java = Path::new(&dir).join("bin").join("java");
+            if java.exists() {
+                return java;
+            }
+        }
+    }
+    crate::boot120::find_java()
+}
+
+/// `fetch1710.py`'s folder (`~/.cache/horizon-1710/10.13.4.1614`).
+pub fn default_install() -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    std::env::var_os("HORIZON_1710_CACHE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".cache/horizon-1710"))
+        .join("10.13.4.1614")
+}
+
+/// What [`start`] runs.
+pub struct Forge1710 {
+    pub java: PathBuf,
+    /// `fetch1710.py`'s folder: `launch.json`, `libraries/`, `mods/` (lwjgl3ify, UniMixins).
+    pub install: PathBuf,
+    /// The game folder: `mods/`, `config/`, the socket's folder.
+    pub game_dir: PathBuf,
+    /// `build1710.sh`'s `platform1710.jar`.
+    pub platform: PathBuf,
+    /// The mods' jars; copied into `<game_dir>/mods`, in place of the jars there before.
+    pub mods: Vec<PathBuf>,
+    pub max_heap: String,
+    pub jvm_args: Vec<String>,
+    /// How long the boot (every mod's loading) and any later call may take.
+    pub timeout: Duration,
+    pub log: Log,
+}
+
+/// `launch.json`.
+#[derive(Debug)]
+pub struct Launch {
+    pub main_class: String,
+    pub jvm_args: Vec<String>,
+    pub tweakers: Vec<String>,
+    pub class_path: Vec<PathBuf>,
+    pub mods: PathBuf,
+    pub assets: PathBuf,
+    pub asset_index: String,
+    pub minecraft: String,
+}
+
+pub fn launch(install: &Path) -> Result<Launch, String> {
+    let path = install.join("launch.json");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("{}: {e} (run tools/java_bridge/fetch1710.py)", path.display()))?;
+    parse_launch(&text)
+}
+
+pub(crate) fn parse_launch(text: &str) -> Result<Launch, String> {
+    let json: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("launch.json: {e}"))?;
+    let text_of = |k: &str| {
+        json[k]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| format!("launch.json: no {k}"))
+    };
+    let list = |k: &str| -> Vec<String> {
+        json[k]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .unwrap_or_default()
+    };
+    let mut class_path: Vec<PathBuf> = Vec::new();
+    for p in list("class_path") {
+        let p = PathBuf::from(p);
+        if !class_path.contains(&p) {
+            class_path.push(p);
+        }
+    }
+    Ok(Launch {
+        main_class: text_of("main_class")?,
+        jvm_args: list("jvm_args"),
+        tweakers: list("tweakers"),
+        class_path,
+        mods: PathBuf::from(text_of("mods")?),
+        assets: PathBuf::from(text_of("assets")?),
+        asset_index: text_of("asset_index")?,
+        minecraft: text_of("minecraft")?,
+    })
+}
+
+/// FML's tweaker and the game's own arguments (an offline player; nothing signs in).
+pub fn game_args(launch: &Launch, game_dir: &Path) -> Vec<String> {
+    let mut args = Vec::new();
+    for t in &launch.tweakers {
+        args.push("--tweakClass".into());
+        args.push(t.clone());
+    }
+    for (k, v) in [
+        ("--username", "Horizon".to_string()),
+        ("--version", launch.minecraft.clone()),
+        ("--gameDir", game_dir.display().to_string()),
+        ("--assetsDir", launch.assets.display().to_string()),
+        ("--assetIndex", launch.asset_index.clone()),
+        ("--uuid", "00000000000000000000000000000000".into()),
+        ("--accessToken", "0".into()),
+        ("--userProperties", "{}".into()),
+        ("--userType", "legacy".into()),
+    ] {
+        args.push(k.into());
+        args.push(v);
+    }
+    args
+}
+
+/// The game folder's `mods/`: lwjgl3ify's and UniMixins' jars (from the install) and the mods',
+/// in place of the jars there before.
+pub fn prepare(game_dir: &Path, install_mods: &Path, jars: &[PathBuf]) -> Result<(), String> {
+    let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let mods = game_dir.join("mods");
+    std::fs::create_dir_all(&mods).map_err(|e| io(&mods, e))?;
+    for old in std::fs::read_dir(&mods).map_err(|e| io(&mods, e))?.flatten() {
+        if old.path().extension().is_some_and(|e| e == "jar") {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+    let mut all: Vec<PathBuf> = std::fs::read_dir(install_mods)
+        .map_err(|e| io(install_mods, e))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "jar"))
+        .collect();
+    all.extend(jars.iter().cloned());
+    for jar in all {
+        let to = mods.join(jar.file_name().ok_or("a jar without a name")?);
+        std::fs::copy(&jar, &to).map_err(|e| io(&to, e))?;
+    }
+    Ok(())
+}
+
+/// The 1.7.10 runtime: the child and its calls.
+pub struct Runtime1710 {
+    pub child: child::Child,
+    pub log: Log,
+}
+
+struct Logged {
+    log: Log,
+}
+
+impl Handler for Logged {
+    fn call(&mut self, _: &mut Peer, method: &str, _: Vec<Value>) -> Result<Vec<Value>, String> {
+        Err(format!("Horizon has no {method} for 1.7.10 yet"))
+    }
+
+    fn event(&mut self, _: &mut Peer, method: &str, args: Vec<Value>) {
+        if method == "log"
+            && let Some(line) = args.first().and_then(Value::as_str)
+        {
+            (self.log)(&format!("[forge-1.7.10] {line}"));
+        }
+    }
+}
+
+impl Runtime1710 {
+    /// A call whose first answer is text.
+    pub fn call(&mut self, command: &str) -> Result<String, String> {
+        let mut handler = Logged {
+            log: self.log.clone(),
+        };
+        let answer = self
+            .child
+            .call(command, &[], &mut handler)
+            .map_err(|e| format!("{command}: {e}; its last lines:\n{}", self.child.last_lines().join("\n")))?;
+        answer
+            .first()
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| format!("{command}: no text in the answer"))
+    }
+
+    pub fn stop(&mut self) {
+        self.child.stop(Duration::from_secs(5));
+    }
+}
+
+/// Starts the game with the mods and waits for the platform to connect and every mod to load.
+/// Returns the runtime and its report (JSON: mods, blocks, items, biomes, entities).
+pub fn start(config: &Forge1710) -> Result<(Runtime1710, String), String> {
+    let launch = launch(&config.install)?;
+    prepare(&config.game_dir, &launch.mods, &config.mods)?;
+    let mut jvm_args = vec![
+        format!("-Xmx{}", config.max_heap),
+        format!("-Dfml.coreMods.load={PLUGIN}"),
+    ];
+    jvm_args.extend(launch.jvm_args.iter().cloned());
+    jvm_args.extend(config.jvm_args.iter().cloned());
+    let mut class_path = launch.class_path.clone();
+    class_path.push(config.platform.clone());
+    let child_config = child::Config {
+        name: "forge-1.7.10".into(),
+        java: config.java.clone(),
+        jvm_args,
+        class_path,
+        runtime: RUNTIME.into(),
+        main: Some((launch.main_class.clone(), game_args(&launch, &config.game_dir))),
+        runtime_args: Vec::new(),
+        dir: config.game_dir.clone(),
+        tcp: false,
+        connect_timeout: config.timeout,
+        read_timeout: Some(config.timeout),
+        log: config.log.clone(),
+        gives_up: Some(child::crash_report),
+    };
+    let child = child::spawn(&child_config)?;
+    let mut runtime = Runtime1710 {
+        child,
+        log: config.log.clone(),
+    };
+    let report = runtime.call("start")?;
+    Ok((runtime, report))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_launch_is_read_and_the_game_gets_fmls_tweaker() {
+        let launch = parse_launch(
+            r#"{"main_class":"com.gtnewhorizons.retrofuturabootstrap.MainStartOnFirstThread",
+                "jvm_args":["-Dfile.encoding=UTF-8"],"tweakers":["cpw.mods.fml.common.launcher.FMLTweaker"],
+                "class_path":["/a.jar","/b.jar","/a.jar"],"mods":"/m","assets":"/as","asset_index":"1.7.10",
+                "minecraft":"1.7.10"}"#,
+        )
+        .unwrap();
+        assert_eq!(launch.class_path.len(), 2, "a jar named twice is on the path once");
+        let args = game_args(&launch, Path::new("/g"));
+        assert_eq!(&args[..2], ["--tweakClass", "cpw.mods.fml.common.launcher.FMLTweaker"]);
+        assert!(args.windows(2).any(|w| w == ["--gameDir", "/g"]));
+    }
+}

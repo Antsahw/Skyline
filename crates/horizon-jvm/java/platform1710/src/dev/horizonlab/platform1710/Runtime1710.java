@@ -1,0 +1,172 @@
+package dev.horizonlab.platform1710;
+
+import dev.horizonlab.bridge.remote.Peer;
+import dev.horizonlab.bridge.remote.RemoteRuntime;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Horizon's calls in a Forge 1.7.10 game (docs/java-bridge-1710.md). Phase 1: `ping`, and
+ * `start`/`report`, which waits for every mod to load and tells what they brought: mods, blocks
+ * and items (registry name and numeric id), biomes, entities.
+ *
+ * Reflection throughout: FML's own classes keep their names, Minecraft's have MCP class names
+ * and SRG member names at run time (`func_`/`field_`), and the jars are obfuscated.
+ */
+final class Runtime1710 implements RemoteRuntime {
+    /** How long `start` waits for the mods to load. */
+    private static final long LOAD_WAIT_MS = 15 * 60 * 1000;
+
+    @Override
+    public Object[] call(Peer peer, String method, Object[] args) throws Exception {
+        switch (method) {
+            case "ping":
+                return new Object[] {"pong"};
+            case "start":
+            case "report":
+                waitLoaded();
+                return new Object[] {report()};
+            default:
+                throw new IllegalArgumentException("no " + method + " in the 1.7.10 runtime yet");
+        }
+    }
+
+    private static ClassLoader loader() {
+        return Runtime1710.class.getClassLoader();
+    }
+
+    private static Class<?> type(String name) throws ClassNotFoundException {
+        return Class.forName(name, true, loader());
+    }
+
+    /**
+     * Waits until FML's loader reached AVAILABLE (every mod's post-init done). The conversation
+     * starts in the coremod's constructor, before FML has made its Loader: asking for it then
+     * would make it too early (without the game's versions) and break FML, so this first waits
+     * until FML has loaded the class and set its instance, touching neither.
+     */
+    private static void waitLoaded() throws Exception {
+        long until = System.currentTimeMillis() + LOAD_WAIT_MS;
+        Method findLoaded = ClassLoader.class.getDeclaredMethod("findLoadedClass", String.class);
+        findLoaded.setAccessible(true);
+        Class<?> loaderClass;
+        while ((loaderClass = (Class<?>) findLoaded.invoke(loader(), "cpw.mods.fml.common.Loader")) == null) {
+            if (System.currentTimeMillis() > until) throw new IllegalStateException("FML never made its loader");
+            Thread.sleep(100);
+        }
+        Field made = field(loaderClass, "instance");
+        while (made.get(null) == null) {
+            if (System.currentTimeMillis() > until) throw new IllegalStateException("FML never made its loader");
+            Thread.sleep(100);
+        }
+        Class<?> stateClass = type("cpw.mods.fml.common.LoaderState");
+        Object available = enumConstant(stateClass, "AVAILABLE");
+        Object instance = made.get(null);
+        Method reached = loaderClass.getMethod("hasReachedState", stateClass);
+        while (!(Boolean) reached.invoke(instance, available)) {
+            if (System.currentTimeMillis() > until) throw new IllegalStateException("the mods didn't finish loading");
+            Thread.sleep(100);
+        }
+    }
+
+    private static Object enumConstant(Class<?> type, String name) {
+        for (Object c : type.getEnumConstants()) {
+            if (((Enum<?>) c).name().equals(name)) return c;
+        }
+        throw new IllegalArgumentException(type + " has no " + name);
+    }
+
+    static String report() throws Exception {
+        StringBuilder out = new StringBuilder("{\"loader\":\"forge-1.7.10\"");
+        out.append(",\"mods\":{");
+        Object loaderInstance = type("cpw.mods.fml.common.Loader").getMethod("instance").invoke(null);
+        List<?> mods = (List<?>) loaderInstance.getClass().getMethod("getActiveModList").invoke(loaderInstance);
+        boolean first = true;
+        for (Object mod : mods) {
+            if (!first) out.append(',');
+            first = false;
+            Class<?> c = type("cpw.mods.fml.common.ModContainer");
+            out.append(quote((String) c.getMethod("getModId").invoke(mod))).append(":{\"version\":")
+                    .append(quote(String.valueOf(c.getMethod("getVersion").invoke(mod))))
+                    .append(",\"name\":").append(quote(String.valueOf(c.getMethod("getName").invoke(mod)))).append('}');
+        }
+        out.append('}');
+        out.append(",\"blocks\":").append(registry("getBlockRegistry"));
+        out.append(",\"items\":").append(registry("getItemRegistry"));
+        out.append(",\"biomes\":").append(biomes());
+        out.append(",\"entities\":").append(entities());
+        return out.append('}').toString();
+    }
+
+    /** A registry of GameData's: [[id, "modid:name"], ...]. */
+    private static String registry(String getter) throws Exception {
+        Object registry = type("cpw.mods.fml.common.registry.GameData").getMethod(getter).invoke(null);
+        Iterable<?> all = (Iterable<?>) registry.getClass().getMethod("typeSafeIterable").invoke(registry);
+        Method getId = null, nameOf = null;
+        for (Method m : registry.getClass().getMethods()) {
+            if (m.getName().equals("getId") && m.getParameterTypes().length == 1
+                    && m.getParameterTypes()[0] == Object.class) getId = m;
+            // RegistryNamespaced.getNameForObject.
+            if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) nameOf = m;
+        }
+        StringBuilder out = new StringBuilder("[");
+        boolean first = true;
+        for (Object entry : all) {
+            Object name = nameOf == null ? null : nameOf.invoke(registry, entry);
+            int id = getId == null ? -1 : (Integer) getId.invoke(registry, entry);
+            if (!first) out.append(',');
+            first = false;
+            out.append('[').append(id).append(',').append(quote(String.valueOf(name))).append(']');
+        }
+        return out.append(']').toString();
+    }
+
+    /** BiomeGenBase.biomeList: [[id, "name"], ...]. */
+    private static String biomes() throws Exception {
+        Class<?> biome = type("net.minecraft.world.biome.BiomeGenBase");
+        Object[] list = (Object[]) field(biome, "field_76773_a").get(null);
+        Field name = field(biome, "field_76791_y"), id = field(biome, "field_76756_M");
+        StringBuilder out = new StringBuilder("[");
+        boolean first = true;
+        for (Object b : list) {
+            if (b == null) continue;
+            if (!first) out.append(',');
+            first = false;
+            out.append('[').append(id.getInt(b)).append(',').append(quote(String.valueOf(name.get(b)))).append(']');
+        }
+        return out.append(']').toString();
+    }
+
+    /** EntityList.stringToClassMapping: ["name", ...]. */
+    private static String entities() throws Exception {
+        Map<?, ?> byName = (Map<?, ?>) field(type("net.minecraft.entity.EntityList"), "field_75625_b").get(null);
+        List<String> names = new ArrayList<>();
+        for (Object k : byName.keySet()) names.add(String.valueOf(k));
+        names.sort(null);
+        StringBuilder out = new StringBuilder("[");
+        for (int i = 0; i < names.size(); i++) {
+            if (i > 0) out.append(',');
+            out.append(quote(names.get(i)));
+        }
+        return out.append(']').toString();
+    }
+
+    private static Field field(Class<?> c, String name) throws NoSuchFieldException {
+        Field f = c.getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
+    }
+
+    static String quote(String s) {
+        StringBuilder out = new StringBuilder("\"");
+        for (char c : s.toCharArray()) {
+            if (c == '"' || c == '\\') out.append('\\').append(c);
+            else if (c < 0x20) out.append(String.format("\\u%04x", (int) c));
+            else out.append(c);
+        }
+        return out.append('"').toString();
+    }
+}

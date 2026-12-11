@@ -86,8 +86,19 @@ check): Forge 10.13.4.1614 under lwjgl3ify 3.0.35 (RetroFuturaBootstrap's
   `MainStartOnFirstThread`, Forge's guava 17 over vanilla's 15); its component list is complete, so
   Forge's own `version.json` and Mojang's library list aren't read.
 
-Next in phase 1: the hidden child (`forge1710.rs`, a hidden GLFW window), the platform mod
-`horizon1710` reporting the mods' blocks, items, biomes and entities back.
+**Booted from Rust, hidden (2026-12-11).** `horizon-jvm-remote/src/forge1710.rs` starts the game
+in a child JVM from `launch.json`, with `build1710.sh`'s `platform1710.jar` on the class path as a
+coremod loaded by name (`-Dfml.coreMods.load=dev.horizonlab.platform1710.Horizon1710Plugin`).
+The coremod runs before the window exists: it makes lwjgl3ify's SDL window hidden (its
+pre-create event, `SDL.window.create.hidden`) and starts the conversation (`Child.serveInGame`).
+`start` waits until FML has made its own `Loader` (asking for it earlier breaks FML: no game
+version yet) and reached AVAILABLE, then reports mods, blocks and items (FML's registries:
+numeric id and `modid:name`), biomes and entities, all by reflection (FML's jar is obfuscated;
+names at run time are MCP classes with SRG members).
+
+`tests/forge1710.rs` with LOTR, Electrical Age and CoFHCore: boots in 34 s (Java 21, Mesa),
+17 mods, 875 blocks (693 LOTR's), 1859 items, 513 entities. Biomes: 61, vanilla's array only;
+LOTR keeps Middle-earth's in its own list (phase 7).
 
 ## Phases (each a worker round with a regress test, as before)
 
