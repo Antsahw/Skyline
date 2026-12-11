@@ -283,3 +283,10 @@ neighbours (only blocks of the same kind), ELN cables' own joins (they are tile-
 `Content1710.java` reports Forge's `getHarvestLevel(0)` as `level`; blocks of level 1 to 3 go in
 `data/minecraft/tags/block/needs_{stone,iron,diamond}_tool.json`, so a wooden pick no longer drops a diamond ore.
 `FORMAT` is 18. Not yet: silk touch and fortune drops, per-metadata levels.
+
+## Phase 22: silk touch and structures at chunk edges
+
+Blocks whose drop is not themselves give themselves to a silk touch tool (loot `alternatives` with a
+`match_tool` silk_touch condition; `FORMAT` 19). `World1710.chunk` loads the whole 3x3 ring, so populations
+from the north and west that spill into a chunk are in it (Middle-earth chunk: 19 to 41 block kinds).
+Not yet: fortune bonus drops.

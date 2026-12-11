@@ -715,11 +715,14 @@ final class World1710 {
             Class<?> w = type("net.minecraft.world.World");
             Method chunkAt = Content1710.named(w, "func_72964_e", int.class, int.class);
             chunkAt.invoke(level, cx, cz);
-            // The three chunks to the south-east too: a chunk is populated (trees, ores, the mods' structures)
-            // once they are loaded.
-            chunkAt.invoke(level, cx + 1, cz);
-            chunkAt.invoke(level, cx, cz + 1);
-            chunkAt.invoke(level, cx + 1, cz + 1);
+            // The ring around it: a chunk is populated (trees, ores, the mods' structures) once its three
+            // south-east neighbours are loaded, and the population of the chunks to the north and west spills
+            // into this one, so all of the 3x3 are loaded (a structure is not cut at this chunk's edge).
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    if (dx != 0 || dz != 0) chunkAt.invoke(level, cx + dx, cz + dz);
+                }
+            }
             List<String> palette = new ArrayList<>();
             java.util.Map<String, Integer> index = new java.util.HashMap<>();
             StringBuilder columns = new StringBuilder();
