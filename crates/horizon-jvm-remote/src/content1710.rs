@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 19;
+const FORMAT: u32 = 20;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -675,7 +675,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                     let count = d[2].as_i64().unwrap_or(1).max(1);
                     let mut entry = json!({"type": "minecraft:item", "name": item});
                     if count > 1 {
-                        entry["functions"] = json!([{"function": "minecraft:set_count", "count": count}]);
+                        entry["modifier"] = json!([{"type": "minecraft:set_count", "count": count}]);
                     }
                     vec![entry]
                 }
@@ -685,9 +685,14 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         };
         // A block whose drop is not itself (an ore, a leaf) gives itself to a silk touch tool.
         let entries = if entries.len() == 1 && entries[0]["name"] != json!(own) && !matches!(drop, Some(Value::Null)) {
-            let silk = json!({"type": "minecraft:item", "name": own, "conditions": [{"condition": "minecraft:match_tool",
-                "predicate": {"predicates": {"minecraft:enchantments": [{"enchantments": "minecraft:silk_touch", "levels": {"min": 1}}]}}}]});
-            vec![json!({"type": "minecraft:alternatives", "children": [silk, entries[0].clone()]})]
+            let silk = json!({"type": "minecraft:item", "name": own, "condition": {"type": "minecraft:match_tool",
+                "predicate": {"predicates": {"minecraft:enchantments": [{"enchantments": "minecraft:silk_touch", "levels": {"min": 1}}]}}}});
+            let mut other = entries[0].clone();
+            // An ore gives more with fortune.
+            if path.split('_').any(|w| w == "ore") && other["modifier"].is_null() {
+                other["modifier"] = json!([{"type": "minecraft:apply_bonus", "enchantment": "minecraft:fortune", "formula": "minecraft:ore_drops"}]);
+            }
+            vec![json!({"type": "minecraft:alternatives", "children": [silk, other]})]
         } else {
             entries
         };
@@ -696,7 +701,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             &format!("data/{ns}/loot_table/blocks/{path}.json"),
             &json!({"type": "minecraft:block", "pools": [{
                 "rolls": 1,
-                "conditions": [{"condition": "minecraft:survives_explosion"}],
+                "condition": {"type": "minecraft:survives_explosion"},
                 "entries": entries}]}),
         );
     }

@@ -290,3 +290,10 @@ Blocks whose drop is not themselves give themselves to a silk touch tool (loot `
 `match_tool` silk_touch condition; `FORMAT` 19). `World1710.chunk` loads the whole 3x3 ring, so populations
 from the north and west that spill into a chunk are in it (Middle-earth chunk: 19 to 41 block kinds).
 Not yet: fortune bonus drops.
+
+## Phase 23: loot tables in 26.3's shape, fortune
+
+The loot tables were written in 1.21's keys (`functions`, `conditions`, `condition`/`function` names), which
+26.3 does not read: pools and entries now have one `condition` and a `modifier` list, each `type`-keyed
+(`port-pack/carry.rs::upgrade_loot` is the reference). Ores that drop another item get `apply_bonus` fortune
+(`ore_drops`). `FORMAT` 20.
