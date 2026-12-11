@@ -123,6 +123,18 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         // A pig killed in the runtime: its drops are items lying in the world.
         if let Ok(pig) = runtime.call_with("spawn", &[Str("Pig".into()), F64(12.5), F64(66.0), F64(12.5)]) {
             if let Ok(id) = pig.parse::<i32>() {
+        if let Ok(list) = runtime.call_with("entities", &[]) {
+            for e in list.split(';').filter(|e| !e.is_empty()).take(3) {
+                let id: i32 = e.split(',').next().unwrap().parse().unwrap();
+                let m = runtime.call_with("model", &[I32(id)]).unwrap_or_default();
+                let (tex, quads) = m.split_once('|').unwrap_or(("", ""));
+                println!("world: model of {e:.30}: texture {tex}, {} vertices, first {:?}", quads.split(';').filter(|v| !v.is_empty()).count(), quads.split(';').next());
+                if let Some((d, p)) = tex.split_once(':') {
+                    let t = runtime.call_with("texture", &[Str(d.into()), Str(p.into())]).unwrap_or_default();
+                    println!("world: texture {tex}: {:?}", t.split(',').take(2).collect::<Vec<_>>());
+                }
+            }
+        }
                 for _ in 0..30 {
                     let _ = runtime.call_with("attack", &[I32(id)]);
                 }

@@ -316,38 +316,11 @@ has no biome call) and the client-side GUIs of LOTR (NPC dialogue, map) need eng
 cables look joined to each other instead of lone iron blocks. It does not read the real connections from the
 tile (an approximation). `FORMAT` 22.
 
-## Compiled
+## Phase 31: the mods' own mob models
 
-`cargo check -p horizon-client --features java-mods-dev,java-mods-120,java-mods-121,java-mods-1710` passes (the
-workspace's sources in the cloud; the only errors were two non-const statics in `java_mods_1710.rs`, fixed with
-`LazyLock`). Nothing of it has run in the game yet.
-
-## Phase 27: fences, panes and walls join solid blocks
-
-Their `*_joins` tag also lists the mod's full cubes and vanilla's planks, logs, stone, dirt and sand. `FORMAT` 23.
-
-## Phase 28: biomes of the mods' dimensions
-
-`World1710.biomes(dim, qx, qz)` gives the runtime's biome (name, temperature, rainfall) of a chunk's 4x4 quart cell.
-The level stem's `biome_source` is a registered source under the level's own id (`java_mods_1710::biome_sources`,
-installed by `native_biome_source`): one runtime call per chunk cell (kept), the 1.7.10 biome mapped to one of
-16 vanilla biomes by name (Shire, Mirkwood, Forodwaith...), else by climate. Not the mods' own biome colours.
-
-## Phase 29: what the mods say to the player
-
-The runtime player's connection (an `EmbeddedChannel`) is read: `World1710.chat()` returns the `S02PacketChat` lines
-since the last call (colour codes dropped), `say` sends one (test). The client asks every 5 ticks and puts the
-lines in the game's chat: Electrical Age's probe readings, LOTR NPC speech lines sent as chat. Tested in the cloud
-(`say` then `chat`); the client part type-checks.
-
-## Phase 30: drops of the mods' mobs
-
-`World1710.drops()` takes the items lying in the runtime's world (`name,meta,count,x,y,z`) and kills them there. The
-client asks every 10 ticks and drops the ones within 48 blocks of the player in Horizon's world; far ones are let go
-(structure generation leaves some). Cloud-tested (a killed pig's items arrive); the client part type-checks.
-
-## Startup order fix
-
-The levels the mods register (`installed_dimensions`, `native_biome_source::install`) are asked for in `game.rs` before the
-content root is made, so `dimensions()` found no mapping and Middle-earth would not have existed. `content()` is now
-made once (`OnceLock`) and `dimensions()` calls it first.
+`World1710.model(id)` walks the renderer's `ModelBase` (the `ModelRenderer` tree: rotation points, angles, boxes, quads)
+into a static mesh in the default pose, in render space, with the renderer's texture; `texture(domain, path)` reads it
+from the mods' jars as RGBA. The client (`java1710_model`, `java1710_mob_geometry`) makes the stand-in mob invisible and
+draws the mesh where it is, turned by 180 - yaw, through the same vertex pass as the 1.20.1 meshes. Both faces are drawn.
+Not done: animation (legs, head), armour/overlay layers, the renderer's scale callback, one texture per kind (NPC variants).
+Renderers without a model, or textures not in the jars, keep the stand-in.

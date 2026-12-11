@@ -701,7 +701,7 @@ impl Game<'_> {
 
     /// Where a Java model's texture is in the GUI atlas: its sprite, else the part of the Java
     /// image slot its pixels were stored in (a texture the server sent: `img:` trees).
-    fn java_sprite(&self, key: &str) -> Option<horizon_client::hud::Rect> {
+    pub(super) fn java_sprite(&self, key: &str) -> Option<horizon_client::hud::Rect> {
         let atlas = &self.gui.atlas;
         if let Some(r) = atlas.sprites.get(key) {
             return Some(*r);

@@ -45,6 +45,17 @@ static TILES: Mutex<Option<HashMap<[i32; 3], String>>> = Mutex::new(None);
 /// Positions where the runtime has a stone standing in for one of Horizon's solid blocks (so its mobs stand on the ground).
 static GROUND: std::sync::LazyLock<Mutex<std::collections::HashSet<[i32; 3]>>> = std::sync::LazyLock::new(Default::default);
 /// The runtime's mob id to the Horizon mob standing in for it.
+/// A mob's own model: its texture (the name it was stored under as an image) and its quads, `x, y, z, u, v, nx, ny, nz`
+/// per vertex in render space (facing south, feet at 0).
+struct MobModel {
+    sprite: String,
+    vertices: Vec<[f32; 8]>,
+}
+
+/// The models by what the mob is called (none: its renderer or texture could not be read), and which stand-in wears which.
+static MODELS: std::sync::LazyLock<Mutex<HashMap<String, Option<Arc<MobModel>>>>> = std::sync::LazyLock::new(Default::default);
+static WEARING: std::sync::LazyLock<Mutex<HashMap<u32, Arc<MobModel>>>> = std::sync::LazyLock::new(Default::default);
+
 static PROXIES: std::sync::LazyLock<Mutex<HashMap<i32, u32>>> = std::sync::LazyLock::new(Default::default);
 /// The mods' blocks the runtime's world has been told of, by position.
 static KNOWN: Mutex<Vec<([i32; 3], BlockStateId)>> = Mutex::new(Vec::new());
@@ -509,6 +520,14 @@ impl super::Game<'_> {
                     mob
                 }
             };
+            if !WEARING.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&mine)
+                && let Some(model) = self.java1710_model(runtime, id, f[1])
+            {
+                if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mine) {
+                    m.invisible = true;
+                }
+                WEARING.lock().unwrap_or_else(|e| e.into_inner()).insert(mine, model);
+            }
             let mut hurt = false;
             if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mine) {
                 m.previous = m.position;
@@ -536,10 +555,82 @@ impl super::Game<'_> {
             }
         }
         // Gone from the runtime: dead.
+        WEARING.lock().unwrap_or_else(|e| e.into_inner()).retain(|mob, _| proxies.values().any(|p| p == mob));
         let gone: Vec<i32> = proxies.keys().copied().filter(|k| !seen.contains(k)).collect();
         for id in gone {
             if let Some(mob) = proxies.remove(&id) {
                 self.remove_mob_now(mob, true);
+            }
+        }
+    }
+
+    /// The model of the mob `id` (called `name`), read from the runtime once per kind: its renderer's model as a mesh and
+    /// its texture as an image of this game's. None when the renderer is not one that has a model.
+    fn java1710_model(&mut self, runtime: &mut forge1710::Runtime1710, id: i32, name: &str) -> Option<Arc<MobModel>> {
+        use horizon_jvm_remote::wire::Value::{I32, Str};
+        if let Some(known) = MODELS.lock().unwrap_or_else(|e| e.into_inner()).get(name) {
+            return known.clone();
+        }
+        let made = (|| {
+            let text = runtime.call_with("model", &[I32(id)]).ok()?;
+            let (texture, quads) = text.split_once('|')?;
+            let (domain, path) = texture.split_once(':')?;
+            let image = runtime.call_with("texture", &[Str(domain.into()), Str(path.into())]).ok()?;
+            let mut parts = image.splitn(3, ',');
+            let (w, h, rgba) = (parts.next()?.parse::<u32>().ok()?, parts.next()?.parse::<u32>().ok()?, parts.next()?);
+            let sprite = format!("forge1710:{domain}:{path}");
+            let vertices: Vec<[f32; 8]> = quads
+                .split(';')
+                .filter(|v| !v.is_empty())
+                .filter_map(|v| {
+                    let n: Vec<f32> = v.split(',').filter_map(|c| c.parse().ok()).collect();
+                    (n.len() == 8).then(|| std::array::from_fn(|i| n[i]))
+                })
+                .collect();
+            if vertices.is_empty() || vertices.len() % 4 != 0 {
+                return None;
+            }
+            self.store_java_image(&serde_json::json!({"name": sprite, "width": w, "height": h, "rgba": rgba}));
+            Some(Arc::new(MobModel { sprite, vertices }))
+        })();
+        MODELS.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string(), made.clone());
+        made
+    }
+
+    /// The mods' mobs' own models, drawn where their stand-ins are (which are invisible).
+    pub(in crate::game) fn java1710_mob_geometry(&self, camera: glam::DVec3, alpha: f64, out: &mut Vec<horizon_client::mesher::Vertex>) {
+        let wearing = WEARING.lock().unwrap_or_else(|e| e.into_inner());
+        if wearing.is_empty() {
+            return;
+        }
+        for m in &self.mobs {
+            let Some(model) = wearing.get(&m.id) else {
+                continue;
+            };
+            let Some(r) = self.java_sprite(&model.sprite) else {
+                continue;
+            };
+            let at = glam::DVec3::new(
+                m.previous.x + (m.position.x - m.previous.x) * alpha,
+                m.previous.y + (m.position.y - m.previous.y) * alpha,
+                m.previous.z + (m.position.z - m.previous.z) * alpha,
+            );
+            let light = self.world.light(at.x.floor() as i32, (at.y + 0.5).floor() as i32, at.z.floor() as i32);
+            let packed = (u32::from(light >> 4) * 16) | ((u32::from(light & 15) * 16) << 8);
+            // RendererLivingEntity: rotated by 180 - yaw about the vertical.
+            let turn = glam::Mat4::from_translation((at - camera).as_vec3()) * glam::Mat4::from_rotation_y((180.0 - m.body_yaw).to_radians());
+            for v in &model.vertices {
+                let n = turn.transform_vector3(glam::Vec3::new(v[5], v[6], v[7])).normalize_or_zero();
+                let n = [n.x, n.y, n.z].map(|c| (c.clamp(-1.0, 1.0) * 127.0) as i8);
+                out.push(horizon_client::mesher::Vertex {
+                    pos: turn.transform_point3(glam::Vec3::new(v[0], v[1], v[2])).to_array(),
+                    uv: [r.u0 + (r.u1 - r.u0) * v[3], r.v0 + (r.v1 - r.v0) * v[4]],
+                    layer: 0,
+                    color: 0xFFFF_FFFF,
+                    light: packed,
+                    normal: [n[0], n[1], n[2], -127],
+                    glint_uv: [0.0, 0.0],
+                });
             }
         }
     }

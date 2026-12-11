@@ -67,6 +67,10 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.dimensions()};
             case "chunk":
                 return new Object[] {World1710.chunk(i(args, 0), i(args, 1), i(args, 2))};
+            case "model":
+                return new Object[] {World1710.model(i(args, 0))};
+            case "texture":
+                return new Object[] {World1710.texture(String.valueOf(args[0]), String.valueOf(args[1]))};
             case "drops":
                 return new Object[] {World1710.drops()};
             case "say":

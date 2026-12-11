@@ -664,6 +664,153 @@ final class World1710 {
         });
     }
 
+
+    /**
+     * The model a mob's renderer draws, as a static mesh in its default pose: `texture|x,y,z,u,v,nx,ny,nz;...` (four
+     * vertices a quad, in render space: facing south, 1 unit a block, feet at 0; the caller turns it by 180 - yaw). Empty when
+     * the renderer is not a living one or its model has no boxes.
+     */
+    static String model(int id) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> entity = type("net.minecraft.entity.Entity");
+            Object manager;
+            Class<?> managerType = type("net.minecraft.client.renderer.entity.RenderManager");
+            java.lang.reflect.Field instance = managerType.getDeclaredField("field_78727_a");
+            instance.setAccessible(true);
+            manager = instance.get(null);
+            if (manager == null) return "";
+            Class<?> render = type("net.minecraft.client.renderer.entity.Render");
+            Method find = Content1710.bySignature(managerType, render, entity);
+            Object target = null;
+            for (Object e : new ArrayList<>((List<?>) Content1710.field(world, "field_72996_f"))) {
+                if (((Number) Content1710.field(e, "field_145783_c")).intValue() == id) target = e;
+            }
+            if (target == null || find == null) return "";
+            Object renderer = find.invoke(manager, target);
+            Class<?> living = type("net.minecraft.client.renderer.entity.RendererLivingEntity");
+            if (renderer == null || !living.isInstance(renderer)) return "";
+            Object base = Content1710.field(renderer, "field_77045_g");
+            if (base == null) return "";
+            Method textureOf = Content1710.named(renderer.getClass(), "func_110775_a", entity);
+            Object location = textureOf == null ? null : textureOf.invoke(renderer, target);
+            if (location == null) return "";
+            String texture = Content1710.field(location, "field_110626_a") + ":" + Content1710.field(location, "field_110625_b");
+            List<?> all = (List<?>) Content1710.field(base, "field_78092_r");
+            java.util.Set<Object> children = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            for (Object part : all) {
+                List<?> kids = (List<?>) Content1710.field(part, "field_78805_m");
+                if (kids != null) children.addAll(kids);
+            }
+            StringBuilder out = new StringBuilder(texture).append('|');
+            double[] identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            for (Object part : all) {
+                if (!children.contains(part)) modelPart(part, identity, out);
+            }
+            return out.toString();
+        });
+    }
+
+    private static double f(Object on, String field) {
+        Object v = Content1710.field(on, field);
+        return v instanceof Number ? ((Number) v).doubleValue() : 0.0;
+    }
+
+    /** Row-major 4x4 product a * b. */
+    private static double[] mul(double[] a, double[] b) {
+        double[] r = new double[16];
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) {
+                double s = 0;
+                for (int k = 0; k < 4; k++) s += a[i * 4 + k] * b[k * 4 + j];
+                r[i * 4 + j] = s;
+            }
+        return r;
+    }
+
+    private static double[] translation(double x, double y, double z) {
+        return new double[] {1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1};
+    }
+
+    private static double[] rotation(char axis, double a) {
+        double c = Math.cos(a), s = Math.sin(a);
+        switch (axis) {
+            case 'x': return new double[] {1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0, 0, 0, 0, 1};
+            case 'y': return new double[] {c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0, 0, 0, 0, 1};
+            default: return new double[] {c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        }
+    }
+
+    /** ModelRenderer.render at scale 1/16, into render space (scale(-1,-1,1), translate(0,-1.5078125,0)). */
+    private static void modelPart(Object part, double[] parent, StringBuilder out) {
+        if (Boolean.TRUE.equals(Content1710.field(part, "field_78807_k")) || Boolean.FALSE.equals(Content1710.field(part, "field_78806_j"))) return;
+        double u = 0.0625;
+        double[] m = mul(parent, translation(f(part, "field_82906_o") * u, f(part, "field_82908_p") * u, f(part, "field_82907_q") * u));
+        m = mul(m, translation(f(part, "field_78800_c") * u, f(part, "field_78797_d") * u, f(part, "field_78798_e") * u));
+        m = mul(m, rotation('z', f(part, "field_78808_h")));
+        m = mul(m, rotation('y', f(part, "field_78796_g")));
+        m = mul(m, rotation('x', f(part, "field_78795_f")));
+        List<?> cubes = (List<?>) Content1710.field(part, "field_78804_l");
+        if (cubes != null) {
+            for (Object box : cubes) {
+                Object[] quads = (Object[]) Content1710.field(box, "field_78254_i");
+                if (quads == null) continue;
+                for (Object quad : quads) {
+                    Object[] vertices = (Object[]) Content1710.field(quad, "field_78239_a");
+                    if (vertices == null || vertices.length != 4) continue;
+                    double[][] p = new double[4][];
+                    double[][] uv = new double[4][];
+                    for (int i = 0; i < 4; i++) {
+                        Object at = Content1710.field(vertices[i], "field_78243_a");
+                        double x = f(at, "field_72450_a") * u, y = f(at, "field_72448_b") * u, z = f(at, "field_72449_c") * u;
+                        double mx = m[0] * x + m[1] * y + m[2] * z + m[3];
+                        double my = m[4] * x + m[5] * y + m[6] * z + m[7];
+                        double mz = m[8] * x + m[9] * y + m[10] * z + m[11];
+                        p[i] = new double[] {-mx, 1.5078125 - my, mz};
+                        uv[i] = new double[] {f(vertices[i], "field_78241_b"), f(vertices[i], "field_78242_c")};
+                    }
+                    double ax = p[1][0] - p[0][0], ay = p[1][1] - p[0][1], az = p[1][2] - p[0][2];
+                    double bx = p[2][0] - p[0][0], by = p[2][1] - p[0][1], bz = p[2][2] - p[0][2];
+                    double nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+                    double len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+                    if (len > 0) { nx /= len; ny /= len; nz /= len; }
+                    // Both faces: the model's culling is not known here.
+                    for (int side = 0; side < 2; side++) {
+                        for (int k = 0; k < 4; k++) {
+                            int i = side == 0 ? k : 3 - k;
+                            double sg = side == 0 ? 1 : -1;
+                            out.append(String.format(java.util.Locale.ROOT, "%.4f,%.4f,%.4f,%.5f,%.5f,%.3f,%.3f,%.3f;",
+                                    p[i][0], p[i][1], p[i][2], uv[i][0], uv[i][1], nx * sg, ny * sg, nz * sg));
+                        }
+                    }
+                }
+            }
+        }
+        List<?> kids = (List<?>) Content1710.field(part, "field_78805_m");
+        if (kids != null) for (Object kid : kids) modelPart(kid, m, out);
+    }
+
+    /** A texture from the mods' jars as `width,height,base64 of RGBA`, empty when there is none. */
+    static String texture(String domain, String path) throws Exception {
+        init();
+        try (java.io.InputStream in = Runtime1710.class.getClassLoader().getResourceAsStream("assets/" + domain + "/" + path)) {
+            if (in == null) return "";
+            java.awt.image.BufferedImage image = javax.imageio.ImageIO.read(in);
+            if (image == null) return "";
+            int w = image.getWidth(), h = image.getHeight();
+            byte[] rgba = new byte[w * h * 4];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++) {
+                    int argb = image.getRGB(x, y), o = (y * w + x) * 4;
+                    rgba[o] = (byte) (argb >> 16);
+                    rgba[o + 1] = (byte) (argb >> 8);
+                    rgba[o + 2] = (byte) argb;
+                    rgba[o + 3] = (byte) (argb >>> 24);
+                }
+            return w + "," + h + "," + java.util.Base64.getEncoder().encodeToString(rgba);
+        }
+    }
+
     /**
      * The items lying in the runtime's world (a killed mob's drops, what a machine threw out), `name,meta,count,x,y,z`
      * each, joined by `;`: they are taken out of the runtime, to be dropped in Horizon's world.

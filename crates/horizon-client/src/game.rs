@@ -5593,6 +5593,8 @@ impl Game<'_> {
         // Mobs and their projectiles (a span each).
         self.mob_geometry(camera, alpha, &mut out);
         self.java_entity_geometry(camera, alpha, &mut out);
+        #[cfg(feature = "java-mods-1710")]
+        self.java1710_mob_geometry(camera, alpha, &mut out);
         #[cfg(feature = "java-mods-120")]
         self.java120_mob_geometry(camera, alpha, &mut out);
         #[cfg(feature = "java-mods-120")]
