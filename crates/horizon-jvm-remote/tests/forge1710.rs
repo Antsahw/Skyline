@@ -148,8 +148,14 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
             assert!(r.is_ok(), "{r:?}");
         }
         for _ in 0..40 { runtime.call_with("tick", &[]).unwrap(); }
+        // A spawn egg used on a block (LOTR's egg 2 is a Hobbit).
+        runtime.call_with("set", &[I32(8), I32(69), I32(8), Str("minecraft:stone".into()), I32(0)]).unwrap();
+        let egg = runtime.call_with("useItem", &[I32(8), I32(69), I32(8), I32(1), Str("lotr:item.spawnEgg".into()), I32(2), I32(1)]);
+        println!("world: spawn egg used: {egg:?}");
+        for _ in 0..5 { runtime.call_with("tick", &[]).unwrap(); }
         let mobs = runtime.call_with("entities", &[]).unwrap();
         println!("world: entities {mobs}");
+        assert!(mobs.matches("lotr.Hobbit").count() >= 2, "the egg spawned a Hobbit: {mobs}");
         println!("world: lotr entity names {:?}", json["entities"].as_array().unwrap().iter().filter(|e| e.to_string().contains("lotr") || e.to_string().contains("LOTR")).take(8).collect::<Vec<_>>());
         assert!(mobs.contains("Pig") && mobs.contains("lotr.Hobbit"), "{mobs}");
         if let Some(id) = mobs.split(';').next().and_then(|e| e.split(',').next()).and_then(|i| i.parse::<i32>().ok()) {

@@ -259,17 +259,56 @@ final class Content1710 {
             out.append(",\"metas\":[");
             List<String> seen = new ArrayList<>();
             boolean firstMeta = true;
-            for (int meta = 0; meta < (damage instanceof Integer d && d > 0 ? 1 : 16); meta++) {
+            // The metadata values to list: 0..15, and the ones the item's own sub-item list gives (Electrical
+            // Age's components are one item with metadata in the thousands).
+            java.util.TreeSet<Integer> wanted = new java.util.TreeSet<>();
+            if (!(damage instanceof Integer d0 && d0 > 0)) for (int meta = 0; meta < 16; meta++) wanted.add(meta);
+            else wanted.add(0);
+            java.util.Set<Integer> listed = new java.util.HashSet<>();
+            try {
+                List<Object> subs = new ArrayList<>();
+                named(item, "func_150895_a", item, tabs, List.class).invoke(it, it, null, subs);
+                for (Object sub : subs) {
+                    Object m = call(named(stack, "func_77960_j"), sub);
+                    if (m instanceof Integer mi && mi >= 0 && wanted.size() < 3000) {
+                        wanted.add(mi);
+                        listed.add(mi);
+                    }
+                }
+            } catch (Throwable t) {
+                // the item lists none
+            }
+            for (int meta : wanted) {
                 String n = iconName(iconName, call(itemIcon, it, meta));
-                String key = String.valueOf(n);
+                // Listed sub-items are all kept (the recipes name them); the others only when their icon is new.
+                String key = listed.contains(meta) ? "#" + meta : String.valueOf(n);
                 if (seen.contains(key)) continue;
                 seen.add(key);
                 if (!firstMeta) out.append(',');
                 firstMeta = false;
                 Object s = newStack.newInstance(it, 1, meta);
                 Object name = call(displayName, it, s);
+                if (n == null && it.getClass().getSimpleName().contains("Spawn")) {
+                    // A spawn egg or structure spawner: "Spawn " and the entity's name, as the game names its own.
+                    Object entity = null;
+                    try {
+                        // LOTR numbers its own creatures (its spawn eggs' metadata is that number).
+                        entity = type("lotr.common.entity.LOTREntities").getMethod("getStringFromID", int.class).invoke(null, meta);
+                    } catch (Throwable t) {
+                        entity = call(named(type("net.minecraft.entity.EntityList"), "func_75617_a", int.class), null, meta);
+                    }
+                    if (entity != null) name = "Spawn " + String.valueOf(entity).replaceFirst("^[a-z]+\\.", "");
+                }
                 out.append("{\"meta\":").append(meta).append(",\"icon\":")
                         .append(n == null ? "null" : Runtime1710.quote(n));
+                if (n == null) {
+                    // No icon of its own (a spawn egg): its colours, as the game tints its two layers.
+                    Object c0 = call(named(item, "func_82790_a", stack, int.class), it, s, 0);
+                    Object c1 = call(named(item, "func_82790_a", stack, int.class), it, s, 1);
+                    if (c0 instanceof Integer && c1 instanceof Integer && !(c0.equals(16777215) && c1.equals(16777215))) {
+                        out.append(",\"tints\":[").append(c0).append(',').append(c1).append(']');
+                    }
+                }
                 if (name != null) out.append(",\"name\":").append(Runtime1710.quote(String.valueOf(name)));
                 out.append('}');
             }

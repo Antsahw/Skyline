@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 10;
+const FORMAT: u32 = 11;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -447,7 +447,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         let mut first = !variant;
         for meta in item["metas"].as_array().into_iter().flatten() {
             // A variant without an icon of its own is drawn as a stick.
-            let Some(texture) = meta["icon"].as_str().or(if variant { Some("minecraft:stick") } else { None }) else { continue };
+            let Some(texture) = meta["icon"].as_str().or(if variant || meta["tints"].is_array() { Some("minecraft:stick") } else { None }) else { continue };
             let meta_n = meta["meta"].as_i64().unwrap_or(0);
             let path = if first { name.clone() } else { format!("{name}_{meta_n}") };
             if !used_names.insert(format!("{ns}:{path}")) {
@@ -460,14 +460,28 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 let (tns, tpath) = icon(texture);
                 m.texture(&mut jars, &tns, &tpath, "item", &mut built)
             };
-            m.write(
-                &format!("assets/{ns}/models/item/{path}.json"),
-                &json!({"parent": "minecraft:item/generated", "textures": {"layer0": reference}}),
-            );
-            m.write(
-                &format!("assets/{ns}/items/{path}.json"),
-                &json!({"model": {"type": "minecraft:model", "model": format!("{ns}:item/{path}")}}),
-            );
+            let tints = meta["tints"].as_array().filter(|t| t.len() == 2 && texture == "minecraft:stick");
+            if let Some(tints) = tints {
+                // Two layers tinted by the item's colours (a spawn egg).
+                m.write(
+                    &format!("assets/{ns}/models/item/{path}.json"),
+                    &json!({"parent": "minecraft:item/generated", "textures": {"layer0": "minecraft:item/spawn_egg", "layer1": "minecraft:item/spawn_egg_overlay"}}),
+                );
+                let tint = |c: &Value| json!({"type": "minecraft:constant", "value": c.as_i64().unwrap_or(0xffffff) & 0xffffff});
+                m.write(
+                    &format!("assets/{ns}/items/{path}.json"),
+                    &json!({"model": {"type": "minecraft:model", "model": format!("{ns}:item/{path}"), "tints": [tint(&tints[0]), tint(&tints[1])]}}),
+                );
+            } else {
+                m.write(
+                    &format!("assets/{ns}/models/item/{path}.json"),
+                    &json!({"parent": "minecraft:item/generated", "textures": {"layer0": reference}}),
+                );
+                m.write(
+                    &format!("assets/{ns}/items/{path}.json"),
+                    &json!({"model": {"type": "minecraft:model", "model": format!("{ns}:item/{path}")}}),
+                );
+            }
             let mut components = serde_json::Map::new();
             let mut stack: Option<i64> = None;
             if let Some(max) = item["max"].as_i64().filter(|&m| m != 64 && m > 0) {
@@ -605,6 +619,57 @@ const VANILLA: &[(&str, i64, &str)] = &[
     ("minecraft:cooked_chicken", 0, "minecraft:cooked_chicken"),
 ];
 
+/// 1.7.10's colours by metadata (wool, glass, clay, carpet), in 26.3's names.
+const COLORS: [&str; 16] = [
+    "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown",
+    "green", "red", "black",
+];
+
+/// A vanilla item whose name 1.7.10 gave by metadata (colours, wood kinds, stone kinds) as 26.3's name, or
+/// `None` when the id and metadata are not one of those.
+fn flattened(id: &str, meta: i64) -> Option<String> {
+    let name = id.strip_prefix("minecraft:")?;
+    let color = usize::try_from(meta).ok().filter(|m| *m < 16).map(|m| COLORS[m]);
+    let woods = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak"];
+    let wood = usize::try_from(meta).ok().filter(|m| *m < 6).map(|m| woods[m]);
+    let by = |names: &[&str]| usize::try_from(meta).ok().and_then(|m| names.get(m)).map(|n| format!("minecraft:{n}"));
+    Some(match name {
+        "wool" => format!("minecraft:{}_wool", color?),
+        "carpet" => format!("minecraft:{}_carpet", color?),
+        "stained_glass" => format!("minecraft:{}_stained_glass", color?),
+        "stained_glass_pane" => format!("minecraft:{}_stained_glass_pane", color?),
+        "stained_hardened_clay" => format!("minecraft:{}_terracotta", color?),
+        "hardened_clay" => "minecraft:terracotta".into(),
+        // Dye by its own order: ink, red, green, cocoa, lapis, purple, cyan, light gray, gray, pink, lime, yellow,
+        // light blue, magenta, orange, bone meal.
+        "dye" => by(&[
+            "ink_sac", "red_dye", "green_dye", "cocoa_beans", "lapis_lazuli", "purple_dye", "cyan_dye", "light_gray_dye", "gray_dye",
+            "pink_dye", "lime_dye", "yellow_dye", "light_blue_dye", "magenta_dye", "orange_dye", "bone_meal",
+        ])?,
+        "planks" => format!("minecraft:{}_planks", wood?),
+        "sapling" => format!("minecraft:{}_sapling", wood?),
+        "wooden_slab" => format!("minecraft:{}_slab", wood?),
+        "leaves" => by(&["oak_leaves", "spruce_leaves", "birch_leaves", "jungle_leaves"])?,
+        "leaves2" => by(&["acacia_leaves", "dark_oak_leaves"])?,
+        "log" => by(&["oak_log", "spruce_log", "birch_log", "jungle_log"])?,
+        "log2" => by(&["acacia_log", "dark_oak_log"])?,
+        "stone" => by(&["stone", "granite", "polished_granite", "diorite", "polished_diorite", "andesite", "polished_andesite"])?,
+        "stonebrick" => by(&["stone_bricks", "mossy_stone_bricks", "cracked_stone_bricks", "chiseled_stone_bricks"])?,
+        "sandstone" => by(&["sandstone", "chiseled_sandstone", "cut_sandstone"])?,
+        "quartz_block" => by(&["quartz_block", "chiseled_quartz_block", "quartz_pillar"])?,
+        "sand" => by(&["sand", "red_sand"])?,
+        "dirt" => by(&["dirt", "coarse_dirt", "podzol"])?,
+        "cobblestone_wall" => by(&["cobblestone_wall", "mossy_cobblestone_wall"])?,
+        "stone_slab" => by(&["smooth_stone_slab", "sandstone_slab", "", "cobblestone_slab", "brick_slab", "stone_brick_slab", "nether_brick_slab", "quartz_slab"])
+            .filter(|n| n != "minecraft:")?,
+        "fish" => by(&["cod", "salmon", "tropical_fish", "pufferfish"])?,
+        "cooked_fished" => by(&["cooked_cod", "cooked_salmon"])?,
+        "red_flower" => by(&["poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip", "orange_tulip", "white_tulip", "pink_tulip", "oxeye_daisy"])?,
+        "golden_apple" => by(&["golden_apple", "enchanted_golden_apple"])?,
+        _ => return None,
+    })
+}
+
 /// The id a recipe names, in the new names: a mod's from `ids`, vanilla's from [`VANILLA`] or as
 /// it is when its metadata does not matter. `None` for what has no id here.
 fn recipe_id(entry: &Value, ids: &BTreeMap<(String, i64), String>) -> Option<String> {
@@ -612,6 +677,9 @@ fn recipe_id(entry: &Value, ids: &BTreeMap<(String, i64), String>) -> Option<Str
     let meta = entry[1].as_i64().unwrap_or(0);
     if id.starts_with("minecraft:") {
         let meta = if meta == 32767 { 0 } else { meta };
+        if let Some(to) = flattened(id, meta) {
+            return Some(to);
+        }
         if let Some((_, _, to)) = VANILLA.iter().find(|(i, m, _)| *i == id && (*m == meta || *m == -1)) {
             return Some((*to).into());
         }

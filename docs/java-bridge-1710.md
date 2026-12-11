@@ -224,3 +224,9 @@ It found two real errors the first build would have hit (`occludes` and `resista
 - Runtime `tileData(x,y,z)`, `setTileData(x,y,z,hex)` and `tiles()` (every loaded tile entity as `x,y,z=hex;`): the tile's own NBT (`writeToNBT`, gzip, hex). The forge1710 test saves LOTR's alloy forge tile, replaces the block, gives the data back and finds it in `tiles()`.
 - Client: every 5 s `java1710_tiles` reads `tiles()` and writes `<world>/horizon_1710_tiles.txt` when something changed; when a mod block is put in the runtime (`java1710_put`) its saved data is given back; a block that is gone from Horizon's world (or broken by the runtime) loses its entry. So chest contents and machine state survive a restart and the 8-block mirror area moving away.
 - Open: items dropped when a block with contents is broken, mod entities' data, the circuits of ELN across chunks being unloaded.
+
+## Phase 11: sub-items, spawn eggs, vanilla names (FORMAT 11, tested in the cloud, content check passes)
+
+- Items with sub-items beyond metadata 15 (Electrical Age's `sharedItem`, its 149 components) are listed through `getSubItems`: items 1460 to 4643, recipes 839 to 1246 (ELN's recipes name those sub-items).
+- Spawn eggs and structure spawners have no icon of their own: they are items (two tinted layers `spawn_egg` / `spawn_egg_overlay` with the item's colours) named "Spawn <entity>" (LOTR numbers its own creatures: `LOTREntities.getStringFromID`). A spawn egg used on a block spawns the mob in the runtime (`useItem`), and phase 8's stand-in follows it. The forge1710 test spawns a Hobbit with egg 2.
+- Recipes name vanilla items by 26.3's names for colours (wool, glass, panes, terracotta, carpet, dye), wood kinds, stone kinds, flowers, fish (`flattened`).
