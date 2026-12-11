@@ -122,6 +122,39 @@ pub(in crate::game) fn valid_shape(settings: &DimensionSettings) -> bool {
 }
 
 pub(in crate::game) fn installed_dimensions() -> Vec<ModDimension> {
+    #[allow(unused_mut)]
+    let mut dimensions = installed_api_dimensions();
+    // The dimensions of the 1.7.10 mods (Middle-earth): a level of their own, 0 to 255 high.
+    #[cfg(feature = "java-mods-1710")]
+    {
+        for (level, _) in crate::game::java_mods_1710::dimensions() {
+            let settings = DimensionSettings {
+                min_y: 0,
+                height: 256,
+                logical_height: 256,
+                generator: level.clone(),
+                ..Default::default()
+            };
+            let stem = json!({
+                "type": level,
+                "generator": {
+                    "type": settings.generator,
+                    "settings": settings.noise_settings,
+                    "biome_source": biome_source(&settings),
+                },
+            });
+            dimensions.push(ModDimension {
+                id: level,
+                stem: stem.to_string(),
+                dimension_type: dimension_type(&settings).to_string(),
+                sea_level: Some(62),
+            });
+        }
+    }
+    dimensions
+}
+
+fn installed_api_dimensions() -> Vec<ModDimension> {
     mod_api::__private::dimension_declarations()
         .into_iter()
         .map(|(id, settings)| {

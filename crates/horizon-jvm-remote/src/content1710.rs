@@ -42,6 +42,8 @@ pub struct Mapping {
     pub reverse: BTreeMap<String, String>,
     /// `registry name|metadata` of an item to Horizon's item id.
     pub items: BTreeMap<String, String>,
+    /// The dimensions the mods register: the runtime's id and name.
+    pub dimensions: Vec<(i32, String)>,
 }
 
 impl Mapping {
@@ -62,12 +64,16 @@ impl Mapping {
             .as_object()
             .map(|o| o.iter().filter_map(|(k, e)| Some((k.clone(), e.as_str()?.to_string()))).collect())
             .unwrap_or_default();
-        Some(Mapping { forward, reverse, items })
+        let dimensions = v["dimensions"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|e| Some((e[0].as_i64()? as i32, e[1].as_str()?.to_string()))).collect())
+            .unwrap_or_default();
+        Some(Mapping { forward, reverse, items, dimensions })
     }
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 5;
+const FORMAT: u32 = 6;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -124,7 +130,17 @@ pub fn make(
             "1.7.10 mods: {} block(s), {} item(s), {} recipe(s) of theirs; {} block(s) without a cube shape, {} texture(s) missing",
             built.blocks, built.items, built.recipes, built.shaped, built.missing_textures
         ));
-        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids});
+        // The dimensions the mods register (LOTR's Middle-earth): generated from the runtime as the game opens them.
+        let dimensions: Vec<Value> = runtime
+            .call("dimensions")
+            .unwrap_or_default()
+            .split(';')
+            .filter_map(|e| {
+                let (id, name) = e.split_once(',')?;
+                Some(json!([id.parse::<i64>().ok()?, name]))
+            })
+            .collect();
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)

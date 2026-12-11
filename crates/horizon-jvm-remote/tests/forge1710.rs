@@ -104,6 +104,7 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
             generated += n;
         }
         println!("world: generated {generated} mod blocks in total");
+        println!("world: dimensions {:?}", runtime.call_with("dimensions", &[]));
         // A chunk of Middle-earth (LOTR's dimension 100) and of the overworld.
         for dim in [0, 100] {
             let started = std::time::Instant::now();

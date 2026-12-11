@@ -67,6 +67,15 @@ impl ChunkAccess for Converting<'_> {
 }
 
 pub(in crate::game) fn installed_chunk_generators() -> ModChunkGenerators {
+    #[allow(unused_mut)]
+    let mut generators: ModChunkGenerators = installed_api_chunk_generators();
+    // The dimensions of the 1.7.10 mods (Middle-earth): their chunks are the runtime's.
+    #[cfg(feature = "java-mods-1710")]
+    generators.extend(crate::game::java_mods_1710::chunk_generators());
+    generators
+}
+
+fn installed_api_chunk_generators() -> ModChunkGenerators {
     mod_api::__private::chunk_generator_declarations()
         .into_iter()
         .map(|(id, stages, generator)| {

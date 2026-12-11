@@ -580,6 +580,25 @@ final class World1710 {
         });
     }
 
+    /** The dimensions the mods register (not 0, -1, 1): "id,name;..." (LOTR's Middle-earth is 100). */
+    static String dimensions() throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> manager = type("net.minecraftforge.common.DimensionManager");
+            Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+            Integer[] ids = (Integer[]) manager.getMethod("getStaticDimensionIDs").invoke(null);
+            StringBuilder out = new StringBuilder();
+            for (Integer id : ids) {
+                if (id == 0 || id == -1 || id == 1) continue;
+                Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, id);
+                Object provider = Content1710.field(level, "field_73011_w");
+                Object name = Content1710.call(Content1710.named(provider.getClass(), "func_80007_l"), provider);
+                out.append(id).append(',').append(String.valueOf(name).replace(';', ' ').replace(',', ' ')).append(';');
+            }
+            return out.toString();
+        });
+    }
+
     /** Sets one slot (0-35) of the player's inventory; `count` 0 empties it. */
     static String setSlot(int slot, String item, int meta, int count) throws Exception {
         init();

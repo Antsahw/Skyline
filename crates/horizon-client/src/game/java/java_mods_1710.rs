@@ -646,3 +646,173 @@ impl super::Game<'_> {
         }
     }
 }
+
+// ---- The mods' dimensions (LOTR's Middle-earth): their chunks are the runtime's. ----
+
+use horizon_world::worldgen::mod_generators::{ChunkAccess, ModChunkGenerator};
+
+/// The levels the mods register: Horizon's level id and the runtime's dimension id (empty until
+/// their content was made or read back).
+pub(in crate::game) fn dimensions() -> Vec<(String, i32)> {
+    let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
+    mapping
+        .as_ref()
+        .map(|m| {
+            m.dimensions
+                .iter()
+                .map(|(id, name)| (format!("{LEVEL_NAMESPACE}:{}", content1710::clean(LEVEL_NAMESPACE, name)), *id))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The namespace of the levels the 1.7.10 mods' dimensions become.
+pub(in crate::game) const LEVEL_NAMESPACE: &str = "forge1710";
+
+/// The chunk generators of those levels, by level id, for the engine's table.
+pub(in crate::game) fn chunk_generators() -> Vec<(String, std::sync::Arc<dyn ModChunkGenerator>)> {
+    dimensions()
+        .into_iter()
+        .map(|(level, dimension)| (level, std::sync::Arc::new(Dimension1710 { dimension }) as std::sync::Arc<dyn ModChunkGenerator>))
+        .collect()
+}
+
+/// A dimension of the runtime, as terrain: the chunk its provider generates.
+struct Dimension1710 {
+    dimension: i32,
+}
+
+/// 1.7.10's vanilla blocks under the names the game has them by (what the terrain is made of).
+fn vanilla_block(name: &str, meta: i64) -> &'static str {
+    match (name, meta) {
+        ("minecraft:grass", _) => "grass_block",
+        ("minecraft:dirt", 1) => "coarse_dirt",
+        ("minecraft:dirt", 2) => "podzol",
+        ("minecraft:flowing_water", _) | ("minecraft:water", _) => "water",
+        ("minecraft:flowing_lava", _) | ("minecraft:lava", _) => "lava",
+        ("minecraft:sand", 1) => "red_sand",
+        ("minecraft:stone", 1) | ("minecraft:stone", 2) => "granite",
+        ("minecraft:stone", 3) | ("minecraft:stone", 4) => "diorite",
+        ("minecraft:stone", 5) | ("minecraft:stone", 6) => "andesite",
+        ("minecraft:snow", _) => "snow_block",
+        ("minecraft:snow_layer", _) => "snow",
+        ("minecraft:log", m) | ("minecraft:log2", m) => match (name, m & 3) {
+            ("minecraft:log", 0) => "oak_log",
+            ("minecraft:log", 1) => "spruce_log",
+            ("minecraft:log", 2) => "birch_log",
+            ("minecraft:log", _) => "jungle_log",
+            (_, 0) => "acacia_log",
+            _ => "dark_oak_log",
+        },
+        ("minecraft:leaves", m) | ("minecraft:leaves2", m) => match (name, m & 3) {
+            ("minecraft:leaves", 0) => "oak_leaves",
+            ("minecraft:leaves", 1) => "spruce_leaves",
+            ("minecraft:leaves", 2) => "birch_leaves",
+            ("minecraft:leaves", _) => "jungle_leaves",
+            (_, 0) => "acacia_leaves",
+            _ => "dark_oak_leaves",
+        },
+        ("minecraft:tallgrass", 2) => "fern",
+        ("minecraft:tallgrass", _) => "short_grass",
+        ("minecraft:planks", 1) => "spruce_planks",
+        ("minecraft:planks", 2) => "birch_planks",
+        ("minecraft:planks", 3) => "jungle_planks",
+        ("minecraft:planks", _) => "oak_planks",
+        ("minecraft:stonebrick", _) => "stone_bricks",
+        ("minecraft:mossy_cobblestone", _) => "mossy_cobblestone",
+        ("minecraft:red_flower", _) => "poppy",
+        ("minecraft:yellow_flower", _) => "dandelion",
+        ("minecraft:deadbush", _) => "dead_bush",
+        ("minecraft:reeds", _) => "sugar_cane",
+        ("minecraft:clay", _) => "clay",
+        ("minecraft:ice", _) => "ice",
+        _ => match name.strip_prefix("minecraft:") {
+            // Same name in both: stone, bedrock, gravel, sandstone, cobblestone, air, ores...
+            Some("air") => "air",
+            Some("stone") => "stone",
+            Some("bedrock") => "bedrock",
+            Some("sand") => "sand",
+            Some("gravel") => "gravel",
+            Some("sandstone") => "sandstone",
+            Some("cobblestone") => "cobblestone",
+            Some("coal_ore") => "coal_ore",
+            Some("iron_ore") => "iron_ore",
+            Some("gold_ore") => "gold_ore",
+            Some("diamond_ore") => "diamond_ore",
+            Some("lapis_ore") => "lapis_ore",
+            Some("redstone_ore") => "redstone_ore",
+            Some("obsidian") => "obsidian",
+            Some("packed_ice") => "packed_ice",
+            Some("mycelium") => "mycelium",
+            Some("netherrack") => "netherrack",
+            _ => "air",
+        },
+    }
+}
+
+impl ModChunkGenerator for Dimension1710 {
+    fn build_terrain(&self, chunk: &mut dyn ChunkAccess) {
+        use horizon_jvm_remote::wire::Value::I32;
+        let pos = chunk.pos();
+        let min_y = chunk.min_y();
+        // Their code may still be starting beside the game's: this chunk waits for it.
+        let data = {
+            let mut waited = 0;
+            loop {
+                let mut guard = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(runtime) = guard.as_mut() {
+                    break runtime.call_with("chunk", &[I32(self.dimension), I32(pos.x), I32(pos.z)]);
+                }
+                drop(guard);
+                waited += 1;
+                if waited > 600 {
+                    log::warn!("1.7.10 mods: their runtime is not up; a chunk of dimension {} stays empty", self.dimension);
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        };
+        let data = match data {
+            Ok(d) => d,
+            Err(e) => {
+                log::warn!("1.7.10 mods: chunk {} {} of dimension {}: {e}", pos.x, pos.z, self.dimension);
+                return;
+            }
+        };
+        let Some((palette, columns)) = data.split_once('#') else {
+            return;
+        };
+        let reverse = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.reverse.clone()).unwrap_or_default();
+        let states: Vec<Option<BlockStateId>> = palette
+            .split(';')
+            .map(|key| {
+                let (name, meta) = key.rsplit_once('|').unwrap_or((key, "0"));
+                let meta: i64 = meta.parse().unwrap_or(0);
+                let block = match reverse.get(key) {
+                    Some(modded) => modded.clone(),
+                    None if name.starts_with("minecraft:") => vanilla_block(name, meta).to_string(),
+                    None => return None,
+                };
+                (block != "air").then(|| chunk.state(&block))
+            })
+            .collect();
+        for (column, runs) in columns.split('|').enumerate() {
+            let (x, z) = ((column / 16) as i32, (column % 16) as i32);
+            let mut y = 0;
+            for run in runs.split(',') {
+                let Some((index, count)) = run.split_once(':') else {
+                    continue;
+                };
+                let (Ok(index), Ok(count)) = (index.parse::<usize>(), count.parse::<i32>()) else {
+                    continue;
+                };
+                if let Some(Some(state)) = states.get(index) {
+                    for dy in 0..count {
+                        chunk.set_block([pos.x * 16 + x, min_y + y + dy, pos.z * 16 + z], *state);
+                    }
+                }
+                y += count;
+            }
+        }
+    }
+}
