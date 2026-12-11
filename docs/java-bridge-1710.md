@@ -315,3 +315,9 @@ has no biome call) and the client-side GUIs of LOTR (NPC dialogue, map) need eng
 `Eln:Eln.SixNode` (the cable, tile-rendered) becomes a joining cable block (`cable_joins` tag, six arms), so
 cables look joined to each other instead of lone iron blocks. It does not read the real connections from the
 tile (an approximation). `FORMAT` 22.
+
+## Compiled
+
+`cargo check -p horizon-client --features java-mods-dev,java-mods-120,java-mods-121,java-mods-1710` passes (the
+workspace's sources in the cloud; the only errors were two non-const statics in `java_mods_1710.rs`, fixed with
+`LazyLock`). Nothing of it has run in the game yet.

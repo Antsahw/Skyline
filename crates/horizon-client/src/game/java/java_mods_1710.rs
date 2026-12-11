@@ -43,9 +43,9 @@ static GENERATED: Mutex<Option<std::collections::HashSet<(i32, i32)>>> = Mutex::
 /// runtime again.
 static TILES: Mutex<Option<HashMap<[i32; 3], String>>> = Mutex::new(None);
 /// Positions where the runtime has a stone standing in for one of Horizon's solid blocks (so its mobs stand on the ground).
-static GROUND: Mutex<std::collections::HashSet<[i32; 3]>> = Mutex::new(std::collections::HashSet::new());
+static GROUND: std::sync::LazyLock<Mutex<std::collections::HashSet<[i32; 3]>>> = std::sync::LazyLock::new(Default::default);
 /// The runtime's mob id to the Horizon mob standing in for it.
-static PROXIES: Mutex<HashMap<i32, u32>> = Mutex::new(HashMap::new());
+static PROXIES: std::sync::LazyLock<Mutex<HashMap<i32, u32>>> = std::sync::LazyLock::new(Default::default);
 /// The mods' blocks the runtime's world has been told of, by position.
 static KNOWN: Mutex<Vec<([i32; 3], BlockStateId)>> = Mutex::new(Vec::new());
 
