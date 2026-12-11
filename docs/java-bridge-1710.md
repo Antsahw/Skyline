@@ -325,3 +325,10 @@ workspace's sources in the cloud; the only errors were two non-const statics in 
 ## Phase 27: fences, panes and walls join solid blocks
 
 Their `*_joins` tag also lists the mod's full cubes and vanilla's planks, logs, stone, dirt and sand. `FORMAT` 23.
+
+## Phase 28: biomes of the mods' dimensions
+
+`World1710.biomes(dim, qx, qz)` gives the runtime's biome (name, temperature, rainfall) of a chunk's 4x4 quart cell.
+The level stem's `biome_source` is a registered source under the level's own id (`java_mods_1710::biome_sources`,
+installed by `native_biome_source`): one runtime call per chunk cell (kept), the 1.7.10 biome mapped to one of
+16 vanilla biomes by name (Shire, Mirkwood, Forodwaith...), else by climate. Not the mods' own biome colours.

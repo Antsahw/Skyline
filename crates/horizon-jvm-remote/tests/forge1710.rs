@@ -117,6 +117,9 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
                 Err(e) => println!("world: dimension {dim} chunk failed: {}", &e[..e.len().min(600)]),
             }
         }
+        for (qx, qz) in [(0, 0), (400, 0), (-800, 300), (2000, 2000)] {
+            println!("world: biomes at quart {qx},{qz}: {:?}", runtime.call_with("biomes", &[I32(100), I32(qx), I32(qz)]).map(|b| b.split(';').take(3).collect::<Vec<_>>().join(" ; ")));
+        }
         let facts: serde_json::Value = serde_json::from_str(&content).unwrap();
         let gear: Vec<&serde_json::Value> = facts["items"].as_array().unwrap().iter().filter(|i| i["gear"].is_object()).collect();
         println!("world: {} items with gear, e.g. {:?}", gear.len(), gear.iter().take(6).map(|i| (i["id"].as_str(), i["gear"].to_string())).collect::<Vec<_>>());

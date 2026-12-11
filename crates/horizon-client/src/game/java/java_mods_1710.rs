@@ -1133,3 +1133,128 @@ impl ModChunkGenerator for Dimension1710 {
         }
     }
 }
+
+// ---- The mods' dimensions' biomes: the runtime's biome provider, as Horizon's biome source. ----
+
+use horizon_world::worldgen::mod_biome_sources::ModBiomeSource;
+
+/// The vanilla biomes a 1.7.10 biome becomes, in the order `Biomes1710::possible_biomes` lists them.
+const BIOMES: [&str; 16] = [
+    "minecraft:plains",
+    "minecraft:forest",
+    "minecraft:desert",
+    "minecraft:taiga",
+    "minecraft:snowy_plains",
+    "minecraft:swamp",
+    "minecraft:savanna",
+    "minecraft:jungle",
+    "minecraft:river",
+    "minecraft:ocean",
+    "minecraft:badlands",
+    "minecraft:birch_forest",
+    "minecraft:windswept_hills",
+    "minecraft:beach",
+    "minecraft:snowy_taiga",
+    "minecraft:dark_forest",
+];
+
+/// The biomes of the 4x4 quart columns of a chunk's quart cell, by dimension and the quart cell's origin.
+static BIOME_CACHE: std::sync::LazyLock<Mutex<HashMap<(i32, i32, i32), [u16; 16]>>> = std::sync::LazyLock::new(Default::default);
+
+/// A 1.7.10 biome (its name, temperature and rainfall) as an index into [`BIOMES`]: by what it is called, else by climate.
+fn biome_index(name: &str, temperature: f64, rainfall: f64) -> u16 {
+    let n = name.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
+    if has(&["ocean", "sea"]) {
+        9
+    } else if has(&["river", "lake", "water"]) {
+        8
+    } else if has(&["beach", "shore"]) {
+        13
+    } else if has(&["swamp", "marsh", "mere", "fen", "bog", "mire"]) {
+        5
+    } else if has(&["desert", "dune"]) {
+        2
+    } else if has(&["badlands", "mesa"]) {
+        10
+    } else if has(&["jungle", "tauredain", "rainforest"]) {
+        7
+    } else if has(&["savanna", "harondor", "harad"]) {
+        6
+    } else if has(&["ice", "snow", "forodwaith", "frozen", "glacier"]) {
+        4
+    } else if has(&["forochel", "taiga"]) {
+        if temperature < 0.2 { 14 } else { 3 }
+    } else if has(&["mirkwood", "dark", "fangorn", "dol guldur", "dolguldur"]) {
+        15
+    } else if has(&["birch", "lothlorien", "lorien", "wood", "forest", "eryn"]) {
+        if has(&["birch", "lothlorien", "lorien"]) { 11 } else { 1 }
+    } else if has(&["mountain", "hill", "ered", "misty", "peak", "alps", "ridge", "downs", "wold"]) {
+        12
+    } else if has(&["shire", "plain", "field", "rohan", "gondor", "anorien", "dale", "meadow", "pasture", "land"]) {
+        0
+    } else if temperature < 0.15 {
+        4
+    } else if temperature < 0.3 {
+        3
+    } else if temperature > 1.5 && rainfall < 0.2 {
+        2
+    } else if rainfall > 0.6 {
+        1
+    } else {
+        0
+    }
+}
+
+/// A dimension of the runtime as a biome source: one runtime call per chunk's quart cell, kept.
+struct Biomes1710 {
+    dimension: i32,
+    names: Vec<String>,
+}
+
+impl ModBiomeSource for Biomes1710 {
+    fn possible_biomes(&self) -> &[String] {
+        &self.names
+    }
+    fn noise_biome(&self, quart: [i32; 3], _seed: i64) -> u16 {
+        use horizon_jvm_remote::wire::Value::I32;
+        let (origin_x, origin_z) = (quart[0].div_euclid(4) * 4, quart[2].div_euclid(4) * 4);
+        let key = (self.dimension, origin_x, origin_z);
+        let slot = (quart[0] - origin_x) as usize * 4 + (quart[2] - origin_z) as usize;
+        if let Some(found) = BIOME_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return found[slot];
+        }
+        // Not asked yet: the runtime says the whole cell, and its code may still be starting (plains until it is up).
+        let said = {
+            let mut guard = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(runtime) = guard.as_mut() else {
+                return 0;
+            };
+            runtime.call_with("biomes", &[I32(self.dimension), I32(origin_x), I32(origin_z)])
+        };
+        let Ok(said) = said else {
+            return 0;
+        };
+        let mut cell = [0u16; 16];
+        for (i, entry) in said.split(';').take(16).enumerate() {
+            let mut parts = entry.split('|');
+            let name = parts.next().unwrap_or_default();
+            let temperature = parts.next().and_then(|t| t.parse().ok()).unwrap_or(0.5);
+            let rainfall = parts.next().and_then(|t| t.parse().ok()).unwrap_or(0.5);
+            cell[i] = biome_index(name, temperature, rainfall);
+        }
+        BIOME_CACHE.lock().unwrap_or_else(|e| e.into_inner()).insert(key, cell);
+        cell[slot]
+    }
+}
+
+/// The biome sources of the mods' dimensions, by the id their level stems name (the level's own id).
+pub(in crate::game) fn biome_sources() -> Vec<(String, std::sync::Arc<dyn ModBiomeSource>)> {
+    dimensions()
+        .into_iter()
+        .map(|(level, dimension)| {
+            let names = BIOMES.iter().map(|b| (*b).to_string()).collect();
+            (level, std::sync::Arc::new(Biomes1710 { dimension, names }) as std::sync::Arc<dyn ModBiomeSource>)
+        })
+        .collect()
+}

@@ -140,7 +140,8 @@ pub(in crate::game) fn installed_dimensions() -> Vec<ModDimension> {
                 "generator": {
                     "type": settings.generator,
                     "settings": settings.noise_settings,
-                    "biome_source": biome_source(&settings),
+                    // The runtime's biome provider (java_mods_1710::biome_sources), under the level's own id.
+                    "biome_source": {"type": level},
                 },
             });
             dimensions.push(ModDimension {

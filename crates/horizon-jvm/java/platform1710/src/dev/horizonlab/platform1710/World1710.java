@@ -703,6 +703,30 @@ final class World1710 {
     }
 
     /**
+     * The biomes of the 4x4 quart columns from quart (qx, qz) of dimension `dim`, `name|temperature|rainfall`
+     * each, x outer and z inner, joined by `;`.
+     */
+    static String biomes(int dim, int qx, int qz) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+            Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
+            Method at = Content1710.named(type("net.minecraft.world.World"), "func_72807_a", int.class, int.class);
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < 4; i++) {
+                for (int j = 0; j < 4; j++) {
+                    Object biome = at.invoke(level, (qx + i) * 4 + 2, (qz + j) * 4 + 2);
+                    if (out.length() > 0) out.append(';');
+                    out.append(Content1710.field(biome, "field_76791_y")).append('|')
+                        .append(Content1710.field(biome, "field_76750_F")).append('|')
+                        .append(Content1710.field(biome, "field_76751_G"));
+                }
+            }
+            return out.toString();
+        });
+    }
+
+    /**
      * The blocks of chunk (cx, cz) of dimension `dim` (its provider generates it: LOTR's Middle-earth is 100),
      * as "palette#columns": the palette is `name|meta;...`, a column is `index:run,...` from y 0 up
      * (x outer, z inner), columns joined by `|`.

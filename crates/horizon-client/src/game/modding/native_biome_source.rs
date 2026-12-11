@@ -20,7 +20,8 @@ impl ModBiomeSource for Adapter {
 }
 
 fn installed_biome_sources() -> ModBiomeSources {
-    mod_api::__private::biome_source_declarations()
+    #[allow(unused_mut)]
+    let mut sources: ModBiomeSources = mod_api::__private::biome_source_declarations()
         .into_iter()
         .map(|(id, biomes, source)| {
             (
@@ -28,7 +29,11 @@ fn installed_biome_sources() -> ModBiomeSources {
                 Arc::new(Adapter { biomes, source }) as Arc<dyn ModBiomeSource>,
             )
         })
-        .collect()
+        .collect();
+    // The 1.7.10 mods' dimensions: the runtime's biome provider.
+    #[cfg(feature = "java-mods-1710")]
+    sources.extend(crate::game::java_mods_1710::biome_sources());
+    sources
 }
 
 /// Hand the biome sources the mods registered to the engine, before any world opens.
