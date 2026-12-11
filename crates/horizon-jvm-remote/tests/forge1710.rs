@@ -99,9 +99,14 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         let items: Vec<String> = json["items"].as_array().unwrap().iter().filter_map(|b| b[1].as_str()).filter(|n| n.starts_with("Eln:")).map(str::to_string).collect();
         println!("world: eln items {}: {:?}", items.len(), &items[..items.len().min(12)]);
         if let Some(cable) = items.iter().find(|n| n.contains("SixNode") || n.contains("Cable")) {
-            let r = runtime.call_with("useItem", &[I32(20), I32(69), I32(22), I32(1), Str(cable.clone()), I32(0), I32(1)]).unwrap();
+            runtime.call_with("set", &[I32(20), I32(69), I32(22), Str("minecraft:stone".into()), I32(0)]).unwrap();
+            let r = runtime.call_with("useItem", &[I32(20), I32(69), I32(22), I32(1), Str(cable.clone()), I32(2052), I32(1)]).unwrap();
             let t = runtime.call_with("tick", &[I32(40)]).unwrap();
-            println!("world: eln {cable} placed {r}, ticks -> {t:?}");
+            let subs = runtime.call_with("subItems", &[Str(cable.clone())]).unwrap();
+            println!("world: eln subitems {}", &subs[..subs.len().min(1500)]);
+            let at = runtime.call_with("get", &[I32(20), I32(70), I32(22)]).unwrap();
+            let tile = runtime.call_with("tile", &[I32(20), I32(70), I32(22)]).unwrap();
+            println!("world: eln {cable} placed {r}, above {at:?}, tile {tile:?}, ticks -> {t:?}");
         }
         // A block with a tile entity: LOTR's alloy forge.
         if let Some(forge) = json["blocks"].as_array().unwrap().iter().filter_map(|b| b[1].as_str()).find(|n| n.contains("alloyForge")) {
@@ -110,6 +115,14 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
             println!("world: {forge} tile {t:?}");
             let t2 = runtime.call_with("tick", &[I32(20)]).unwrap();
             println!("world: forge ticked {t2:?}");
+            // Its screen: right click opens a container, its slots and a click on them.
+            let used = runtime.call_with("use", &[I32(8), I32(70), I32(8), I32(1)]).unwrap();
+            let c = runtime.call_with("container", &[]).unwrap();
+            println!("world: forge used {used}, container {}", &c[..c.len().min(500)]);
+            runtime.call_with("give", &[Str("minecraft:iron_ingot".into()), I32(0), I32(5)]).unwrap();
+            let c = runtime.call_with("container", &[]).unwrap();
+            println!("world: with an ingot given {}", &c[c.len().saturating_sub(600)..]);
+            runtime.call_with("closeContainer", &[]).unwrap();
         }
     }
     if let Some(out) = std::env::var_os("HORIZON_1710_MODS_OUT") {

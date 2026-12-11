@@ -49,6 +49,16 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.use(i(args, 0), i(args, 1), i(args, 2), i(args, 3))};
             case "useItem":
                 return new Object[] {World1710.useItem(i(args, 0), i(args, 1), i(args, 2), i(args, 3), (String) args[4], i(args, 5), i(args, 6))};
+            case "subItems":
+                return new Object[] {World1710.subItems((String) args[0])};
+            case "container":
+                return new Object[] {World1710.openContainer()};
+            case "click":
+                return new Object[] {World1710.clickSlot(i(args, 0), i(args, 1), i(args, 2))};
+            case "give":
+                return new Object[] {World1710.give((String) args[0], i(args, 1), i(args, 2))};
+            case "closeContainer":
+                return new Object[] {World1710.closeContainer()};
             case "break":
                 return new Object[] {World1710.breakBlock(i(args, 0), i(args, 1), i(args, 2))};
             default:

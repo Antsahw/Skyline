@@ -33,6 +33,7 @@ final class World1710 {
     private static Object server;
     private static Object world;
     private static Object player;
+    private static String playerError;
     private static volatile int serverTicks;
     private static final ConcurrentLinkedQueue<FutureTask<Object>> QUEUE = new ConcurrentLinkedQueue<>();
     private static final List<int[]> DIRTY = new ArrayList<>();
@@ -127,9 +128,46 @@ final class World1710 {
         for (Method m : registry.getClass().getMethods()) {
             if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) nameOf = m;
         }
-        // The player the clicks are made by.
-        Class<?> factory = type("net.minecraftforge.common.util.FakePlayerFactory");
-        player = factory.getMethod("getMinecraft", type("net.minecraft.world.WorldServer")).invoke(null, world);
+        // The player the clicks are made by: a real server-side player with a connection that goes
+        // nowhere (Forge's FakePlayer does not open screens).
+        try { onServer(() -> {
+            Class<?> profile = Class.forName("com.mojang.authlib.GameProfile", true, w.getClassLoader());
+            Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+            Class<?> serverWorld = type("net.minecraft.world.WorldServer");
+            Class<?> manager = type("net.minecraft.item.ItemStack").getClassLoader() == null ? null : type("net.minecraft.server.management.ItemInWorldManager");
+            Class<?> playerClass = type("net.minecraft.entity.player.EntityPlayerMP");
+            Constructor<?> mc = manager.getDeclaredConstructor(w);
+            mc.setAccessible(true);
+            Constructor<?> pc = playerClass.getDeclaredConstructor(serverClass, serverWorld, profile, manager);
+            pc.setAccessible(true);
+            Object gameProfile = profile.getConstructor(java.util.UUID.class, String.class)
+                    .newInstance(java.util.UUID.nameUUIDFromBytes("horizon".getBytes()), "Horizon");
+            player = pc.newInstance(server, world, gameProfile, mc.newInstance(world));
+            Class<?> network = type("net.minecraft.network.NetworkManager");
+            Constructor<?> nc = network.getDeclaredConstructor(boolean.class);
+            nc.setAccessible(true);
+            Class<?> handler = type("net.minecraft.network.NetHandlerPlayServer");
+            Constructor<?> hc = handler.getDeclaredConstructor(serverClass, network, playerClass);
+            hc.setAccessible(true);
+            Object connection = nc.newInstance(false);
+            // A channel that goes nowhere, with FML's dispatcher on it: what FML asks of a player's connection.
+            io.netty.channel.embedded.EmbeddedChannel channel = new io.netty.channel.embedded.EmbeddedChannel(new io.netty.channel.ChannelDuplexHandler());
+            Field channelField = network.getDeclaredField("field_150746_k");
+            channelField.setAccessible(true);
+            channelField.set(connection, channel);
+            Class<?> dispatcher = type("cpw.mods.fml.common.network.handshake.NetworkDispatcher");
+            Constructor<?> dc = dispatcher.getDeclaredConstructor(network);
+            dc.setAccessible(true);
+            Field key = dispatcher.getDeclaredField("FML_DISPATCHER");
+            @SuppressWarnings("unchecked")
+            io.netty.util.AttributeKey<Object> attribute = (io.netty.util.AttributeKey<Object>) key.get(null);
+            channel.attr(attribute).set(dc.newInstance(connection));
+            Object handlerInstance = hc.newInstance(server, connection, player);
+            Field playerHandler = playerClass.getDeclaredField("field_71135_a");
+            playerHandler.setAccessible(true);
+            if (playerHandler.get(player) == null) playerHandler.set(player, handlerInstance);
+            return null;
+        }); } catch (Throwable t) { playerError = String.valueOf(t) + " / " + t.getCause(); System.err.println("[horizon] player: " + playerError); }
         // Which blocks changed: IWorldAccess's block-update method (three ints).
         Class<?> access = type("net.minecraft.world.IWorldAccess");
         Object listener = Proxy.newProxyInstance(access.getClassLoader(), new Class<?>[] {access},
@@ -155,7 +193,11 @@ final class World1710 {
             return task.get(20, TimeUnit.SECONDS);
         } catch (java.util.concurrent.ExecutionException e) {
             Throwable cause = e.getCause();
-            throw cause instanceof Exception ex ? ex : new RuntimeException(cause);
+            while (cause instanceof java.lang.reflect.InvocationTargetException && cause.getCause() != null) cause = cause.getCause();
+            StringBuilder where = new StringBuilder(String.valueOf(cause));
+            StackTraceElement[] frames = cause.getStackTrace();
+            for (int i = 0; i < Math.min(frames.length, 8); i++) where.append("\n  at ").append(frames[i]);
+            throw new RuntimeException(where.toString());
         }
     }
 
@@ -237,6 +279,9 @@ final class World1710 {
             Object block = getBlock.invoke(world, x, y, z);
             Class<?> w = type("net.minecraft.world.World");
             Class<?> entityPlayer = type("net.minecraft.entity.player.EntityPlayer");
+            Field ph = player.getClass().getDeclaredField("field_71135_a");
+            ph.setAccessible(true);
+            if (ph.get(player) == null) throw new IllegalStateException("player setup: " + playerError + " handler null for " + player.getClass() + " " + System.identityHashCode(player));
             Method activated = Content1710.named(block.getClass(), "func_149727_a", w, int.class, int.class, int.class,
                     entityPlayer, int.class, float.class, float.class, float.class);
             return String.valueOf(activated.invoke(block, world, x, y, z, player, side, 0.5f, 0.5f, 0.5f));
@@ -261,6 +306,29 @@ final class World1710 {
             Method use = Content1710.named(stack, "func_77943_a", entityPlayer, w, int.class, int.class, int.class, int.class, float.class, float.class, float.class);
             Object done = use.invoke(held, player, world, x, y, z, side, 0.5f, 0.5f, 0.5f);
             return Boolean.TRUE.equals(done) ? String.valueOf(Content1710.field(held, "field_77994_a")) : "false";
+        });
+    }
+
+    /** The creative-tab variants of an item: "meta:display name;..." (`Item.getSubItems`). */
+    static String subItems(String item) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> stack = type("net.minecraft.item.ItemStack");
+            Class<?> itemType = type("net.minecraft.item.Item");
+            Class<?> tabs = type("net.minecraft.creativetab.CreativeTabs");
+            Object registry = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+            Object it = Content1710.named(registry.getClass(), "func_82594_a", String.class).invoke(registry, item);
+            if (it == null) return "";
+            Method sub = Content1710.named(itemType, "func_150895_a", itemType, tabs, List.class);
+            List<Object> list = new java.util.ArrayList<>();
+            sub.invoke(it, it, null, list);
+            StringBuilder out = new StringBuilder();
+            for (Object s : list) {
+                out.append(Content1710.call(Content1710.named(stack, "func_77960_j"), s)).append(':')
+                        .append(Content1710.call(Content1710.named(stack, "func_82833_r"), s)).append(';');
+                if (out.length() > 4000) break;
+            }
+            return out.toString();
         });
     }
 
@@ -290,6 +358,105 @@ final class World1710 {
             Object air = blockByName.invoke(null, "minecraft:air");
             setBlock.invoke(world, x, y, z, air, 0, 3);
             return out.toString();
+        });
+    }
+
+    // ---- Containers: what a block's right click opens, as slots (phase 5, without pixels first).
+
+    private static Object container() throws Exception {
+        Class<?> entityPlayer = type("net.minecraft.entity.player.EntityPlayer");
+        Object open = Content1710.field(player, "field_71070_bA");
+        Object own = Content1710.field(player, "field_71069_bz");
+        return open == own ? null : open;
+    }
+
+    private static String stackJson(Object s) throws Exception {
+        if (s == null) return "null";
+        Class<?> stack = type("net.minecraft.item.ItemStack");
+        Class<?> item = type("net.minecraft.item.Item");
+        Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+        Method itemName = null;
+        for (Method m : items.getClass().getMethods()) {
+            if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) itemName = m;
+        }
+        Object it = Content1710.call(Content1710.bySignature(stack, item), s);
+        Object damage = Content1710.call(Content1710.named(stack, "func_77960_j"), s);
+        return "[" + Runtime1710.quote(String.valueOf(itemName.invoke(items, it))) + "," + damage + ","
+                + Content1710.field(s, "field_77994_a") + "]";
+    }
+
+    /**
+     * The container the fake player has open, as JSON: its class, window id, and per slot
+     * [x, y, stack]; "null" when none is open.
+     */
+    static String openContainer() throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object c = container();
+            if (c == null) return "null";
+            List<?> slots = (List<?>) Content1710.field(c, "field_75151_b");
+            Class<?> slotType = type("net.minecraft.inventory.Slot");
+            Method getStack = Content1710.named(slotType, "func_75211_c");
+            StringBuilder out = new StringBuilder("{\"class\":").append(Runtime1710.quote(c.getClass().getName()))
+                    .append(",\"window\":").append(Content1710.field(c, "field_75152_c")).append(",\"slots\":[");
+            for (int i = 0; i < slots.size(); i++) {
+                Object slot = slots.get(i);
+                out.append(i > 0 ? "," : "").append('[').append(Content1710.field(slot, "field_75223_e")).append(',')
+                        .append(Content1710.field(slot, "field_75221_f")).append(',').append(stackJson(getStack.invoke(slot))).append(']');
+            }
+            Object held = Content1710.field(Content1710.field(player, "field_71071_by"), "field_70457_g");
+            return out.append("],\"cursor\":").append(stackJson(held)).append('}').toString();
+        });
+    }
+
+    /** `Container.slotClick(slot, button, mode)` by the fake player; then the container as [openContainer]. */
+    static String clickSlot(int slot, int button, int mode) throws Exception {
+        init();
+        onServer(() -> {
+            Object c = container();
+            if (c == null) return null;
+            Class<?> entityPlayer = type("net.minecraft.entity.player.EntityPlayer");
+            Method click = Content1710.named(c.getClass(), "func_75144_a", int.class, int.class, int.class, entityPlayer);
+            click.invoke(c, slot, button, mode, player);
+            return null;
+        });
+        return openContainer();
+    }
+
+    /** Puts a stack in the fake player's inventory (the slots of an open container show it). */
+    static String give(String item, int meta, int count) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> stack = type("net.minecraft.item.ItemStack");
+            Class<?> itemType = type("net.minecraft.item.Item");
+            Object registry = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+            Object it = Content1710.named(registry.getClass(), "func_82594_a", String.class).invoke(registry, item);
+            if (it == null) return "false";
+            Object held = stack.getConstructor(itemType, int.class, int.class).newInstance(it, count, meta);
+            Object inventory = Content1710.field(player, "field_71071_by");
+            return String.valueOf(Content1710.named(inventory.getClass(), "func_70441_a", stack).invoke(inventory, held));
+        });
+    }
+
+    /** Closes the open container (its `onContainerClosed`, as a player closing the screen). */
+    static String closeContainer() throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object c = container();
+            if (c == null) return "false";
+            Class<?> entityPlayer = type("net.minecraft.entity.player.EntityPlayer");
+            Content1710.named(c.getClass(), "func_75134_a", entityPlayer).invoke(c, player);
+            Field open = null;
+            for (Class<?> k = player.getClass(); k != null && open == null; k = k.getSuperclass()) {
+                try {
+                    open = k.getDeclaredField("field_71070_bA");
+                } catch (NoSuchFieldException e) {
+                    // the superclass
+                }
+            }
+            open.setAccessible(true);
+            open.set(player, Content1710.field(player, "field_71069_bz"));
+            return "true";
         });
     }
 

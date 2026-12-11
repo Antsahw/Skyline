@@ -112,22 +112,6 @@ declaration, recipes in 26.3's shape, `en_us.json`. Measured with LOTR + Electri
 blocks, 896 items, 271 recipes written (the rest of the 1894 name vanilla items not in the small
 rename table, or ore-dictionary groups).
 
-Phase 3, first half (2026-12-11): `java_mods_1710.rs` (feature `java-mods-1710`, on in
-`skyline_native.py`) makes these content mods from `mods-java-1.7.10/` beside `options.txt`
-(cached by the jars' stamp; Forge 1.7.10 runs once to make them, then stops) and the game loads
-them like any other. Not built or run yet. Second half: the world mirror (their code running).
-
-Phase 3, second half (2026-12-11): `platform1710`'s `World1710` makes a real `WorldClient` without a
-connection (told it is the server's side), with its own `Content1710` bounds per metadata (slabs and
-the like become partial boxes with their shape), and the calls `world`, `set`, `get`, `tile`, `tick`,
-`use`, `break`; a listener on the world tells which blocks its code changed. Cloud test: a LOTR brick
-set and read back with its metadata, its drops, LOTR's alloy forge with its tile entity ticking.
-`java_mods_1710.rs`'s `tick_java1710` keeps the runtime's world and Horizon's level together (blocks
-of the mods near the player are told to the runtime, ones that went are removed there, what their
-code changed comes back as Horizon's blocks) and `java1710_use_block` passes right clicks. Not yet:
-block entity data (a furnace's contents) either way, screens (phase 5), items used in hand,
-mobs, world generation.
-
 Left for later: the 567 blocks that are not full cubes (phase 4), vanilla icon renames (26.3 renamed
 many textures), ore dictionary as tags, metadata items beyond the listed variants, loading these
 folders into the game (phase 3, with the world mirror). Not yet checked by the game's own content
@@ -179,3 +163,16 @@ checker: building `cargo-horizon-mod` is slow, so it waits for the one build aft
 - Electrical Age (ELN), age-series/ElectricalAge on GitHub, Modrinth "electrical-age-jrddunbr-edition".
 - lwjgl3ify (GTNewHorizons/lwjgl3ify, Modrinth 2.1.15 "bump major java versions to j25"),
   RetroFuturaBootstrap (GTNewHorizons/RetroFuturaBootstrap).
+
+## Phase 5 (runtime side): containers
+
+- The player that clicks is a real `EntityPlayerMP` with a connection that goes nowhere (Netty `EmbeddedChannel` plus FML's `NetworkDispatcher`), so `onBlockActivated` -> `openGui` opens a real Container.
+- Runtime calls: `container` (class, window, slots as `[x,y,stack|null]`, cursor), `click`, `give`, `closeContainer`.
+- Checked in the cloud test: LOTR alloy forge opens `LOTRContainerAlloyForge` with its slots.
+- Still open: the Horizon-side generic container screen (client crate, not compilable in the cloud).
+
+## Phase 6 (runtime side): Electrical Age
+
+- `subItems` call lists an item's creative-tab variants (`Item.getSubItems`): `meta:name;...`. ELN items are placed by these metas (Low Voltage Cable 2052, Lamp Socket 4096, ...).
+- Checked: a Low Voltage Cable placed on a stone block becomes `Eln:Eln.SixNode|4` with its `SixNodeEntity` tile (needs a solid support block).
+- Still open: how a SixNode is drawn (it uses a tile renderer), wiring a battery, cable and lamp, and the simulator's output.
