@@ -218,7 +218,7 @@ def main():
     ap.add_argument("--release", action="store_true", help="the release profile instead of fast")
     # java-mods-dev: the 26.3 bridge runs outside the launcher with HORIZON_JAVA_MODS=1
     # (it implies java-mods); a player's build comes from the launcher, not from here.
-    ap.add_argument("--features", default="java-mods-dev,java-mods-120,java-mods-121")
+    ap.add_argument("--features", default="java-mods-dev,java-mods-120,java-mods-121,java-mods-1710")
     ap.add_argument("-j", "--jobs", help="Cargo's build jobs")
     args = ap.parse_args()
 

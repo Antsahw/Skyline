@@ -29,6 +29,70 @@ pub struct Built {
     pub missing_textures: usize,
 }
 
+/// The version of what this module writes: bump it when the content changes.
+const FORMAT: u32 = 1;
+
+/// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
+pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    FORMAT.hash(&mut hasher);
+    "1.7.10".hash(&mut hasher);
+    let mut all = jars.to_vec();
+    all.sort();
+    all.push(platform.to_path_buf());
+    for jar in &all {
+        jar.file_name().hash(&mut hasher);
+        if let Ok(meta) = std::fs::metadata(jar) {
+            meta.len().hash(&mut hasher);
+            // The platform jar is written again by every build: its size is what counts.
+            if jar != platform && let Ok(t) = meta.modified() {
+                t.hash(&mut hasher);
+            }
+        }
+    }
+    format!("{:016x}", hasher.finish())
+}
+
+fn folders(cache: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(cache.join("mods"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.join("horizon-mod.toml").is_file())
+        .collect();
+    out.sort();
+    out
+}
+
+/// The content mod folders of `config.mods` under `cache`: read back when the jars are the ones
+/// they were made from, else made now with a booted Forge 1.7.10 (which is stopped after).
+pub fn make(
+    config: &crate::forge1710::Forge1710,
+    cache: &Path,
+    log: &dyn Fn(String),
+) -> Result<Vec<PathBuf>, String> {
+    let now = stamp(&config.mods, &config.platform);
+    if std::fs::read_to_string(cache.join("stamp")).is_ok_and(|s| s.trim() == now) {
+        log(format!("1.7.10 mods: content from the cache ({})", cache.display()));
+        return Ok(folders(cache));
+    }
+    let (mut runtime, _report) = crate::forge1710::start(config)?;
+    let made = runtime.call("content").and_then(|content| {
+        let _ = std::fs::remove_dir_all(cache);
+        let built = build(&content, &config.mods, &cache.join("mods"))?;
+        log(format!(
+            "1.7.10 mods: {} block(s), {} item(s), {} recipe(s) of theirs; {} block(s) without a cube shape, {} texture(s) missing",
+            built.blocks, built.items, built.recipes, built.shaped, built.missing_textures
+        ));
+        std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
+        Ok(built.mods)
+    });
+    runtime.stop();
+    made
+}
+
 /// A name for a registry id's path: lowercase, `[a-z0-9_]`, without the `tile.`/`item.` prefix
 /// and the mod's own prefix (`Eln.ghostBlock` is `ghost_block`).
 pub fn clean(ns: &str, name: &str) -> String {

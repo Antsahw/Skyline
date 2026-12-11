@@ -163,6 +163,9 @@ java-mods-120 = ["dep:horizon-jvm-remote"]
 # Fabric 1.21.1 mods from mods-java-fabric-1.21.1/, the same way (docs/java-bridge-121.md); it
 # shares the 1.20.1 module's world glue, so it turns that on.
 java-mods-121 = ["java-mods-120"]
+# Forge 1.7.10 mods from mods-java-1.7.10/ (docs/java-bridge-1710.md): their blocks, items and recipes
+# as content mods, made by a 1.7.10 JVM of their own.
+java-mods-1710 = ["java-mods-120"]
 # Horizon's own extras over the vanilla game, for a fork that wants them out (docs/forking.md):
 # cosmetics and emotes, the "Horizon player" presence, the official server added to
 # the server list, the Horizon Settings and Mods pages and Play with Friends. Players always get
