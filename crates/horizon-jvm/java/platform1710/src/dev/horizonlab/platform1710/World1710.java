@@ -865,6 +865,22 @@ final class World1710 {
         });
     }
 
+    /** Takes entity `id` out of the runtime's world (a mob left far behind). */
+    static String despawn(int id) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(world, id);
+            if (e == null) return "false";
+            java.lang.reflect.Field dead = null;
+            for (Class<?> k = e.getClass(); k != null && dead == null; k = k.getSuperclass()) {
+                try { dead = k.getDeclaredField("field_70128_L"); } catch (NoSuchFieldException x) { }
+            }
+            dead.setAccessible(true);
+            dead.set(e, true);
+            return "true";
+        });
+    }
+
     /** The player right-clicks entity `id` (a trader, a pet): whether the mod used the click. */
     static String interact(int id) throws Exception {
         init();
@@ -900,6 +916,41 @@ final class World1710 {
      * What the mods said to the player since the last call: the chat lines (`S02PacketChat`), one per line
      * (a probe's reading, a trader's words); every other packet is dropped.
      */
+    /**
+     * What a biome spawns at a block of dimension `dim`: `c|name|weight;m|name|weight`, c creatures (animals) and m monsters,
+     * the names those `spawn` takes.
+     */
+    static String spawnable(int dim, int x, int z) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+            Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
+            Method at = Content1710.named(type("net.minecraft.world.World"), "func_72807_a", int.class, int.class);
+            Object biome = at.invoke(level, x, z);
+            Class<?> kind = type("net.minecraft.entity.EnumCreatureType");
+            Method list = Content1710.named(type("net.minecraft.world.biome.BiomeGenBase"), "func_76747_a", kind);
+            java.util.Map<?, ?> names = (java.util.Map<?, ?>) staticField(type("net.minecraft.entity.EntityList"), "field_75626_c");
+            StringBuilder out = new StringBuilder();
+            for (String t : new String[] {"creature", "monster"}) {
+                Object type = null;
+                for (Object c : kind.getEnumConstants()) if (c.toString().equals(t)) type = c;
+                for (Object entry : (List<?>) list.invoke(biome, type)) {
+                    Object name = names == null ? null : names.get(Content1710.field(entry, "field_76300_b"));
+                    if (name == null) continue;
+                    if (out.length() > 0) out.append(';');
+                    out.append(t.charAt(0)).append('|').append(name).append('|').append(Content1710.field(entry, "field_76292_a"));
+                }
+            }
+            return out.toString();
+        });
+    }
+
+    private static Object staticField(Class<?> c, String name) throws Exception {
+        java.lang.reflect.Field f = c.getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(null);
+    }
+
     /** Says `text` to the runtime's player (what the chat capture is tested with). */
     static String say(String text) throws Exception {
         init();

@@ -204,7 +204,7 @@ To do, in order of how many mods hit them:
 
 - Runtime calls: `entities` (`id,name,x,y,z,yaw,pitch,health,width,height;` of the living non-player entities of the world), `spawn(name,x,y,z)` (FML entity name, `lotr.Hobbit`; "" if unknown), `attack(id)` (the player hits it; health after). The forge1710 test spawns Pig, Zombie and `lotr.Hobbit`, ticks, reads them and hits one.
 - Client (`java1710_mobs`, every 2 ticks): each runtime mob has a Horizon mob with no AI, no gravity, silent and health 1000 as its stand-in (villager for narrow humanoids, cow for wide, chicken for small, else pig). It follows position and facing; a health drop is forwarded as `attack` and the stand-in is removed when the runtime mob is dead or gone.
-- Mobs come from spawn eggs (a mod item used on a block goes through `useItem`, which now spawns it in the runtime at the mirrored position), not yet from natural spawning.
+- Mobs come from spawn eggs and from natural spawning (phase 32).
 - Open: the mods' own models and textures (the stand-ins look like vanilla mobs), mob AI is the mods' (runs in the runtime only where the blocks are mirrored, 8 blocks around the player), drops, damage from the held weapon, mobs in mod dimensions.
 
 ## Phase 9: weapons, tools and armour (FORMAT 9, tested in the cloud)
@@ -324,3 +324,10 @@ from the mods' jars as RGBA. The client (`java1710_model`, `java1710_mob_geometr
 draws the mesh where it is, turned by 180 - yaw, through the same vertex pass as the 1.20.1 meshes. Both faces are drawn.
 Not done: animation (legs, head), armour/overlay layers, the renderer's scale callback, one texture per kind (NPC variants).
 Renderers without a model, or textures not in the jars, keep the stand-in.
+
+## Phase 32: natural spawning
+
+Every 5 s, in the dimensions the mods add, `java1710_spawn` picks a spot 20–40 blocks from the player on the surface,
+asks `World1710.spawnable` (the biome's creature and monster lists, with weights) and spawns animals by day and
+monsters in the dark through `spawn`, up to 12 mods' mobs at a time. Mobs more than 96 blocks away are removed
+(`despawn`). The biome lists are the runtime's, so they follow the mods' biomes.

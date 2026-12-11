@@ -313,6 +313,10 @@ impl super::Game<'_> {
                 }
             }
         }
+        // New mobs where their biomes spawn them.
+        if self.world.game_time % 100 == 37 {
+            self.java1710_spawn(runtime);
+        }
         // Their mobs.
         if self.world.game_time % 2 == 0 {
             self.java1710_mobs(runtime, link);
@@ -561,6 +565,83 @@ impl super::Game<'_> {
             if let Some(mob) = proxies.remove(&id) {
                 self.remove_mob_now(mob, true);
             }
+        }
+    }
+
+    /// Natural spawning: now and then a mob their biome spawns (animals by day, monsters in the dark) a little way from the
+    /// player, in the dimensions the mods add (Horizon's own overworld has its mobs), up to a few at a time.
+    fn java1710_spawn(&mut self, runtime: &mut forge1710::Runtime1710) {
+        use horizon_jvm_remote::wire::Value::{F64, I32, Str};
+        static SEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+        let time = self.world.game_time as u64;
+        let mut next = || {
+            let mut x = SEED.load(std::sync::atomic::Ordering::Relaxed) ^ time;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            SEED.store(x, std::sync::atomic::Ordering::Relaxed);
+            x
+        };
+        let Some((px, py, pz)) = self.player.as_ref().map(|p| (p.position.x, p.position.y, p.position.z)) else {
+            return;
+        };
+        let level = self.dim.id().to_string();
+        let Some(dim) = dimensions().into_iter().find(|(l, _)| *l == level).map(|(_, d)| d) else {
+            return;
+        };
+        // Left far behind: let go.
+        let far: Vec<(i32, u32)> = PROXIES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter_map(|(&id, &mob)| {
+                let m = self.mobs.iter().find(|m| m.id == mob)?;
+                ((m.position.x - px).powi(2) + (m.position.z - pz).powi(2) > 96.0 * 96.0).then_some((id, mob))
+            })
+            .collect();
+        for (id, mob) in far {
+            let _ = runtime.call_with("despawn", &[I32(id)]);
+            self.remove_mob_now(mob, true);
+            PROXIES.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        }
+        if PROXIES.lock().unwrap_or_else(|e| e.into_inner()).len() >= 12 {
+            return;
+        }
+        let angle = (next() % 3600) as f64 / 3600.0 * std::f64::consts::TAU;
+        let distance = 20.0 + (next() % 20) as f64;
+        let x = (px + angle.cos() * distance).floor() as i32;
+        let z = (pz + angle.sin() * distance).floor() as i32;
+        if !self.world.loaded(x, z) {
+            return;
+        }
+        let top = py.floor() as i32 + 16;
+        let Some(y) = (top - 32..=top).rev().find(|&y| self.world.block(x, y, z).0 != 0 && self.world.block(x, y + 1, z).0 == 0 && self.world.block(x, y + 2, z).0 == 0) else {
+            return;
+        };
+        let light = self.world.light(x, y + 1, z);
+        let dark = (light >> 4).max(light & 15) <= 7;
+        let Ok(list) = runtime.call_with("spawnable", &[I32(dim), I32(x), I32(z)]) else {
+            return;
+        };
+        let wanted = if dark { 'm' } else { 'c' };
+        let choices: Vec<(&str, u64)> = list
+            .split(';')
+            .filter_map(|e| {
+                let f: Vec<&str> = e.split('|').collect();
+                (f.len() == 3 && f[0].starts_with(wanted)).then(|| (f[1], f[2].parse().unwrap_or(1)))
+            })
+            .collect();
+        let total: u64 = choices.iter().map(|c| c.1).sum();
+        if total == 0 {
+            return;
+        }
+        let mut roll = next() % total;
+        for (name, weight) in choices {
+            if roll < weight {
+                let _ = runtime.call_with("spawn", &[Str(name.into()), F64(x as f64 + 0.5), F64(y as f64 + 1.0), F64(z as f64 + 0.5)]);
+                return;
+            }
+            roll -= weight;
         }
     }
 

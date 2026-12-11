@@ -120,6 +120,14 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         for (qx, qz) in [(0, 0), (400, 0), (-800, 300), (2000, 2000)] {
             println!("world: biomes at quart {qx},{qz}: {:?}", runtime.call_with("biomes", &[I32(100), I32(qx), I32(qz)]).map(|b| b.split(';').take(3).collect::<Vec<_>>().join(" ; ")));
         }
+        println!("world: spawnable {:?} / {:?}", runtime.call_with("spawnable", &[I32(0), I32(8), I32(8)]), runtime.call_with("spawnable", &[I32(100), I32(1000), I32(1000)]));
+        if let Ok(cow) = runtime.call_with("spawn", &[Str("Cow".into()), F64(14.5), F64(66.0), F64(14.5)]) {
+            if let Ok(id) = cow.parse::<i32>() {
+                println!("world: despawn {:?}", runtime.call_with("despawn", &[I32(id)]));
+                let _ = runtime.call_with("tick", &[I32(2)]);
+                println!("world: cow gone {}", !runtime.call_with("entities", &[]).unwrap_or_default().contains(&format!("{id},")));
+            }
+        }
         // A pig killed in the runtime: its drops are items lying in the world.
         if let Ok(pig) = runtime.call_with("spawn", &[Str("Pig".into()), F64(12.5), F64(66.0), F64(12.5)]) {
             if let Ok(id) = pig.parse::<i32>() {
