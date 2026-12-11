@@ -169,7 +169,8 @@ checker: building `cargo-horizon-mod` is slow, so it waits for the one build aft
 - The player that clicks is a real `EntityPlayerMP` with a connection that goes nowhere (Netty `EmbeddedChannel` plus FML's `NetworkDispatcher`), so `onBlockActivated` -> `openGui` opens a real Container.
 - Runtime calls: `container` (class, window, slots as `[x,y,stack|null]`, cursor), `click`, `give`, `closeContainer`.
 - Checked in the cloud test: LOTR alloy forge opens `LOTRContainerAlloyForge` with its slots.
-- Still open: the Horizon-side generic container screen (client crate, not compilable in the cloud).
+- Client side (written, not yet compiled): `java_mods_1710.rs` turns the container JSON into frames for the game's mod-screen renderer (panel, slots, items, cursor stack); clicks go to `click` (shift = quick move); the player's inventory goes into the runtime player on open (`setSlot`) and comes back on close (`inventory`). Items are mapped through `mapping.json`'s `items` (`name|meta` to Horizon id; FORMAT 3).
+- Still open: the mods' own backgrounds and labels (the panel is plain), progress bars and other widgets, vanilla items whose 1.7.10 names differ from 26.3's.
 
 ## Phase 6 (runtime side): Electrical Age
 
@@ -177,3 +178,17 @@ checker: building `cargo-horizon-mod` is slow, so it waits for the one build aft
 - Checked: a Low Voltage Cable placed on a stone block becomes `Eln:Eln.SixNode|4` with its `SixNodeEntity` tile (needs a solid support block).
 - Still open: how a SixNode is drawn (it uses a tile renderer), wiring a battery, cable and lamp, and the simulator's output.
 - Checked: a Voltage Source (192) and two Low Voltage Cables placed in a row, 200 server ticks, no errors. What the simulation computes is not read out yet.
+
+
+## Roadmap: what common mods need for full support (not edge cases)
+
+Done in the runtime (cloud-tested): blocks with metadata, items, recipes, placing and breaking with drops, right click (`onBlockActivated`), containers with slot clicks, tile entities existing and ticking, the integrated server running the mods' tick/server events.
+
+To do, in order of how many mods hit them:
+1. Block shapes: stairs, slabs, fences, doors, panes and other multi-box blocks (now only cubes, one partial box and crosses).
+2. Items used in hand (`onItemRightClick`, tools mining speed, food), and armour/tools stats.
+3. Tile entity data sync and tile renderers (chests, signs, ELN's cables).
+4. World generation (`IWorldGenerator`) for ores and structures.
+5. Entities and mobs (spawning, AI, drops), then NPCs.
+6. Dimensions/world types (LOTR's Middle-earth), then biomes.
+7. Config GUI, key bindings, sounds, particles.
