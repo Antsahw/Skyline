@@ -1,0 +1,266 @@
+package dev.horizonlab.platform1710;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * What the mods' blocks and items look like, for the content carry-over: per block and metadata
+ * value the icon of each face, the name, hardness, light and shape class; per item the icon, name
+ * and sizes. 1.7.10's names are SRG, so a member is found by its signature where it is not
+ * certain, and a member that is missing leaves its number out.
+ */
+final class Content1710 {
+    private Content1710() {}
+
+    private static Class<?> type(String name) throws ClassNotFoundException {
+        return Class.forName(name, false, Runtime1710.class.getClassLoader());
+    }
+
+    private static Method named(Class<?> c, String name, Class<?>... params) {
+        for (Class<?> k = c; k != null; k = k.getSuperclass()) {
+            try {
+                Method m = k.getDeclaredMethod(name, params);
+                m.setAccessible(true);
+                return m;
+            } catch (NoSuchMethodException e) {
+                // the superclass
+            }
+        }
+        return null;
+    }
+
+    private static Method bySignature(Class<?> c, Class<?> result, Class<?>... params) {
+        for (Class<?> k = c; k != null; k = k.getSuperclass()) {
+            for (Method m : k.getDeclaredMethods()) {
+                if (m.getReturnType() == result && java.util.Arrays.equals(m.getParameterTypes(), params)
+                        && !java.lang.reflect.Modifier.isStatic(m.getModifiers())) {
+                    m.setAccessible(true);
+                    return m;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Object call(Method m, Object on, Object... args) {
+        if (m == null) return null;
+        try {
+            return m.invoke(on, args);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Object field(Object on, String name) {
+        for (Class<?> k = on.getClass(); k != null; k = k.getSuperclass()) {
+            try {
+                java.lang.reflect.Field f = k.getDeclaredField(name);
+                f.setAccessible(true);
+                return f.get(on);
+            } catch (Throwable t) {
+                // the superclass
+            }
+        }
+        return null;
+    }
+
+    private static String iconName(Method iconName, Object icon) {
+        Object name = icon == null ? null : call(iconName, icon);
+        return name == null ? null : String.valueOf(name);
+    }
+
+    private static List<Object[]> registry(String getter) throws Exception {
+        Object registry = type("cpw.mods.fml.common.registry.GameData").getMethod(getter).invoke(null);
+        Iterable<?> all = (Iterable<?>) registry.getClass().getMethod("typeSafeIterable").invoke(registry);
+        Method nameOf = null;
+        for (Method m : registry.getClass().getMethods()) {
+            if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) nameOf = m;
+        }
+        List<Object[]> out = new ArrayList<>();
+        for (Object entry : all) out.add(new Object[] {nameOf.invoke(registry, entry), entry});
+        return out;
+    }
+
+    static String content() throws Exception {
+        Class<?> block = type("net.minecraft.block.Block");
+        Class<?> item = type("net.minecraft.item.Item");
+        Class<?> icon = type("net.minecraft.util.IIcon");
+        Class<?> stack = type("net.minecraft.item.ItemStack");
+        Method iconName = named(icon, "func_94215_i");
+        Method blockIcon = bySignature(block, icon, int.class, int.class);
+        Method itemIcon = bySignature(item, icon, int.class);
+        Method light = named(block, "func_149750_m");
+        Method opaque = named(block, "func_149662_c");
+        Method renderType = named(block, "func_149645_b");
+        Method fullCube = named(block, "func_149686_d");
+        Method displayName = bySignature(item, String.class, stack);
+        Constructor<?> newStack = stack.getConstructor(item, int.class, int.class);
+        Method itemOf = named(item, "func_150898_a", block);
+        StringBuilder out = new StringBuilder("{\"blocks\":[");
+        boolean firstBlock = true;
+        for (Object[] entry : registry("getBlockRegistry")) {
+            String id = String.valueOf(entry[0]);
+            if (id.startsWith("minecraft:")) continue;
+            Object b = entry[1];
+            Object asItem = itemOf == null ? null : call(itemOf, null, b);
+            if (!firstBlock) out.append(',');
+            firstBlock = false;
+            out.append("{\"id\":").append(Runtime1710.quote(id));
+            Object hardness = field(b, "field_149782_v"), resistance = field(b, "field_149781_w");
+            if (hardness instanceof Float h && Float.isFinite(h)) out.append(",\"hardness\":").append(hardness);
+            if (resistance instanceof Float r2 && Float.isFinite(r2)) out.append(",\"resistance\":").append(resistance);
+            Object l = call(light, b);
+            if (l != null) out.append(",\"light\":").append(l);
+            Object o = call(opaque, b);
+            if (o != null) out.append(",\"opaque\":").append(o);
+            Object f = call(fullCube, b);
+            if (f != null) out.append(",\"full\":").append(f);
+            Object r = call(renderType, b);
+            if (r != null) out.append(",\"render\":").append(r);
+            out.append(",\"class\":").append(Runtime1710.quote(b.getClass().getName()));
+            out.append(",\"metas\":[");
+            List<String> seen = new ArrayList<>();
+            boolean firstMeta = true;
+            for (int meta = 0; meta < 16; meta++) {
+                StringBuilder faces = new StringBuilder("[");
+                for (int side = 0; side < 6; side++) {
+                    String n = iconName(iconName, call(blockIcon, b, side, meta));
+                    faces.append(side > 0 ? "," : "").append(n == null ? "null" : Runtime1710.quote(n));
+                }
+                faces.append(']');
+                if (seen.contains(faces.toString())) continue;
+                seen.add(faces.toString());
+                if (!firstMeta) out.append(',');
+                firstMeta = false;
+                String name = null;
+                if (asItem != null) {
+                    Object s = newStack.newInstance(asItem, 1, meta);
+                    Object n = call(displayName, asItem, s);
+                    name = n == null ? null : String.valueOf(n);
+                }
+                out.append("{\"meta\":").append(meta).append(",\"faces\":").append(faces);
+                if (name != null) out.append(",\"name\":").append(Runtime1710.quote(name));
+                out.append('}');
+            }
+            out.append("]}");
+        }
+        out.append("],\"items\":[");
+        boolean firstItem = true;
+        Class<?> itemBlock = type("net.minecraft.item.ItemBlock");
+        for (Object[] entry : registry("getItemRegistry")) {
+            String id = String.valueOf(entry[0]);
+            Object it = entry[1];
+            if (id.startsWith("minecraft:") || itemBlock.isInstance(it)) continue;
+            if (!firstItem) out.append(',');
+            firstItem = false;
+            out.append("{\"id\":").append(Runtime1710.quote(id));
+            out.append(",\"class\":").append(Runtime1710.quote(it.getClass().getName()));
+            Object max = field(it, "field_77777_bU");
+            if (max != null) out.append(",\"max\":").append(max);
+            Object damage = call(named(item, "func_77612_l"), it);
+            if (damage != null) out.append(",\"damage\":").append(damage);
+            out.append(",\"metas\":[");
+            List<String> seen = new ArrayList<>();
+            boolean firstMeta = true;
+            for (int meta = 0; meta < (damage instanceof Integer d && d > 0 ? 1 : 16); meta++) {
+                String n = iconName(iconName, call(itemIcon, it, meta));
+                String key = String.valueOf(n);
+                if (seen.contains(key)) continue;
+                seen.add(key);
+                if (!firstMeta) out.append(',');
+                firstMeta = false;
+                Object s = newStack.newInstance(it, 1, meta);
+                Object name = call(displayName, it, s);
+                out.append("{\"meta\":").append(meta).append(",\"icon\":")
+                        .append(n == null ? "null" : Runtime1710.quote(n));
+                if (name != null) out.append(",\"name\":").append(Runtime1710.quote(String.valueOf(name)));
+                out.append('}');
+            }
+            out.append("]}");
+        }
+        out.append("],\"recipes\":");
+        try {
+            out.append(recipes(item, stack));
+        } catch (Throwable t) {
+            out.append("[]");
+        }
+        return out.append("}").toString();
+    }
+
+    /** `[id, meta]` of a stack, or `null`; an ore dictionary list is its first stack. */
+    private static String stackOf(Object s, Class<?> item, Class<?> stack, Object names, Method nameOf) throws Exception {
+        if (s instanceof List<?> list) s = list.isEmpty() ? null : list.get(0);
+        if (s == null || !stack.isInstance(s)) return "null";
+        Object it = call(bySignature(stack, item), s);
+        Object meta = call(named(stack, "func_77960_j"), s);
+        Object count = field(s, "field_77994_a");
+        Object name = it == null ? null : nameOf.invoke(names, it);
+        if (name == null) return "null";
+        return "[" + Runtime1710.quote(String.valueOf(name)) + "," + meta + "," + count + "]";
+    }
+
+    /** Crafting and smelting recipes: {"kind", "w", "h", "in": [...], "out": [...]}. */
+    private static String recipes(Class<?> item, Class<?> stack) throws Exception {
+        Object names = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+        Method nameOf = null;
+        for (Method m : names.getClass().getMethods()) {
+            if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) nameOf = m;
+        }
+        Class<?> manager = type("net.minecraft.item.crafting.CraftingManager");
+        Object instance = manager.getMethod("func_77594_a").invoke(null);
+        List<?> all = (List<?>) instance.getClass().getMethod("func_77592_b").invoke(instance);
+        StringBuilder out = new StringBuilder("[");
+        boolean first = true;
+        for (Object r : all) {
+            String kind = r.getClass().getName();
+            Object output = call(named(r.getClass(), "func_77571_b"), r);
+            String o = output == null ? "null" : stackOf(output, item, stack, names, nameOf);
+            StringBuilder in = new StringBuilder("[");
+            int w = 0, h = 0;
+            String shape;
+            Object[] items;
+            if (kind.endsWith("ShapedRecipes")) {
+                shape = "shaped";
+                w = (Integer) field(r, "field_77576_b");
+                h = (Integer) field(r, "field_77577_c");
+                items = (Object[]) field(r, "field_77574_d");
+            } else if (kind.endsWith("ShapelessRecipes")) {
+                shape = "shapeless";
+                items = ((List<?>) field(r, "field_77579_b")).toArray();
+            } else if (kind.endsWith("ShapedOreRecipe")) {
+                shape = "shaped";
+                w = (Integer) field(r, "width");
+                h = (Integer) field(r, "height");
+                items = (Object[]) field(r, "input");
+            } else if (kind.endsWith("ShapelessOreRecipe")) {
+                shape = "shapeless";
+                items = ((List<?>) field(r, "input")).toArray();
+            } else {
+                continue;
+            }
+            for (int i = 0; i < items.length; i++) {
+                in.append(i > 0 ? "," : "").append(stackOf(items[i], item, stack, names, nameOf));
+            }
+            in.append(']');
+            if (o.equals("null")) continue;
+            if (!first) out.append(',');
+            first = false;
+            out.append("{\"kind\":\"").append(shape).append("\",\"w\":").append(w).append(",\"h\":").append(h)
+                    .append(",\"in\":").append(in).append(",\"out\":").append(o).append('}');
+        }
+        Object smelting = type("net.minecraft.item.crafting.FurnaceRecipes").getMethod("func_77602_a").invoke(null);
+        Map<?, ?> list = (Map<?, ?>) smelting.getClass().getMethod("func_77599_b").invoke(smelting);
+        for (Map.Entry<?, ?> e : list.entrySet()) {
+            String in = stackOf(e.getKey(), item, stack, names, nameOf);
+            String o = stackOf(e.getValue(), item, stack, names, nameOf);
+            if (in.equals("null") || o.equals("null")) continue;
+            if (!first) out.append(',');
+            first = false;
+            out.append("{\"kind\":\"smelting\",\"in\":[").append(in).append("],\"out\":").append(o).append('}');
+        }
+        return out.append(']').toString();
+    }
+}

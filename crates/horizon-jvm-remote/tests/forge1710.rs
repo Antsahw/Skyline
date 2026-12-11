@@ -44,6 +44,9 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
     let started = std::time::Instant::now();
     let (mut runtime, report) = forge1710::start(&config).expect("Forge 1.7.10 boots");
     println!("booted in {:?}", started.elapsed());
+    if let Some(path) = std::env::var_os("HORIZON_1710_REPORT") {
+        std::fs::write(path, &report).expect("the report is written");
+    }
     let json: serde_json::Value = serde_json::from_str(&report).expect("the report is JSON");
     let blocks = json["blocks"].as_array().expect("blocks");
     let items = json["items"].as_array().expect("items");
@@ -61,6 +64,17 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         "vanilla's blocks are in the registry, by their names"
     );
     assert_eq!(runtime.call("ping").unwrap(), "pong");
+    let content = runtime.call("content").expect("the content facts");
+    if let Some(path) = std::env::var_os("HORIZON_1710_CONTENT") {
+        std::fs::write(path, &content).expect("the content is written");
+    }
+    assert!(serde_json::from_str::<serde_json::Value>(&content).is_ok(), "{content:.300}");
+    if let Some(out) = std::env::var_os("HORIZON_1710_MODS_OUT") {
+        let built = horizon_jvm_remote::content1710::build(&content, &mods, std::path::Path::new(&out))
+            .expect("the content mods");
+        println!("content mods: {built:?}");
+        assert!(built.blocks > 0 && built.items > 0, "{built:?}");
+    }
     if mods.iter().any(|m| m.to_string_lossy().contains("LOTR")) {
         assert!(json["mods"]["lotr"].is_object(), "LOTR loaded");
         let lotr_blocks = blocks.iter().filter(|b| b[1].as_str().is_some_and(|n| n.starts_with("lotr:"))).count();

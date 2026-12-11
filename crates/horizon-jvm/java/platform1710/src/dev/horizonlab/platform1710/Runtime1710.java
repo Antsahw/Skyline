@@ -29,6 +29,9 @@ final class Runtime1710 implements RemoteRuntime {
             case "report":
                 waitLoaded();
                 return new Object[] {report()};
+            case "content":
+                waitLoaded();
+                return new Object[] {Content1710.content()};
             default:
                 throw new IllegalArgumentException("no " + method + " in the 1.7.10 runtime yet");
         }

@@ -1,0 +1,521 @@
+//! The 1.7.10 mods' blocks and items as Horizon content mods (`docs/java-bridge-1710.md`,
+//! phase 2). The running Forge 1.7.10 (platform1710's `Content1710`) says what each block looks
+//! like per metadata value and what each item is; the jars give the textures and the names. One
+//! content mod folder is made per registry namespace, in the shape `cargo horizon-mod` writes:
+//! `horizon-mod.toml`, `assets/` and `data/`.
+//!
+//! First slice: full cubes (one block per distinct look of a block's metadata values, `name` for
+//! the first and `name_<meta>` for the others) with their six faces, and flat items (`name`,
+//! `name_<meta>`). What is not a full cube (stairs, plants, machines drawn by code) is counted and
+//! left out until phase 4 gives it a shape. Vanilla textures the icons name keep their 1.7.10
+//! names: 26.3 renamed many, which a later table maps.
+
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+/// What a build made.
+#[derive(Debug, Default)]
+pub struct Built {
+    /// The content mod folders, one per namespace.
+    pub mods: Vec<PathBuf>,
+    pub blocks: usize,
+    pub items: usize,
+    /// Blocks left out for their shape, and textures a jar did not have.
+    pub shaped: usize,
+    /// Crafting and smelting recipes written.
+    pub recipes: usize,
+    pub missing_textures: usize,
+}
+
+/// A name for a registry id's path: lowercase, `[a-z0-9_]`, without the `tile.`/`item.` prefix
+/// and the mod's own prefix (`Eln.ghostBlock` is `ghost_block`).
+pub fn clean(ns: &str, name: &str) -> String {
+    let mut name = name;
+    for prefix in ["tile.", "item."] {
+        name = name.strip_prefix(prefix).unwrap_or(name);
+    }
+    let lower_ns = ns.to_lowercase();
+    if name.to_lowercase().starts_with(&format!("{lower_ns}.")) {
+        name = &name[lower_ns.len() + 1..];
+    }
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_ascii_uppercase() {
+            if i > 0 && out.chars().last().is_some_and(|l| l.is_ascii_lowercase() || l.is_ascii_digit()) {
+                out.push('_');
+            }
+            out.push(c.to_ascii_lowercase());
+        } else if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' {
+            out.push(c);
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    let out = out.trim_matches('_').to_string();
+    if out.is_empty() { "unnamed".into() } else { out }
+}
+
+/// `modid:Name` as namespace and the cleaned name.
+pub fn split(id: &str) -> (String, String) {
+    let (ns, name) = id.split_once(':').unwrap_or(("minecraft", id));
+    (clean_ns(ns), clean(ns, name))
+}
+
+fn clean_ns(ns: &str) -> String {
+    let n: String = ns
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+        .collect();
+    n
+}
+
+/// The jars' files by path.
+struct Jars {
+    files: BTreeMap<String, (usize, String)>,
+    archives: Vec<zip::ZipArchive<std::fs::File>>,
+}
+
+impl Jars {
+    fn open(paths: &[PathBuf]) -> Self {
+        let mut files = BTreeMap::new();
+        let mut archives = Vec::new();
+        for path in paths {
+            let Ok(file) = std::fs::File::open(path) else { continue };
+            let Ok(zip) = zip::ZipArchive::new(file) else { continue };
+            let at = archives.len();
+            for name in zip.file_names() {
+                files.entry(name.to_lowercase()).or_insert((at, name.to_string()));
+            }
+            archives.push(zip);
+        }
+        Jars { files, archives }
+    }
+
+    fn read(&mut self, name: &str) -> Option<Vec<u8>> {
+        let (at, real) = self.files.get(&name.to_lowercase())?.clone();
+        let mut bytes = Vec::new();
+        self.archives[at].by_name(&real).ok()?.read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    }
+
+    /// Every `en_US.lang` of a namespace, as key to value.
+    fn lang(&mut self, ns: &str) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        let names: Vec<String> = self
+            .files
+            .keys()
+            .filter(|n| n.ends_with("en_us.lang") && n.starts_with(&format!("assets/{}/", ns.to_lowercase())))
+            .cloned()
+            .collect();
+        for name in names {
+            let Some(bytes) = self.read(&name) else { continue };
+            for line in String::from_utf8_lossy(&bytes).lines() {
+                let line = line.trim();
+                if line.starts_with('#') {
+                    continue;
+                }
+                if let Some((k, v)) = line.split_once('=') {
+                    out.insert(k.trim().to_string(), v.trim().to_string());
+                }
+            }
+        }
+        out
+    }
+}
+
+fn title(path: &str) -> String {
+    let words: Vec<String> = path
+        .split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        })
+        .collect();
+    words.join(" ")
+}
+
+/// Whether the runtime's name for something is a name and not an untranslated key.
+fn translated(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with("tile.") && !name.starts_with("item.")
+}
+
+/// An icon name some mods give with the folder (`textures/blocks/x`).
+fn strip_folder(path: &str) -> String {
+    let lower = path.to_lowercase();
+    for folder in ["textures/blocks/", "textures/items/", "blocks/", "items/"] {
+        if let Some(rest) = lower.strip_prefix(folder) {
+            return rest.to_string();
+        }
+    }
+    lower
+}
+
+/// An icon name (`lotr:rock_gondor`, or `iron_block` for vanilla's) as namespace and path.
+fn icon(name: &str) -> (String, String) {
+    match name.split_once(':') {
+        Some((ns, path)) => (clean_ns(ns), strip_folder(path)),
+        None => ("minecraft".into(), strip_folder(name)),
+    }
+}
+
+/// Makes the content mods of `content` (the runtime's JSON) under `out`, with the textures and
+/// names of `jars`.
+pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, String> {
+    let content: Value = serde_json::from_str(content).map_err(|e| format!("the content: {e}"))?;
+    let mut jars = Jars::open(jars);
+    let mut built = Built::default();
+    let mut mods: BTreeMap<String, Mod> = BTreeMap::new();
+    let mut used_names: BTreeSet<String> = BTreeSet::new();
+    // (registry id, metadata) to the new id: what recipes name.
+    let mut ids: BTreeMap<(String, i64), String> = BTreeMap::new();
+    for block in content["blocks"].as_array().into_iter().flatten() {
+        let id = block["id"].as_str().unwrap_or_default();
+        let (ns, name) = split(id);
+        let full = block["full"].as_bool().unwrap_or(true) && block["render"].as_i64().unwrap_or(0) == 0;
+        if !full {
+            built.shaped += 1;
+            continue;
+        }
+        let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
+        let lang = m.lang(&mut jars, &ns).clone();
+        let unlocalized = format!("tile.{}.name", id.split_once(':').map_or(id, |x| x.1).trim_start_matches("tile."));
+        for (i, meta) in block["metas"].as_array().into_iter().flatten().enumerate() {
+            let meta_n = meta["meta"].as_i64().unwrap_or(0);
+            let path = if i == 0 { name.clone() } else { format!("{name}_{meta_n}") };
+            if !used_names.insert(format!("{ns}:{path}")) {
+                continue;
+            }
+            let faces: Vec<Option<(String, String)>> = meta["faces"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|f| f.as_str().map(icon))
+                .collect();
+            if faces.iter().all(Option::is_none) {
+                built.shaped += 1;
+                continue;
+            }
+            let fallback = faces.iter().flatten().next().cloned();
+            let mut textures = serde_json::Map::new();
+            for (side, key) in ["down", "up", "north", "south", "west", "east"].iter().enumerate() {
+                let face = faces.get(side).cloned().flatten().or_else(|| fallback.clone());
+                if let Some((tns, tpath)) = face {
+                    let reference = m.texture(&mut jars, &tns, &tpath, "block", &mut built);
+                    textures.insert((*key).into(), json!(reference));
+                }
+            }
+            if let Some(any) = textures.get("north").cloned() {
+                textures.insert("particle".into(), any);
+            }
+            let uniform = ["up", "north", "south", "west", "east"]
+                .iter()
+                .all(|k| textures.get(*k) == textures.get("down"));
+            let model = if uniform {
+                json!({"parent": "minecraft:block/cube_all", "textures": {"all": textures["down"]}})
+            } else {
+                json!({"parent": "minecraft:block/cube", "textures": textures})
+            };
+            m.write(&format!("assets/{ns}/models/block/{path}.json"), &model);
+            m.write(
+                &format!("assets/{ns}/blockstates/{path}.json"),
+                &json!({"variants": {"": {"model": format!("{ns}:block/{path}")}}}),
+            );
+            m.write(
+                &format!("assets/{ns}/items/{path}.json"),
+                &json!({"model": {"type": "minecraft:model", "model": format!("{ns}:block/{path}")}}),
+            );
+            let mut properties = serde_json::Map::new();
+            if let Some(h) = block["hardness"].as_f64() {
+                properties.insert("hardness".into(), json!(h.max(0.0)));
+            }
+            if let Some(r) = block["resistance"].as_f64() {
+                properties.insert("resistance".into(), json!(r));
+            }
+            if let Some(l) = block["light"].as_i64().filter(|&l| l > 0) {
+                properties.insert("light".into(), json!(l.min(15)));
+            }
+            m.write(
+                &format!("data/{ns}/horizon/block/{path}.json"),
+                &json!({"template": "minecraft:stone", "properties": properties}),
+            );
+            m.write(
+                &format!("data/{ns}/loot_table/blocks/{path}.json"),
+                &json!({"type": "minecraft:block", "pools": [{
+                    "rolls": 1,
+                    "conditions": [{"condition": "minecraft:survives_explosion"}],
+                    "entries": [{"type": "minecraft:item", "name": format!("{ns}:{path}")}]}]}),
+            );
+            let shown = meta["name"].as_str().filter(|n| translated(n)).map(str::to_string).or_else(|| {
+                lang.get(&unlocalized).cloned()
+            });
+            m.names.insert(format!("block.{ns}.{path}"), shown.unwrap_or_else(|| title(&path)));
+            ids.insert((id.to_string(), meta_n), format!("{ns}:{path}"));
+            built.blocks += 1;
+        }
+    }
+    for item in content["items"].as_array().into_iter().flatten() {
+        let id = item["id"].as_str().unwrap_or_default();
+        let (ns, name) = split(id);
+        let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
+        let mut first = true;
+        for meta in item["metas"].as_array().into_iter().flatten() {
+            let Some(texture) = meta["icon"].as_str() else { continue };
+            let meta_n = meta["meta"].as_i64().unwrap_or(0);
+            let path = if first { name.clone() } else { format!("{name}_{meta_n}") };
+            if !used_names.insert(format!("{ns}:{path}")) {
+                continue;
+            }
+            first = false;
+            let (tns, tpath) = icon(texture);
+            let reference = m.texture(&mut jars, &tns, &tpath, "item", &mut built);
+            m.write(
+                &format!("assets/{ns}/models/item/{path}.json"),
+                &json!({"parent": "minecraft:item/generated", "textures": {"layer0": reference}}),
+            );
+            m.write(
+                &format!("assets/{ns}/items/{path}.json"),
+                &json!({"model": {"type": "minecraft:model", "model": format!("{ns}:item/{path}")}}),
+            );
+            let mut components = serde_json::Map::new();
+            if let Some(max) = item["max"].as_i64().filter(|&m| m != 64 && m > 0) {
+                components.insert("minecraft:max_stack_size".into(), json!(max));
+            }
+            m.write(
+                &format!("data/{ns}/horizon/item/{path}.json"),
+                &json!({"template": "minecraft:stick", "components": components}),
+            );
+            let shown = meta["name"].as_str().filter(|n| translated(n)).map(|n| n.replace('_', " "));
+            m.names.insert(format!("item.{ns}.{path}"), shown.unwrap_or_else(|| title(&path)));
+            ids.insert((id.to_string(), meta_n), format!("{ns}:{path}"));
+            built.items += 1;
+        }
+    }
+    let mut count = 0;
+    for recipe in content["recipes"].as_array().into_iter().flatten() {
+        let Some((ns, path, file)) = recipe_file(recipe, &ids) else { continue };
+        let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
+        if m.files.contains_key(&format!("data/{ns}/recipe/{path}.json")) {
+            continue;
+        }
+        m.write(&format!("data/{ns}/recipe/{path}.json"), &file);
+        count += 1;
+    }
+    built.recipes = count;
+    for (ns, m) in mods {
+        let dir = out.join(&ns);
+        let _ = std::fs::remove_dir_all(&dir);
+        m.finish(&dir, &ns)?;
+        built.mods.push(dir);
+    }
+    Ok(built)
+}
+
+/// 1.7.10's vanilla items under the names 26.3 has them by: `(id, metadata)`; metadata `-1`
+/// is any. What is not here keeps its name when it is the same, and the recipe is left out
+/// when the new id is not one of the mods' (checked against `VANILLA`).
+const VANILLA: &[(&str, i64, &str)] = &[
+    ("minecraft:planks", 0, "minecraft:oak_planks"),
+    ("minecraft:planks", 1, "minecraft:spruce_planks"),
+    ("minecraft:planks", 2, "minecraft:birch_planks"),
+    ("minecraft:planks", 3, "minecraft:jungle_planks"),
+    ("minecraft:planks", 4, "minecraft:acacia_planks"),
+    ("minecraft:planks", 5, "minecraft:dark_oak_planks"),
+    ("minecraft:log", 0, "minecraft:oak_log"),
+    ("minecraft:log", 1, "minecraft:spruce_log"),
+    ("minecraft:log", 2, "minecraft:birch_log"),
+    ("minecraft:log", 3, "minecraft:jungle_log"),
+    ("minecraft:wooden_slab", 0, "minecraft:oak_slab"),
+    ("minecraft:fence", 0, "minecraft:oak_fence"),
+    ("minecraft:fence_gate", 0, "minecraft:oak_fence_gate"),
+    ("minecraft:wooden_door", 0, "minecraft:oak_door"),
+    ("minecraft:oak_stairs", 0, "minecraft:oak_stairs"),
+    ("minecraft:wool", 0, "minecraft:white_wool"),
+    ("minecraft:sapling", 0, "minecraft:oak_sapling"),
+    ("minecraft:leaves", 0, "minecraft:oak_leaves"),
+    ("minecraft:stonebrick", 0, "minecraft:stone_bricks"),
+    ("minecraft:brick_block", 0, "minecraft:bricks"),
+    ("minecraft:brick", 0, "minecraft:brick"),
+    ("minecraft:netherbrick", 0, "minecraft:nether_brick"),
+    ("minecraft:reeds", 0, "minecraft:sugar_cane"),
+    ("minecraft:glass_pane", 0, "minecraft:glass_pane"),
+    ("minecraft:iron_door", 0, "minecraft:iron_door"),
+    ("minecraft:lit_pumpkin", 0, "minecraft:jack_o_lantern"),
+    ("minecraft:fish", 0, "minecraft:cod"),
+    ("minecraft:cooked_fished", 0, "minecraft:cooked_cod"),
+    ("minecraft:speckled_melon", 0, "minecraft:glistering_melon_slice"),
+    ("minecraft:melon", 0, "minecraft:melon_slice"),
+    ("minecraft:wheat_seeds", 0, "minecraft:wheat_seeds"),
+    ("minecraft:gunpowder", 0, "minecraft:gunpowder"),
+    ("minecraft:dye", 0, "minecraft:ink_sac"),
+    ("minecraft:dye", 15, "minecraft:bone_meal"),
+    ("minecraft:coal", 0, "minecraft:coal"),
+    ("minecraft:coal", 1, "minecraft:charcoal"),
+    ("minecraft:golden_apple", 0, "minecraft:golden_apple"),
+    ("minecraft:gold_nugget", 0, "minecraft:gold_nugget"),
+    ("minecraft:snowball", 0, "minecraft:snowball"),
+    ("minecraft:cooked_beef", 0, "minecraft:cooked_beef"),
+    ("minecraft:cooked_porkchop", 0, "minecraft:cooked_porkchop"),
+    ("minecraft:cooked_chicken", 0, "minecraft:cooked_chicken"),
+];
+
+/// The id a recipe names, in the new names: a mod's from `ids`, vanilla's from [`VANILLA`] or as
+/// it is when its metadata does not matter. `None` for what has no id here.
+fn recipe_id(entry: &Value, ids: &BTreeMap<(String, i64), String>) -> Option<String> {
+    let id = entry[0].as_str()?;
+    let meta = entry[1].as_i64().unwrap_or(0);
+    if id.starts_with("minecraft:") {
+        let meta = if meta == 32767 { 0 } else { meta };
+        if let Some((_, _, to)) = VANILLA.iter().find(|(i, m, _)| *i == id && (*m == meta || *m == -1)) {
+            return Some((*to).into());
+        }
+        return (meta == 0 || meta == 32767).then(|| id.to_string());
+    }
+    let key = |m| ids.get(&(id.to_string(), m)).cloned();
+    key(meta).or_else(|| if meta == 32767 { key(0) } else { None })
+}
+
+/// A recipe as a 26.3 recipe file: its namespace, its file name and the JSON.
+fn recipe_file(recipe: &Value, ids: &BTreeMap<(String, i64), String>) -> Option<(String, String, Value)> {
+    let out = recipe_id(&recipe["out"], ids)?;
+    let count = recipe["out"][2].as_i64().unwrap_or(1).max(1);
+    let (ns, path) = out.split_once(':')?;
+    if ns == "minecraft" {
+        return None;
+    }
+    let result = json!({"id": out, "count": count});
+    let kind = recipe["kind"].as_str()?;
+    let inputs = recipe["in"].as_array()?;
+    match kind {
+        "smelting" => {
+            let ingredient = recipe_id(&inputs[0], ids)?;
+            Some((
+                ns.into(),
+                format!("{path}_smelting"),
+                json!({"type": "minecraft:smelting", "ingredient": ingredient,
+                       "result": {"id": out}, "experience": 0.1, "cookingtime": 200}),
+            ))
+        }
+        "shapeless" => {
+            let ingredients: Option<Vec<String>> =
+                inputs.iter().filter(|i| !i.is_null()).map(|i| recipe_id(i, ids)).collect();
+            Some((
+                ns.into(),
+                path.into(),
+                json!({"type": "minecraft:crafting_shapeless", "ingredients": ingredients?, "result": result}),
+            ))
+        }
+        "shaped" => {
+            let (w, h) = (recipe["w"].as_u64()? as usize, recipe["h"].as_u64()? as usize);
+            if w == 0 || h == 0 || inputs.len() != w * h {
+                return None;
+            }
+            let mut key = serde_json::Map::new();
+            let mut letters: BTreeMap<String, char> = BTreeMap::new();
+            let mut pattern = Vec::new();
+            for row in 0..h {
+                let mut line = String::new();
+                for col in 0..w {
+                    let cell = &inputs[row * w + col];
+                    if cell.is_null() {
+                        line.push(' ');
+                        continue;
+                    }
+                    let id = recipe_id(cell, ids)?;
+                    let next = (b'A' + letters.len() as u8) as char;
+                    let letter = *letters.entry(id.clone()).or_insert(next);
+                    key.insert(letter.to_string(), json!(id));
+                    line.push(letter);
+                }
+                pattern.push(line);
+            }
+            Some((
+                ns.into(),
+                path.into(),
+                json!({"type": "minecraft:crafting_shaped", "pattern": pattern, "key": key, "result": result}),
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// One namespace's files before they are written.
+struct Mod {
+    files: BTreeMap<String, Vec<u8>>,
+    names: BTreeMap<String, String>,
+    lang: Option<BTreeMap<String, String>>,
+    namespaces: BTreeSet<String>,
+}
+
+impl Mod {
+    fn new(ns: &str) -> Self {
+        let mut namespaces = BTreeSet::new();
+        namespaces.insert(ns.to_string());
+        Mod { files: BTreeMap::new(), names: BTreeMap::new(), lang: None, namespaces }
+    }
+
+    fn lang(&mut self, jars: &mut Jars, ns: &str) -> &BTreeMap<String, String> {
+        self.lang.get_or_insert_with(|| jars.lang(ns))
+    }
+
+    fn write(&mut self, path: &str, value: &Value) {
+        self.files.insert(path.into(), serde_json::to_vec_pretty(value).unwrap_or_default());
+    }
+
+    /// Copies a texture from the jars (`textures/blocks/` or `textures/items/`) to the mod's
+    /// `textures/block/` or `textures/item/`; returns its 26.3 reference.
+    fn texture(&mut self, jars: &mut Jars, ns: &str, path: &str, kind: &str, built: &mut Built) -> String {
+        if ns == "minecraft" {
+            return format!("minecraft:{kind}/{path}");
+        }
+        let old = if kind == "block" { "blocks" } else { "items" };
+        let target = format!("assets/{ns}/textures/{kind}/{path}.png");
+        if !self.files.contains_key(&target) {
+            match jars.read(&format!("assets/{ns}/textures/{old}/{path}.png")) {
+                Some(bytes) => {
+                    self.files.insert(target, bytes);
+                    if let Some(mcmeta) = jars.read(&format!("assets/{ns}/textures/{old}/{path}.png.mcmeta")) {
+                        self.files.insert(format!("assets/{ns}/textures/{kind}/{path}.png.mcmeta"), mcmeta);
+                    }
+                }
+                None => built.missing_textures += 1,
+            }
+        }
+        self.namespaces.insert(ns.to_string());
+        format!("{ns}:{kind}/{path}")
+    }
+
+    fn finish(mut self, dir: &Path, ns: &str) -> Result<(), String> {
+        let lang = serde_json::to_vec_pretty(&self.names).unwrap_or_default();
+        self.files.insert(format!("assets/{ns}/lang/en_us.json"), lang);
+        let extra: Vec<String> = self.namespaces.iter().filter(|n| *n != ns).map(|n| format!("{n:?}")).collect();
+        let manifest = format!(
+            "id = \"{ns}\"\nname = \"{ns} (1.7.10)\"\nversion = \"0.1.0\"\ndescription = \"Blocks and items of a 1.7.10 mod, carried by the Java bridge\"\napi = \"0.2\"\nside = \"both\"\ncapabilities = [\"registries\"]\nnamespaces = [{}]\n",
+            extra.join(", ")
+        );
+        self.files.insert("horizon-mod.toml".into(), manifest.into_bytes());
+        for (path, bytes) in &self.files {
+            let at = dir.join(path);
+            if let Some(parent) = at.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+            }
+            std::fs::write(&at, bytes).map_err(|e| format!("{}: {e}", at.display()))?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_made_valid() {
+        assert_eq!(split("Eln:Eln.ghostBlock"), ("eln".into(), "ghost_block".into()));
+        assert_eq!(split("lotr:tile.oreCopper"), ("lotr".into(), "ore_copper".into()));
+        assert_eq!(split("lotr:item.sword-Gondor"), ("lotr".into(), "sword_gondor".into()));
+    }
+}

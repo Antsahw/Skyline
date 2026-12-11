@@ -100,6 +100,23 @@ names at run time are MCP classes with SRG members).
 17 mods, 875 blocks (693 LOTR's), 1859 items, 513 entities. Biomes: 61, vanilla's array only;
 LOTR keeps Middle-earth's in its own list (phase 7).
 
+## Phase 2 status: blocks, items and recipes as content mods (2026-12-11)
+
+`platform1710`'s `Content1710` (a `content` call) lists, once the mods are loaded, every block with its
+six face icons per distinct metadata value (names, hardness, resistance, light, `full`/render type)
+and every item with its icons, sizes and names, plus all crafting (shaped, shapeless, the ore
+versions) and smelting recipes. `horizon-jvm-remote`'s `content1710::build` turns that and the jars
+(textures, `.lang`) into one content mod folder per namespace: block model (`cube_all`/`cube`),
+blockstate, item model, block declaration (`minecraft:stone` template), self-drop loot, item
+declaration, recipes in 26.3's shape, `en_us.json`. Measured with LOTR + Electrical Age: 580
+blocks, 896 items, 271 recipes written (the rest of the 1894 name vanilla items not in the small
+rename table, or ore-dictionary groups).
+
+Left for later: the 567 blocks that are not full cubes (phase 4), vanilla icon renames (26.3 renamed
+many textures), ore dictionary as tags, metadata items beyond the listed variants, loading these
+folders into the game (phase 3, with the world mirror). Not yet checked by the game's own content
+checker: building `cargo-horizon-mod` is slow, so it waits for the one build after phase 3.
+
 ## Phases (each a worker round with a regress test, as before)
 
 0. **Foundation (this round).** This plan; `tools/java_bridge/fetch1710.py` (Mojang 1.7.10,
