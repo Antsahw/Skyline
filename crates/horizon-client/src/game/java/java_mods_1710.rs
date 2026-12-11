@@ -276,6 +276,150 @@ impl super::Game<'_> {
         Self::java1710_put(runtime, link, pos, state);
         let [x, y, z] = ints(pos);
         let used = runtime.call_with("use", &[x, y, z, I32(face)]).ok()?;
-        (used == "true").then_some(true)
+        if used != "true" {
+            return None;
+        }
+        // A screen the click opened: the mods' container.
+        if let Ok(container) = runtime.call_with("container", &[]) {
+            self.java1710_show(&container);
+        }
+        Some(true)
+    }
+}
+
+/// The 1.7.10 container screen open now: its slots as the runtime last said, and where the panel is.
+static OPEN: Mutex<Option<Open>> = Mutex::new(None);
+
+struct Open {
+    /// Slot positions in the panel, in the container's order.
+    slots: Vec<(i32, i32)>,
+    left: i32,
+    top: i32,
+}
+
+/// The panel's width (vanilla's inventory screens: 176).
+const PANEL_W: i32 = 176;
+
+/// A stack of the runtime's (`[name, meta, count]`) as the item operation's SNBT.
+fn stack_snbt(stack: &serde_json::Value) -> Option<String> {
+    let name = stack.get(0)?.as_str()?;
+    let meta = stack.get(1).and_then(serde_json::Value::as_i64).unwrap_or(0);
+    let count = stack.get(2).and_then(serde_json::Value::as_i64).unwrap_or(1).max(1);
+    let id = {
+        let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
+        let items = mapping.as_ref().map(|m| &m.items);
+        items
+            .and_then(|m| m.get(&format!("{name}|{meta}")).or_else(|| m.get(&format!("{name}|0"))))
+            .cloned()
+            .unwrap_or_else(|| name.to_string())
+    };
+    Some(format!("{{id:\"{id}\",count:{count}}}"))
+}
+
+impl super::Game<'_> {
+    /// Whether a 1.7.10 container screen is the open one.
+    pub(in crate::game) fn java1710_screen_open() -> bool {
+        OPEN.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
+    /// Shows the container the runtime said (`{"class","window","slots":[[x,y,stack|null]],"cursor"}`)
+    /// as a mod screen: a panel, the slots, their items, and the stack on the cursor.
+    fn java1710_show(&mut self, container: &str) {
+        use serde_json::{Value, json};
+        let Ok(v) = serde_json::from_str::<Value>(container) else {
+            return;
+        };
+        // Window 0 is the player's own inventory: no screen of a mod's.
+        if v.get("window").and_then(Value::as_i64).unwrap_or(0) == 0 {
+            return;
+        }
+        let Some(list) = v.get("slots").and_then(Value::as_array) else {
+            return;
+        };
+        if list.is_empty() {
+            return;
+        }
+        let (gw, gh) = {
+            let (w, h) = self.gui_size();
+            (w as i32, h as i32)
+        };
+        let bottom = list.iter().filter_map(|s| s.get(1)?.as_i64()).max().unwrap_or(0) as i32;
+        let height = bottom + 16 + 8;
+        let (left, top) = ((gw - PANEL_W) / 2, (gh - height) / 2);
+        let mut ops = vec![
+            json!({"op": "fill", "x0": left - 1, "y0": top - 1, "x1": left + PANEL_W + 1, "y1": top + height + 1, "color": 0xFF000000u32 as i64}),
+            json!({"op": "fill", "x0": left, "y0": top, "x1": left + PANEL_W, "y1": top + height, "color": 0xFFC6C6C6u32 as i64}),
+        ];
+        let mut slots = Vec::new();
+        let mut items = Vec::new();
+        for slot in list {
+            let x = slot.get(0).and_then(Value::as_i64).unwrap_or(0) as i32;
+            let y = slot.get(1).and_then(Value::as_i64).unwrap_or(0) as i32;
+            slots.push((x, y));
+            let (sx, sy) = (left + x, top + y);
+            ops.push(json!({"op": "fill", "x0": sx - 1, "y0": sy - 1, "x1": sx + 17, "y1": sy + 17, "color": 0xFF373737u32 as i64}));
+            ops.push(json!({"op": "fill", "x0": sx, "y0": sy, "x1": sx + 16, "y1": sy + 16, "color": 0xFF8B8B8Bu32 as i64}));
+            if let Some(stack) = slot.get(2).filter(|s| !s.is_null())
+                && let Some(snbt) = stack_snbt(stack)
+            {
+                let count = stack.get(2).and_then(Value::as_i64).unwrap_or(1);
+                items.push(json!({"op": "item", "x": sx, "y": sy, "item": snbt}));
+                if count > 1 {
+                    items.push(json!({"op": "decorations", "x": sx, "y": sy, "item": snbt, "count": count.to_string()}));
+                }
+            }
+        }
+        ops.extend(items);
+        if let Some(cursor) = v.get("cursor").filter(|c| !c.is_null())
+            && let Some(snbt) = stack_snbt(cursor)
+        {
+            ops.push(json!({"op": "item", "x": 0, "y": 0, "item": snbt, "carried": true}));
+        }
+        *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Open { slots, left, top });
+        let frame = json!({"window": super::java_screen::CLIENT_WINDOW, "ops": ops});
+        self.remote_java_screen(frame.to_string().as_bytes());
+    }
+
+    /// Input to the open 1.7.10 container screen (`send_java_screen_input` while it is shown):
+    /// a click on a slot is the runtime's `click`; closing releases the container.
+    pub(in crate::game) fn java1710_screen_input(&mut self, input: &serde_json::Value) {
+        use horizon_jvm_remote::wire::Value::I32;
+        let kind = input.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default();
+        let Ok(mut guard) = RUNTIME.lock() else {
+            return;
+        };
+        let Some(runtime) = guard.as_mut() else {
+            return;
+        };
+        match kind {
+            "close" => {
+                *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                let _ = runtime.call_with("closeContainer", &[]);
+            }
+            "press" => {
+                let at = |key: &str| input.get(key).and_then(serde_json::Value::as_i64).unwrap_or(-1000) as i32;
+                let (x, y) = (at("x"), at("y"));
+                let right = input.get("button").and_then(serde_json::Value::as_i64) == Some(3);
+                let shift = input.get("mods").and_then(serde_json::Value::as_i64).unwrap_or(0) != 0;
+                let hit = {
+                    let open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+                    open.as_ref().and_then(|o| {
+                        o.slots.iter().position(|(sx, sy)| {
+                            (o.left + sx..o.left + sx + 16).contains(&x) && (o.top + sy..o.top + sy + 16).contains(&y)
+                        })
+                    })
+                };
+                let Some(slot) = hit else {
+                    return;
+                };
+                // ClickType: 0 pick up, 1 quick move (shift).
+                let mode = if shift { 1 } else { 0 };
+                match runtime.call_with("click", &[I32(slot as i32), I32(right as i32), I32(mode)]) {
+                    Ok(container) => self.java1710_show(&container),
+                    Err(e) => log::warn!("1.7.10 mods: a click on a slot failed: {e}"),
+                }
+            }
+            _ => {}
+        }
     }
 }

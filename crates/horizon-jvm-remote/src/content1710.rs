@@ -31,6 +31,8 @@ pub struct Built {
     pub forward: BTreeMap<String, (String, i64)>,
     /// `"registry name|metadata"` (any of the 16) to the new block id that looks the same.
     pub reverse: BTreeMap<String, String>,
+    /// `registry name|metadata` of an item to Horizon's item id.
+    pub item_ids: BTreeMap<String, String>,
 }
 
 /// What a running game needs of a build to map blocks between Horizon's names and 1.7.10's.
@@ -38,6 +40,8 @@ pub struct Built {
 pub struct Mapping {
     pub forward: BTreeMap<String, (String, i64)>,
     pub reverse: BTreeMap<String, String>,
+    /// `registry name|metadata` of an item to Horizon's item id.
+    pub items: BTreeMap<String, String>,
 }
 
 impl Mapping {
@@ -54,12 +58,16 @@ impl Mapping {
             .iter()
             .filter_map(|(k, e)| Some((k.clone(), e.as_str()?.to_string())))
             .collect();
-        Some(Mapping { forward, reverse })
+        let items = v["items"]
+            .as_object()
+            .map(|o| o.iter().filter_map(|(k, e)| Some((k.clone(), e.as_str()?.to_string()))).collect())
+            .unwrap_or_default();
+        Some(Mapping { forward, reverse, items })
     }
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -116,7 +124,7 @@ pub fn make(
             "1.7.10 mods: {} block(s), {} item(s), {} recipe(s) of theirs; {} block(s) without a cube shape, {} texture(s) missing",
             built.blocks, built.items, built.recipes, built.shaped, built.missing_textures
         ));
-        let mapping = json!({"forward": built.forward, "reverse": built.reverse});
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)
@@ -393,6 +401,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             m.names.insert(format!("block.{ns}.{path}"), shown.unwrap_or_else(|| title(&path)));
             ids.insert((id.to_string(), meta_n), format!("{ns}:{path}"));
             built.forward.insert(format!("{ns}:{path}"), (id.to_string(), meta_n));
+            built.item_ids.insert(format!("{id}|{meta_n}"), format!("{ns}:{path}"));
             for also in meta["also"].as_array().into_iter().flatten().filter_map(Value::as_i64) {
                 built.reverse.insert(format!("{id}|{also}"), format!("{ns}:{path}"));
                 ids.entry((id.to_string(), also)).or_insert_with(|| format!("{ns}:{path}"));
@@ -434,6 +443,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             let shown = meta["name"].as_str().filter(|n| translated(n)).map(|n| n.replace('_', " "));
             m.names.insert(format!("item.{ns}.{path}"), shown.unwrap_or_else(|| title(&path)));
             ids.insert((id.to_string(), meta_n), format!("{ns}:{path}"));
+            built.item_ids.insert(format!("{id}|{meta_n}"), format!("{ns}:{path}"));
             built.items += 1;
         }
     }

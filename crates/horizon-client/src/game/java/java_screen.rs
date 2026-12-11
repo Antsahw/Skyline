@@ -1284,6 +1284,12 @@ impl Game<'_> {
 
     fn send_java_screen_input(&mut self, window: i32, mut input: Value) {
         input["window"] = json!(window);
+        // A 1.7.10 mod's container screen (java_mods_1710) takes its own input.
+        #[cfg(feature = "java-mods-1710")]
+        if window == CLIENT_WINDOW && Game::java1710_screen_open() {
+            self.java1710_screen_input(&input);
+            return;
+        }
         // The device client's screen (this game's own JVM: java_device) takes its own input.
         if window == CLIENT_WINDOW && Game::java_device_screen_open() {
             self.device_screen_input(&input);
