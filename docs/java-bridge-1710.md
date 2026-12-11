@@ -247,3 +247,8 @@ It found two real errors the first build would have hit (`occludes` and `resista
 - `useItem` takes the click's place on the face and the player's yaw and pitch (12 arguments; the 7-argument form stays): the runtime's player looks that way, so `onBlockPlaced`/`getMetadata` give stairs, logs, slabs, doors and beds their real metadata. The forge1710 test places LOTR's pine stairs at four yaws and gets four different metadata.
 - Client: `java1710_use_block` now sends every item of the mods' (blocks too) through the runtime, with Horizon's own yaw, pitch and the click's fractional point; the placed block arrives through the tick's change list. A refusal (`false`) falls back to Horizon's native placement. Creative mode keeps the stack.
 - Open: the placed block shows one tick late, and the runtime does not know Horizon's vanilla blocks around it (only the clicked block, as stone).
+
+## Phase 15: textures (FORMAT 14, content check passes)
+
+- An item's icon is also looked up on the blocks sheet (block items: 200 ELN items now have theirs), a connected texture's base also as `<name>_base` (`gateRhun_511`), and resource paths are cleaned to lowercase `a-z 0-9 _ - . /` (ELN had `longsuspendedlampsocket(noswing)`).
+- 2042 icons are left (LOTR's mugs: liquid and vessel are put together while the game runs); those items show the stick.

@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 13;
+const FORMAT: u32 = 14;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -842,21 +842,34 @@ impl Mod {
             return format!("minecraft:{kind}/{path}");
         }
         let old = if kind == "block" { "blocks" } else { "items" };
+        // The resource path is lowercase letters, digits and `_ - . /`; the jar's file keeps its own name.
+        let clean: String = path.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || "_-./".contains(c) { c } else { '_' }).collect();
+        let jar_path = path;
+        let path = clean.as_str();
         let target = format!("assets/{ns}/textures/{kind}/{path}.png");
         if !self.files.contains_key(&target) {
             // A connected texture's generated name (`gate_511`) is its base's texture.
-            let base = path.rsplit_once('_').filter(|(_, n)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())).map(|(b, _)| b);
-            let found = jars.read(&format!("assets/{ns}/textures/{old}/{path}.png")).or_else(|| {
-                base.and_then(|b| jars.read(&format!("assets/{ns}/textures/{old}/{b}.png")))
-            });
+            let base = jar_path.rsplit_once('_').filter(|(_, n)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())).map(|(b, _)| b);
+            // An item's icon can be on the blocks sheet (a block item's), and a connected texture's base can be `<name>_base`.
+            let found = jars
+                .read(&format!("assets/{ns}/textures/{old}/{jar_path}.png"))
+                .or_else(|| (kind == "item").then(|| jars.read(&format!("assets/{ns}/textures/blocks/{jar_path}.png"))).flatten())
+                .or_else(|| base.and_then(|b| jars.read(&format!("assets/{ns}/textures/{old}/{b}.png"))))
+                .or_else(|| base.and_then(|b| jars.read(&format!("assets/{ns}/textures/{old}/{b}_base.png"))));
             match found {
                 Some(bytes) => {
                     self.files.insert(target, bytes);
-                    if let Some(mcmeta) = jars.read(&format!("assets/{ns}/textures/{old}/{path}.png.mcmeta")) {
+                    if let Some(mcmeta) = jars.read(&format!("assets/{ns}/textures/{old}/{jar_path}.png.mcmeta")) {
                         self.files.insert(format!("assets/{ns}/textures/{kind}/{path}.png.mcmeta"), mcmeta);
                     }
                 }
-                None => built.missing_textures += 1,
+                None => {
+                    built.missing_textures += 1;
+                    // An item whose icon is made while the game runs (a mug of a liquid in a vessel) shows the stick.
+                    if kind == "item" {
+                        return "minecraft:item/stick".to_string();
+                    }
+                }
             }
         }
         self.namespaces.insert(ns.to_string());
