@@ -106,6 +106,28 @@ final class Content1710 {
                 Object tier = material == null ? null : call(named(material.getClass(), "func_77996_d"), material);
                 if (tier instanceof Integer) g.append(",\"tier\":").append(tier);
             }
+            if (armor.isInstance(it)) {
+                // The worn model's texture (Forge's Item.getArmorTexture; its "_1"/"_2" says the layer).
+                try {
+                    Class<?> stack = type("net.minecraft.item.ItemStack");
+                    Object one = stack.getConstructor(type("net.minecraft.item.Item"), int.class, int.class).newInstance(it, 1, 0);
+                    Object slot = field(it, "field_77881_a");
+                    Object texture = null;
+                    for (java.lang.reflect.Method m : it.getClass().getMethods()) {
+                        if (m.getName().equals("getArmorTexture") && m.getParameterCount() == 4) {
+                            texture = m.invoke(it, one, null, slot, null);
+                            break;
+                        }
+                    }
+                    if (texture == null) {
+                        Object material = field(it, "field_77878_bZ");
+                        if (material != null) texture = "textures/models/armor/" + String.valueOf(material).toLowerCase(java.util.Locale.ROOT) + "_" + (((Number) slot).intValue() == 2 ? 2 : 1) + ".png";
+                    }
+                    if (texture != null) g.append(",\"worn\":").append(Runtime1710.quote(String.valueOf(texture)));
+                } catch (Throwable t) {
+                    // the template's armour is worn
+                }
+            }
             out.append(",\"gear\":{\"kind\":\"").append(kind).append('"').append(g).append('}');
         } catch (Throwable t) {
             // no gear data for this item

@@ -252,3 +252,7 @@ It found two real errors the first build would have hit (`occludes` and `resista
 
 - An item's icon is also looked up on the blocks sheet (block items: 200 ELN items now have theirs), a connected texture's base also as `<name>_base` (`gateRhun_511`), and resource paths are cleaned to lowercase `a-z 0-9 _ - . /` (ELN had `longsuspendedlampsocket(noswing)`).
 - 2042 icons are left (LOTR's mugs: liquid and vessel are put together while the game runs); those items show the stick.
+
+## Phase 16: worn armour (FORMAT 15, content check passes)
+
+- `gear.worn` is Forge's `getArmorTexture` (else the material's `textures/models/armor/<name>_<1|2>.png`). Each armour material gets `assets/<ns>/equipment/<domain>_<name>.json` with the two layers (`_1` the body, `_2` the leggings) copied to `textures/entity/equipment/humanoid/` and `humanoid_leggings/`, and `minecraft:equippable` names it: 58 LOTR and 2 ELN materials. Armour whose layers are not found wears the template's iron.

@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 14;
+const FORMAT: u32 = 15;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -542,6 +542,45 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 }
                 if !attributes.is_empty() {
                     components.insert("minecraft:attribute_modifiers".into(), json!(attributes));
+                }
+                // The worn model: its two layers as an equipment asset of the mod's.
+                if let (Some(worn), Some(slot)) = (gear["worn"].as_str(), slot) {
+                    let (domain, rel) = worn.split_once(':').unwrap_or(("minecraft", worn));
+                    // `armor/bronze_2.png`, `textures/armor/copper_layer_1.png`: the layer is the last digit before `.png`.
+                    let stem = rel.strip_suffix(".png").unwrap_or(rel);
+                    if let Some((head, layer)) = stem.rsplit_once('_').filter(|(_, n)| *n == "1" || *n == "2") {
+                        let _ = layer;
+                        let name: String = head
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or(head)
+                            .trim_end_matches("_layer")
+                            .to_lowercase()
+                            .chars()
+                            .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+                            .collect();
+                        let name = format!("{domain}_{name}").to_lowercase();
+                        let read = |jars: &mut Jars, n: u8| {
+                            jars.read(&format!("assets/{domain}/{head}_{n}.png"))
+                                .or_else(|| jars.read(&format!("assets/{domain}/textures/models/{head}_{n}.png")))
+                        };
+                        if let (Some(one), Some(two)) = (read(&mut jars, 1), read(&mut jars, 2)) {
+                            if !m.files.contains_key(&format!("assets/{ns}/equipment/{name}.json")) {
+                                m.files.insert(format!("assets/{ns}/textures/entity/equipment/humanoid/{name}.png"), one);
+                                m.files.insert(format!("assets/{ns}/textures/entity/equipment/humanoid_leggings/{name}.png"), two);
+                                m.write(
+                                    &format!("assets/{ns}/equipment/{name}.json"),
+                                    &json!({"layers": {
+                                        "humanoid": [{"texture": format!("{ns}:{name}")}],
+                                        "humanoid_leggings": [{"texture": format!("{ns}:{name}")}]}}),
+                                );
+                            }
+                            components.insert(
+                                "minecraft:equippable".into(),
+                                json!({"slot": slot, "asset_id": format!("{ns}:{name}"), "equip_sound": "minecraft:item.armor.equip_iron"}),
+                            );
+                        }
+                    }
                 }
                 let mineable = match kind {
                     "pickaxe" => Some("pickaxe"),
