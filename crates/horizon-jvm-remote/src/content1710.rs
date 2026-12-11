@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 17;
+const FORMAT: u32 = 18;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -303,6 +303,8 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
     let mut tabs: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     let mut mineable: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     // The blocks that join each other, by namespace and kind (fence, pane, wall): their block tag.
+    // Blocks that need a tool of at least a tier, by tier name (stone, iron, diamond).
+    let mut needs: BTreeMap<(String, &'static str), Vec<String>> = BTreeMap::new();
     let mut joins: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for block in content["blocks"].as_array().into_iter().flatten() {
         let id = block["id"].as_str().unwrap_or_default();
@@ -488,6 +490,9 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             });
             if let Some(tool) = tool.filter(|t| ["pickaxe", "axe", "shovel", "hoe"].contains(&t.as_str())) {
                 mineable.entry((ns.clone(), tool)).or_default().push(format!("{ns}:{path}"));
+            }
+            if let Some(tier) = block["level"].as_i64().and_then(|l| ["stone", "iron", "diamond"].get((l - 1).max(0) as usize).filter(|_| l >= 1)) {
+                needs.entry((ns.clone(), tier)).or_default().push(format!("{ns}:{path}"));
             }
             let shown = meta["name"].as_str().filter(|n| translated(n)).map(str::to_string).or_else(|| {
                 lang.get(&unlocalized).cloned()
@@ -707,6 +712,10 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         );
     }
     // What a tool mines faster: the tags vanilla's tools read.
+    for ((ns, tier), blocks) in needs {
+        let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
+        m.write(&format!("data/minecraft/tags/block/needs_{tier}_tool.json"), &json!({"values": blocks}));
+    }
     for ((ns, kind), blocks) in joins {
         let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
         m.write(&format!("data/{ns}/tags/block/{kind}_joins.json"), &json!({"values": blocks}));

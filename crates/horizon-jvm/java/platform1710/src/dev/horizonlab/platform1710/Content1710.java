@@ -208,6 +208,8 @@ final class Content1710 {
             // Forge's harvest tool of the block ("pickaxe", "axe", "shovel").
             Object harvest = call(named(block, "getHarvestTool", int.class), b, 0);
             if (harvest != null) out.append(",\"tool\":").append(Runtime1710.quote(String.valueOf(harvest)));
+            Object level = call(named(block, "getHarvestLevel", int.class), b, 0);
+            if (level instanceof Integer lv && lv >= 0 && lv <= 3) out.append(",\"level\":").append(lv);
             if (asItem != null) {
                 String tab = tabOf(asItem);
                 if (tab != null) out.append(",\"tab\":").append(Runtime1710.quote(tab));

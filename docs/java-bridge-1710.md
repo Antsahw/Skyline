@@ -277,3 +277,9 @@ Render types 11, 18 and 32 become Horizon's connecting block (`minecraft:chorus_
 an inventory model with both arms for the item. The client links every state of such a block to the one 1.7.10
 block and metadata (`Link::make`). `FORMAT` is 17. Content check passes for LOTR and ELN. Not yet: joining solid
 neighbours (only blocks of the same kind), ELN cables' own joins (they are tile-rendered).
+
+## Phase 21: harvest levels
+
+`Content1710.java` reports Forge's `getHarvestLevel(0)` as `level`; blocks of level 1 to 3 go in
+`data/minecraft/tags/block/needs_{stone,iron,diamond}_tool.json`, so a wooden pick no longer drops a diamond ore.
+`FORMAT` is 18. Not yet: silk touch and fortune drops, per-metadata levels.
