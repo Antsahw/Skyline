@@ -351,6 +351,48 @@ impl super::Game<'_> {
         }
     }
 
+    /// A right click in the air with one of the mods' items (`Item.onItemRightClick`): Some(swing)
+    /// when it changed the stack or opened a screen, None to leave the click to the game (food).
+    pub(in crate::game) fn java1710_use_item(&mut self, off_hand: bool) -> Option<bool> {
+        use horizon_jvm_remote::wire::Value::{I32, Str};
+        if self.remote.is_some() {
+            return None;
+        }
+        let hand = if off_hand { super::Hand::Off } else { super::Hand::Main };
+        let held = self.with_hand(hand, |g| g.held().cloned())?;
+        let (name, meta) = runtime_item(&held.item).filter(|(n, _)| !n.starts_with("minecraft:"))?;
+        let count = held.count as i32;
+        let mut guard = RUNTIME.try_lock().ok()?;
+        let runtime = guard.as_mut()?;
+        let after = runtime.call_with("rightClick", &[Str(name.clone()), I32(meta), I32(count)]).ok()?;
+        let mut used = false;
+        // A screen it opened (a pouch): the runtime's container.
+        if let Ok(container) = runtime.call_with("container", &[])
+            && serde_json::from_str::<serde_json::Value>(&container)
+                .is_ok_and(|v| v.get("window").and_then(serde_json::Value::as_i64).unwrap_or(0) != 0)
+        {
+            self.java1710_sync_in(runtime);
+            let container = runtime.call_with("container", &[]).unwrap_or(container);
+            self.java1710_show(&container);
+            used = true;
+        }
+        let parts: Vec<&str> = after.splitn(3, ',').collect();
+        let now = match parts[..] {
+            [n, m, c] => (n.to_string(), m.parse::<i32>().ok()?, c.parse::<i32>().ok()?),
+            _ => (String::new(), 0, 0),
+        };
+        if now != (name.clone(), meta, count) {
+            let replaced = if now.2 <= 0 {
+                None
+            } else {
+                horizon_stack(&now.0, now.1 as i64, now.2 as i64)
+            };
+            self.with_hand(hand, |g| *g.held_mut() = replaced);
+            used = true;
+        }
+        used.then_some(true)
+    }
+
     /// A right click on one of the mods' blocks: their code's `onBlockActivated`. Some(swing)
     /// when it used the click.
     pub(in crate::game) fn java1710_use_block(&mut self, pos: [i32; 3], face: i32, _point: [f64; 3], _off_hand: bool) -> Option<bool> {

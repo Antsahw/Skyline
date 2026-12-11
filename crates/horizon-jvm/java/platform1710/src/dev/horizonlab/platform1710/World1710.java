@@ -500,6 +500,39 @@ final class World1710 {
         });
     }
 
+    /**
+     * The player uses `count` of `item`/`meta` in the air (`Item.onItemRightClick`: bows, pouches,
+     * buckets, books): the stack after as "name,meta,count", empty when it is used up.
+     */
+    static String rightClick(String item, int meta, int count) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> stack = type("net.minecraft.item.ItemStack");
+            Class<?> itemType = type("net.minecraft.item.Item");
+            Class<?> w = type("net.minecraft.world.World");
+            Class<?> entityPlayer = type("net.minecraft.entity.player.EntityPlayer");
+            Object registry = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+            Object it = Content1710.named(registry.getClass(), "func_82594_a", String.class).invoke(registry, item);
+            if (it == null) return "false";
+            Object held = stack.getConstructor(itemType, int.class, int.class).newInstance(it, count, meta);
+            Object inventory = Content1710.field(player, "field_71071_by");
+            Content1710.named(inventory.getClass(), "func_70299_a", int.class, stack).invoke(inventory, 0, held);
+            Field current = inventory.getClass().getDeclaredField("field_70461_c");
+            current.setAccessible(true);
+            current.set(inventory, 0);
+            Object after = Content1710.named(itemType, "func_77659_a", stack, w, entityPlayer).invoke(it, held, world, player);
+            Content1710.named(inventory.getClass(), "func_70299_a", int.class, stack).invoke(inventory, 0, null);
+            if (after == null || (Integer) Content1710.field(after, "field_77994_a") <= 0) return "";
+            Object back = Content1710.call(Content1710.bySignature(stack, itemType), after);
+            Method itemName = null;
+            for (Method m : registry.getClass().getMethods()) {
+                if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) itemName = m;
+            }
+            return itemName.invoke(registry, back) + "," + Content1710.call(Content1710.named(stack, "func_77960_j"), after) + ","
+                    + Content1710.field(after, "field_77994_a");
+        });
+    }
+
     /** Sets one slot (0-35) of the player's inventory; `count` 0 empties it. */
     static String setSlot(int slot, String item, int meta, int count) throws Exception {
         init();

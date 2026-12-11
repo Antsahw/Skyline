@@ -104,6 +104,13 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
             generated += n;
         }
         println!("world: generated {generated} mod blocks in total");
+        // An item used in the air.
+        let lotr_items: Vec<String> = json["items"].as_array().unwrap().iter().filter_map(|b| b[1].as_str()).filter(|n| n.starts_with("lotr:")).map(str::to_string).collect();
+        for name in lotr_items.iter().filter(|n| n.contains("pouch") || n.contains("mango") || n.contains("bow")).take(3) {
+            let after = runtime.call_with("rightClick", &[Str(name.clone()), I32(0), I32(2)]);
+            println!("world: right click {name}: {after:?}");
+            assert!(after.is_ok(), "{after:?}");
+        }
         // Electrical Age: a cable placed by its item, its simulator running on the tick events.
         let items: Vec<String> = json["items"].as_array().unwrap().iter().filter_map(|b| b[1].as_str()).filter(|n| n.starts_with("Eln:")).map(str::to_string).collect();
         println!("world: eln items {}: {:?}", items.len(), &items[..items.len().min(12)]);

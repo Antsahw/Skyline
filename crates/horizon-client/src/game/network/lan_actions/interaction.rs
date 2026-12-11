@@ -502,6 +502,12 @@ impl Game<'_> {
                     java_item_took.set(true);
                     return (swing, None, true);
                 }
+                // And a 1.7.10 mod's item (their runtime, in this game's own process).
+                #[cfg(feature = "java-mods-1710")]
+                if let Some(swing) = g.java1710_use_item(hand == Hand::Off) {
+                    java_item_took.set(true);
+                    return (swing, None, true);
+                }
                 // A horn's sound, inline instruments included.
                 let horn = g.with_hand(hand, |g| {
                     let held = g.held()?;
