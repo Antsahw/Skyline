@@ -192,3 +192,9 @@ To do, in order of how many mods hit them:
 5. Entities and mobs (spawning, AI, drops), then NPCs.
 6. Dimensions/world types (LOTR's Middle-earth), then biomes.
 7. Config GUI, key bindings, sounds, particles.
+
+## Phase 7 (runtime side): Middle-earth chunks
+
+- Runtime `chunk(dim, cx, cz)`: the dimension's provider generates the chunk (LOTR's Middle-earth is dimension 100) and its blocks come back as `palette#columns` (palette `name|meta;...`; a column is `index:run,...` from y 0, x outer, z inner, columns joined by `|`).
+- Cloud-tested: dimension 0 (flat) 4 block kinds, ~0.9 s for the first chunk; dimension 100 (Middle-earth) 6 kinds at chunk 10,10, ~0.3 s. About 8 KB per chunk as text.
+- Still open (the client side, the biggest piece): a Horizon dimension or world type whose chunks come from this call (a `ChunkGenerator` in `horizon-client-render`'s streaming, or the mod API's `build_terrain`), the vanilla 1.7.10 block names to Horizon's blocks (stone, grass, ...), biomes, and LOTR's own structures and NPCs (entities).

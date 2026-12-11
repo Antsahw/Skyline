@@ -533,6 +533,53 @@ final class World1710 {
         });
     }
 
+    /**
+     * The blocks of chunk (cx, cz) of dimension `dim` (its provider generates it: LOTR's Middle-earth is 100),
+     * as "palette#columns": the palette is `name|meta;...`, a column is `index:run,...` from y 0 up
+     * (x outer, z inner), columns joined by `|`.
+     */
+    static String chunk(int dim, int cx, int cz) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+            Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
+            Class<?> w = type("net.minecraft.world.World");
+            Method chunkAt = Content1710.named(w, "func_72964_e", int.class, int.class);
+            chunkAt.invoke(level, cx, cz);
+            List<String> palette = new ArrayList<>();
+            java.util.Map<String, Integer> index = new java.util.HashMap<>();
+            StringBuilder columns = new StringBuilder();
+            for (int x = 0; x < 16; x++) {
+                for (int z = 0; z < 16; z++) {
+                    if (columns.length() > 0) columns.append('|');
+                    int last = -1;
+                    int run = 0;
+                    boolean first = true;
+                    for (int y = 0; y < 256; y++) {
+                        Object block = getBlock.invoke(level, cx * 16 + x, y, cz * 16 + z);
+                        String key = nameOf.invoke(blockRegistry, block) + "|" + getMeta.invoke(level, cx * 16 + x, y, cz * 16 + z);
+                        Integer at = index.get(key);
+                        if (at == null) {
+                            at = palette.size();
+                            palette.add(key);
+                            index.put(key, at);
+                        }
+                        if (at == last) {
+                            run++;
+                        } else {
+                            if (run > 0) columns.append(first ? "" : ",").append(last).append(':').append(run);
+                            if (run > 0) first = false;
+                            last = at;
+                            run = 1;
+                        }
+                    }
+                    columns.append(first ? "" : ",").append(last).append(':').append(run);
+                }
+            }
+            return String.join(";", palette) + "#" + columns;
+        });
+    }
+
     /** Sets one slot (0-35) of the player's inventory; `count` 0 empties it. */
     static String setSlot(int slot, String item, int meta, int count) throws Exception {
         init();

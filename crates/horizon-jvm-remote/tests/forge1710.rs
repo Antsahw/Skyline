@@ -104,6 +104,17 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
             generated += n;
         }
         println!("world: generated {generated} mod blocks in total");
+        // A chunk of Middle-earth (LOTR's dimension 100) and of the overworld.
+        for dim in [0, 100] {
+            let started = std::time::Instant::now();
+            match runtime.call_with("chunk", &[I32(dim), I32(10), I32(10)]) {
+                Ok(c) => {
+                    let (palette, columns) = c.split_once('#').unwrap_or(("", ""));
+                    println!("world: dimension {dim} chunk: {} block kinds ({}), {} chars, {:?}", palette.split(';').count(), &palette[..palette.len().min(300)], columns.len(), started.elapsed());
+                }
+                Err(e) => println!("world: dimension {dim} chunk failed: {}", &e[..e.len().min(600)]),
+            }
+        }
         // An item used in the air.
         let lotr_items: Vec<String> = json["items"].as_array().unwrap().iter().filter_map(|b| b[1].as_str()).filter(|n| n.starts_with("lotr:")).map(str::to_string).collect();
         for name in lotr_items.iter().filter(|n| n.contains("pouch") || n.contains("mango") || n.contains("bow")).take(3) {
