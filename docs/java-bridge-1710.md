@@ -269,3 +269,11 @@ It found two real errors the first build would have hit (`occludes` and `resista
 
 - The runtime knows only the mods' blocks, so its mobs would fall through the world. Each tick pass, `java1710_ground` mirrors Horizon's solid blocks (a name filter drops grass, flowers, water, snow layers...) in a 5x5 column around every runtime mob as stone in the runtime, and puts air back where they stop being solid (`GROUND` holds the positions).
 - Careful in the code: `tick_java1710` holds the `LINK` lock, so the mob functions take the `&Link` and never lock it.
+
+## Phase 20: fences, panes and walls join
+
+Render types 11, 18 and 32 become Horizon's connecting block (`minecraft:chorus_plant` with `connects_to`
+`#<ns>:<kind>_joins`): a post model and an arm model per side (`<path>_post`, `<path>_side`, multipart blockstate),
+an inventory model with both arms for the item. The client links every state of such a block to the one 1.7.10
+block and metadata (`Link::make`). `FORMAT` is 17. Content check passes for LOTR and ELN. Not yet: joining solid
+neighbours (only blocks of the same kind), ELN cables' own joins (they are tile-rendered).

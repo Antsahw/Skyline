@@ -149,6 +149,19 @@ impl Link {
                 to_horizon.insert(format!("{name}|{meta}"), state);
             }
         }
+        // A block that joins its neighbours (a fence, a pane) has a state per connection: all of them are the
+        // same 1.7.10 block and metadata.
+        let by_block: HashMap<String, (String, i64)> =
+            to_runtime.iter().filter_map(|(state, v)| registry.state(*state).map(|s| (s.name.to_string(), v.clone()))).collect();
+        for id in 0..registry.len() as u32 {
+            let id = BlockStateId(id);
+            if to_runtime.contains_key(&id) {
+                continue;
+            }
+            if let Some(v) = registry.state(id).and_then(|s| by_block.get(s.name.as_str())) {
+                to_runtime.insert(id, v.clone());
+            }
+        }
         Some(Link { to_runtime, to_horizon, air: parse("minecraft:air")? })
     }
 }

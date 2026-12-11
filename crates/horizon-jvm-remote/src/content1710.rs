@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 16;
+const FORMAT: u32 = 17;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -302,6 +302,8 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
     // The creative tabs: (namespace, 1.7.10's tab label) to the items on it, in order.
     let mut tabs: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     let mut mineable: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    // The blocks that join each other, by namespace and kind (fence, pane, wall): their block tag.
+    let mut joins: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for block in content["blocks"].as_array().into_iter().flatten() {
         let id = block["id"].as_str().unwrap_or_default();
         let (ns, name) = split(id);
@@ -358,7 +360,15 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 built.shaped += 1;
                 continue;
             }
-            let partial = if !cross && !is_full { Some(boxes.clone()) } else { None };
+            // Fences (11), panes (18) and walls (32) join their neighbours: Horizon's connecting block
+            // (a PipeBlock) with a post and an arm per side.
+            let connect = match render {
+                11 if !cross => Some(("fence", 4.0)),
+                18 if !cross => Some(("pane", 2.0)),
+                32 if !cross => Some(("wall", 8.0)),
+                _ => None,
+            };
+            let partial = if !cross && !is_full && connect.is_none() { Some(boxes.clone()) } else { None };
             let fallback = faces.iter().flatten().next().cloned();
             let mut textures = serde_json::Map::new();
             for (side, key) in ["down", "up", "north", "south", "west", "east"].iter().enumerate() {
@@ -374,7 +384,9 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             let uniform = ["up", "north", "south", "west", "east"]
                 .iter()
                 .all(|k| textures.get(*k) == textures.get("down"));
-            let model = if let Some(list) = &partial {
+            let model = if let Some((kind, _)) = connect {
+                connect_model(kind, &textures, true)
+            } else if let Some(list) = &partial {
                 let mut faces = serde_json::Map::new();
                 for k in ["down", "up", "north", "south", "west", "east"] {
                     faces.insert(k.into(), json!({"texture": format!("#{k}")}));
@@ -392,10 +404,27 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 json!({"parent": "minecraft:block/cube", "textures": textures})
             };
             m.write(&format!("assets/{ns}/models/block/{path}.json"), &model);
-            m.write(
-                &format!("assets/{ns}/blockstates/{path}.json"),
-                &json!({"variants": {"": {"model": format!("{ns}:block/{path}")}}}),
-            );
+            if let Some((kind, _)) = connect {
+                m.write(&format!("assets/{ns}/models/block/{path}_post.json"), &connect_model(kind, &textures, false));
+                m.write(&format!("assets/{ns}/models/block/{path}_side.json"), &connect_side(kind, &textures));
+                let (post, side) = (format!("{ns}:block/{path}_post"), format!("{ns}:block/{path}_side"));
+                m.write(
+                    &format!("assets/{ns}/blockstates/{path}.json"),
+                    &json!({"multipart": [
+                        {"apply": {"model": post}},
+                        {"when": {"north": "true"}, "apply": {"model": side, "uvlock": true}},
+                        {"when": {"east": "true"}, "apply": {"model": side, "y": 90, "uvlock": true}},
+                        {"when": {"south": "true"}, "apply": {"model": side, "y": 180, "uvlock": true}},
+                        {"when": {"west": "true"}, "apply": {"model": side, "y": 270, "uvlock": true}},
+                    ]}),
+                );
+                joins.entry((ns.clone(), kind.to_string())).or_default().push(format!("{ns}:{path}"));
+            } else {
+                m.write(
+                    &format!("assets/{ns}/blockstates/{path}.json"),
+                    &json!({"variants": {"": {"model": format!("{ns}:block/{path}")}}}),
+                );
+            }
             m.write(
                 &format!("assets/{ns}/items/{path}.json"),
                 &json!({"model": {"type": "minecraft:model", "model": format!("{ns}:{}/{path}", if cross { "item" } else { "block" })}}),
@@ -435,6 +464,12 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 properties.insert("light".into(), json!(l.min(15)));
             }
             let mut declaration = json!({"template": if cross { "minecraft:poppy" } else { "minecraft:stone" }, "properties": properties});
+            if let Some((kind, thickness)) = connect {
+                declaration["template"] = json!("minecraft:chorus_plant");
+                declaration["connects_to"] = json!(format!("#{ns}:{kind}_joins"));
+                declaration["thickness"] = json!(thickness);
+                declaration["properties"]["occludes"] = json!(false);
+            }
             if let Some(list) = &partial {
                 declaration["shapes"] = json!({"default": list});
                 declaration["properties"]["occludes"] = json!(false);
@@ -672,6 +707,10 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         );
     }
     // What a tool mines faster: the tags vanilla's tools read.
+    for ((ns, kind), blocks) in joins {
+        let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
+        m.write(&format!("data/{ns}/tags/block/{kind}_joins.json"), &json!({"values": blocks}));
+    }
     for ((ns, tool), blocks) in mineable {
         let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
         m.write(&format!("data/minecraft/tags/block/mineable/{tool}.json"), &json!({"values": blocks}));
@@ -972,4 +1011,45 @@ mod tests {
         assert_eq!(split("lotr:tile.oreCopper"), ("lotr".into(), "ore_copper".into()));
         assert_eq!(split("lotr:item.sword-Gondor"), ("lotr".into(), "sword_gondor".into()));
     }
+}
+
+/// The post and the arm (towards north) of a connecting block, as boxes in 16ths: from x y z, to x y z.
+fn connect_boxes(kind: &str) -> (Vec<[f64; 6]>, Vec<[f64; 6]>) {
+    match kind {
+        "pane" => (vec![[7.0, 0.0, 7.0, 9.0, 16.0, 9.0]], vec![[7.0, 0.0, 0.0, 9.0, 16.0, 7.0]]),
+        "wall" => (vec![[4.0, 0.0, 4.0, 12.0, 16.0, 12.0]], vec![[5.0, 0.0, 0.0, 11.0, 14.0, 8.0]]),
+        _ => (
+            vec![[6.0, 0.0, 6.0, 10.0, 16.0, 10.0]],
+            vec![[7.0, 6.0, 0.0, 9.0, 9.0, 6.0], [7.0, 12.0, 0.0, 9.0, 15.0, 6.0]],
+        ),
+    }
+}
+
+/// A model of boxes, all faces drawn with the block's first texture.
+fn boxes_model(textures: &serde_json::Map<String, Value>, boxes: &[[f64; 6]]) -> Value {
+    let texture = textures.get("north").or_else(|| textures.get("down")).cloned().unwrap_or(json!("minecraft:block/stone"));
+    let mut faces = serde_json::Map::new();
+    for k in ["down", "up", "north", "south", "west", "east"] {
+        faces.insert(k.into(), json!({"texture": "#t"}));
+    }
+    let elements: Vec<Value> = boxes.iter().map(|b| json!({"from": [b[0], b[1], b[2]], "to": [b[3], b[4], b[5]], "faces": faces})).collect();
+    json!({"parent": "minecraft:block/block", "textures": {"t": texture.clone(), "particle": texture}, "elements": elements})
+}
+
+/// The post alone, or (`inventory`) the post with an arm north and south, for the item.
+fn connect_model(kind: &str, textures: &serde_json::Map<String, Value>, inventory: bool) -> Value {
+    let (post, arm) = connect_boxes(kind);
+    let mut all = post;
+    if inventory {
+        for b in &arm {
+            all.push(*b);
+            all.push([b[0], b[1], 16.0 - b[5], b[3], b[4], 16.0 - b[2]]);
+        }
+    }
+    boxes_model(textures, &all)
+}
+
+/// One arm, towards north.
+fn connect_side(kind: &str, textures: &serde_json::Map<String, Value>) -> Value {
+    boxes_model(textures, &connect_boxes(kind).1)
 }
