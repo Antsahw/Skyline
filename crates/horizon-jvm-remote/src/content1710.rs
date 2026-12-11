@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 20;
+const FORMAT: u32 = 21;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -971,7 +971,9 @@ impl Mod {
         let old = if kind == "block" { "blocks" } else { "items" };
         // The resource path is lowercase letters, digits and `_ - . /`; the jar's file keeps its own name.
         let clean: String = path.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || "_-./".contains(c) { c } else { '_' }).collect();
-        let jar_path = path;
+        // An icon given as a resource path (`textures/items/mugAle_mug`) is the name under the sheet.
+        let jar_path = path.strip_prefix(&format!("textures/{old}/")).unwrap_or(path);
+        let clean = clean.strip_prefix(&format!("textures/{old}/")).unwrap_or(&clean).to_string();
         let path = clean.as_str();
         let target = format!("assets/{ns}/textures/{kind}/{path}.png");
         if !self.files.contains_key(&target) {
@@ -982,7 +984,8 @@ impl Mod {
                 .read(&format!("assets/{ns}/textures/{old}/{jar_path}.png"))
                 .or_else(|| (kind == "item").then(|| jars.read(&format!("assets/{ns}/textures/blocks/{jar_path}.png"))).flatten())
                 .or_else(|| base.and_then(|b| jars.read(&format!("assets/{ns}/textures/{old}/{b}.png"))))
-                .or_else(|| base.and_then(|b| jars.read(&format!("assets/{ns}/textures/{old}/{b}_base.png"))));
+                .or_else(|| base.and_then(|b| jars.read(&format!("assets/{ns}/textures/{old}/{b}_base.png"))))
+                .or_else(|| drink_in_vessel(jars, ns, old, jar_path));
             match found {
                 Some(bytes) => {
                     self.files.insert(target, bytes);
@@ -1074,4 +1077,49 @@ fn connect_model(kind: &str, textures: &serde_json::Map<String, Value>, inventor
 /// One arm, towards north.
 fn connect_side(kind: &str, textures: &serde_json::Map<String, Value>) -> Value {
     boxes_model(textures, &connect_boxes(kind).1)
+}
+
+/// An icon made while LOTR runs: a drink in its vessel (`mugAle_goblet`): `drink_<vessel>.png` has the liquid's place
+/// marked in magenta, and `<drink>_liquid.png` is the liquid's texture, put in that place pixel by pixel.
+fn drink_in_vessel(jars: &mut Jars, ns: &str, sheet: &str, name: &str) -> Option<Vec<u8>> {
+    let (drink, vessel) = name.rsplit_once('_')?;
+    let vessel = jars.read(&format!("assets/{ns}/textures/{sheet}/drink_{vessel}.png"))?;
+    let liquid = jars.read(&format!("assets/{ns}/textures/{sheet}/{drink}_liquid.png"))?;
+    let (w, h, mut base) = decode_rgba(&vessel)?;
+    let (lw, lh, tile) = decode_rgba(&liquid)?;
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            let [r, g, b, a] = [base[i], base[i + 1], base[i + 2], base[i + 3]];
+            if a > 0 && r > 180 && b > 180 && g < 90 {
+                let j = ((y % lh) * lw + (x % lw)) * 4;
+                base[i..i + 4].copy_from_slice(&tile[j..j + 4]);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, w as u32, h as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header().ok()?.write_image_data(&base).ok()?;
+    Some(out)
+}
+
+/// A PNG as 8-bit RGBA: width, height, pixels.
+fn decode_rgba(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let (w, h) = (info.width as usize, info.height as usize);
+    let data = &buf[..info.buffer_size()];
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => data.to_vec(),
+        png::ColorType::Rgb => data.chunks(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => data.chunks(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Grayscale => data.iter().flat_map(|&p| [p, p, p, 255]).collect(),
+        png::ColorType::Indexed => return None,
+    };
+    Some((w, h, rgba))
 }

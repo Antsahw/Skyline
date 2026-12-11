@@ -297,3 +297,9 @@ The loot tables were written in 1.21's keys (`functions`, `conditions`, `conditi
 26.3 does not read: pools and entries now have one `condition` and a `modifier` list, each `type`-keyed
 (`port-pack/carry.rs::upgrade_loot` is the reference). Ores that drop another item get `apply_bonus` fortune
 (`ore_drops`). `FORMAT` 20.
+
+## Phase 24: drink icons
+
+An icon given as a resource path (`textures/items/<name>`) is read under the sheet; a drink in its vessel
+(`mugAle_goblet`) is made from `drink_<vessel>.png` (the liquid's place is magenta) and `<drink>_liquid.png`
+(`png` crate). Missing icons: 2042 to 5. `FORMAT` 21.
