@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 24;
+const FORMAT: u32 = 25;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -363,9 +363,43 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 metas[0]["also"] = json!(rest);
             }
         }
+        // A door's upper half (metadata 8 and up) was sampled as its lower half (the upper icon is picked with the world
+        // around it): one upper block per lower one, with the upper icon and the lower's shape, named after it with `_up`.
+        let lower_icons = |m: &Value| {
+            let faces = m["faces"].as_array().cloned().unwrap_or_default();
+            !faces.is_empty() && faces.iter().all(|f| f.as_str().is_some_and(|f| f.ends_with("_lower")))
+        };
+        if metas.len() >= 2 && metas.iter().all(lower_icons) && metas[0]["meta"].as_i64() == Some(0) {
+            let upper_of = |m: &Value, k: i64| {
+                let mut up = m.clone();
+                up["faces"] = json!(m["faces"].as_array().into_iter().flatten().map(|f| json!(f.as_str().unwrap_or_default().replace("_lower", "_upper"))).collect::<Vec<_>>());
+                up["up_of"] = json!(k);
+                up["meta"] = json!(8);
+                up["also"] = json!([]);
+                up["drop"] = Value::Null;
+                up
+            };
+            let lowers = metas.clone();
+            let own: Vec<i64> = lowers[0]["also"].as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
+            let mut first_up = upper_of(&lowers[0], 0);
+            first_up["also"] = json!(own.iter().copied().filter(|n| *n >= 8).collect::<Vec<_>>());
+            metas[0]["also"] = json!(own.iter().copied().filter(|n| *n < 8).collect::<Vec<_>>());
+            metas.push(first_up);
+            for m in lowers.iter().skip(1) {
+                let k = m["meta"].as_i64().unwrap_or(0);
+                metas.push(upper_of(m, k));
+            }
+            synthetic += 1;
+        }
         for (i, meta) in metas.iter().enumerate() {
             let meta_n = meta["meta"].as_i64().unwrap_or(0);
-            let path = if i == 0 { name.clone() } else { format!("{name}_{meta_n}") };
+            let up_of = meta["up_of"].as_i64();
+            let path = match up_of {
+                Some(0) => format!("{name}_up"),
+                Some(k) => format!("{name}_{k}_up"),
+                None if i == 0 => name.clone(),
+                None => format!("{name}_{meta_n}"),
+            };
             if !used_names.insert(format!("{ns}:{path}")) {
                 continue;
             }
@@ -561,7 +595,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 built.reverse.insert(format!("{id}|{also}"), format!("{ns}:{path}"));
                 ids.entry((id.to_string(), also)).or_insert_with(|| format!("{ns}:{path}"));
             }
-            if let Some(tab) = block["tab"].as_str().filter(|_| !(synthetic > 0 && i > 0)) {
+            if let Some(tab) = block["tab"].as_str().filter(|_| !(synthetic > 0 && i > 0) && up_of.is_none()) {
                 tabs.entry((ns.clone(), tab.to_string())).or_default().push(format!("{ns}:{path}"));
             }
             built.blocks += 1;

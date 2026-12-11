@@ -349,6 +349,12 @@ impl super::Game<'_> {
             let Some(want) = want else {
                 continue;
             };
+            // A door's upper half: the upper block of the lower half's shape (`<lower>_up`).
+            let want = if now.rsplit('|').next().and_then(|m| m.parse::<i32>().ok()).is_some_and(|m| m & 8 != 0) {
+                Self::java1710_upper(self.pack.assets.registry, self.world.block(x, y - 1, z)).unwrap_or(want)
+            } else {
+                want
+            };
             let here = self.world.block(x, y, z);
             // Horizon's own blocks stay: only the mods' blocks and air are the runtime's to change.
             if here != want && (want == link.air && link.to_runtime.contains_key(&here) || link.to_runtime.contains_key(&want)) {
@@ -360,8 +366,29 @@ impl super::Game<'_> {
                 if want != link.air {
                     known.push(([x, y, z], want));
                 }
+                // A door's lower half changed (turned, opened): its upper half follows.
+                let above = self.world.block(x, y + 1, z);
+                if let (Some(up), Some(name)) = (
+                    Self::java1710_upper(self.pack.assets.registry, want),
+                    self.pack.assets.registry.state(above).map(|s| s.name.to_string()),
+                ) && name.ends_with("_up")
+                    && up != above
+                {
+                    let _ = self.world.set(x, y + 1, z, up);
+                    known.retain(|(q, _)| *q != [x, y + 1, z]);
+                    known.push(([x, y + 1, z], up));
+                }
             }
         }
+    }
+
+    /// The upper half's block for a door's lower half (the block named like it with `_up`), if there is one.
+    fn java1710_upper(registry: &horizon_world::registry::BlockRegistry, lower: BlockStateId) -> Option<BlockStateId> {
+        let name = registry.state(lower)?.name.to_string();
+        if name.ends_with("_up") {
+            return None;
+        }
+        super::render_control::parse_state(registry, &format!("{name}_up")).ok()
     }
 
     /// A right click on one of the mods' mobs (a trader, a pet): the runtime's player clicks it, and a screen
