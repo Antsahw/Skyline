@@ -264,3 +264,8 @@ It found two real errors the first build would have hit (`occludes` and `resista
 ## Phase 18: creative tabs (FORMAT 16, content check passes)
 
 - Each block and item reports its 1.7.10 creative tab label (`getCreativeTab`, `getTabLabel`); each mod gets `data/<ns>/horizon/creative_tab/<label>.json` with its items in order (LOTR: 12 tabs, ELN: its own), titled `<NS> <label>`. Items also join the search tab by name.
+
+## Phase 19: ground for the mods' mobs (client side, not compiled)
+
+- The runtime knows only the mods' blocks, so its mobs would fall through the world. Each tick pass, `java1710_ground` mirrors Horizon's solid blocks (a name filter drops grass, flowers, water, snow layers...) in a 5x5 column around every runtime mob as stone in the runtime, and puts air back where they stop being solid (`GROUND` holds the positions).
+- Careful in the code: `tick_java1710` holds the `LINK` lock, so the mob functions take the `&Link` and never lock it.

@@ -43,6 +43,8 @@ static GENERATED: Mutex<Option<std::collections::HashSet<(i32, i32)>>> = Mutex::
 /// kept in the world folder's `horizon_1710_tiles.txt` and given back when the block is put in the
 /// runtime again.
 static TILES: Mutex<Option<HashMap<[i32; 3], String>>> = Mutex::new(None);
+/// Positions where the runtime has a stone standing in for one of Horizon's solid blocks (so its mobs stand on the ground).
+static GROUND: Mutex<std::collections::HashSet<[i32; 3]>> = Mutex::new(std::collections::HashSet::new());
 /// The runtime's mob id to the Horizon mob standing in for it.
 static PROXIES: Mutex<HashMap<i32, u32>> = Mutex::new(HashMap::new());
 static KNOWN: Mutex<Vec<([i32; 3], BlockStateId)>> = Mutex::new(Vec::new());
@@ -252,7 +254,7 @@ impl super::Game<'_> {
         }
         // Their mobs.
         if self.world.game_time % 2 == 0 {
-            self.java1710_mobs(runtime);
+            self.java1710_mobs(runtime, link);
         }
         // Their code's turn, and what it changed.
         let dirty = match runtime.call_with("tick", &[I32(1)]) {
@@ -369,11 +371,47 @@ impl super::Game<'_> {
         (!data.is_empty()).then(|| ([x, y, z], data.to_string()))
     }
 
+    /// Mirrors Horizon's solid blocks around a runtime mob as stone into the runtime, so it walks on the ground
+    /// Horizon has (the runtime knows only the mods' blocks); what is not solid there any more is air again.
+    fn java1710_ground(&mut self, runtime: &mut forge1710::Runtime1710, link: &Link, at: [i32; 3]) {
+        use horizon_jvm_remote::wire::Value::{I32, Str};
+        let mut ground = GROUND.lock().unwrap_or_else(|e| e.into_inner());
+        for x in at[0] - 2..=at[0] + 2 {
+            for z in at[2] - 2..=at[2] + 2 {
+                if !self.world.loaded(x, z) {
+                    continue;
+                }
+                for y in at[1] - 3..=at[1] + 2 {
+                    let state = self.world.block(x, y, z);
+                    if link.to_runtime.contains_key(&state) {
+                        continue;
+                    }
+                    let name = self.res.facts().get(state).name.to_string();
+                    let solid = state != link.air
+                        && !["air", "water", "lava", "grass", "fern", "flower", "poppy", "dandelion", "torch", "sapling", "vine", "snow", "fire", "rail", "sign", "button", "lever", "carpet", "tulip", "orchid", "allium", "bluet", "daisy", "mushroom", "wheat", "carrots", "potatoes", "sugar_cane", "bush", "seagrass", "kelp", "web"]
+                            .iter()
+                            .any(|n| name.contains(n));
+                    let here = ground.contains(&[x, y, z]);
+                    if solid != here {
+                        let block = if solid { "minecraft:stone" } else { "minecraft:air" };
+                        if runtime.call_with("set", &[I32(x), I32(y), I32(z), Str(block.into()), I32(0)]).is_ok() {
+                            if solid {
+                                ground.insert([x, y, z]);
+                            } else {
+                                ground.remove(&[x, y, z]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// The mods' mobs live in the runtime; each has a Horizon mob without AI as its stand-in, which
     /// follows its position and facing, goes when it dies, and whose hurts are forwarded to it.
     /// (The stand-in's looks are a villager, cow, pig or chicken by the mob's size; their own models
     /// are the next step.)
-    fn java1710_mobs(&mut self, runtime: &mut forge1710::Runtime1710) {
+    fn java1710_mobs(&mut self, runtime: &mut forge1710::Runtime1710, link: &Link) {
         use horizon_core::geometry::Vec3;
         use horizon_jvm_remote::wire::Value::I32;
         const FULL: f32 = 1000.0;
@@ -395,6 +433,7 @@ impl super::Game<'_> {
                 continue;
             }
             seen.push(id);
+            self.java1710_ground(runtime, link, [v[0].floor() as i32, v[1].floor() as i32, v[2].floor() as i32]);
             let at = Vec3::new(v[0], v[1], v[2]);
             let mine = match proxies.get(&id).copied() {
                 Some(mob) => mob,
