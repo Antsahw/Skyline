@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 18;
+const FORMAT: u32 = 19;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -682,6 +682,14 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 None => vec![json!({"type": "minecraft:item", "name": own})],
             },
             _ => vec![json!({"type": "minecraft:item", "name": own})],
+        };
+        // A block whose drop is not itself (an ore, a leaf) gives itself to a silk touch tool.
+        let entries = if entries.len() == 1 && entries[0]["name"] != json!(own) && !matches!(drop, Some(Value::Null)) {
+            let silk = json!({"type": "minecraft:item", "name": own, "conditions": [{"condition": "minecraft:match_tool",
+                "predicate": {"predicates": {"minecraft:enchantments": [{"enchantments": "minecraft:silk_touch", "levels": {"min": 1}}]}}}]});
+            vec![json!({"type": "minecraft:alternatives", "children": [silk, entries[0].clone()]})]
+        } else {
+            entries
         };
         let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
         m.write(
