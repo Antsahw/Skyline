@@ -112,6 +112,11 @@ declaration, recipes in 26.3's shape, `en_us.json`. Measured with LOTR + Electri
 blocks, 896 items, 271 recipes written (the rest of the 1894 name vanilla items not in the small
 rename table, or ore-dictionary groups).
 
+Phase 3, first half (2026-12-11): `java_mods_1710.rs` (feature `java-mods-1710`, on in
+`skyline_native.py`) makes these content mods from `mods-java-1.7.10/` beside `options.txt`
+(cached by the jars' stamp; Forge 1.7.10 runs once to make them, then stops) and the game loads
+them like any other. Not built or run yet. Second half: the world mirror (their code running).
+
 Left for later: the 567 blocks that are not full cubes (phase 4), vanilla icon renames (26.3 renamed
 many textures), ore dictionary as tags, metadata items beyond the listed variants, loading these
 folders into the game (phase 3, with the world mirror). Not yet checked by the game's own content
