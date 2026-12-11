@@ -136,7 +136,8 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
                 let id: i32 = e.split(',').next().unwrap().parse().unwrap();
                 let m = runtime.call_with("model", &[I32(id)]).unwrap_or_default();
                 let (tex, quads) = m.split_once('|').unwrap_or(("", ""));
-                println!("world: model of {e:.30}: texture {tex}, {} vertices, first {:?}", quads.split(';').filter(|v| !v.is_empty()).count(), quads.split(';').next());
+                println!("world: model of {e:.30}: texture {tex}, {} frames, vertices {:?}, first {:?}", quads.split('#').count(), quads.split('#').map(|f| f.split(';').filter(|v| !v.is_empty()).count()).collect::<Vec<_>>(), quads.split(';').next());
+                { let f: Vec<&str> = quads.split('#').collect(); println!("world: frames differ: {}", f.len() > 3 && f[0] != f[3]); }
                 if let Some((d, p)) = tex.split_once(':') {
                     let t = runtime.call_with("texture", &[Str(d.into()), Str(p.into())]).unwrap_or_default();
                     println!("world: texture {tex}: {:?}", t.split(',').take(2).collect::<Vec<_>>());

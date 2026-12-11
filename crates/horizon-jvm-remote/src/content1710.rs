@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 23;
+const FORMAT: u32 = 24;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -288,6 +288,24 @@ fn icon(name: &str) -> (String, String) {
     }
 }
 
+/// A torch's model: a post 2x10 (standing), or leaning out from the wall at x = 0 (the wall torches, metadata 1..4).
+fn torch_model(texture: &Value, meta: i64) -> Value {
+    let faces = json!({
+        "north": {"uv": [7, 6, 9, 16], "texture": "#torch"},
+        "south": {"uv": [7, 6, 9, 16], "texture": "#torch"},
+        "east": {"uv": [7, 6, 9, 16], "texture": "#torch"},
+        "west": {"uv": [7, 6, 9, 16], "texture": "#torch"},
+        "up": {"uv": [7, 6, 9, 8], "texture": "#torch"},
+        "down": {"uv": [7, 14, 9, 16], "texture": "#torch"},
+    });
+    let element = if (1..=4).contains(&meta) {
+        json!({"from": [-1, 3.5, 7], "to": [1, 13.5, 9], "rotation": {"angle": -22.5, "axis": "z", "origin": [0, 3.5, 8]}, "faces": faces})
+    } else {
+        json!({"from": [7, 0, 7], "to": [9, 10, 9], "faces": faces})
+    };
+    json!({"parent": "minecraft:block/block", "textures": {"torch": texture, "particle": texture}, "elements": [element]})
+}
+
 /// Makes the content mods of `content` (the runtime's JSON) under `out`, with the textures and
 /// names of `jars`.
 pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, String> {
@@ -328,7 +346,24 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
         let lang = m.lang(&mut jars, &ns).clone();
         let unlocalized = format!("tile.{}.name", id.split_once(':').map_or(id, |x| x.1).trim_start_matches("tile."));
-        for (i, meta) in block["metas"].as_array().into_iter().flatten().enumerate() {
+        // A torch's runtime gave one look for all its metadata: the wall torches (1..4) are their own blocks here.
+        let mut metas: Vec<Value> = block["metas"].as_array().cloned().unwrap_or_default();
+        let mut synthetic = 0;
+        if render == 2 && metas.len() == 1 {
+            let also: Vec<i64> = metas[0]["also"].as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
+            if (1..=4).all(|n| also.contains(&n)) {
+                let rest: Vec<i64> = also.iter().copied().filter(|n| !(1..=4).contains(n)).collect();
+                for n in 1..=4 {
+                    let mut wall = metas[0].clone();
+                    wall["meta"] = json!(n);
+                    wall["also"] = json!([n]);
+                    metas.push(wall);
+                    synthetic += 1;
+                }
+                metas[0]["also"] = json!(rest);
+            }
+        }
+        for (i, meta) in metas.iter().enumerate() {
             let meta_n = meta["meta"].as_i64().unwrap_or(0);
             let path = if i == 0 { name.clone() } else { format!("{name}_{meta_n}") };
             if !used_names.insert(format!("{ns}:{path}")) {
@@ -374,7 +409,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 32 if !cross => Some(("wall", 8.0)),
                 _ => None,
             };
-            let partial = if !cross && !is_full && connect.is_none() { Some(boxes.clone()) } else { None };
+            let partial = if !cross && !is_full && connect.is_none() && render != 2 { Some(boxes.clone()) } else { None };
             let fallback = faces.iter().flatten().next().cloned();
             let mut textures = serde_json::Map::new();
             for (side, key) in ["down", "up", "north", "south", "west", "east"].iter().enumerate() {
@@ -390,7 +425,11 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             let uniform = ["up", "north", "south", "west", "east"]
                 .iter()
                 .all(|k| textures.get(*k) == textures.get("down"));
-            let model = if let Some((kind, _)) = connect {
+            // Torches (2): a post for the flame's column, standing or leaning from the wall (metadata 1..4).
+            let torch = render == 2 && !cross && textures.contains_key("north");
+            let model = if torch {
+                torch_model(&textures["north"], meta_n)
+            } else if let Some((kind, _)) = connect {
                 connect_model(kind, &textures, true)
             } else if let Some(list) = &partial {
                 let mut faces = serde_json::Map::new();
@@ -428,16 +467,24 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 );
                 joins.entry((ns.clone(), kind.to_string())).or_default().push(format!("{ns}:{path}"));
             } else {
-                m.write(
-                    &format!("assets/{ns}/blockstates/{path}.json"),
-                    &json!({"variants": {"": {"model": format!("{ns}:block/{path}")}}}),
-                );
+                // A wall torch's model leans east: turned to the side it is on.
+                let turn = match meta_n {
+                    2 => 180,
+                    3 => 90,
+                    4 => 270,
+                    _ => 0,
+                };
+                let mut variant = json!({"model": format!("{ns}:block/{path}")});
+                if torch && turn != 0 {
+                    variant["y"] = json!(turn);
+                }
+                m.write(&format!("assets/{ns}/blockstates/{path}.json"), &json!({"variants": {"": variant}}));
             }
             m.write(
                 &format!("assets/{ns}/items/{path}.json"),
-                &json!({"model": {"type": "minecraft:model", "model": format!("{ns}:{}/{path}", if cross { "item" } else { "block" })}}),
+                &json!({"model": {"type": "minecraft:model", "model": format!("{ns}:{}/{path}", if cross || torch { "item" } else { "block" })}}),
             );
-            if cross {
+            if cross || torch {
                 m.write(
                     &format!("assets/{ns}/models/item/{path}.json"),
                     &json!({"parent": "minecraft:item/generated", "textures": {"layer0": textures["north"]}}),
@@ -471,7 +518,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             if let Some(l) = block["light"].as_i64().filter(|&l| l > 0) {
                 properties.insert("light".into(), json!(l.min(15)));
             }
-            let mut declaration = json!({"template": if cross { "minecraft:poppy" } else { "minecraft:stone" }, "properties": properties});
+            let mut declaration = json!({"template": if cross || torch { "minecraft:poppy" } else { "minecraft:stone" }, "properties": properties});
             if let Some((kind, thickness)) = connect {
                 declaration["template"] = json!("minecraft:chorus_plant");
                 declaration["connects_to"] = json!(format!("#{ns}:{kind}_joins"));
@@ -514,7 +561,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 built.reverse.insert(format!("{id}|{also}"), format!("{ns}:{path}"));
                 ids.entry((id.to_string(), also)).or_insert_with(|| format!("{ns}:{path}"));
             }
-            if let Some(tab) = block["tab"].as_str() {
+            if let Some(tab) = block["tab"].as_str().filter(|_| !(synthetic > 0 && i > 0)) {
                 tabs.entry((ns.clone(), tab.to_string())).or_default().push(format!("{ns}:{path}"));
             }
             built.blocks += 1;

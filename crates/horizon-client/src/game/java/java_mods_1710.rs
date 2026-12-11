@@ -49,7 +49,8 @@ static GROUND: std::sync::LazyLock<Mutex<std::collections::HashSet<[i32; 3]>>> =
 /// per vertex in render space (facing south, feet at 0).
 struct MobModel {
     sprite: String,
-    vertices: Vec<[f32; 8]>,
+    /// Frame 0 at rest, then the frames of a walk's stride.
+    frames: Vec<Vec<[f32; 8]>>,
 }
 
 /// The models by what the mob is called (none: its renderer or texture could not be read), and which stand-in wears which.
@@ -660,19 +661,24 @@ impl super::Game<'_> {
             let mut parts = image.splitn(3, ',');
             let (w, h, rgba) = (parts.next()?.parse::<u32>().ok()?, parts.next()?.parse::<u32>().ok()?, parts.next()?);
             let sprite = format!("forge1710:{domain}:{path}");
-            let vertices: Vec<[f32; 8]> = quads
-                .split(';')
-                .filter(|v| !v.is_empty())
-                .filter_map(|v| {
-                    let n: Vec<f32> = v.split(',').filter_map(|c| c.parse().ok()).collect();
-                    (n.len() == 8).then(|| std::array::from_fn(|i| n[i]))
+            let frames: Vec<Vec<[f32; 8]>> = quads
+                .split('#')
+                .map(|frame| {
+                    frame
+                        .split(';')
+                        .filter(|v| !v.is_empty())
+                        .filter_map(|v| {
+                            let n: Vec<f32> = v.split(',').filter_map(|c| c.parse().ok()).collect();
+                            (n.len() == 8).then(|| std::array::from_fn(|i| n[i]))
+                        })
+                        .collect()
                 })
                 .collect();
-            if vertices.is_empty() || vertices.len() % 4 != 0 {
+            if frames.iter().any(|f| f.is_empty() || f.len() % 4 != 0) {
                 return None;
             }
             self.store_java_image(&serde_json::json!({"name": sprite, "width": w, "height": h, "rgba": rgba}));
-            Some(Arc::new(MobModel { sprite, vertices }))
+            Some(Arc::new(MobModel { sprite, frames }))
         })();
         MODELS.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string(), made.clone());
         made
@@ -700,7 +706,10 @@ impl super::Game<'_> {
             let packed = (u32::from(light >> 4) * 16) | ((u32::from(light & 15) * 16) << 8);
             // RendererLivingEntity: rotated by 180 - yaw about the vertical.
             let turn = glam::Mat4::from_translation((at - camera).as_vec3()) * glam::Mat4::from_rotation_y((180.0 - m.body_yaw).to_radians());
-            for v in &model.vertices {
+            // Walking (moved since the last tick): a frame of the stride; else at rest.
+            let moving = (m.position.x - m.previous.x).abs() + (m.position.z - m.previous.z).abs() > 0.004;
+            let frame = if moving && model.frames.len() > 1 { 1 + (self.world.game_time as usize / 2) % (model.frames.len() - 1) } else { 0 };
+            for v in &model.frames[frame] {
                 let n = turn.transform_vector3(glam::Vec3::new(v[5], v[6], v[7])).normalize_or_zero();
                 let n = [n.x, n.y, n.z].map(|c| (c.clamp(-1.0, 1.0) * 127.0) as i8);
                 out.push(horizon_client::mesher::Vertex {

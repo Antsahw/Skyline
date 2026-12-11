@@ -704,8 +704,23 @@ final class World1710 {
             }
             StringBuilder out = new StringBuilder(texture).append('|');
             double[] identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-            for (Object part : all) {
-                if (!children.contains(part)) modelPart(part, identity, out);
+            Class<?> baseType = type("net.minecraft.client.model.ModelBase");
+            Method pose = Content1710.named(baseType, "func_78087_a", float.class, float.class, float.class, float.class, float.class, float.class, entity);
+            Method living2 = Content1710.named(baseType, "func_78086_a", type("net.minecraft.entity.EntityLivingBase"), float.class, float.class, float.class);
+            // Frame 0 at rest, then 8 of a walk's stride.
+            for (int frame = 0; frame < 9; frame++) {
+                float amount = frame == 0 ? 0f : 0.8f;
+                float swing = frame == 0 ? 0f : (float) ((frame - 1) / 8.0 * 2 * Math.PI / 0.6662);
+                try {
+                    if (living2 != null) living2.invoke(base, target, swing, amount, 0f);
+                    if (pose != null) pose.invoke(base, swing, amount, 0f, 0f, 0f, 0.0625f, target);
+                } catch (Throwable t) {
+                    // a model that does not pose: it stays as it is
+                }
+                if (frame > 0) out.append('#');
+                for (Object part : all) {
+                    if (!children.contains(part)) modelPart(part, identity, out);
+                }
             }
             return out.toString();
         });
