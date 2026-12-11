@@ -172,6 +172,15 @@ final class Content1710 {
             if (max != null) out.append(",\"max\":").append(max);
             Object damage = call(named(item, "func_77612_l"), it);
             if (damage != null) out.append(",\"damage\":").append(damage);
+            // Food: hunger and saturation (ItemFood.func_150905_g / func_150906_h).
+            Class<?> food = type("net.minecraft.item.ItemFood");
+            if (food.isInstance(it)) {
+                Object heal = call(named(food, "func_150905_g", stack), it, newStack.newInstance(it, 1, 0));
+                Object sat = call(named(food, "func_150906_h", stack), it, newStack.newInstance(it, 1, 0));
+                if (heal instanceof Integer && sat instanceof Float f && Float.isFinite(f)) {
+                    out.append(",\"food\":[").append(heal).append(',').append(sat).append(']');
+                }
+            }
             out.append(",\"metas\":[");
             List<String> seen = new ArrayList<>();
             boolean firstMeta = true;

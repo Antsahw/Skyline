@@ -186,7 +186,7 @@ Done in the runtime (cloud-tested): blocks with metadata, items, recipes, placin
 
 To do, in order of how many mods hit them:
 1. Block shapes: stairs, slabs, fences, doors, panes and other multi-box blocks (now only cubes, one partial box and crosses).
-2. Items used in hand (`onItemRightClick`, tools mining speed, food), and armour/tools stats.
+2. Items used in hand: durability (`minecraft:max_damage`) and food (`minecraft:food` + `consumable`) carry over now (FORMAT 4); still open: `onItemRightClick`, tool mining speed/harvest levels, armour stats.
 3. Tile entity data sync and tile renderers (chests, signs, ELN's cables).
 4. World generation (`IWorldGenerator`) for ores and structures.
 5. Entities and mobs (spawning, AI, drops), then NPCs.

@@ -67,7 +67,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -435,6 +435,14 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             let mut components = serde_json::Map::new();
             if let Some(max) = item["max"].as_i64().filter(|&m| m != 64 && m > 0) {
                 components.insert("minecraft:max_stack_size".into(), json!(max));
+            }
+            if let Some(max) = item["damage"].as_i64().filter(|&d| d > 0) {
+                components.insert("minecraft:max_damage".into(), json!(max));
+                components.insert("minecraft:max_stack_size".into(), json!(1));
+            }
+            if let (Some(nutrition), Some(saturation)) = (item["food"][0].as_i64(), item["food"][1].as_f64()) {
+                components.insert("minecraft:food".into(), json!({"nutrition": nutrition, "saturation": saturation}));
+                components.insert("minecraft:consumable".into(), json!({}));
             }
             m.write(
                 &format!("data/{ns}/horizon/item/{path}.json"),
