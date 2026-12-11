@@ -104,6 +104,13 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
             let t = runtime.call_with("tick", &[I32(40)]).unwrap();
             let subs = runtime.call_with("subItems", &[Str(cable.clone())]).unwrap();
             println!("world: eln subitems {}", &subs[..subs.len().min(1500)]);
+            for (x, meta) in [(21, 192), (22, 2052), (23, 2052)] {
+                runtime.call_with("set", &[I32(x), I32(69), I32(22), Str("minecraft:stone".into()), I32(0)]).unwrap();
+                let r = runtime.call_with("useItem", &[I32(x), I32(69), I32(22), I32(1), Str(cable.clone()), I32(meta), I32(1)]).unwrap();
+                println!("world: eln circuit part {meta} at {x}: {r}");
+            }
+            let t = runtime.call_with("tick", &[I32(200)]).unwrap();
+            println!("world: eln circuit ticks {} chars", t.len());
             let at = runtime.call_with("get", &[I32(20), I32(70), I32(22)]).unwrap();
             let tile = runtime.call_with("tile", &[I32(20), I32(70), I32(22)]).unwrap();
             println!("world: eln {cable} placed {r}, above {at:?}, tile {tile:?}, ticks -> {t:?}");

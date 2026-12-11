@@ -176,3 +176,4 @@ checker: building `cargo-horizon-mod` is slow, so it waits for the one build aft
 - `subItems` call lists an item's creative-tab variants (`Item.getSubItems`): `meta:name;...`. ELN items are placed by these metas (Low Voltage Cable 2052, Lamp Socket 4096, ...).
 - Checked: a Low Voltage Cable placed on a stone block becomes `Eln:Eln.SixNode|4` with its `SixNodeEntity` tile (needs a solid support block).
 - Still open: how a SixNode is drawn (it uses a tile renderer), wiring a battery, cable and lamp, and the simulator's output.
+- Checked: a Voltage Source (192) and two Low Voltage Cables placed in a row, 200 server ticks, no errors. What the simulation computes is not read out yet.
