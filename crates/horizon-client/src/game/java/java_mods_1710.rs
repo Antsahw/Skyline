@@ -39,6 +39,8 @@ static LINK: Mutex<Option<Link>> = Mutex::new(None);
 static GENERATED: Mutex<Option<std::collections::HashSet<(i32, i32)>>> = Mutex::new(None);
 
 /// The mods' blocks the runtime's world has been told of, by position.
+/// The runtime's mob id to the Horizon mob standing in for it.
+static PROXIES: Mutex<HashMap<i32, u32>> = Mutex::new(HashMap::new());
 static KNOWN: Mutex<Vec<([i32; 3], BlockStateId)>> = Mutex::new(Vec::new());
 
 /// The folder of the 1.7.10 mods, beside `options.txt`.
@@ -231,6 +233,10 @@ impl super::Game<'_> {
             let here = [(p.position.x.floor() as i32) >> 4, (p.position.z.floor() as i32) >> 4];
             self.java1710_generate(runtime, link, here);
         }
+        // Their mobs.
+        if self.world.game_time % 2 == 0 {
+            self.java1710_mobs(runtime);
+        }
         // Their code's turn, and what it changed.
         let dirty = match runtime.call_with("tick", &[I32(1)]) {
             Ok(d) => d,
@@ -266,6 +272,93 @@ impl super::Game<'_> {
                 if want != link.air {
                     known.push(([x, y, z], want));
                 }
+            }
+        }
+    }
+
+    /// The mods' mobs live in the runtime; each has a Horizon mob without AI as its stand-in, which
+    /// follows its position and facing, goes when it dies, and whose hurts are forwarded to it.
+    /// (The stand-in's looks are a villager, cow, pig or chicken by the mob's size; their own models
+    /// are the next step.)
+    fn java1710_mobs(&mut self, runtime: &mut forge1710::Runtime1710) {
+        use horizon_core::geometry::Vec3;
+        use horizon_jvm_remote::wire::Value::I32;
+        const FULL: f32 = 1000.0;
+        let Ok(list) = runtime.call_with("entities", &[]) else {
+            return;
+        };
+        let mut proxies = PROXIES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = Vec::new();
+        for entry in list.split(';').filter(|e| !e.is_empty()) {
+            let f: Vec<&str> = entry.split(',').collect();
+            if f.len() < 10 {
+                continue;
+            }
+            let Ok(id) = f[0].parse::<i32>() else {
+                continue;
+            };
+            let v: Vec<f64> = f[2..].iter().filter_map(|n| n.parse().ok()).collect();
+            if v.len() < 8 {
+                continue;
+            }
+            seen.push(id);
+            let at = Vec3::new(v[0], v[1], v[2]);
+            let mine = match proxies.get(&id).copied() {
+                Some(mob) => mob,
+                None => {
+                    let kind = if v[7] >= 1.0 && v[6] < 0.8 {
+                        "minecraft:villager"
+                    } else if v[6] >= 1.2 {
+                        "minecraft:cow"
+                    } else if v[7] < 0.7 {
+                        "minecraft:chicken"
+                    } else {
+                        "minecraft:pig"
+                    };
+                    let Some(mob) = self.spawn_mob_raw(kind, [v[0], v[1], v[2]], true) else {
+                        continue;
+                    };
+                    if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob) {
+                        m.no_ai = true;
+                        m.silent = true;
+                        m.health = FULL;
+                        m.custom_name = Some(f[1].trim_start_matches("lotr.").to_string());
+                    }
+                    proxies.insert(id, mob);
+                    mob
+                }
+            };
+            let mut hurt = false;
+            if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mine) {
+                m.previous = m.position;
+                m.position = at;
+                m.velocity = Vec3::new(0.0, 0.0, 0.0);
+                let yaw = v[3] as f32;
+                m.yaw = yaw;
+                m.body_yaw = yaw;
+                m.head_yaw = yaw;
+                m.head_pitch = v[4] as f32;
+                m.no_gravity = true;
+                if m.health < FULL - 0.01 {
+                    hurt = true;
+                    m.health = FULL;
+                }
+            }
+            if hurt {
+                match runtime.call_with("attack", &[I32(id)]).ok().and_then(|h| h.parse::<f32>().ok()) {
+                    Some(h) if h > 0.0 => {}
+                    _ => {
+                        self.remove_mob_now(mine, true);
+                        proxies.remove(&id);
+                    }
+                }
+            }
+        }
+        // Gone from the runtime: dead.
+        let gone: Vec<i32> = proxies.keys().copied().filter(|k| !seen.contains(k)).collect();
+        for id in gone {
+            if let Some(mob) = proxies.remove(&id) {
+                self.remove_mob_now(mob, true);
             }
         }
     }

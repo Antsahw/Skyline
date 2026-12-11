@@ -71,6 +71,12 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.inventory()};
             case "closeContainer":
                 return new Object[] {World1710.closeContainer()};
+            case "entities":
+                return new Object[] {World1710.entities()};
+            case "spawn":
+                return new Object[] {World1710.spawn((String) args[0], d(args, 1), d(args, 2), d(args, 3))};
+            case "attack":
+                return new Object[] {World1710.attack(i(args, 0))};
             case "break":
                 return new Object[] {World1710.breakBlock(i(args, 0), i(args, 1), i(args, 2))};
             default:
@@ -80,6 +86,10 @@ final class Runtime1710 implements RemoteRuntime {
 
     private static int i(Object[] args, int at) {
         return ((Number) args[at]).intValue();
+    }
+
+    private static double d(Object[] args, int at) {
+        return ((Number) args[at]).doubleValue();
     }
 
     private static ClassLoader loader() {

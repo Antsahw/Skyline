@@ -534,6 +534,68 @@ final class World1710 {
     }
 
     /**
+     * The living entities of the world except the player, as `id,name,x,y,z,yaw,pitch,health,width,height;`
+     * (name is FML's entity name: `LOTR.Hobbit`, `Zombie`).
+     */
+    static String entities() throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> living = type("net.minecraft.entity.EntityLivingBase");
+            Class<?> entity = type("net.minecraft.entity.Entity");
+            Class<?> players = type("net.minecraft.entity.player.EntityPlayer");
+            Method nameOf = Content1710.named(type("net.minecraft.entity.EntityList"), "func_75621_b", entity);
+            Method health = Content1710.named(living, "func_110143_aJ");
+            List<?> all = (List<?>) Content1710.field(world, "field_72996_f");
+            StringBuilder out = new StringBuilder();
+            for (Object e : new ArrayList<>(all)) {
+                if (!living.isInstance(e) || players.isInstance(e)) continue;
+                if (Boolean.TRUE.equals(Content1710.field(e, "field_70128_L"))) continue;
+                Object name = nameOf == null ? null : nameOf.invoke(null, e);
+                if (name == null) continue;
+                out.append(Content1710.field(e, "field_145783_c")).append(',').append(name);
+                for (String f : new String[] {"field_70165_t", "field_70163_u", "field_70161_v", "field_70177_z", "field_70125_A"}) {
+                    out.append(',').append(String.format(java.util.Locale.ROOT, "%.3f", ((Number) Content1710.field(e, f)).doubleValue()));
+                }
+                out.append(',').append(String.format(java.util.Locale.ROOT, "%.1f", ((Number) health.invoke(e)).doubleValue()));
+                for (String f : new String[] {"field_70130_N", "field_70131_O"}) {
+                    Object v = Content1710.field(e, f);
+                    out.append(',').append(String.format(java.util.Locale.ROOT, "%.2f", v == null ? 0.6 : ((Number) v).doubleValue()));
+                }
+                out.append(';');
+            }
+            return out.toString();
+        });
+    }
+
+    /** Spawns the entity `name` at a position; its id, or "" when no mod knows the name. */
+    static String spawn(String name, double x, double y, double z) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> w = type("net.minecraft.world.World");
+            Class<?> entity = type("net.minecraft.entity.Entity");
+            Object e = Content1710.named(type("net.minecraft.entity.EntityList"), "func_75620_a", String.class, w).invoke(null, name, world);
+            if (e == null) return "";
+            Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class)
+                    .invoke(e, x, y, z, 0f, 0f);
+            Content1710.named(w, "func_72838_d", entity).invoke(world, e);
+            return String.valueOf(Content1710.field(e, "field_145783_c"));
+        });
+    }
+
+    /** The player hits entity `id` (a mob's attack): its health after, or "" when there is none. */
+    static String attack(int id) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> entity = type("net.minecraft.entity.Entity");
+            Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(world, id);
+            if (e == null) return "";
+            Content1710.named(type("net.minecraft.entity.player.EntityPlayer"), "func_71059_n", entity).invoke(player, e);
+            Object h = Content1710.named(type("net.minecraft.entity.EntityLivingBase"), "func_110143_aJ").invoke(e);
+            return String.valueOf(h);
+        });
+    }
+
+    /**
      * The blocks of chunk (cx, cz) of dimension `dim` (its provider generates it: LOTR's Middle-earth is 100),
      * as "palette#columns": the palette is `name|meta;...`, a column is `index:run,...` from y 0 up
      * (x outer, z inner), columns joined by `|`.

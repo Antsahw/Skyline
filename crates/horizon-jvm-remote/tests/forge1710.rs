@@ -6,6 +6,7 @@
 //!   HORIZON_1710_MODS=mods-java-1.7.10 cargo test -p horizon-jvm-remote --test forge1710 -- --nocapture
 
 use horizon_jvm_remote::forge1710::{self, Forge1710};
+use horizon_jvm_remote::wire::Value::F64;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -115,6 +116,20 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
                 }
                 Err(e) => println!("world: dimension {dim} chunk failed: {}", &e[..e.len().min(600)]),
             }
+        }
+        // Mobs: spawn vanilla and LOTR ones, tick, read them back, hit one.
+        for name in ["Pig", "Zombie", "lotr.Hobbit", "lotr.Orc", "NoSuchMob"] {
+            let r = runtime.call_with("spawn", &[Str(name.into()), F64(4.5), F64(66.0), F64(4.5)]);
+            println!("world: spawn {name}: {r:?}");
+            assert!(r.is_ok(), "{r:?}");
+        }
+        for _ in 0..40 { runtime.call_with("tick", &[]).unwrap(); }
+        let mobs = runtime.call_with("entities", &[]).unwrap();
+        println!("world: entities {mobs}");
+        println!("world: lotr entity names {:?}", json["entities"].as_array().unwrap().iter().filter(|e| e.to_string().contains("lotr") || e.to_string().contains("LOTR")).take(8).collect::<Vec<_>>());
+        assert!(mobs.contains("Pig") && mobs.contains("lotr.Hobbit"), "{mobs}");
+        if let Some(id) = mobs.split(';').next().and_then(|e| e.split(',').next()).and_then(|i| i.parse::<i32>().ok()) {
+            println!("world: attack {id}: {:?}", runtime.call_with("attack", &[I32(id)]));
         }
         // An item used in the air.
         let lotr_items: Vec<String> = json["items"].as_array().unwrap().iter().filter_map(|b| b[1].as_str()).filter(|n| n.starts_with("lotr:")).map(str::to_string).collect();
