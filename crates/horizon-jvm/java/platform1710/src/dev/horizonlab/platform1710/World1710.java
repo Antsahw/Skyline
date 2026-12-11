@@ -438,6 +438,68 @@ final class World1710 {
         });
     }
 
+    /**
+     * Runs the mods' world generators (`GameRegistry.generateWorld`) for chunk (cx, cz), as the game
+     * does as it populates it, and returns the mods' blocks that are now in the 2x2 chunks it touches:
+     * "x,y,z=name|meta;...".
+     */
+    static String generate(int cx, int cz) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> w = type("net.minecraft.world.World");
+            Class<?> provider = type("net.minecraft.world.chunk.IChunkProvider");
+            Object chunks = Content1710.field(world, "field_73020_y");
+            for (int dx = 0; dx <= 1; dx++) {
+                for (int dz = 0; dz <= 1; dz++) {
+                    Content1710.named(provider, "func_73158_c", int.class, int.class).invoke(chunks, cx + dx, cz + dz);
+                }
+            }
+            // The runtime's world is flat: a stone base under the chunks, as the generators (ores) expect.
+            Object stone = blockByName.invoke(null, "minecraft:stone");
+            for (int x = cx * 16; x < cx * 16 + 32; x++) {
+                for (int z = cz * 16; z < cz * 16 + 32; z++) {
+                    for (int y = 3; y < 60; y++) {
+                        if (getBlock.invoke(world, x, y, z) != stone) setBlock.invoke(world, x, y, z, stone, 0, 2);
+                    }
+                }
+            }
+            Class<?> registry = type("cpw.mods.fml.common.registry.GameRegistry");
+            Method generate = registry.getMethod("generateWorld", int.class, int.class, w, provider, provider);
+            // Generators skip flat worlds (Electrical Age's ores): they are run as the default type.
+            Object info = Content1710.named(w, "func_72912_H").invoke(world);
+            Field kind = info.getClass().getDeclaredField("field_76098_b");
+            kind.setAccessible(true);
+            Object flatKind = kind.get(info);
+            kind.set(info, type("net.minecraft.world.WorldType").getField("field_77137_b").get(null));
+            try {
+                generate.invoke(null, cx, cz, world, chunks, chunks);
+            } finally {
+                kind.set(info, flatKind);
+            }
+            try {
+                Field gens = registry.getDeclaredField("worldGenerators");
+                gens.setAccessible(true);
+                ;
+            } catch (Throwable t) {
+                System.err.println("[horizon] world generators unknown: " + t);
+            }
+            StringBuilder out = new StringBuilder();
+            for (int x = cx * 16; x < cx * 16 + 32; x++) {
+                for (int z = cz * 16; z < cz * 16 + 32; z++) {
+                    for (int y = 0; y < 128; y++) {
+                        Object block = getBlock.invoke(world, x, y, z);
+                        String name = String.valueOf(nameOf.invoke(blockRegistry, block));
+                        if (name.startsWith("minecraft:")) continue;
+                        out.append(x).append(',').append(y).append(',').append(z).append('=').append(name).append('|')
+                                .append(getMeta.invoke(world, x, y, z)).append(';');
+                        if (out.length() > 200_000) return out.toString();
+                    }
+                }
+            }
+            return out.toString();
+        });
+    }
+
     /** Sets one slot (0-35) of the player's inventory; `count` 0 empties it. */
     static String setSlot(int slot, String item, int meta, int count) throws Exception {
         init();

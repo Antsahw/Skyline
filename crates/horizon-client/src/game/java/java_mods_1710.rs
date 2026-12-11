@@ -35,6 +35,9 @@ struct Link {
 }
 static LINK: Mutex<Option<Link>> = Mutex::new(None);
 
+/// The chunks their generators have run for in this world (read from the world folder's file on first use).
+static GENERATED: Mutex<Option<std::collections::HashSet<(i32, i32)>>> = Mutex::new(None);
+
 /// The mods' blocks the runtime's world has been told of, by position.
 static KNOWN: Mutex<Vec<([i32; 3], BlockStateId)>> = Mutex::new(Vec::new());
 
@@ -221,6 +224,13 @@ impl super::Game<'_> {
                 known.push((pos, state));
             }
         }
+        // Their world generators, a chunk at a time near the player.
+        if self.world.game_time % 20 == 7
+            && let Some(p) = self.player.as_ref()
+        {
+            let here = [(p.position.x.floor() as i32) >> 4, (p.position.z.floor() as i32) >> 4];
+            self.java1710_generate(runtime, link, here);
+        }
         // Their code's turn, and what it changed.
         let dirty = match runtime.call_with("tick", &[I32(1)]) {
             Ok(d) => d,
@@ -257,6 +267,87 @@ impl super::Game<'_> {
                     known.push(([x, y, z], want));
                 }
             }
+        }
+    }
+
+    /// Runs the mods' world generators for the nearest loaded chunk (and its neighbour to the
+    /// south-east, where a generator spills over) not done yet in this world, and puts their blocks
+    /// in Horizon's terrain where it is solid (ores replace stone, not caves).
+    fn java1710_generate(&mut self, runtime: &mut forge1710::Runtime1710, link: &Link, here: [i32; 2]) {
+        use horizon_jvm_remote::wire::Value::I32;
+        let file = (!self.world_root.as_os_str().is_empty()).then(|| self.world_root.join("horizon_1710_generated.txt"));
+        let mut done = GENERATED.lock().unwrap_or_else(|e| e.into_inner());
+        if done.is_none() {
+            let text = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+            *done = Some(
+                text.lines()
+                    .filter_map(|l| {
+                        let (a, b) = l.split_once(',')?;
+                        Some((a.parse().ok()?, b.parse().ok()?))
+                    })
+                    .collect(),
+            );
+        }
+        let done = done.as_mut().expect("set above");
+        let mut next = None;
+        'search: for r in 0..=2i32 {
+            for dx in -r..=r {
+                for dz in -r..=r {
+                    let (cx, cz) = (here[0] + dx, here[1] + dz);
+                    if done.contains(&(cx, cz)) {
+                        continue;
+                    }
+                    // Both chunks the generators touch have to be there.
+                    if (0..=1).all(|a| (0..=1).all(|b| self.world.loaded((cx + a) * 16, (cz + b) * 16))) {
+                        next = Some((cx, cz));
+                        break 'search;
+                    }
+                }
+            }
+        }
+        let Some((cx, cz)) = next else {
+            return;
+        };
+        done.insert((cx, cz));
+        if let Some(f) = &file
+            && let Ok(mut out) = std::fs::OpenOptions::new().create(true).append(true).open(f)
+        {
+            use std::io::Write;
+            let _ = writeln!(out, "{cx},{cz}");
+        }
+        let blocks = match runtime.call_with("generate", &[I32(cx), I32(cz)]) {
+            Ok(b) => b,
+            Err(e) => {
+                log::warn!("1.7.10 mods: their generators failed at chunk {cx},{cz}: {e}");
+                return;
+            }
+        };
+        let mut placed = 0;
+        for entry in blocks.split(';').filter(|e| !e.is_empty()) {
+            let Some((at, now)) = entry.split_once('=') else {
+                continue;
+            };
+            let parts: Vec<i32> = at.split(',').filter_map(|n| n.parse().ok()).collect();
+            let [x, y, z] = parts[..] else {
+                continue;
+            };
+            let Some(want) = link.to_horizon.get(now).copied() else {
+                continue;
+            };
+            if !self.world.loaded(x, z) {
+                continue;
+            }
+            let existing = self.world.block(x, y, z);
+            // Only where Horizon has solid ground of its own: not air, fluids or the mods' blocks.
+            if existing == link.air || link.to_runtime.contains_key(&existing) || existing == want {
+                continue;
+            }
+            if self.world.set(x, y, z, want).is_ok() {
+                placed += 1;
+            }
+        }
+        if placed > 0 {
+            log::info!("1.7.10 mods: their generators put {placed} block(s) in chunk {cx},{cz}");
         }
     }
 

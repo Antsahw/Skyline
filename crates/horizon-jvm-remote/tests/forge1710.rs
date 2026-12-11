@@ -95,6 +95,15 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         println!("world: placed {placed}, above {above}");
         assert_eq!(placed, "2", "one of three used");
         assert!(above.starts_with(&pick), "{above}");
+        // The mods' world generators: LOTR's ores and trees around some chunks.
+        let mut generated = 0;
+        for (cx, cz) in (0..24).map(|i| (30 + i * 3, 50 + i * 2)) {
+            let g = runtime.call_with("generate", &[I32(cx), I32(cz)]).unwrap();
+            let n = g.split(';').filter(|e| !e.is_empty()).count();
+            if n > 0 { println!("world: generate {cx},{cz}: {n} block(s) of the mods, e.g. {:?}", g.split(';').next()); }
+            generated += n;
+        }
+        println!("world: generated {generated} mod blocks in total");
         // Electrical Age: a cable placed by its item, its simulator running on the tick events.
         let items: Vec<String> = json["items"].as_array().unwrap().iter().filter_map(|b| b[1].as_str()).filter(|n| n.starts_with("Eln:")).map(str::to_string).collect();
         println!("world: eln items {}: {:?}", items.len(), &items[..items.len().min(12)]);

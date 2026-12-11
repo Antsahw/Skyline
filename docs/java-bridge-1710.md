@@ -188,7 +188,7 @@ To do, in order of how many mods hit them:
 1. Block shapes: done for the collision boxes (FORMAT 5): every block that is not a full cube gets its `func_149743_a` boxes (stairs 2, fences a post, slabs...), drawn as box elements and used as its shape. Still open: connections (fences/panes joining neighbours, stair corners), doors/beds' two halves, rotation by metadata (blockstate variants), non-box render types (torches, rails, liquids).
 2. Items used in hand: durability (`minecraft:max_damage`) and food (`minecraft:food` + `consumable`) carry over now (FORMAT 4); still open: `onItemRightClick`, tool mining speed/harvest levels, armour stats.
 3. Tile entity data sync and tile renderers (chests, signs, ELN's cables).
-4. World generation (`IWorldGenerator`) for ores and structures.
+4. World generation: runtime `generate(cx,cz)` runs `GameRegistry.generateWorld` (the world type flipped to default meanwhile, as generators like ELN's skip flat worlds; a stone base is laid first) and returns the mods' blocks it made (cloud-tested: ELN ores, ~150-200 per chunk). Client side (uncompiled): `java1710_generate` runs it for the nearest loaded chunk not done yet (kept in `<world>/horizon_1710_generated.txt`) and puts the blocks where Horizon has solid ground. Still open: structures/trees that need Horizon's real terrain, LOTR's own Middle-earth generation (a dimension).
 5. Entities and mobs (spawning, AI, drops), then NPCs.
 6. Dimensions/world types (LOTR's Middle-earth), then biomes.
 7. Config GUI, key bindings, sounds, particles.
