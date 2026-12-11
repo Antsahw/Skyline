@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 15;
+const FORMAT: u32 = 16;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -299,6 +299,8 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
     // (registry id, metadata) to the new id: what recipes name.
     let mut ids: BTreeMap<(String, i64), String> = BTreeMap::new();
     let mut pending_loot: Vec<(String, String, Option<Value>)> = Vec::new();
+    // The creative tabs: (namespace, 1.7.10's tab label) to the items on it, in order.
+    let mut tabs: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     let mut mineable: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for block in content["blocks"].as_array().into_iter().flatten() {
         let id = block["id"].as_str().unwrap_or_default();
@@ -463,6 +465,9 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 built.reverse.insert(format!("{id}|{also}"), format!("{ns}:{path}"));
                 ids.entry((id.to_string(), also)).or_insert_with(|| format!("{ns}:{path}"));
             }
+            if let Some(tab) = block["tab"].as_str() {
+                tabs.entry((ns.clone(), tab.to_string())).or_default().push(format!("{ns}:{path}"));
+            }
             built.blocks += 1;
         }
     }
@@ -614,6 +619,9 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             m.names.insert(format!("item.{ns}.{path}"), shown.unwrap_or_else(|| title(&path)));
             ids.insert((id.to_string(), meta_n), format!("{ns}:{path}"));
             built.item_ids.insert(format!("{id}|{meta_n}"), format!("{ns}:{path}"));
+            if let Some(tab) = item["tab"].as_str() {
+                tabs.entry((ns.clone(), tab.to_string())).or_default().push(format!("{ns}:{path}"));
+            }
             built.items += 1;
         }
     }
@@ -642,6 +650,25 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 "rolls": 1,
                 "conditions": [{"condition": "minecraft:survives_explosion"}],
                 "entries": entries}]}),
+        );
+    }
+    // The creative tabs: one file each, named by the 1.7.10 tab's label.
+    for ((ns, label), items) in tabs {
+        let name: String = label.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
+        let words: String = label.chars().fold(String::new(), |mut a, c| {
+            if c.is_uppercase() && !a.is_empty() {
+                a.push(' ');
+            }
+            a.push(c);
+            a
+        });
+        let shown = words.strip_prefix("lotr Tab ").or_else(|| words.strip_prefix("lotr Tab")).unwrap_or(&words).to_string();
+        let shown = if shown.is_empty() { title(&name) } else { shown };
+        let icon = items.first().cloned().unwrap_or_default();
+        m.write(
+            &format!("data/{ns}/horizon/creative_tab/{name}.json"),
+            &json!({"title": format!("{} {}", ns.to_uppercase(), shown.trim()).trim().to_string(), "icon": icon, "items": items}),
         );
     }
     // What a tool mines faster: the tags vanilla's tools read.

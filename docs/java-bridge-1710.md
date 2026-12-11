@@ -260,3 +260,7 @@ It found two real errors the first build would have hit (`occludes` and `resista
 ## Phase 17: populated mod dimensions (tested in the cloud)
 
 - `chunk` also loads the three chunks to the south-east, so the dimension's provider populates the chunk (trees, ores, flowers, stalactites, and whatever the mods place in `populate`): LOTR's Middle-earth chunk went from 6 to 19 block kinds. Structures that spill over a chunk edge are cut at it (the chunk is read alone).
+
+## Phase 18: creative tabs (FORMAT 16, content check passes)
+
+- Each block and item reports its 1.7.10 creative tab label (`getCreativeTab`, `getTabLabel`); each mod gets `data/<ns>/horizon/creative_tab/<label>.json` with its items in order (LOTR: 12 tabs, ELN: its own), titled `<NS> <label>`. Items also join the search tab by name.

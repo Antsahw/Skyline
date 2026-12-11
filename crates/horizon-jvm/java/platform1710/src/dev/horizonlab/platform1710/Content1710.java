@@ -134,6 +134,18 @@ final class Content1710 {
         }
     }
 
+    /** The label of the item's creative tab (`CreativeTabs.getTabLabel`), or null. */
+    private static String tabOf(Object it) {
+        try {
+            Object tab = call(named(type("net.minecraft.item.Item"), "func_77640_w"), it);
+            if (tab == null) return null;
+            Object label = call(named(tab.getClass(), "func_78013_b"), tab);
+            return label == null ? null : String.valueOf(label);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     /** The registry name of an item (`minecraft:stick`), or null. */
     private static Object nameOfItem(Object it) throws Exception {
         Object registry = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
@@ -196,6 +208,10 @@ final class Content1710 {
             // Forge's harvest tool of the block ("pickaxe", "axe", "shovel").
             Object harvest = call(named(block, "getHarvestTool", int.class), b, 0);
             if (harvest != null) out.append(",\"tool\":").append(Runtime1710.quote(String.valueOf(harvest)));
+            if (asItem != null) {
+                String tab = tabOf(asItem);
+                if (tab != null) out.append(",\"tab\":").append(Runtime1710.quote(tab));
+            }
             Object l = call(light, b);
             if (l != null) out.append(",\"light\":").append(l);
             Object o = call(opaque, b);
@@ -288,7 +304,8 @@ final class Content1710 {
                 if (extra.isEmpty()) continue;
                 if (!firstItem) out.append(',');
                 firstItem = false;
-                out.append("{\"id\":").append(Runtime1710.quote(id)).append(",\"variant\":true,\"class\":")
+                String variantTab = tabOf(it);
+                out.append("{\"id\":").append(Runtime1710.quote(id)).append(variantTab == null ? "" : ",\"tab\":" + Runtime1710.quote(variantTab)).append(",\"variant\":true,\"class\":")
                         .append(Runtime1710.quote(it.getClass().getName())).append(",\"metas\":[").append(String.join(",", extra)).append("]}");
                 continue;
             }
@@ -296,6 +313,8 @@ final class Content1710 {
             firstItem = false;
             out.append("{\"id\":").append(Runtime1710.quote(id));
             out.append(",\"class\":").append(Runtime1710.quote(it.getClass().getName()));
+            String itemTab = tabOf(it);
+            if (itemTab != null) out.append(",\"tab\":").append(Runtime1710.quote(itemTab));
             Object max = field(it, "field_77777_bU");
             if (max != null) out.append(",\"max\":").append(max);
             Object damage = call(named(item, "func_77612_l"), it);
