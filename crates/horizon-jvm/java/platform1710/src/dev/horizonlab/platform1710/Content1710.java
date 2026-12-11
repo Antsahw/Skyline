@@ -98,6 +98,7 @@ final class Content1710 {
         Method fullCube = named(block, "func_149686_d");
         Method displayName = bySignature(item, String.class, stack);
         Constructor<?> newStack = stack.getConstructor(item, int.class, int.class);
+        java.util.Set<String> blockMetas = new java.util.HashSet<>();
         Method itemOf = named(item, "func_150898_a", block);
         StringBuilder out = new StringBuilder("{\"blocks\":[");
         boolean firstBlock = true;
@@ -137,6 +138,7 @@ final class Content1710 {
                 String lookKey = faces + (box == null ? "" : "|" + java.util.Arrays.deepToString(box));
                 looks.computeIfAbsent(lookKey, k -> new ArrayList<>()).add(meta);
             }
+            for (List<Integer> metas : looks.values()) for (int mm : metas) blockMetas.add(id + "|" + mm);
             boolean firstMeta = true;
             for (java.util.Map.Entry<String, List<Integer>> look : looks.entrySet()) {
                 int meta = look.getValue().get(0);
@@ -160,10 +162,37 @@ final class Content1710 {
         out.append("],\"items\":[");
         boolean firstItem = true;
         Class<?> itemBlock = type("net.minecraft.item.ItemBlock");
+        Class<?> tabs = type("net.minecraft.creativetab.CreativeTabs");
         for (Object[] entry : registry("getItemRegistry")) {
             String id = String.valueOf(entry[0]);
             Object it = entry[1];
-            if (id.startsWith("minecraft:") || itemBlock.isInstance(it)) continue;
+            if (id.startsWith("minecraft:")) continue;
+            if (itemBlock.isInstance(it)) {
+                // A block item with variants no block metadata stands for (Electrical Age's cables, sockets...):
+                // items of their own, placed by the runtime.
+                List<String> extra = new ArrayList<>();
+                try {
+                    List<Object> subs = new ArrayList<>();
+                    named(item, "func_150895_a", item, tabs, List.class).invoke(it, it, null, subs);
+                    for (Object sub : subs) {
+                        int meta = (Integer) call(named(stack, "func_77960_j"), sub);
+                        if (blockMetas.contains(id + "|" + meta)) continue;
+                        Object icon0 = call(itemIcon, it, meta);
+                        Object name = call(displayName, it, sub);
+                        extra.add("{\"meta\":" + meta + ",\"icon\":" + (iconName(iconName, icon0) == null ? "null" : Runtime1710.quote(iconName(iconName, icon0)))
+                                + (name == null ? "" : ",\"name\":" + Runtime1710.quote(String.valueOf(name))) + "}");
+                        if (extra.size() >= 400) break;
+                    }
+                } catch (Throwable t) {
+                    extra.clear();
+                }
+                if (extra.isEmpty()) continue;
+                if (!firstItem) out.append(',');
+                firstItem = false;
+                out.append("{\"id\":").append(Runtime1710.quote(id)).append(",\"variant\":true,\"class\":")
+                        .append(Runtime1710.quote(it.getClass().getName())).append(",\"metas\":[").append(String.join(",", extra)).append("]}");
+                continue;
+            }
             if (!firstItem) out.append(',');
             firstItem = false;
             out.append("{\"id\":").append(Runtime1710.quote(id));

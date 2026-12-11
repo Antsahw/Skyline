@@ -395,8 +395,8 @@ impl super::Game<'_> {
 
     /// A right click on one of the mods' blocks: their code's `onBlockActivated`. Some(swing)
     /// when it used the click.
-    pub(in crate::game) fn java1710_use_block(&mut self, pos: [i32; 3], face: i32, _point: [f64; 3], _off_hand: bool) -> Option<bool> {
-        use horizon_jvm_remote::wire::Value::I32;
+    pub(in crate::game) fn java1710_use_block(&mut self, pos: [i32; 3], face: i32, _point: [f64; 3], off_hand: bool) -> Option<bool> {
+        use horizon_jvm_remote::wire::Value::{I32, Str};
         if self.remote.is_some() {
             return None;
         }
@@ -405,23 +405,50 @@ impl super::Game<'_> {
         let runtime = guard.as_mut()?;
         let link_guard = LINK.lock().unwrap_or_else(|e| e.into_inner());
         let link = link_guard.as_ref()?;
-        link.to_runtime.get(&state)?;
-        Self::java1710_put(runtime, link, pos, state);
         let [x, y, z] = ints(pos);
-        let used = runtime.call_with("use", &[x, y, z, I32(face)]).ok()?;
-        if used != "true" {
+        let is_mod = link.to_runtime.contains_key(&state);
+        if is_mod {
+            Self::java1710_put(runtime, link, pos, state);
+            if runtime.call_with("use", &[x.clone(), y.clone(), z.clone(), I32(face)]).ok().as_deref() == Some("true") {
+                // A screen the click opened: the mods' container.
+                if let Ok(container) = runtime.call_with("container", &[])
+                    && serde_json::from_str::<serde_json::Value>(&container)
+                        .is_ok_and(|v| v.get("window").and_then(serde_json::Value::as_i64).unwrap_or(0) != 0)
+                {
+                    // The player's own items go into the runtime's player first: the container's
+                    // player slots show them.
+                    self.java1710_sync_in(runtime);
+                    let container = runtime.call_with("container", &[]).unwrap_or(container);
+                    self.java1710_show(&container);
+                }
+                return Some(true);
+            }
+        }
+        // An item of the mods' that has no block of its own (a cable, a tool) used on the block: the
+        // runtime places it. A block item of Horizon's own is the game's to place.
+        let hand = if off_hand { super::Hand::Off } else { super::Hand::Main };
+        let held = self.with_hand(hand, |g| g.held().cloned())?;
+        let (name, meta) = runtime_item(&held.item).filter(|(n, _)| !n.starts_with("minecraft:"))?;
+        if MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.forward.contains_key(&*held.item)) {
             return None;
         }
-        // A screen the click opened: the mods' container.
-        if let Ok(container) = runtime.call_with("container", &[])
-            && serde_json::from_str::<serde_json::Value>(&container)
-                .is_ok_and(|v| v.get("window").and_then(serde_json::Value::as_i64).unwrap_or(0) != 0)
-        {
-            // The player's own items go into the runtime's player first: the container's
-            // player slots show them.
-            self.java1710_sync_in(runtime);
-            let container = runtime.call_with("container", &[]).unwrap_or(container);
-            self.java1710_show(&container);
+        // The block clicked stands in the runtime as solid ground when it is not one of the mods'.
+        if !is_mod && state != link.air {
+            let _ = runtime.call_with("set", &[x.clone(), y.clone(), z.clone(), Str("minecraft:stone".into()), I32(0)]);
+        }
+        let count = held.count as i32;
+        let after = runtime.call_with("useItem", &[x, y, z, I32(face), Str(name), I32(meta), I32(count)]).ok()?;
+        if after == "false" {
+            return None;
+        }
+        let left: i32 = after.parse().ok()?;
+        if left != count {
+            let replaced = (left > 0).then(|| {
+                let mut stack = held.clone();
+                stack.count = left as u32;
+                stack
+            });
+            self.with_hand(hand, |g| *g.held_mut() = replaced);
         }
         Some(true)
     }

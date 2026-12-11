@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 6;
+const FORMAT: u32 = 8;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -330,9 +330,15 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 .flatten()
                 .map(|f| f.as_str().map(icon))
                 .collect();
+            let mut faces = faces;
             if faces.iter().all(Option::is_none) {
-                built.shaped += 1;
-                continue;
+                // A block drawn by a tile renderer (Electrical Age's cables) has no icons: iron stands in.
+                if render == -1 {
+                    faces = vec![Some(("minecraft".to_string(), "iron_block".to_string())); 6];
+                } else {
+                    built.shaped += 1;
+                    continue;
+                }
             }
             let boxes: Vec<Vec<f64>> = meta["boxes"]
                 .as_array()
@@ -437,17 +443,23 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         let id = item["id"].as_str().unwrap_or_default();
         let (ns, name) = split(id);
         let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
-        let mut first = true;
+        let variant = item["variant"].as_bool().unwrap_or(false);
+        let mut first = !variant;
         for meta in item["metas"].as_array().into_iter().flatten() {
-            let Some(texture) = meta["icon"].as_str() else { continue };
+            // A variant without an icon of its own is drawn as a stick.
+            let Some(texture) = meta["icon"].as_str().or(if variant { Some("minecraft:stick") } else { None }) else { continue };
             let meta_n = meta["meta"].as_i64().unwrap_or(0);
             let path = if first { name.clone() } else { format!("{name}_{meta_n}") };
             if !used_names.insert(format!("{ns}:{path}")) {
                 continue;
             }
             first = false;
-            let (tns, tpath) = icon(texture);
-            let reference = m.texture(&mut jars, &tns, &tpath, "item", &mut built);
+            let reference = if texture == "minecraft:stick" && variant {
+                "minecraft:item/stick".to_string()
+            } else {
+                let (tns, tpath) = icon(texture);
+                m.texture(&mut jars, &tns, &tpath, "item", &mut built)
+            };
             m.write(
                 &format!("assets/{ns}/models/item/{path}.json"),
                 &json!({"parent": "minecraft:item/generated", "textures": {"layer0": reference}}),
