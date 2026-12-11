@@ -345,3 +345,9 @@ lines in the game's chat: Electrical Age's probe readings, LOTR NPC speech lines
 `World1710.drops()` takes the items lying in the runtime's world (`name,meta,count,x,y,z`) and kills them there. The
 client asks every 10 ticks and drops the ones within 48 blocks of the player in Horizon's world; far ones are let go
 (structure generation leaves some). Cloud-tested (a killed pig's items arrive); the client part type-checks.
+
+## Startup order fix
+
+The levels the mods register (`installed_dimensions`, `native_biome_source::install`) are asked for in `game.rs` before the
+content root is made, so `dimensions()` found no mapping and Middle-earth would not have existed. `content()` is now
+made once (`OnceLock`) and `dimensions()` calls it first.

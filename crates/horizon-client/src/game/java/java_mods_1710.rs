@@ -67,7 +67,13 @@ fn jars(dir: &Path) -> Vec<PathBuf> {
 /// The content mods made from the jars in `mods-java-1.7.10/`: read back from the cache when the
 /// jars are the ones they were made from, else made now with a Forge 1.7.10 that is stopped after.
 /// Empty when there are no jars or the 1.7.10 install is missing.
-pub(in crate::game) fn content(_base: &Path) -> Vec<PathBuf> {
+pub(in crate::game) fn content(base: &Path) -> Vec<PathBuf> {
+    // Made once: the levels the mods register are asked for at startup, before the content root, and both need it.
+    static MADE: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+    MADE.get_or_init(|| make_content(base)).clone()
+}
+
+fn make_content(_base: &Path) -> Vec<PathBuf> {
     let dir = super::Game::options_path().with_file_name(DIR);
     let found = jars(&dir);
     if found.is_empty() {
@@ -966,6 +972,8 @@ use horizon_world::worldgen::mod_generators::{ChunkAccess, ModChunkGenerator};
 /// The levels the mods register: Horizon's level id and the runtime's dimension id (empty until
 /// their content was made or read back).
 pub(in crate::game) fn dimensions() -> Vec<(String, i32)> {
+    // The levels are registered before the content root is made: make the content (once) for them.
+    let _ = content(Path::new(""));
     let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
     mapping
         .as_ref()
