@@ -67,7 +67,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 4;
+const FORMAT: u32 = 5;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -292,7 +292,10 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         // A cube-like block that is not a full cube has its bounds by metadata (slabs): a partial box.
         let cube = matches!(render, 0 | 31 | 62 | 72 | 76 | 77) && (full_block || render == 0);
         let cross = render == 1;
-        if !cube && !cross {
+        // Other render types (stairs, fences, panes, doors...) are drawn as the boxes they collide with,
+        // when the runtime found any.
+        let boxed = render != 4 && block["metas"].as_array().is_some_and(|m| m.iter().any(|e| e["boxes"].is_array()));
+        if !cube && !cross && !boxed {
             built.shaped += 1;
             continue;
         }
@@ -315,17 +318,21 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 built.shaped += 1;
                 continue;
             }
-            let bounds: Option<Vec<f64>> = meta["bounds"]
+            let boxes: Vec<Vec<f64>> = meta["boxes"]
                 .as_array()
-                .map(|b| b.iter().filter_map(Value::as_f64).collect::<Vec<f64>>())
-                .filter(|b| b.len() == 6 && b[0] <= b[3] && b[1] <= b[4] && b[2] <= b[5]);
-            let is_full = bounds.as_ref().is_none_or(|b| b[..3].iter().all(|v| *v <= 0.001) && b[3..].iter().all(|v| *v >= 0.999));
-            // A block that is not a full cube and has no bounds to draw is left out.
-            if !cross && !full_block && is_full && bounds.is_none() {
+                .into_iter()
+                .flatten()
+                .map(|b| b.as_array().map(|b| b.iter().filter_map(Value::as_f64).collect::<Vec<f64>>()).unwrap_or_default())
+                .filter(|b| b.len() == 6 && b[0] <= b[3] && b[1] <= b[4] && b[2] <= b[5])
+                .collect();
+            let is_full = boxes.is_empty()
+                || (boxes.len() == 1 && boxes[0][..3].iter().all(|v| *v <= 0.001) && boxes[0][3..].iter().all(|v| *v >= 0.999));
+            // A block that is not a full cube and has no boxes to draw is left out.
+            if !cross && !full_block && is_full && boxes.is_empty() {
                 built.shaped += 1;
                 continue;
             }
-            let partial = if !cross && !is_full { bounds.clone() } else { None };
+            let partial = if !cross && !is_full { Some(boxes.clone()) } else { None };
             let fallback = faces.iter().flatten().next().cloned();
             let mut textures = serde_json::Map::new();
             for (side, key) in ["down", "up", "north", "south", "west", "east"].iter().enumerate() {
@@ -341,15 +348,16 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             let uniform = ["up", "north", "south", "west", "east"]
                 .iter()
                 .all(|k| textures.get(*k) == textures.get("down"));
-            let model = if let Some(b) = &partial {
-                let face = |k: &str| json!({"texture": format!("#{k}"), "cullface": k});
+            let model = if let Some(list) = &partial {
                 let mut faces = serde_json::Map::new();
                 for k in ["down", "up", "north", "south", "west", "east"] {
                     faces.insert(k.into(), json!({"texture": format!("#{k}")}));
                 }
-                let _ = face;
-                json!({"parent": "minecraft:block/block", "textures": textures,
-                       "elements": [{"from": [b[0]*16.0, b[1]*16.0, b[2]*16.0], "to": [b[3]*16.0, b[4]*16.0, b[5]*16.0], "faces": faces}]})
+                let elements: Vec<Value> = list
+                    .iter()
+                    .map(|b| json!({"from": [b[0]*16.0, b[1]*16.0, b[2]*16.0], "to": [b[3]*16.0, b[4]*16.0, b[5]*16.0], "faces": faces}))
+                    .collect();
+                json!({"parent": "minecraft:block/block", "textures": textures, "elements": elements})
             } else if cross {
                 json!({"parent": "minecraft:block/cross", "textures": {"cross": textures["north"]}})
             } else if uniform {
@@ -383,8 +391,8 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 properties.insert("light".into(), json!(l.min(15)));
             }
             let mut declaration = json!({"template": if cross { "minecraft:poppy" } else { "minecraft:stone" }, "properties": properties});
-            if let Some(b) = &partial {
-                declaration["shapes"] = json!({"default": [[b[0], b[1], b[2], b[3], b[4], b[5]]]});
+            if let Some(list) = &partial {
+                declaration["shapes"] = json!({"default": list});
                 declaration["occludes"] = json!(false);
             }
             m.write(&format!("data/{ns}/horizon/block/{path}.json"), &declaration);

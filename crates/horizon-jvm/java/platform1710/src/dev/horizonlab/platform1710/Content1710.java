@@ -125,7 +125,7 @@ final class Content1710 {
             // The metadata values with the same six faces are one block here: the first is listed, with the others.
             java.util.LinkedHashMap<String, List<Integer>> looks = new java.util.LinkedHashMap<>();
             boolean needBounds = !Boolean.TRUE.equals(f) || !Integer.valueOf(0).equals(r);
-            double[][] boxes = needBounds ? World1710.bounds(id) : new double[16][];
+            double[][][] boxes = needBounds ? World1710.bounds(id) : new double[16][][];
             for (int meta = 0; meta < 16; meta++) {
                 StringBuilder faces = new StringBuilder("[");
                 for (int side = 0; side < 6; side++) {
@@ -133,8 +133,8 @@ final class Content1710 {
                     faces.append(side > 0 ? "," : "").append(n == null ? "null" : Runtime1710.quote(n));
                 }
                 faces.append(']');
-                double[] box = boxes[meta];
-                String lookKey = faces + (box == null ? "" : "|" + java.util.Arrays.toString(box));
+                double[][] box = boxes[meta];
+                String lookKey = faces + (box == null ? "" : "|" + java.util.Arrays.deepToString(box));
                 looks.computeIfAbsent(lookKey, k -> new ArrayList<>()).add(meta);
             }
             boolean firstMeta = true;
@@ -151,7 +151,7 @@ final class Content1710 {
                 String[] parts = look.getKey().split("\\|", 2);
                 out.append("{\"meta\":").append(meta).append(",\"faces\":").append(parts[0])
                         .append(",\"also\":").append(look.getValue());
-                if (parts.length > 1) out.append(",\"bounds\":").append(parts[1]);
+                if (parts.length > 1) out.append(",\"boxes\":").append(parts[1]);
                 if (name != null) out.append(",\"name\":").append(Runtime1710.quote(name));
                 out.append('}');
             }

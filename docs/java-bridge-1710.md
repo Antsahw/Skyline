@@ -185,7 +185,7 @@ checker: building `cargo-horizon-mod` is slow, so it waits for the one build aft
 Done in the runtime (cloud-tested): blocks with metadata, items, recipes, placing and breaking with drops, right click (`onBlockActivated`), containers with slot clicks, tile entities existing and ticking, the integrated server running the mods' tick/server events.
 
 To do, in order of how many mods hit them:
-1. Block shapes: stairs, slabs, fences, doors, panes and other multi-box blocks (now only cubes, one partial box and crosses).
+1. Block shapes: done for the collision boxes (FORMAT 5): every block that is not a full cube gets its `func_149743_a` boxes (stairs 2, fences a post, slabs...), drawn as box elements and used as its shape. Still open: connections (fences/panes joining neighbours, stair corners), doors/beds' two halves, rotation by metadata (blockstate variants), non-box render types (torches, rails, liquids).
 2. Items used in hand: durability (`minecraft:max_damage`) and food (`minecraft:food` + `consumable`) carry over now (FORMAT 4); still open: `onItemRightClick`, tool mining speed/harvest levels, armour stats.
 3. Tile entity data sync and tile renderers (chests, signs, ELN's cables).
 4. World generation (`IWorldGenerator`) for ores and structures.

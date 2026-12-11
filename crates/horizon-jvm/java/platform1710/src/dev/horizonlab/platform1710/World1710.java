@@ -510,16 +510,22 @@ final class World1710 {
      * world: [minX, minY, minZ, maxX, maxY, maxZ] each, null where they could not be read. One
      * round to the server thread for all 16.
      */
-    static double[][] bounds(String name) {
+    static double[][][] bounds(String name) {
         try {
             init();
-            return (double[][]) onServer(() -> {
-                double[][] all = new double[16][];
+            return (double[][][]) onServer(() -> {
+                double[][][] all = new double[16][][];
                 Object block = blockByName.invoke(null, name);
                 if (block == null) return all;
                 Class<?> access = type("net.minecraft.world.IBlockAccess");
+                Class<?> w = type("net.minecraft.world.World");
+                Class<?> aabb = type("net.minecraft.util.AxisAlignedBB");
+                Class<?> entity = type("net.minecraft.entity.Entity");
                 Method update = Content1710.named(block.getClass(), "func_149719_a", access, int.class, int.class, int.class);
+                Method collide = Content1710.named(block.getClass(), "func_149743_a", w, int.class, int.class, int.class, aabb, List.class, entity);
+                Method make = Content1710.named(aabb, "func_72330_a", double.class, double.class, double.class, double.class, double.class, double.class);
                 String[] fields = {"field_149759_B", "field_149760_C", "field_149754_D", "field_149755_E", "field_149756_F", "field_149757_G"};
+                String[] box = {"field_72340_a", "field_72338_b", "field_72339_c", "field_72336_d", "field_72337_e", "field_72334_f"};
                 for (int meta = 0; meta < 16; meta++) {
                     try {
                         setBlock.invoke(world, 1000, 70, 1000, block, meta, 3);
@@ -530,7 +536,27 @@ final class World1710 {
                             if (!(v instanceof Double d)) throw new IllegalStateException("no bounds");
                             out[i] = d;
                         }
-                        all[meta] = out;
+                        // The collision boxes (stairs, fences: several), in the block's own space; the one
+                        // box of the bounds where there are none.
+                        List<double[]> found = new java.util.ArrayList<>();
+                        if (collide != null && make != null) {
+                            try {
+                                List<Object> list = new java.util.ArrayList<>();
+                                Object mask = make.invoke(null, 990.0, 60.0, 990.0, 1010.0, 90.0, 1010.0);
+                                collide.invoke(block, world, 1000, 70, 1000, mask, list, null);
+                                for (Object o : list) {
+                                    double[] b = new double[6];
+                                    for (int i = 0; i < 6; i++) b[i] = (Double) Content1710.field(o, box[i]) - (i % 3 == 0 ? 1000 : i % 3 == 1 ? 70 : 1000);
+                                    boolean ok = true;
+                                    for (int i = 0; i < 6; i++) ok &= Double.isFinite(b[i]) && b[i] >= -0.001 && b[i] <= 1.001;
+                                    if (ok && b[0] < b[3] && b[1] < b[4] && b[2] < b[5]) found.add(b);
+                                    if (found.size() >= 8) break;
+                                }
+                            } catch (Throwable t) {
+                                found.clear();
+                            }
+                        }
+                        all[meta] = found.isEmpty() ? new double[][] {out} : found.toArray(new double[0][]);
                     } catch (Throwable t) {
                         all[meta] = null;
                     }
@@ -540,7 +566,7 @@ final class World1710 {
                 return all;
             });
         } catch (Throwable t) {
-            return new double[16][];
+            return new double[16][][];
         }
     }
 }
