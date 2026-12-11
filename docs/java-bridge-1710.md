@@ -332,3 +332,10 @@ Their `*_joins` tag also lists the mod's full cubes and vanilla's planks, logs, 
 The level stem's `biome_source` is a registered source under the level's own id (`java_mods_1710::biome_sources`,
 installed by `native_biome_source`): one runtime call per chunk cell (kept), the 1.7.10 biome mapped to one of
 16 vanilla biomes by name (Shire, Mirkwood, Forodwaith...), else by climate. Not the mods' own biome colours.
+
+## Phase 29: what the mods say to the player
+
+The runtime player's connection (an `EmbeddedChannel`) is read: `World1710.chat()` returns the `S02PacketChat` lines
+since the last call (colour codes dropped), `say` sends one (test). The client asks every 5 ticks and puts the
+lines in the game's chat: Electrical Age's probe readings, LOTR NPC speech lines sent as chat. Tested in the cloud
+(`say` then `chat`); the client part type-checks.

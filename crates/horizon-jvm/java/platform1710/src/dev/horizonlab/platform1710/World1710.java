@@ -155,6 +155,7 @@ final class World1710 {
             Field channelField = network.getDeclaredField("field_150746_k");
             channelField.setAccessible(true);
             channelField.set(connection, channel);
+            outbound = channel;
             Class<?> dispatcher = type("cpw.mods.fml.common.network.handshake.NetworkDispatcher");
             Constructor<?> dc = dispatcher.getDeclaredConstructor(network);
             dc.setAccessible(true);
@@ -706,6 +707,47 @@ final class World1710 {
      * The biomes of the 4x4 quart columns from quart (qx, qz) of dimension `dim`, `name|temperature|rainfall`
      * each, x outer and z inner, joined by `;`.
      */
+    /** The runtime player's connection: what the mods send to the player (chat lines) is read from it. */
+    static io.netty.channel.embedded.EmbeddedChannel outbound;
+
+    /**
+     * What the mods said to the player since the last call: the chat lines (`S02PacketChat`), one per line
+     * (a probe's reading, a trader's words); every other packet is dropped.
+     */
+    /** Says `text` to the runtime's player (what the chat capture is tested with). */
+    static String say(String text) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> component = type("net.minecraft.util.ChatComponentText");
+            Object message = component.getConstructor(String.class).newInstance(text);
+            Content1710.named(player.getClass(), "func_145747_a", type("net.minecraft.util.IChatComponent")).invoke(player, message);
+            return "true";
+        });
+    }
+
+    static String chat() throws Exception {
+        init();
+        io.netty.channel.embedded.EmbeddedChannel channel = outbound;
+        if (channel == null) return "";
+        StringBuilder out = new StringBuilder();
+        synchronized (channel) {
+            Object packet;
+            while ((packet = channel.readOutbound()) != null) {
+                if (!packet.getClass().getSimpleName().equals("S02PacketChat")) continue;
+                try {
+                    Object component = Content1710.field(packet, "field_148919_a");
+                    Object text = Content1710.named(component.getClass(), "func_150260_c").invoke(component);
+                    if (text != null && !String.valueOf(text).isEmpty()) {
+                        if (out.length() > 0) out.append('\n');
+                        out.append(String.valueOf(text).replaceAll("\u00a7.", ""));
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return out.toString();
+    }
+
     static String biomes(int dim, int qx, int qz) throws Exception {
         init();
         return (String) onServer(() -> {

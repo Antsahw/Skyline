@@ -180,6 +180,8 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         assert!(mobs.contains("Pig") && mobs.contains("lotr.Hobbit"), "{mobs}");
         for id in mobs.split(';').filter(|e| e.contains("lotr.Hobbit")).filter_map(|e| e.split(',').next()?.parse::<i32>().ok()).take(1) {
             println!("world: interact {id}: {:?}", runtime.call_with("interact", &[I32(id)]));
+            println!("world: say {:?} -> chat {:?}", runtime.call_with("say", &[Str("\u{a7}6Voltage 42 V".into())]), runtime.call_with("chat", &[]));
+            println!("world: chat after interact: {:?}", runtime.call_with("chat", &[]));
         }
         if let Some(id) = mobs.split(';').next().and_then(|e| e.split(',').next()).and_then(|i| i.parse::<i32>().ok()) {
             println!("world: attack {id}: {:?}", runtime.call_with("attack", &[I32(id)]));

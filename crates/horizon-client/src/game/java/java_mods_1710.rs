@@ -265,6 +265,14 @@ impl super::Game<'_> {
         if self.world.game_time % 100 == 53 {
             self.java1710_tiles(runtime);
         }
+        // What their code said to the player (a probe's reading, a trader's words): the game's chat.
+        if self.world.game_time % 5 == 1
+            && let Ok(said) = runtime.call_with("chat", &[])
+        {
+            for line in said.lines().filter(|l| !l.is_empty()) {
+                self.chat_line(horizon_client::text::Text::literal(line));
+            }
+        }
         // Their mobs.
         if self.world.game_time % 2 == 0 {
             self.java1710_mobs(runtime, link);
