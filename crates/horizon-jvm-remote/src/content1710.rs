@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 9;
+const FORMAT: u32 = 10;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -407,7 +407,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 properties.insert("hardness".into(), json!(h.max(0.0)));
             }
             if let Some(r) = block["resistance"].as_f64() {
-                properties.insert("resistance".into(), json!(r));
+                properties.insert("explosion_resistance".into(), json!(r));
             }
             if let Some(l) = block["light"].as_i64().filter(|&l| l > 0) {
                 properties.insert("light".into(), json!(l.min(15)));
@@ -415,7 +415,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             let mut declaration = json!({"template": if cross { "minecraft:poppy" } else { "minecraft:stone" }, "properties": properties});
             if let Some(list) = &partial {
                 declaration["shapes"] = json!({"default": list});
-                declaration["occludes"] = json!(false);
+                declaration["properties"]["occludes"] = json!(false);
             }
             m.write(&format!("data/{ns}/horizon/block/{path}.json"), &declaration);
             m.write(
@@ -469,12 +469,13 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 &json!({"model": {"type": "minecraft:model", "model": format!("{ns}:item/{path}")}}),
             );
             let mut components = serde_json::Map::new();
+            let mut stack: Option<i64> = None;
             if let Some(max) = item["max"].as_i64().filter(|&m| m != 64 && m > 0) {
-                components.insert("minecraft:max_stack_size".into(), json!(max));
+                stack = Some(max);
             }
             if let Some(max) = item["damage"].as_i64().filter(|&d| d > 0) {
                 components.insert("minecraft:max_damage".into(), json!(max));
-                components.insert("minecraft:max_stack_size".into(), json!(1));
+                stack = Some(1);
             }
             if let (Some(nutrition), Some(saturation)) = (item["food"][0].as_i64(), item["food"][1].as_f64()) {
                 components.insert("minecraft:food".into(), json!({"nutrition": nutrition, "saturation": saturation}));
@@ -524,10 +525,11 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                     );
                 }
             }
-            m.write(
-                &format!("data/{ns}/horizon/item/{path}.json"),
-                &json!({"template": template, "components": components}),
-            );
+            let mut declaration = json!({"template": template, "components": components});
+            if let Some(stack) = stack {
+                declaration["max_stack_size"] = json!(stack);
+            }
+            m.write(&format!("data/{ns}/horizon/item/{path}.json"), &declaration);
             let shown = meta["name"].as_str().filter(|n| translated(n)).map(|n| n.replace('_', " "));
             m.names.insert(format!("item.{ns}.{path}"), shown.unwrap_or_else(|| title(&path)));
             ids.insert((id.to_string(), meta_n), format!("{ns}:{path}"));

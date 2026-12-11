@@ -15,5 +15,9 @@ serde_json = "1"
 # Mods nested in mods' jars (Fabric's jar-in-jar) with assets of their own.
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
+[dev-dependencies]
+# Horizon's own content check, run over the content made from the 1.7.10 mods (tests/content1710_check.rs).
+horizon-mod-package = { path = "../horizon-mod-package" }
+
 [lints]
 workspace = true

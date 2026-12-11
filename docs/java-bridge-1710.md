@@ -212,3 +212,9 @@ To do, in order of how many mods hit them:
 - `Content1710.gear` reads each item's class (sword, pickaxe, axe, shovel, hoe, armour slot), its attack damage (`generic.attackDamage` attribute modifier), ItemTool's efficiency and tier, and ItemArmor's points. 526 items of LOTR/ELN/CoFH have it.
 - `content1710.rs` gives such an item the iron item of its class as template (`minecraft:iron_sword` ...) and patches `minecraft:attribute_modifiers`, and for pickaxes, axes and shovels `minecraft:tool` (speed, `#minecraft:mineable/<tool>`, `#minecraft:incorrect_for_<tier>_tool`).
 - Armour wears as the template's iron armour (no equipment asset of its own yet; the 1.7.10 armour textures are not converted). Hoes keep the template's rules.
+
+## Content check in the cloud (tests/content1710_check.rs)
+
+Horizon's own content check (`horizon_mod_package::Content::read`) now runs over the content made from the 1.7.10 mods, in seconds, without the game: run `forge1710` once with `HORIZON_1710_CONTENT=/tmp/content1710.json`, then
+`HORIZON_1710_CONTENT_FILE=/tmp/content1710.json HORIZON_1710_MODS=<jars> HORIZON_1710_VALIDATE=/tmp/cm cargo test -p horizon-jvm-remote --test content1710_check -- --nocapture`.
+It found two real errors the first build would have hit (`occludes` and `resistance` belong in `properties`, as `occludes` and `explosion_resistance`; `max_stack_size` is a top-level item key). LOTR and ELN pass now (FORMAT 10).
