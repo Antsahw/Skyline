@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 11;
+const FORMAT: u32 = 13;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -298,6 +298,8 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
     let mut used_names: BTreeSet<String> = BTreeSet::new();
     // (registry id, metadata) to the new id: what recipes name.
     let mut ids: BTreeMap<(String, i64), String> = BTreeMap::new();
+    let mut pending_loot: Vec<(String, String, Option<Value>)> = Vec::new();
+    let mut mineable: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for block in content["blocks"].as_array().into_iter().flatten() {
         let id = block["id"].as_str().unwrap_or_default();
         let (ns, name) = split(id);
@@ -409,6 +411,24 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             if let Some(r) = block["resistance"].as_f64() {
                 properties.insert("explosion_resistance".into(), json!(r));
             }
+            // The block whose sounds it uses: 1.7.10's step sound by name.
+            let sounds = match block["sound"].as_str() {
+                Some("stone") => Some("minecraft:stone"),
+                Some("wood") => Some("minecraft:oak_planks"),
+                Some("gravel") => Some("minecraft:gravel"),
+                Some("grass") => Some("minecraft:grass_block"),
+                Some("metal") => Some("minecraft:iron_block"),
+                Some("glass") => Some("minecraft:glass"),
+                Some("cloth") => Some("minecraft:white_wool"),
+                Some("sand") => Some("minecraft:sand"),
+                Some("snow") => Some("minecraft:snow_block"),
+                Some("ladder") => Some("minecraft:ladder"),
+                Some("anvil") => Some("minecraft:anvil"),
+                _ => None,
+            };
+            if let Some(sounds) = sounds {
+                properties.insert("sounds".into(), json!(sounds));
+            }
             if let Some(l) = block["light"].as_i64().filter(|&l| l > 0) {
                 properties.insert("light".into(), json!(l.min(15)));
             }
@@ -418,13 +438,20 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 declaration["properties"]["occludes"] = json!(false);
             }
             m.write(&format!("data/{ns}/horizon/block/{path}.json"), &declaration);
-            m.write(
-                &format!("data/{ns}/loot_table/blocks/{path}.json"),
-                &json!({"type": "minecraft:block", "pools": [{
-                    "rolls": 1,
-                    "conditions": [{"condition": "minecraft:survives_explosion"}],
-                    "entries": [{"type": "minecraft:item", "name": format!("{ns}:{path}")}]}]}),
-            );
+            // The loot table is written once the items are known (a drop is often an item of the mod's).
+            pending_loot.push((ns.clone(), path.clone(), meta.get("drop").cloned()));
+            // Mineable by: Forge's harvest tool, else by what the block sounds like.
+            let tool = block["tool"].as_str().map(str::to_string).or_else(|| {
+                match block["sound"].as_str() {
+                    Some("stone" | "metal" | "glass") => Some("pickaxe".to_string()),
+                    Some("wood") => Some("axe".to_string()),
+                    Some("gravel" | "sand" | "grass" | "snow") => Some("shovel".to_string()),
+                    _ => None,
+                }
+            });
+            if let Some(tool) = tool.filter(|t| ["pickaxe", "axe", "shovel", "hoe"].contains(&t.as_str())) {
+                mineable.entry((ns.clone(), tool)).or_default().push(format!("{ns}:{path}"));
+            }
             let shown = meta["name"].as_str().filter(|n| translated(n)).map(str::to_string).or_else(|| {
                 lang.get(&unlocalized).cloned()
             });
@@ -550,6 +577,38 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             built.item_ids.insert(format!("{id}|{meta_n}"), format!("{ns}:{path}"));
             built.items += 1;
         }
+    }
+    // The blocks' loot tables: what 1.7.10's block says it drops (an item of the mod's, a vanilla item, nothing), else itself.
+    for (ns, path, drop) in pending_loot {
+        let own = format!("{ns}:{path}");
+        let entries = match &drop {
+            Some(Value::Null) => Vec::new(),
+            Some(d) if d.is_array() => match recipe_id(&json!([d[0], d[1]]), &ids).filter(|i| i != &own) {
+                Some(item) => {
+                    let count = d[2].as_i64().unwrap_or(1).max(1);
+                    let mut entry = json!({"type": "minecraft:item", "name": item});
+                    if count > 1 {
+                        entry["functions"] = json!([{"function": "minecraft:set_count", "count": count}]);
+                    }
+                    vec![entry]
+                }
+                None => vec![json!({"type": "minecraft:item", "name": own})],
+            },
+            _ => vec![json!({"type": "minecraft:item", "name": own})],
+        };
+        let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
+        m.write(
+            &format!("data/{ns}/loot_table/blocks/{path}.json"),
+            &json!({"type": "minecraft:block", "pools": [{
+                "rolls": 1,
+                "conditions": [{"condition": "minecraft:survives_explosion"}],
+                "entries": entries}]}),
+        );
+    }
+    // What a tool mines faster: the tags vanilla's tools read.
+    for ((ns, tool), blocks) in mineable {
+        let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
+        m.write(&format!("data/minecraft/tags/block/mineable/{tool}.json"), &json!({"values": blocks}));
     }
     let mut count = 0;
     for recipe in content["recipes"].as_array().into_iter().flatten() {

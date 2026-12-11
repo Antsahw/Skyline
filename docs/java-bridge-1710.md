@@ -230,3 +230,9 @@ It found two real errors the first build would have hit (`occludes` and `resista
 - Items with sub-items beyond metadata 15 (Electrical Age's `sharedItem`, its 149 components) are listed through `getSubItems`: items 1460 to 4643, recipes 839 to 1246 (ELN's recipes name those sub-items).
 - Spawn eggs and structure spawners have no icon of their own: they are items (two tinted layers `spawn_egg` / `spawn_egg_overlay` with the item's colours) named "Spawn <entity>" (LOTR numbers its own creatures: `LOTREntities.getStringFromID`). A spawn egg used on a block spawns the mob in the runtime (`useItem`), and phase 8's stand-in follows it. The forge1710 test spawns a Hobbit with egg 2.
 - Recipes name vanilla items by 26.3's names for colours (wool, glass, panes, terracotta, carpet, dye), wood kinds, stone kinds, flowers, fish (`flattened`).
+
+## Phase 12: sounds, drops, mining tags (FORMAT 13, tested in the cloud, content check passes)
+
+- A block's step sound name (`stone`, `wood`, `gravel`...) picks the vanilla block whose sounds it uses (`properties.sounds`).
+- A block's drop is what 1.7.10 says (`getItemDropped`, `damageDropped`, `quantityDropped`): an item of the mod's, a vanilla item (with `flattened` names), or nothing (188 blocks, glass and the like); the loot table is written once the items are known.
+- Mining: Forge's harvest tool of the block, else a guess from its sound (stone/metal/glass pickaxe, wood axe, gravel/sand/grass/snow shovel), gives `data/minecraft/tags/block/mineable/<tool>.json` in each mod, which the converted tools' `minecraft:tool` rules and vanilla's tools read. Not done: harvest levels of blocks, silk touch and fortune drops.

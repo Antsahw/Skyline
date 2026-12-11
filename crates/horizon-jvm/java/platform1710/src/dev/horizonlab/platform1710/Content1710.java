@@ -112,6 +112,15 @@ final class Content1710 {
         }
     }
 
+    /** The registry name of an item (`minecraft:stick`), or null. */
+    private static Object nameOfItem(Object it) throws Exception {
+        Object registry = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+        for (java.lang.reflect.Method m : registry.getClass().getMethods()) {
+            if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) return m.invoke(registry, it);
+        }
+        return null;
+    }
+
     private static String iconName(Method iconName, Object icon) {
         Object name = icon == null ? null : call(iconName, icon);
         return name == null ? null : String.valueOf(name);
@@ -158,6 +167,13 @@ final class Content1710 {
             Object hardness = field(b, "field_149782_v"), resistance = field(b, "field_149781_w");
             if (hardness instanceof Float h && Float.isFinite(h)) out.append(",\"hardness\":").append(hardness);
             if (resistance instanceof Float r2 && Float.isFinite(r2)) out.append(",\"resistance\":").append(resistance);
+            // The step sound's name ("stone", "wood", "gravel"...): Block.field_149762_H, SoundType.field_150501_a.
+            Object stepSound = field(b, "field_149762_H");
+            Object soundName = stepSound == null ? null : field(stepSound, "field_150501_a");
+            if (soundName != null) out.append(",\"sound\":").append(Runtime1710.quote(String.valueOf(soundName)));
+            // Forge's harvest tool of the block ("pickaxe", "axe", "shovel").
+            Object harvest = call(named(block, "getHarvestTool", int.class), b, 0);
+            if (harvest != null) out.append(",\"tool\":").append(Runtime1710.quote(String.valueOf(harvest)));
             Object l = call(light, b);
             if (l != null) out.append(",\"light\":").append(l);
             Object o = call(opaque, b);
@@ -200,6 +216,22 @@ final class Content1710 {
                         .append(",\"also\":").append(look.getValue());
                 if (parts.length > 1) out.append(",\"boxes\":").append(parts[1]);
                 if (name != null) out.append(",\"name\":").append(Runtime1710.quote(name));
+                // What breaking it drops: Block.func_149650_a (the item), func_149692_a (its damage), func_149745_a (the count).
+                try {
+                    Object dropped = named(block, "func_149650_a", int.class, java.util.Random.class, int.class).invoke(b, meta, new java.util.Random(1), 0);
+                    if (dropped == null) {
+                        out.append(",\"drop\":null");
+                    } else {
+                        Object dropName = nameOfItem(dropped);
+                        Object damage = named(block, "func_149692_a", int.class).invoke(b, meta);
+                        Object count = named(block, "func_149745_a", java.util.Random.class).invoke(b, new java.util.Random(1));
+                        if (dropName != null) {
+                            out.append(",\"drop\":[").append(Runtime1710.quote(String.valueOf(dropName))).append(',').append(damage).append(',').append(count).append(']');
+                        }
+                    }
+                } catch (Throwable t) {
+                    // drops itself
+                }
                 out.append('}');
             }
             out.append("]}");
