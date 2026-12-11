@@ -715,6 +715,11 @@ final class World1710 {
             Class<?> w = type("net.minecraft.world.World");
             Method chunkAt = Content1710.named(w, "func_72964_e", int.class, int.class);
             chunkAt.invoke(level, cx, cz);
+            // The three chunks to the south-east too: a chunk is populated (trees, ores, the mods' structures)
+            // once they are loaded.
+            chunkAt.invoke(level, cx + 1, cz);
+            chunkAt.invoke(level, cx, cz + 1);
+            chunkAt.invoke(level, cx + 1, cz + 1);
             List<String> palette = new ArrayList<>();
             java.util.Map<String, Integer> index = new java.util.HashMap<>();
             StringBuilder columns = new StringBuilder();

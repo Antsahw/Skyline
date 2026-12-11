@@ -256,3 +256,7 @@ It found two real errors the first build would have hit (`occludes` and `resista
 ## Phase 16: worn armour (FORMAT 15, content check passes)
 
 - `gear.worn` is Forge's `getArmorTexture` (else the material's `textures/models/armor/<name>_<1|2>.png`). Each armour material gets `assets/<ns>/equipment/<domain>_<name>.json` with the two layers (`_1` the body, `_2` the leggings) copied to `textures/entity/equipment/humanoid/` and `humanoid_leggings/`, and `minecraft:equippable` names it: 58 LOTR and 2 ELN materials. Armour whose layers are not found wears the template's iron.
+
+## Phase 17: populated mod dimensions (tested in the cloud)
+
+- `chunk` also loads the three chunks to the south-east, so the dimension's provider populates the chunk (trees, ores, flowers, stalactites, and whatever the mods place in `populate`): LOTR's Middle-earth chunk went from 6 to 19 block kinds. Structures that spill over a chunk edge are cut at it (the chunk is read alone).
