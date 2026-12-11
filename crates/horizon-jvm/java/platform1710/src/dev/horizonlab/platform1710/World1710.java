@@ -438,6 +438,51 @@ final class World1710 {
         });
     }
 
+    /** Sets one slot (0-35) of the player's inventory; `count` 0 empties it. */
+    static String setSlot(int slot, String item, int meta, int count) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> stack = type("net.minecraft.item.ItemStack");
+            Class<?> itemType = type("net.minecraft.item.Item");
+            Object inventory = Content1710.field(player, "field_71071_by");
+            Object held = null;
+            if (count > 0) {
+                Object registry = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+                Object it = Content1710.named(registry.getClass(), "func_82594_a", String.class).invoke(registry, item);
+                if (it == null) return "false";
+                held = stack.getConstructor(itemType, int.class, int.class).newInstance(it, count, meta);
+            }
+            Content1710.named(inventory.getClass(), "func_70299_a", int.class, stack).invoke(inventory, slot, held);
+            return "true";
+        });
+    }
+
+    /** The player's inventory slots 0-35: "slot,name,meta,count;..." (empty slots left out). */
+    static String inventory() throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> stack = type("net.minecraft.item.ItemStack");
+            Class<?> item = type("net.minecraft.item.Item");
+            Object inventory = Content1710.field(player, "field_71071_by");
+            Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+            Method itemName = null;
+            for (Method m : items.getClass().getMethods()) {
+                if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) itemName = m;
+            }
+            Method at = Content1710.named(inventory.getClass(), "func_70301_a", int.class);
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < 36; i++) {
+                Object s = at.invoke(inventory, i);
+                if (s == null) continue;
+                Object it = Content1710.call(Content1710.bySignature(stack, item), s);
+                out.append(i).append(',').append(itemName.invoke(items, it)).append(',')
+                        .append(Content1710.call(Content1710.named(stack, "func_77960_j"), s)).append(',')
+                        .append(Content1710.field(s, "field_77994_a")).append(';');
+            }
+            return out.toString();
+        });
+    }
+
     /** Closes the open container (its `onContainerClosed`, as a player closing the screen). */
     static String closeContainer() throws Exception {
         init();

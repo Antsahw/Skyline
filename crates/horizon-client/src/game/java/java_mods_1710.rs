@@ -280,7 +280,14 @@ impl super::Game<'_> {
             return None;
         }
         // A screen the click opened: the mods' container.
-        if let Ok(container) = runtime.call_with("container", &[]) {
+        if let Ok(container) = runtime.call_with("container", &[])
+            && serde_json::from_str::<serde_json::Value>(&container)
+                .is_ok_and(|v| v.get("window").and_then(serde_json::Value::as_i64).unwrap_or(0) != 0)
+        {
+            // The player's own items go into the runtime's player first: the container's
+            // player slots show them.
+            self.java1710_sync_in(runtime);
+            let container = runtime.call_with("container", &[]).unwrap_or(container);
             self.java1710_show(&container);
         }
         Some(true)
@@ -289,6 +296,9 @@ impl super::Game<'_> {
 
 /// The 1.7.10 container screen open now: its slots as the runtime last said, and where the panel is.
 static OPEN: Mutex<Option<Open>> = Mutex::new(None);
+
+/// The inventory slots that went into the runtime's player (the rest are Horizon's alone).
+static SYNCED: Mutex<Vec<bool>> = Mutex::new(Vec::new());
 
 struct Open {
     /// Slot positions in the panel, in the container's order.
@@ -316,7 +326,86 @@ fn stack_snbt(stack: &serde_json::Value) -> Option<String> {
     Some(format!("{{id:\"{id}\",count:{count}}}"))
 }
 
+/// Horizon's item id to the 1.7.10 `(name, meta)`, from the mapping's items.
+fn runtime_item(id: &str) -> Option<(String, i32)> {
+    let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(m) = mapping.as_ref()
+        && let Some((key, _)) = m.items.iter().find(|(_, v)| v.as_str() == id)
+    {
+        let (name, meta) = key.rsplit_once('|')?;
+        return Some((name.to_string(), meta.parse().ok()?));
+    }
+    id.starts_with("minecraft:").then(|| (id.to_string(), 0))
+}
+
+/// The 1.7.10 stack back as a Horizon stack.
+fn horizon_stack(name: &str, meta: i64, count: i64) -> Option<horizon_items::items::ItemStack> {
+    let id = {
+        let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
+        mapping
+            .as_ref()
+            .and_then(|m| m.items.get(&format!("{name}|{meta}")).or_else(|| m.items.get(&format!("{name}|0"))))
+            .cloned()
+            .or_else(|| name.starts_with("minecraft:").then(|| name.to_string()))?
+    };
+    let (tag, _) = horizon_core::nbt::parse_snbt(&format!("{{id:\"{id}\",count:{count}}}")).ok()?;
+    horizon_items::item_nbt::item_from_nbt(&tag)
+}
+
 impl super::Game<'_> {
+    /// Puts the player's inventory stacks the runtime knows into its player (the rest stay out of
+    /// its reach), remembering which slots went.
+    fn java1710_sync_in(&mut self, runtime: &mut forge1710::Runtime1710) {
+        use horizon_jvm_remote::wire::Value::{I32, Str};
+        let mut synced = vec![false; 36];
+        for slot in 0..36usize {
+            let stack = self.inventory.get(slot).and_then(|s| s.as_ref());
+            let known = stack.and_then(|s| runtime_item(&s.item).map(|(n, m)| (n, m, s.count as i32)));
+            let call = match known {
+                Some((name, meta, count)) => {
+                    synced[slot] = true;
+                    runtime.call_with("setSlot", &[I32(slot as i32), Str(name), I32(meta), I32(count)])
+                }
+                None => runtime.call_with("setSlot", &[I32(slot as i32), Str(String::new()), I32(0), I32(0)]),
+            };
+            if call.as_deref() == Ok("false") {
+                // The runtime has no such item: it stays Horizon's.
+                synced[slot] = false;
+            }
+        }
+        *SYNCED.lock().unwrap_or_else(|e| e.into_inner()) = synced;
+    }
+
+    /// Takes the runtime player's inventory back into the player's: the slots that went in, and
+    /// the empty ones the screen's moves put something in.
+    fn java1710_sync_out(&mut self, runtime: &mut forge1710::Runtime1710) {
+        let Ok(inv) = runtime.call_with("inventory", &[]) else {
+            return;
+        };
+        let synced = SYNCED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut now: Vec<Option<horizon_items::items::ItemStack>> = vec![None; 36];
+        for entry in inv.split(';').filter(|e| !e.is_empty()) {
+            let parts: Vec<&str> = entry.splitn(4, ',').collect();
+            let [slot, name, meta, count] = parts[..] else {
+                continue;
+            };
+            let (Ok(slot), Ok(meta), Ok(count)) = (slot.parse::<usize>(), meta.parse::<i64>(), count.parse::<i64>()) else {
+                continue;
+            };
+            if slot < 36 {
+                now[slot] = horizon_stack(name, meta, count);
+            }
+        }
+        for (slot, stack) in now.into_iter().enumerate() {
+            let Some(here) = self.inventory.get_mut(slot) else {
+                continue;
+            };
+            if synced.get(slot).copied().unwrap_or(false) || (here.is_none() && stack.is_some()) {
+                *here = stack;
+            }
+        }
+    }
+
     /// Whether a 1.7.10 container screen is the open one.
     pub(in crate::game) fn java1710_screen_open() -> bool {
         OPEN.lock().unwrap_or_else(|e| e.into_inner()).is_some()
@@ -393,6 +482,7 @@ impl super::Game<'_> {
         };
         match kind {
             "close" => {
+                self.java1710_sync_out(runtime);
                 *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 let _ = runtime.call_with("closeContainer", &[]);
             }

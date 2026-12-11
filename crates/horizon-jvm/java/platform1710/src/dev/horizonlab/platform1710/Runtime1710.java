@@ -57,6 +57,10 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.clickSlot(i(args, 0), i(args, 1), i(args, 2))};
             case "give":
                 return new Object[] {World1710.give((String) args[0], i(args, 1), i(args, 2))};
+            case "setSlot":
+                return new Object[] {World1710.setSlot(i(args, 0), (String) args[1], i(args, 2), i(args, 3))};
+            case "inventory":
+                return new Object[] {World1710.inventory()};
             case "closeContainer":
                 return new Object[] {World1710.closeContainer()};
             case "break":
