@@ -39,6 +39,10 @@ static LINK: Mutex<Option<Link>> = Mutex::new(None);
 static GENERATED: Mutex<Option<std::collections::HashSet<(i32, i32)>>> = Mutex::new(None);
 
 /// The mods' blocks the runtime's world has been told of, by position.
+/// The mods' tile entities' data (chest contents, machines) by position, as the runtime saved it (hex NBT);
+/// kept in the world folder's `horizon_1710_tiles.txt` and given back when the block is put in the
+/// runtime again.
+static TILES: Mutex<Option<HashMap<[i32; 3], String>>> = Mutex::new(None);
 /// The runtime's mob id to the Horizon mob standing in for it.
 static PROXIES: Mutex<HashMap<i32, u32>> = Mutex::new(HashMap::new());
 static KNOWN: Mutex<Vec<([i32; 3], BlockStateId)>> = Mutex::new(Vec::new());
@@ -160,8 +164,13 @@ impl super::Game<'_> {
             return;
         };
         let [x, y, z] = ints(pos);
-        if let Err(e) = runtime.call_with("set", &[x, y, z, Str(name.clone()), I32(*meta as i32)]) {
+        if let Err(e) = runtime.call_with("set", &[x.clone(), y.clone(), z.clone(), Str(name.clone()), I32(*meta as i32)]) {
             log::warn!("1.7.10 mods: a block of theirs at {pos:?} was not put: {e}");
+            return;
+        }
+        let saved = TILES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|t| t.get(&pos).cloned());
+        if let Some(data) = saved {
+            let _ = runtime.call_with("setTileData", &[x, y, z, Str(data)]);
         }
     }
 
@@ -188,12 +197,16 @@ impl super::Game<'_> {
             return;
         };
         let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        Self::java1710_tiles_load((!self.world_root.as_os_str().is_empty()).then(|| self.world_root.join("horizon_1710_tiles.txt")).as_deref());
         // What is not there any more.
         let mut kept = Vec::with_capacity(known.len());
         for (pos, state) in known.drain(..) {
             if self.world.block(pos[0], pos[1], pos[2]) == state {
                 kept.push((pos, state));
             } else if self.world.loaded(pos[0], pos[2]) {
+                if let Some(t) = TILES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    t.remove(&pos);
+                }
                 let [x, y, z] = ints(pos);
                 let _ = runtime.call_with("set", &[x, y, z, horizon_jvm_remote::wire::Value::Str("minecraft:air".into()), I32(0)]);
             } else {
@@ -233,6 +246,10 @@ impl super::Game<'_> {
             let here = [(p.position.x.floor() as i32) >> 4, (p.position.z.floor() as i32) >> 4];
             self.java1710_generate(runtime, link, here);
         }
+        // Their tile entities' data, kept with the world.
+        if self.world.game_time % 100 == 53 {
+            self.java1710_tiles(runtime);
+        }
         // Their mobs.
         if self.world.game_time % 2 == 0 {
             self.java1710_mobs(runtime);
@@ -268,12 +285,65 @@ impl super::Game<'_> {
             // Horizon's own blocks stay: only the mods' blocks and air are the runtime's to change.
             if here != want && (want == link.air && link.to_runtime.contains_key(&here) || link.to_runtime.contains_key(&want)) {
                 let _ = self.world.set(x, y, z, want);
+                if want == link.air && let Some(t) = TILES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    t.remove(&[x, y, z]);
+                }
                 known.retain(|(q, _)| *q != [x, y, z]);
                 if want != link.air {
                     known.push(([x, y, z], want));
                 }
             }
         }
+    }
+
+    /// Reads every tile entity's data from the runtime and writes the file when it changed.
+    fn java1710_tiles(&mut self, runtime: &mut forge1710::Runtime1710) {
+        let file = (!self.world_root.as_os_str().is_empty()).then(|| self.world_root.join("horizon_1710_tiles.txt"));
+        Self::java1710_tiles_load(file.as_deref());
+        let mut tiles = TILES.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(kept) = tiles.as_mut() else {
+            return;
+        };
+        let Ok(now) = runtime.call_with("tiles", &[]) else {
+            return;
+        };
+        let mut changed = false;
+        for entry in now.split(';').filter(|e| !e.is_empty()) {
+            if let Some((pos, data)) = Self::java1710_tile_line(entry)
+                && kept.get(&pos) != Some(&data)
+            {
+                kept.insert(pos, data);
+                changed = true;
+            }
+        }
+        if changed && let Some(file) = file {
+            let text: String = kept
+                .iter()
+                .map(|(p, d)| format!("{},{},{}={d}\n", p[0], p[1], p[2]))
+                .collect();
+            if let Err(e) = std::fs::write(&file, text) {
+                log::warn!("1.7.10 mods: {} was not written: {e}", file.display());
+            }
+        }
+    }
+
+    /// Reads the world's tile data the first time.
+    fn java1710_tiles_load(file: Option<&Path>) {
+        let mut tiles = TILES.lock().unwrap_or_else(|e| e.into_inner());
+        if tiles.is_none() {
+            let text = file.and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+            *tiles = Some(text.lines().filter_map(Self::java1710_tile_line).collect());
+        }
+    }
+
+    /// `x,y,z=hex` as a position and its data.
+    fn java1710_tile_line(line: &str) -> Option<([i32; 3], String)> {
+        let (at, data) = line.split_once('=')?;
+        let p: Vec<i32> = at.split(',').filter_map(|n| n.parse().ok()).collect();
+        let [x, y, z] = p[..] else {
+            return None;
+        };
+        (!data.is_empty()).then(|| ([x, y, z], data.to_string()))
     }
 
     /// The mods' mobs live in the runtime; each has a Horizon mob without AI as its stand-in, which

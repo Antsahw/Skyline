@@ -121,6 +121,26 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         let gear: Vec<&serde_json::Value> = facts["items"].as_array().unwrap().iter().filter(|i| i["gear"].is_object()).collect();
         println!("world: {} items with gear, e.g. {:?}", gear.len(), gear.iter().take(6).map(|i| (i["id"].as_str(), i["gear"].to_string())).collect::<Vec<_>>());
         assert!(!gear.is_empty());
+        // Tile data: the alloy forge's tile, saved, cleared by replacing the block and given back.
+        {
+            let forge_block = json["blocks"].as_array().unwrap().iter().filter_map(|b| b[1].as_str()).find(|n| n.contains("alloyForge")).map(str::to_string);
+            if let Some(name) = forge_block {
+                runtime.call_with("set", &[I32(40), I32(70), I32(40), Str("minecraft:stone".into()), I32(0)]).unwrap();
+                runtime.call_with("set", &[I32(40), I32(70), I32(40), Str(name.clone()), I32(0)]).unwrap();
+                let saved = runtime.call_with("tileData", &[I32(40), I32(70), I32(40)]).unwrap();
+                println!("world: tile data of {name}: {} hex chars", saved.len());
+                assert!(!saved.is_empty(), "a tile with data");
+                runtime.call_with("set", &[I32(40), I32(70), I32(40), Str("minecraft:stone".into()), I32(0)]).unwrap();
+                runtime.call_with("set", &[I32(40), I32(70), I32(40), Str(name.clone()), I32(0)]).unwrap();
+                let back = runtime.call_with("setTileData", &[I32(40), I32(70), I32(40), Str(saved.clone())]).unwrap();
+                let again = runtime.call_with("tileData", &[I32(40), I32(70), I32(40)]).unwrap();
+                println!("world: tile data given back {back}, same {}", again == saved);
+                assert_eq!(back, "true");
+                let all = runtime.call_with("tiles", &[]).unwrap();
+                println!("world: tiles {} entries, has the forge: {}", all.split(';').filter(|e| !e.is_empty()).count(), all.contains(&format!("40,70,40={saved}")));
+                assert!(all.contains("40,70,40="));
+            }
+        }
         // Mobs: spawn vanilla and LOTR ones, tick, read them back, hit one.
         for name in ["Pig", "Zombie", "lotr.Hobbit", "lotr.Orc", "NoSuchMob"] {
             let r = runtime.call_with("spawn", &[Str(name.into()), F64(4.5), F64(66.0), F64(4.5)]);

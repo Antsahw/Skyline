@@ -218,3 +218,9 @@ To do, in order of how many mods hit them:
 Horizon's own content check (`horizon_mod_package::Content::read`) now runs over the content made from the 1.7.10 mods, in seconds, without the game: run `forge1710` once with `HORIZON_1710_CONTENT=/tmp/content1710.json`, then
 `HORIZON_1710_CONTENT_FILE=/tmp/content1710.json HORIZON_1710_MODS=<jars> HORIZON_1710_VALIDATE=/tmp/cm cargo test -p horizon-jvm-remote --test content1710_check -- --nocapture`.
 It found two real errors the first build would have hit (`occludes` and `resistance` belong in `properties`, as `occludes` and `explosion_resistance`; `max_stack_size` is a top-level item key). LOTR and ELN pass now (FORMAT 10).
+
+## Phase 10: tile entity data saved with the world (runtime side tested, client side not compiled)
+
+- Runtime `tileData(x,y,z)`, `setTileData(x,y,z,hex)` and `tiles()` (every loaded tile entity as `x,y,z=hex;`): the tile's own NBT (`writeToNBT`, gzip, hex). The forge1710 test saves LOTR's alloy forge tile, replaces the block, gives the data back and finds it in `tiles()`.
+- Client: every 5 s `java1710_tiles` reads `tiles()` and writes `<world>/horizon_1710_tiles.txt` when something changed; when a mod block is put in the runtime (`java1710_put`) its saved data is given back; a block that is gone from Horizon's world (or broken by the runtime) loses its entry. So chest contents and machine state survive a restart and the 8-block mirror area moving away.
+- Open: items dropped when a block with contents is broken, mod entities' data, the circuits of ELN across chunks being unloaded.

@@ -533,6 +533,77 @@ final class World1710 {
         });
     }
 
+    private static String tileHex(Object t) throws Exception {
+        Class<?> nbt = type("net.minecraft.nbt.NBTTagCompound");
+        Object tag = nbt.getConstructor().newInstance();
+        Content1710.named(type("net.minecraft.tileentity.TileEntity"), "func_145841_b", nbt).invoke(t, tag);
+        byte[] bytes = (byte[]) Content1710.named(type("net.minecraft.nbt.CompressedStreamTools"), "func_74798_a", nbt).invoke(null, tag);
+        StringBuilder hex = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) hex.append(Character.forDigit((b >> 4) & 15, 16)).append(Character.forDigit(b & 15, 16));
+        return hex.toString();
+    }
+
+    /** The tile entity at a position as NBT (gzip) in hex, or "" when there is none or it saves nothing. */
+    static String tileData(int x, int y, int z) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object t = getTile.invoke(world, x, y, z);
+            return t == null ? "" : tileHex(t);
+        });
+    }
+
+    /** Every loaded tile entity of the world: `x,y,z=hex;`. */
+    static String tiles() throws Exception {
+        init();
+        return (String) onServer(() -> {
+            List<?> all = (List<?>) Content1710.field(world, "field_147482_g");
+            StringBuilder out = new StringBuilder();
+            for (Object t : new ArrayList<>(all)) {
+                Object x = Content1710.field(t, "field_145851_c"), y = Content1710.field(t, "field_145848_d"), z = Content1710.field(t, "field_145849_e");
+                if (x == null || y == null || z == null) continue;
+                try {
+                    out.append(x).append(',').append(y).append(',').append(z).append('=').append(tileHex(t)).append(';');
+                } catch (Throwable e) {
+                    // a tile that does not save
+                }
+            }
+            return out.toString();
+        });
+    }
+
+    /** Gives the tile entity at a position the data `tileData` returned (after its block is set). */
+    static String setTileData(int x, int y, int z, String hex) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object t = getTile.invoke(world, x, y, z);
+            if (t == null) return "false";
+            byte[] bytes = new byte[hex.length() / 2];
+            for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+            Class<?> nbt = type("net.minecraft.nbt.NBTTagCompound");
+            Object tag = null;
+            for (Method m : type("net.minecraft.nbt.CompressedStreamTools").getDeclaredMethods()) {
+                if (!java.lang.reflect.Modifier.isStatic(m.getModifiers()) || m.getReturnType() != nbt || m.getParameterCount() == 0
+                        || m.getParameterTypes()[0] != byte[].class) continue;
+                m.setAccessible(true);
+                if (m.getParameterCount() == 1) {
+                    tag = m.invoke(null, (Object) bytes);
+                } else if (m.getParameterCount() == 2) {
+                    // 1.7.10: decompress(byte[], NBTSizeTracker); the tracker of no limit.
+                    Class<?> tracker = m.getParameterTypes()[1];
+                    Object unlimited = tracker.getConstructor(long.class).newInstance(Long.MAX_VALUE);
+                    tag = m.invoke(null, bytes, unlimited);
+                }
+            }
+            if (tag == null) return "false";
+            // The position the tile was saved at is the one it is now at: its x, y, z keys are the ones it holds.
+            for (String key : new String[] {"x", "y", "z"}) {
+                Content1710.named(nbt, "func_74768_a", String.class, int.class).invoke(tag, key, key.equals("x") ? x : key.equals("y") ? y : z);
+            }
+            Content1710.named(type("net.minecraft.tileentity.TileEntity"), "func_145839_a", nbt).invoke(t, tag);
+            return "true";
+        });
+    }
+
     /**
      * The living entities of the world except the player, as `id,name,x,y,z,yaw,pitch,health,width,height;`
      * (name is FML's entity name: `LOTR.Hobbit`, `Zombie`).
