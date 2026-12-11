@@ -293,6 +293,15 @@ final class World1710 {
      * placing, tools, buckets); the stack's count after, or "false" when nothing happened.
      */
     static String useItem(int x, int y, int z, int side, String item, int meta, int count) throws Exception {
+        return useItem(x, y, z, side, item, meta, count, 0.5f, 0.5f, 0.5f, Float.NaN, Float.NaN);
+    }
+
+    /**
+     * The player uses an item on a block face; (hx, hy, hz) is the click's place on the face (0..1), and a yaw and
+     * pitch that are not NaN are the way the player looks (stairs, logs and doors are placed by them).
+     */
+    static String useItem(int x, int y, int z, int side, String item, int meta, int count, float hx, float hy, float hz, float yaw, float pitch)
+            throws Exception {
         init();
         return (String) onServer(() -> {
             Class<?> stack = type("net.minecraft.item.ItemStack");
@@ -303,8 +312,24 @@ final class World1710 {
             Object it = Content1710.named(registry.getClass(), "func_82594_a", String.class).invoke(registry, item);
             if (it == null) return "false";
             Object held = stack.getConstructor(itemType, int.class, int.class).newInstance(it, count, meta);
+            if (!Float.isNaN(yaw)) {
+                for (String f : new String[] {"field_70177_z", "field_70759_ap", "field_70126_B", "field_70758_at"}) {
+                    Field fld = null;
+                    for (Class<?> c = player.getClass(); c != null && fld == null; c = c.getSuperclass()) {
+                        try { fld = c.getDeclaredField(f); } catch (NoSuchFieldException e) { /* the superclass */ }
+                    }
+                    if (fld != null) { fld.setAccessible(true); fld.setFloat(player, yaw); }
+                }
+                for (String f : new String[] {"field_70125_A", "field_70127_C"}) {
+                    Field fld = null;
+                    for (Class<?> c = player.getClass(); c != null && fld == null; c = c.getSuperclass()) {
+                        try { fld = c.getDeclaredField(f); } catch (NoSuchFieldException e) { /* the superclass */ }
+                    }
+                    if (fld != null) { fld.setAccessible(true); fld.setFloat(player, pitch); }
+                }
+            }
             Method use = Content1710.named(stack, "func_77943_a", entityPlayer, w, int.class, int.class, int.class, int.class, float.class, float.class, float.class);
-            Object done = use.invoke(held, player, world, x, y, z, side, 0.5f, 0.5f, 0.5f);
+            Object done = use.invoke(held, player, world, x, y, z, side, hx, hy, hz);
             return Boolean.TRUE.equals(done) ? String.valueOf(Content1710.field(held, "field_77994_a")) : "false";
         });
     }

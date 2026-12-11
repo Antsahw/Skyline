@@ -241,3 +241,9 @@ It found two real errors the first build would have hit (`occludes` and `resista
 
 - Runtime `interact(id)`: the runtime's player right-clicks the entity (`EntityPlayer.interactWith`), so LOTR's traders and pets answer through the mods' own code. A container the click opens (a trade or a chest) is shown by the container screen like a block's.
 - Client `java1710_interact` (hooked in `guest_interact` before the vanilla interaction) maps the clicked Horizon stand-in mob to its runtime id. Open: LOTR's NPC dialogue and map screens are client GUIs without a container; they need the GUI-class renderer (phase "client screens").
+
+## Phase 14: the mods' blocks placed by their own code (runtime side tested, client side not compiled)
+
+- `useItem` takes the click's place on the face and the player's yaw and pitch (12 arguments; the 7-argument form stays): the runtime's player looks that way, so `onBlockPlaced`/`getMetadata` give stairs, logs, slabs, doors and beds their real metadata. The forge1710 test places LOTR's pine stairs at four yaws and gets four different metadata.
+- Client: `java1710_use_block` now sends every item of the mods' (blocks too) through the runtime, with Horizon's own yaw, pitch and the click's fractional point; the placed block arrives through the tick's change list. A refusal (`false`) falls back to Horizon's native placement. Creative mode keeps the stack.
+- Open: the placed block shows one tick late, and the runtime does not know Horizon's vanilla blocks around it (only the clicked block, as stone).

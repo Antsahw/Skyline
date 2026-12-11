@@ -48,6 +48,10 @@ final class Runtime1710 implements RemoteRuntime {
             case "use":
                 return new Object[] {World1710.use(i(args, 0), i(args, 1), i(args, 2), i(args, 3))};
             case "useItem":
+                if (args.length >= 12) {
+                    return new Object[] {World1710.useItem(i(args, 0), i(args, 1), i(args, 2), i(args, 3), (String) args[4], i(args, 5), i(args, 6),
+                            (float) d(args, 7), (float) d(args, 8), (float) d(args, 9), (float) d(args, 10), (float) d(args, 11))};
+                }
                 return new Object[] {World1710.useItem(i(args, 0), i(args, 1), i(args, 2), i(args, 3), (String) args[4], i(args, 5), i(args, 6))};
             case "subItems":
                 return new Object[] {World1710.subItems((String) args[0])};

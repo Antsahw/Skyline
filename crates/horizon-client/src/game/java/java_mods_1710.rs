@@ -581,8 +581,8 @@ impl super::Game<'_> {
 
     /// A right click on one of the mods' blocks: their code's `onBlockActivated`. Some(swing)
     /// when it used the click.
-    pub(in crate::game) fn java1710_use_block(&mut self, pos: [i32; 3], face: i32, _point: [f64; 3], off_hand: bool) -> Option<bool> {
-        use horizon_jvm_remote::wire::Value::{I32, Str};
+    pub(in crate::game) fn java1710_use_block(&mut self, pos: [i32; 3], face: i32, point: [f64; 3], off_hand: bool) -> Option<bool> {
+        use horizon_jvm_remote::wire::Value::{F64, I32, Str};
         if self.remote.is_some() {
             return None;
         }
@@ -610,25 +610,42 @@ impl super::Game<'_> {
                 return Some(true);
             }
         }
-        // An item of the mods' that has no block of its own (a cable, a tool) used on the block: the
-        // runtime places it. A block item of Horizon's own is the game's to place.
+        // An item of the mods' (a block, a cable, a tool) used on the block: the runtime's own code places or
+        // uses it, as the player looks (stairs and logs face by it) and where the click was.
         let hand = if off_hand { super::Hand::Off } else { super::Hand::Main };
         let held = self.with_hand(hand, |g| g.held().cloned())?;
         let (name, meta) = runtime_item(&held.item).filter(|(n, _)| !n.starts_with("minecraft:"))?;
-        if MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.forward.contains_key(&*held.item)) {
-            return None;
-        }
         // The block clicked stands in the runtime as solid ground when it is not one of the mods'.
         if !is_mod && state != link.air {
             let _ = runtime.call_with("set", &[x.clone(), y.clone(), z.clone(), Str("minecraft:stone".into()), I32(0)]);
         }
+        let (yaw, pitch) = self.player.as_ref().map_or((0.0, 0.0), |p| (p.yaw, p.pitch));
+        let frac = |v: f64, base: i32| (v - f64::from(base)).clamp(0.0, 1.0);
         let count = held.count as i32;
-        let after = runtime.call_with("useItem", &[x, y, z, I32(face), Str(name), I32(meta), I32(count)]).ok()?;
+        let after = runtime
+            .call_with(
+                "useItem",
+                &[
+                    x,
+                    y,
+                    z,
+                    I32(face),
+                    Str(name),
+                    I32(meta),
+                    I32(count),
+                    F64(frac(point[0], pos[0])),
+                    F64(frac(point[1], pos[1])),
+                    F64(frac(point[2], pos[2])),
+                    F64(f64::from(yaw)),
+                    F64(f64::from(pitch)),
+                ],
+            )
+            .ok()?;
         if after == "false" {
             return None;
         }
         let left: i32 = after.parse().ok()?;
-        if left != count {
+        if left != count && !self.creative {
             let replaced = (left > 0).then(|| {
                 let mut stack = held.clone();
                 stack.count = left as u32;

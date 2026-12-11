@@ -141,6 +141,23 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
                 assert!(all.contains("40,70,40="));
             }
         }
+        // A block placed by the mod's own code is oriented by where the player looks (stairs).
+        {
+            use horizon_jvm_remote::wire::Value::F64;
+            let mut metas = Vec::new();
+            for (n, yaw) in [0.0, 90.0, 180.0, 270.0].into_iter().enumerate() {
+                let x = 20 + n as i32 * 4;
+                runtime.call_with("set", &[I32(x), I32(69), I32(20), Str("minecraft:stone".into()), I32(0)]).unwrap();
+                let r = runtime.call_with("useItem", &[I32(x), I32(69), I32(20), I32(1), Str("lotr:tile.stairsPine".into()), I32(0), I32(1), F64(0.5), F64(1.0), F64(0.5), F64(yaw), F64(0.0)]);
+                for _ in 0..2 { runtime.call_with("tick", &[]).unwrap(); }
+                let placed = runtime.call_with("get", &[I32(x), I32(70), I32(20)]).unwrap();
+                println!("world: stairs yaw {yaw}: {r:?} -> {placed}");
+                metas.push(placed);
+            }
+            metas.sort();
+            metas.dedup();
+            assert!(metas.len() >= 3, "the stairs face where the player looks: {metas:?}");
+        }
         // Mobs: spawn vanilla and LOTR ones, tick, read them back, hit one.
         for name in ["Pig", "Zombie", "lotr.Hobbit", "lotr.Orc", "NoSuchMob"] {
             let r = runtime.call_with("spawn", &[Str(name.into()), F64(4.5), F64(66.0), F64(4.5)]);
