@@ -206,3 +206,9 @@ To do, in order of how many mods hit them:
 - Client (`java1710_mobs`, every 2 ticks): each runtime mob has a Horizon mob with no AI, no gravity, silent and health 1000 as its stand-in (villager for narrow humanoids, cow for wide, chicken for small, else pig). It follows position and facing; a health drop is forwarded as `attack` and the stand-in is removed when the runtime mob is dead or gone.
 - Mobs come from spawn eggs (a mod item used on a block goes through `useItem`, which now spawns it in the runtime at the mirrored position), not yet from natural spawning.
 - Open: the mods' own models and textures (the stand-ins look like vanilla mobs), mob AI is the mods' (runs in the runtime only where the blocks are mirrored, 8 blocks around the player), drops, damage from the held weapon, mobs in mod dimensions.
+
+## Phase 9: weapons, tools and armour (FORMAT 9, tested in the cloud)
+
+- `Content1710.gear` reads each item's class (sword, pickaxe, axe, shovel, hoe, armour slot), its attack damage (`generic.attackDamage` attribute modifier), ItemTool's efficiency and tier, and ItemArmor's points. 526 items of LOTR/ELN/CoFH have it.
+- `content1710.rs` gives such an item the iron item of its class as template (`minecraft:iron_sword` ...) and patches `minecraft:attribute_modifiers`, and for pickaxes, axes and shovels `minecraft:tool` (speed, `#minecraft:mineable/<tool>`, `#minecraft:incorrect_for_<tier>_tool`).
+- Armour wears as the template's iron armour (no equipment asset of its own yet; the 1.7.10 armour textures are not converted). Hoes keep the template's rules.

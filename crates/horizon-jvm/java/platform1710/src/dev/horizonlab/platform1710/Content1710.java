@@ -67,6 +67,51 @@ final class Content1710 {
         return null;
     }
 
+    /**
+     * Weapons, tools and armour: `"gear":{"kind":"sword|pickaxe|axe|shovel|hoe|helmet|chestplate|leggings|boots",
+     * "attack":n,"speed":n,"tier":n,"armor":n}` (attack from the item's attribute modifiers, speed and tier
+     * from ItemTool, armour points and slot from ItemArmor).
+     */
+    private static void gear(StringBuilder out, Object it) {
+        try {
+            String kind = null;
+            String[][] kinds = {{"ItemSword", "sword"}, {"ItemPickaxe", "pickaxe"}, {"ItemAxe", "axe"}, {"ItemSpade", "shovel"}, {"ItemHoe", "hoe"}};
+            for (String[] k : kinds) {
+                if (type("net.minecraft.item." + k[0]).isInstance(it)) {
+                    kind = k[1];
+                    break;
+                }
+            }
+            Class<?> armor = type("net.minecraft.item.ItemArmor");
+            StringBuilder g = new StringBuilder();
+            if (armor.isInstance(it)) {
+                Object slot = field(it, "field_77881_a");
+                kind = new String[] {"helmet", "chestplate", "leggings", "boots"}[((Number) slot).intValue() & 3];
+                g.append(",\"armor\":").append(field(it, "field_77879_b"));
+            }
+            if (kind == null) return;
+            Object mods = call(named(type("net.minecraft.item.Item"), "func_111205_h"), it);
+            if (mods != null) {
+                Object list = mods.getClass().getMethod("get", Object.class).invoke(mods, "generic.attackDamage");
+                for (Object m : (Iterable<?>) list) {
+                    Object amount = call(named(m.getClass(), "func_111164_d"), m);
+                    if (amount instanceof Double d && Double.isFinite(d)) g.append(",\"attack\":").append(d);
+                }
+            }
+            Class<?> tool = type("net.minecraft.item.ItemTool");
+            if (tool.isInstance(it)) {
+                Object speed = field(it, "field_77864_a");
+                if (speed instanceof Float f && Float.isFinite(f)) g.append(",\"speed\":").append(f);
+                Object material = call(named(tool, "func_150913_i"), it);
+                Object tier = material == null ? null : call(named(material.getClass(), "func_77996_d"), material);
+                if (tier instanceof Integer) g.append(",\"tier\":").append(tier);
+            }
+            out.append(",\"gear\":{\"kind\":\"").append(kind).append('"').append(g).append('}');
+        } catch (Throwable t) {
+            // no gear data for this item
+        }
+    }
+
     private static String iconName(Method iconName, Object icon) {
         Object name = icon == null ? null : call(iconName, icon);
         return name == null ? null : String.valueOf(name);
@@ -210,6 +255,7 @@ final class Content1710 {
                     out.append(",\"food\":[").append(heal).append(',').append(sat).append(']');
                 }
             }
+            gear(out, it);
             out.append(",\"metas\":[");
             List<String> seen = new ArrayList<>();
             boolean firstMeta = true;

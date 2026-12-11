@@ -117,6 +117,10 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
                 Err(e) => println!("world: dimension {dim} chunk failed: {}", &e[..e.len().min(600)]),
             }
         }
+        let facts: serde_json::Value = serde_json::from_str(&content).unwrap();
+        let gear: Vec<&serde_json::Value> = facts["items"].as_array().unwrap().iter().filter(|i| i["gear"].is_object()).collect();
+        println!("world: {} items with gear, e.g. {:?}", gear.len(), gear.iter().take(6).map(|i| (i["id"].as_str(), i["gear"].to_string())).collect::<Vec<_>>());
+        assert!(!gear.is_empty());
         // Mobs: spawn vanilla and LOTR ones, tick, read them back, hit one.
         for name in ["Pig", "Zombie", "lotr.Hobbit", "lotr.Orc", "NoSuchMob"] {
             let r = runtime.call_with("spawn", &[Str(name.into()), F64(4.5), F64(66.0), F64(4.5)]);

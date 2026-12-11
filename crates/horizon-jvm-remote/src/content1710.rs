@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 8;
+const FORMAT: u32 = 9;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -480,9 +480,53 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 components.insert("minecraft:food".into(), json!({"nutrition": nutrition, "saturation": saturation}));
                 components.insert("minecraft:consumable".into(), json!({}));
             }
+            let mut template = "minecraft:stick".to_string();
+            if let Some(kind) = item["gear"]["kind"].as_str() {
+                let gear = &item["gear"];
+                template = format!("minecraft:iron_{kind}");
+                let slot = match kind {
+                    "helmet" => Some("head"),
+                    "chestplate" => Some("chest"),
+                    "leggings" => Some("legs"),
+                    "boots" => Some("feet"),
+                    _ => None,
+                };
+                let mut attributes = Vec::new();
+                if let (Some(armor), Some(slot)) = (gear["armor"].as_f64(), slot) {
+                    attributes.push(json!({"type": "minecraft:armor", "id": format!("minecraft:armor.{slot}"), "amount": armor, "operation": "add_value", "slot": slot}));
+                }
+                if let Some(attack) = gear["attack"].as_f64().filter(|_| slot.is_none()) {
+                    attributes.push(json!({"type": "minecraft:attack_damage", "id": "minecraft:base_attack_damage", "amount": attack, "operation": "add_value", "slot": "mainhand"}));
+                }
+                if !attributes.is_empty() {
+                    components.insert("minecraft:attribute_modifiers".into(), json!(attributes));
+                }
+                let mineable = match kind {
+                    "pickaxe" => Some("pickaxe"),
+                    "axe" => Some("axe"),
+                    "shovel" => Some("shovel"),
+                    _ => None,
+                };
+                if let (Some(speed), Some(mineable)) = (gear["speed"].as_f64(), mineable) {
+                    let incorrect = match gear["tier"].as_i64().unwrap_or(2) {
+                        ..=0 => "wooden",
+                        1 => "stone",
+                        2 => "iron",
+                        3 => "diamond",
+                        _ => "netherite",
+                    };
+                    components.insert(
+                        "minecraft:tool".into(),
+                        json!({"rules": [
+                            {"blocks": format!("#minecraft:incorrect_for_{incorrect}_tool"), "correct_for_drops": false},
+                            {"blocks": format!("#minecraft:mineable/{mineable}"), "correct_for_drops": true, "speed": speed}
+                        ], "default_mining_speed": 1.0, "damage_per_block": 1}),
+                    );
+                }
+            }
             m.write(
                 &format!("data/{ns}/horizon/item/{path}.json"),
-                &json!({"template": "minecraft:stick", "components": components}),
+                &json!({"template": template, "components": components}),
             );
             let shown = meta["name"].as_str().filter(|n| translated(n)).map(|n| n.replace('_', " "));
             m.names.insert(format!("item.{ns}.{path}"), shown.unwrap_or_else(|| title(&path)));
