@@ -38,7 +38,6 @@ static LINK: Mutex<Option<Link>> = Mutex::new(None);
 /// The chunks their generators have run for in this world (read from the world folder's file on first use).
 static GENERATED: Mutex<Option<std::collections::HashSet<(i32, i32)>>> = Mutex::new(None);
 
-/// The mods' blocks the runtime's world has been told of, by position.
 /// The mods' tile entities' data (chest contents, machines) by position, as the runtime saved it (hex NBT);
 /// kept in the world folder's `horizon_1710_tiles.txt` and given back when the block is put in the
 /// runtime again.
@@ -47,6 +46,7 @@ static TILES: Mutex<Option<HashMap<[i32; 3], String>>> = Mutex::new(None);
 static GROUND: Mutex<std::collections::HashSet<[i32; 3]>> = Mutex::new(std::collections::HashSet::new());
 /// The runtime's mob id to the Horizon mob standing in for it.
 static PROXIES: Mutex<HashMap<i32, u32>> = Mutex::new(HashMap::new());
+/// The mods' blocks the runtime's world has been told of, by position.
 static KNOWN: Mutex<Vec<([i32; 3], BlockStateId)>> = Mutex::new(Vec::new());
 
 /// The folder of the 1.7.10 mods, beside `options.txt`.
@@ -386,11 +386,18 @@ impl super::Game<'_> {
                     if link.to_runtime.contains_key(&state) {
                         continue;
                     }
-                    let name = self.res.facts().get(state).name.to_string();
-                    let solid = state != link.air
-                        && !["air", "water", "lava", "grass", "fern", "flower", "poppy", "dandelion", "torch", "sapling", "vine", "snow", "fire", "rail", "sign", "button", "lever", "carpet", "tulip", "orchid", "allium", "bluet", "daisy", "mushroom", "wheat", "carrots", "potatoes", "sugar_cane", "bush", "seagrass", "kelp", "web"]
-                            .iter()
-                            .any(|n| name.contains(n));
+                    let full = self.res.facts().get(state).name.to_string();
+                    let name = full.strip_prefix("minecraft:").unwrap_or(&full);
+                    // What a mob walks through: air, fluids, plants, snow layers, small things.
+                    const SOFT: [&str; 16] = [
+                        "air", "cave_air", "void_air", "water", "lava", "short_grass", "tall_grass", "fern", "large_fern", "snow", "fire",
+                        "soul_fire", "torch", "wall_torch", "dead_bush", "sugar_cane",
+                    ];
+                    const SOFT_PARTS: [&str; 22] = [
+                        "flower", "poppy", "dandelion", "tulip", "orchid", "allium", "bluet", "daisy", "sapling", "vine", "rail", "sign",
+                        "button", "lever", "carpet", "mushroom", "seagrass", "kelp", "bush", "web", "pressure_plate", "crop",
+                    ];
+                    let solid = state != link.air && !SOFT.contains(&name) && !SOFT_PARTS.iter().any(|n| name.contains(n));
                     let here = ground.contains(&[x, y, z]);
                     if solid != here {
                         let block = if solid { "minecraft:stone" } else { "minecraft:air" };
@@ -684,7 +691,7 @@ impl super::Game<'_> {
             return None;
         }
         let left: i32 = after.parse().ok()?;
-        if left != count && !self.creative {
+        if left != count && self.mode != horizon_client::command::args::GameMode::Creative {
             let replaced = (left > 0).then(|| {
                 let mut stack = held.clone();
                 stack.count = left as u32;
