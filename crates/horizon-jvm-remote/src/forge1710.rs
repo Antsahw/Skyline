@@ -197,12 +197,17 @@ impl Handler for Logged {
 impl Runtime1710 {
     /// A call whose first answer is text.
     pub fn call(&mut self, command: &str) -> Result<String, String> {
+        self.call_with(command, &[])
+    }
+
+    /// A call with arguments whose first answer is text.
+    pub fn call_with(&mut self, command: &str, args: &[Value]) -> Result<String, String> {
         let mut handler = Logged {
             log: self.log.clone(),
         };
         let answer = self
             .child
-            .call(command, &[], &mut handler)
+            .call(command, args, &mut handler)
             .map_err(|e| format!("{command}: {e}; its last lines:\n{}", self.child.last_lines().join("\n")))?;
         answer
             .first()

@@ -69,11 +69,56 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         std::fs::write(path, &content).expect("the content is written");
     }
     assert!(serde_json::from_str::<serde_json::Value>(&content).is_ok(), "{content:.300}");
+    // The world: a block set and read back, its tile entity, a tick, a click, a break.
+    {
+        use horizon_jvm_remote::wire::Value::{I32, Str};
+        let pick = json["blocks"].as_array().unwrap().iter().filter_map(|b| b[1].as_str()).find(|n| n.starts_with("lotr:tile.brick")).unwrap_or("minecraft:stone").to_string();
+        assert_eq!(runtime.call("world").unwrap(), "ok");
+        let set = runtime.call_with("set", &[I32(3), I32(70), I32(5), Str(pick.clone()), I32(2)]).unwrap();
+        let got = runtime.call_with("get", &[I32(3), I32(70), I32(5)]).unwrap();
+        println!("world: set {pick} -> {set}, got {got}");
+        assert_eq!(got, format!("{pick}|2"));
+        let tile = runtime.call_with("tile", &[I32(3), I32(70), I32(5)]).unwrap();
+        println!("world: tile {tile:?}");
+        let ticked = runtime.call_with("tick", &[I32(5)]).unwrap();
+        println!("world: dirty after ticks {ticked:?}");
+        let used = runtime.call_with("use", &[I32(3), I32(70), I32(5), I32(1)]).unwrap();
+        println!("world: used {used}");
+        let drops = runtime.call_with("break", &[I32(3), I32(70), I32(5)]).unwrap();
+        println!("world: drops {drops}");
+        let after = runtime.call_with("get", &[I32(3), I32(70), I32(5)]).unwrap();
+        assert!(after.starts_with("minecraft:air"), "{after}");
+        // Placing from a stack: LOTR's brick on a stone.
+        runtime.call_with("set", &[I32(20), I32(69), I32(20), Str("minecraft:stone".into()), I32(0)]).unwrap();
+        let placed = runtime.call_with("useItem", &[I32(20), I32(69), I32(20), I32(1), Str(pick.clone()), I32(1), I32(3)]).unwrap();
+        let above = runtime.call_with("get", &[I32(20), I32(70), I32(20)]).unwrap();
+        println!("world: placed {placed}, above {above}");
+        assert_eq!(placed, "2", "one of three used");
+        assert!(above.starts_with(&pick), "{above}");
+        // Electrical Age: a cable placed by its item, its simulator running on the tick events.
+        let items: Vec<String> = json["items"].as_array().unwrap().iter().filter_map(|b| b[1].as_str()).filter(|n| n.starts_with("Eln:")).map(str::to_string).collect();
+        println!("world: eln items {}: {:?}", items.len(), &items[..items.len().min(12)]);
+        if let Some(cable) = items.iter().find(|n| n.contains("SixNode") || n.contains("Cable")) {
+            let r = runtime.call_with("useItem", &[I32(20), I32(69), I32(22), I32(1), Str(cable.clone()), I32(0), I32(1)]).unwrap();
+            let t = runtime.call_with("tick", &[I32(40)]).unwrap();
+            println!("world: eln {cable} placed {r}, ticks -> {t:?}");
+        }
+        // A block with a tile entity: LOTR's alloy forge.
+        if let Some(forge) = json["blocks"].as_array().unwrap().iter().filter_map(|b| b[1].as_str()).find(|n| n.contains("alloyForge")) {
+            runtime.call_with("set", &[I32(8), I32(70), I32(8), Str(forge.into()), I32(0)]).unwrap();
+            let t = runtime.call_with("tile", &[I32(8), I32(70), I32(8)]).unwrap();
+            println!("world: {forge} tile {t:?}");
+            let t2 = runtime.call_with("tick", &[I32(20)]).unwrap();
+            println!("world: forge ticked {t2:?}");
+        }
+    }
     if let Some(out) = std::env::var_os("HORIZON_1710_MODS_OUT") {
         let built = horizon_jvm_remote::content1710::build(&content, &mods, std::path::Path::new(&out))
             .expect("the content mods");
         println!("content mods: {built:?}");
         assert!(built.blocks > 0 && built.items > 0, "{built:?}");
+        assert!(built.forward.len() == built.blocks && built.reverse.len() >= built.blocks, "mapping");
+        println!("mapping sample: {:?}", built.reverse.iter().take(3).collect::<Vec<_>>());
     }
     if mods.iter().any(|m| m.to_string_lossy().contains("LOTR")) {
         assert!(json["mods"]["lotr"].is_object(), "LOTR loaded");

@@ -1,0 +1,334 @@
+package dev.horizonlab.platform1710;
+
+import cpw.mods.fml.common.eventhandler.SubscribeEvent;
+import cpw.mods.fml.common.gameevent.TickEvent;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * The world the 1.7.10 mods' code runs in (docs/java-bridge-1710.md, phase 3): the game's own
+ * integrated server, started without a connected client on a flat world, so every mod sees what
+ * it sees in a game: the server instance, FML's server events, tick events, a {@code WorldServer}
+ * with real chunks and tile entities. The caller's operations run on the server thread, between
+ * its ticks (the queue is drained at the start of each); what the mods' code changed is gathered
+ * at the end of each tick and handed over by {@link #tick}. The game's members are SRG names,
+ * reached by reflection (no Minecraft class is on the compile path); FML's own are not obfuscated.
+ */
+final class World1710 {
+    private World1710() {}
+
+    private static Object server;
+    private static Object world;
+    private static Object player;
+    private static volatile int serverTicks;
+    private static final ConcurrentLinkedQueue<FutureTask<Object>> QUEUE = new ConcurrentLinkedQueue<>();
+    private static final List<int[]> DIRTY = new ArrayList<>();
+    private static final StringBuilder READY = new StringBuilder();
+    /** What each position held when the caller last heard of it ("name|meta"; air when never). */
+    private static final Map<String, String> LAST = new HashMap<>();
+    private static Method getBlock, getMeta, setBlock, getTile, blockByName, nameOf;
+    private static Object blockRegistry;
+
+    private static Class<?> type(String name) throws ClassNotFoundException {
+        return Content1710.type(name);
+    }
+
+    /** The server thread's hooks: the queue before a tick, what changed after. */
+    public static final class Ticks {
+        @SubscribeEvent
+        public void tick(TickEvent.ServerTickEvent event) {
+            if (event.phase == TickEvent.Phase.START) {
+                serverTicks++;
+                for (FutureTask<Object> task; (task = QUEUE.poll()) != null; ) task.run();
+            } else if (world != null) {
+                try {
+                    gather();
+                } catch (Throwable t) {
+                    System.err.println("[horizon] changes were not gathered: " + t);
+                }
+            }
+        }
+    }
+
+    static synchronized void init() throws Exception {
+        if (server != null) return;
+        Class<?> minecraft = type("net.minecraft.client.Minecraft");
+        Class<?> integrated = type("net.minecraft.server.integrated.IntegratedServer");
+        Class<?> settings = type("net.minecraft.world.WorldSettings");
+        Class<?> gameType = type("net.minecraft.world.WorldSettings$GameType");
+        Class<?> worldType = type("net.minecraft.world.WorldType");
+        Object flat = null;
+        for (Field f : worldType.getDeclaredFields()) {
+            if (f.getType() == worldType.arrayType() && java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                f.setAccessible(true);
+                for (Object t : (Object[]) f.get(null)) {
+                    if (t != null && "flat".equalsIgnoreCase(String.valueOf(Content1710.call(Content1710.named(worldType, "func_77127_a"), t)))) flat = t;
+                }
+            }
+        }
+        Constructor<?> s = settings.getDeclaredConstructor(long.class, gameType, boolean.class, boolean.class, worldType);
+        s.setAccessible(true);
+        Object made = s.newInstance(0L, gameType.getEnumConstants()[1], false, false, flat);
+        Object game = Content1710.named(minecraft, "func_71410_x").invoke(null);
+        // The client finishes starting (its in-game GUI exists) before a server is run beside it:
+        // mods reach for it when a server starts.
+        Field gui = minecraft.getDeclaredField("field_71456_v");
+        gui.setAccessible(true);
+        long ready = System.currentTimeMillis() + 120_000;
+        while (gui.get(game) == null) {
+            if (System.currentTimeMillis() > ready) throw new IllegalStateException("the client did not finish starting");
+            Thread.sleep(100);
+        }
+        Constructor<?> c = integrated.getDeclaredConstructor(minecraft, String.class, String.class, settings);
+        c.setAccessible(true);
+        Object made1 = c.newInstance(game, "horizon", "horizon", made);
+        // FML asks the client for the server it plays: this one.
+        Field held = minecraft.getDeclaredField("field_71437_Z");
+        held.setAccessible(true);
+        held.set(game, made1);
+        Object common = type("cpw.mods.fml.common.FMLCommonHandler").getMethod("instance").invoke(null);
+        Object bus = common.getClass().getMethod("bus").invoke(common);
+        for (Method m : bus.getClass().getMethods()) {
+            if (m.getName().equals("register") && m.getParameterTypes().length == 1) m.invoke(bus, new Ticks());
+        }
+        Thread thread = new Thread((Runnable) made1, "Server thread");
+        thread.start();
+        long until = System.currentTimeMillis() + 120_000;
+        while (serverTicks < 2) {
+            if (!thread.isAlive()) throw new IllegalStateException("the server thread ended");
+            if (System.currentTimeMillis() > until) throw new IllegalStateException("the server did not start");
+            Thread.sleep(50);
+        }
+        server = made1;
+        Class<?> minecraftServer = type("net.minecraft.server.MinecraftServer");
+        world = Content1710.named(minecraftServer, "func_71218_a", int.class).invoke(server, 0);
+        Class<?> block = type("net.minecraft.block.Block");
+        Class<?> w = type("net.minecraft.world.World");
+        getBlock = Content1710.named(w, "func_147439_a", int.class, int.class, int.class);
+        getMeta = Content1710.named(w, "func_72805_g", int.class, int.class, int.class);
+        setBlock = Content1710.named(w, "func_147465_d", int.class, int.class, int.class, block, int.class, int.class);
+        getTile = Content1710.named(w, "func_147438_o", int.class, int.class, int.class);
+        blockByName = Content1710.named(block, "func_149684_b", String.class);
+        Object registry = type("cpw.mods.fml.common.registry.GameData").getMethod("getBlockRegistry").invoke(null);
+        blockRegistry = registry;
+        for (Method m : registry.getClass().getMethods()) {
+            if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) nameOf = m;
+        }
+        // The player the clicks are made by.
+        Class<?> factory = type("net.minecraftforge.common.util.FakePlayerFactory");
+        player = factory.getMethod("getMinecraft", type("net.minecraft.world.WorldServer")).invoke(null, world);
+        // Which blocks changed: IWorldAccess's block-update method (three ints).
+        Class<?> access = type("net.minecraft.world.IWorldAccess");
+        Object listener = Proxy.newProxyInstance(access.getClassLoader(), new Class<?>[] {access},
+                (InvocationHandler) (proxy, method, args) -> {
+                    Class<?>[] types = method.getParameterTypes();
+                    boolean ints = types.length == 3;
+                    for (Class<?> t : types) ints &= t == int.class;
+                    if (ints && method.getName().startsWith("func_1475") && args != null) {
+                        synchronized (DIRTY) {
+                            DIRTY.add(new int[] {(Integer) args[0], (Integer) args[1], (Integer) args[2]});
+                        }
+                    }
+                    return method.getReturnType() == boolean.class ? Boolean.FALSE : null;
+                });
+        onServer(() -> Content1710.named(w, "func_72954_a", access).invoke(world, listener));
+    }
+
+    /** Runs `job` on the server thread (before its next tick) and waits for it; its answer. */
+    static Object onServer(Callable<Object> job) throws Exception {
+        FutureTask<Object> task = new FutureTask<>(job);
+        QUEUE.add(task);
+        try {
+            return task.get(20, TimeUnit.SECONDS);
+        } catch (java.util.concurrent.ExecutionException e) {
+            Throwable cause = e.getCause();
+            throw cause instanceof Exception ex ? ex : new RuntimeException(cause);
+        }
+    }
+
+    /** Runs `job` on the server thread, not waited for. */
+    static void later(Callable<Object> job) {
+        QUEUE.add(new FutureTask<>(job));
+    }
+
+    private static String key(int x, int y, int z) {
+        return x + "," + y + "," + z;
+    }
+
+    private static String at(int x, int y, int z) throws Exception {
+        Object block = getBlock.invoke(world, x, y, z);
+        return nameOf.invoke(blockRegistry, block) + "|" + getMeta.invoke(world, x, y, z);
+    }
+
+    /** After a tick (on the server thread): what the marked positions hold now, when not as last told. */
+    private static void gather() throws Exception {
+        List<int[]> marked;
+        synchronized (DIRTY) {
+            if (DIRTY.isEmpty()) return;
+            marked = new ArrayList<>(DIRTY);
+            DIRTY.clear();
+        }
+        Set<String> done = new HashSet<>();
+        synchronized (READY) {
+            for (int[] d : marked) {
+                String k = key(d[0], d[1], d[2]);
+                if (!done.add(k)) continue;
+                String now = at(d[0], d[1], d[2]);
+                if (now.equals(LAST.getOrDefault(k, "minecraft:air|0"))) continue;
+                LAST.put(k, now);
+                READY.append(k).append('=').append(now).append(';');
+            }
+        }
+    }
+
+    /** What the mods' code changed since the last call: "x,y,z=name|meta;...". */
+    static String tick() {
+        synchronized (READY) {
+            String out = READY.toString();
+            READY.setLength(0);
+            return out;
+        }
+    }
+
+    /** Puts `name` (registry name) with `meta` at the position, unless it is there; later, on the server thread. */
+    static void set(int x, int y, int z, String name, int meta) throws Exception {
+        init();
+        later(() -> {
+            Object block = blockByName.invoke(null, name);
+            if (block == null) return null;
+            String want = name + "|" + meta;
+            if (!at(x, y, z).equals(want)) setBlock.invoke(world, x, y, z, block, meta, 3);
+            LAST.put(key(x, y, z), at(x, y, z));
+            return null;
+        });
+    }
+
+    static String get(int x, int y, int z) throws Exception {
+        init();
+        return (String) onServer(() -> at(x, y, z));
+    }
+
+    /** The tile entity's class at the position, or "". */
+    static String tile(int x, int y, int z) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object t = getTile.invoke(world, x, y, z);
+            return t == null ? "" : t.getClass().getName();
+        });
+    }
+
+    /** A right click on the block, by the fake player; whether the block used it. */
+    static String use(int x, int y, int z, int side) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object block = getBlock.invoke(world, x, y, z);
+            Class<?> w = type("net.minecraft.world.World");
+            Class<?> entityPlayer = type("net.minecraft.entity.player.EntityPlayer");
+            Method activated = Content1710.named(block.getClass(), "func_149727_a", w, int.class, int.class, int.class,
+                    entityPlayer, int.class, float.class, float.class, float.class);
+            return String.valueOf(activated.invoke(block, world, x, y, z, player, side, 0.5f, 0.5f, 0.5f));
+        });
+    }
+
+    /**
+     * The fake player uses `count` of `item`/`meta` on the block face (`ItemStack.tryPlaceItemIntoWorld`:
+     * placing, tools, buckets); the stack's count after, or "false" when nothing happened.
+     */
+    static String useItem(int x, int y, int z, int side, String item, int meta, int count) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> stack = type("net.minecraft.item.ItemStack");
+            Class<?> itemType = type("net.minecraft.item.Item");
+            Class<?> w = type("net.minecraft.world.World");
+            Class<?> entityPlayer = type("net.minecraft.entity.player.EntityPlayer");
+            Object registry = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+            Object it = Content1710.named(registry.getClass(), "func_82594_a", String.class).invoke(registry, item);
+            if (it == null) return "false";
+            Object held = stack.getConstructor(itemType, int.class, int.class).newInstance(it, count, meta);
+            Method use = Content1710.named(stack, "func_77943_a", entityPlayer, w, int.class, int.class, int.class, int.class, float.class, float.class, float.class);
+            Object done = use.invoke(held, player, world, x, y, z, side, 0.5f, 0.5f, 0.5f);
+            return Boolean.TRUE.equals(done) ? String.valueOf(Content1710.field(held, "field_77994_a")) : "false";
+        });
+    }
+
+    /** What breaking the block gives: "name,meta,count;..."; the block is removed. */
+    static String breakBlock(int x, int y, int z) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object block = getBlock.invoke(world, x, y, z);
+            int meta = (Integer) getMeta.invoke(world, x, y, z);
+            Class<?> w = type("net.minecraft.world.World");
+            StringBuilder out = new StringBuilder();
+            Method drops = Content1710.named(block.getClass(), "getDrops", w, int.class, int.class, int.class, int.class, int.class);
+            List<?> list = drops == null ? List.of() : (List<?>) drops.invoke(block, world, x, y, z, meta, 0);
+            Class<?> stack = type("net.minecraft.item.ItemStack");
+            Class<?> item = type("net.minecraft.item.Item");
+            Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+            Method itemName = null;
+            for (Method m : items.getClass().getMethods()) {
+                if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) itemName = m;
+            }
+            for (Object s : list) {
+                Object it = Content1710.call(Content1710.bySignature(stack, item), s);
+                Object damage = Content1710.call(Content1710.named(stack, "func_77960_j"), s);
+                out.append(itemName.invoke(items, it)).append(',').append(damage).append(',')
+                        .append(Content1710.field(s, "field_77994_a")).append(';');
+            }
+            Object air = blockByName.invoke(null, "minecraft:air");
+            setBlock.invoke(world, x, y, z, air, 0, 3);
+            return out.toString();
+        });
+    }
+
+    /**
+     * The block's bounds at each of the 16 metadata values as the mod sets them for a block in the
+     * world: [minX, minY, minZ, maxX, maxY, maxZ] each, null where they could not be read. One
+     * round to the server thread for all 16.
+     */
+    static double[][] bounds(String name) {
+        try {
+            init();
+            return (double[][]) onServer(() -> {
+                double[][] all = new double[16][];
+                Object block = blockByName.invoke(null, name);
+                if (block == null) return all;
+                Class<?> access = type("net.minecraft.world.IBlockAccess");
+                Method update = Content1710.named(block.getClass(), "func_149719_a", access, int.class, int.class, int.class);
+                String[] fields = {"field_149759_B", "field_149760_C", "field_149754_D", "field_149755_E", "field_149756_F", "field_149757_G"};
+                for (int meta = 0; meta < 16; meta++) {
+                    try {
+                        setBlock.invoke(world, 1000, 70, 1000, block, meta, 3);
+                        if (update != null) update.invoke(block, world, 1000, 70, 1000);
+                        double[] out = new double[6];
+                        for (int i = 0; i < 6; i++) {
+                            Object v = Content1710.field(block, fields[i]);
+                            if (!(v instanceof Double d)) throw new IllegalStateException("no bounds");
+                            out[i] = d;
+                        }
+                        all[meta] = out;
+                    } catch (Throwable t) {
+                        all[meta] = null;
+                    }
+                }
+                setBlock.invoke(world, 1000, 70, 1000, blockByName.invoke(null, "minecraft:air"), 0, 3);
+                LAST.put(key(1000, 70, 1000), "minecraft:air|0");
+                return all;
+            });
+        } catch (Throwable t) {
+            return new double[16][];
+        }
+    }
+}

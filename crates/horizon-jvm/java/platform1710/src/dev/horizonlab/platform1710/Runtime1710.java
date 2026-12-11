@@ -32,9 +32,32 @@ final class Runtime1710 implements RemoteRuntime {
             case "content":
                 waitLoaded();
                 return new Object[] {Content1710.content()};
+            case "world":
+                waitLoaded();
+                World1710.init();
+                return new Object[] {"ok"};
+            case "set":
+                World1710.set(i(args, 0), i(args, 1), i(args, 2), (String) args[3], i(args, 4));
+                return new Object[] {"true"};
+            case "get":
+                return new Object[] {World1710.get(i(args, 0), i(args, 1), i(args, 2))};
+            case "tile":
+                return new Object[] {World1710.tile(i(args, 0), i(args, 1), i(args, 2))};
+            case "tick":
+                return new Object[] {World1710.tick()};
+            case "use":
+                return new Object[] {World1710.use(i(args, 0), i(args, 1), i(args, 2), i(args, 3))};
+            case "useItem":
+                return new Object[] {World1710.useItem(i(args, 0), i(args, 1), i(args, 2), i(args, 3), (String) args[4], i(args, 5), i(args, 6))};
+            case "break":
+                return new Object[] {World1710.breakBlock(i(args, 0), i(args, 1), i(args, 2))};
             default:
                 throw new IllegalArgumentException("no " + method + " in the 1.7.10 runtime yet");
         }
+    }
+
+    private static int i(Object[] args, int at) {
+        return ((Number) args[at]).intValue();
     }
 
     private static ClassLoader loader() {

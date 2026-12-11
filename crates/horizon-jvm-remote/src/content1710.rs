@@ -27,10 +27,39 @@ pub struct Built {
     /// Crafting and smelting recipes written.
     pub recipes: usize,
     pub missing_textures: usize,
+    /// New block id to the 1.7.10 registry name and metadata it stands for.
+    pub forward: BTreeMap<String, (String, i64)>,
+    /// `"registry name|metadata"` (any of the 16) to the new block id that looks the same.
+    pub reverse: BTreeMap<String, String>,
+}
+
+/// What a running game needs of a build to map blocks between Horizon's names and 1.7.10's.
+#[derive(Debug, Default, Clone)]
+pub struct Mapping {
+    pub forward: BTreeMap<String, (String, i64)>,
+    pub reverse: BTreeMap<String, String>,
+}
+
+impl Mapping {
+    /// Read from the cache folder a build was made in.
+    pub fn read(cache: &Path) -> Option<Mapping> {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(cache.join("mapping.json")).ok()?).ok()?;
+        let forward = v["forward"]
+            .as_object()?
+            .iter()
+            .filter_map(|(k, e)| Some((k.clone(), (e[0].as_str()?.to_string(), e[1].as_i64()?))))
+            .collect();
+        let reverse = v["reverse"]
+            .as_object()?
+            .iter()
+            .filter_map(|(k, e)| Some((k.clone(), e.as_str()?.to_string())))
+            .collect();
+        Some(Mapping { forward, reverse })
+    }
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -67,16 +96,17 @@ fn folders(cache: &Path) -> Vec<PathBuf> {
 }
 
 /// The content mod folders of `config.mods` under `cache`: read back when the jars are the ones
-/// they were made from, else made now with a booted Forge 1.7.10 (which is stopped after).
+/// they were made from (no runtime then), else made now with a booted Forge 1.7.10, which is
+/// returned, its world made, to go on running the mods.
 pub fn make(
     config: &crate::forge1710::Forge1710,
     cache: &Path,
     log: &dyn Fn(String),
-) -> Result<Vec<PathBuf>, String> {
+) -> Result<(Vec<PathBuf>, Option<crate::forge1710::Runtime1710>), String> {
     let now = stamp(&config.mods, &config.platform);
     if std::fs::read_to_string(cache.join("stamp")).is_ok_and(|s| s.trim() == now) {
         log(format!("1.7.10 mods: content from the cache ({})", cache.display()));
-        return Ok(folders(cache));
+        return Ok((folders(cache), None));
     }
     let (mut runtime, _report) = crate::forge1710::start(config)?;
     let made = runtime.call("content").and_then(|content| {
@@ -86,11 +116,19 @@ pub fn make(
             "1.7.10 mods: {} block(s), {} item(s), {} recipe(s) of theirs; {} block(s) without a cube shape, {} texture(s) missing",
             built.blocks, built.items, built.recipes, built.shaped, built.missing_textures
         ));
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse});
+        std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)
     });
-    runtime.stop();
-    made
+    match made {
+        // The runtime that made them goes on as the mods' world.
+        Ok(folders) => runtime.call("world").map(|_| (folders, Some(runtime))),
+        Err(e) => {
+            runtime.stop();
+            Err(e)
+        }
+    }
 }
 
 /// A name for a registry id's path: lowercase, `[a-z0-9_]`, without the `tile.`/`item.` prefix
@@ -239,8 +277,14 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
     for block in content["blocks"].as_array().into_iter().flatten() {
         let id = block["id"].as_str().unwrap_or_default();
         let (ns, name) = split(id);
-        let full = block["full"].as_bool().unwrap_or(true) && block["render"].as_i64().unwrap_or(0) == 0;
-        if !full {
+        // Render types that draw a plain cube (0; logs 31; the few mods draw as one), and the cross
+        // of plants (1).
+        let render = block["render"].as_i64().unwrap_or(0);
+        let full_block = block["full"].as_bool().unwrap_or(true);
+        // A cube-like block that is not a full cube has its bounds by metadata (slabs): a partial box.
+        let cube = matches!(render, 0 | 31 | 62 | 72 | 76 | 77) && (full_block || render == 0);
+        let cross = render == 1;
+        if !cube && !cross {
             built.shaped += 1;
             continue;
         }
@@ -263,6 +307,17 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 built.shaped += 1;
                 continue;
             }
+            let bounds: Option<Vec<f64>> = meta["bounds"]
+                .as_array()
+                .map(|b| b.iter().filter_map(Value::as_f64).collect::<Vec<f64>>())
+                .filter(|b| b.len() == 6 && b[0] <= b[3] && b[1] <= b[4] && b[2] <= b[5]);
+            let is_full = bounds.as_ref().is_none_or(|b| b[..3].iter().all(|v| *v <= 0.001) && b[3..].iter().all(|v| *v >= 0.999));
+            // A block that is not a full cube and has no bounds to draw is left out.
+            if !cross && !full_block && is_full && bounds.is_none() {
+                built.shaped += 1;
+                continue;
+            }
+            let partial = if !cross && !is_full { bounds.clone() } else { None };
             let fallback = faces.iter().flatten().next().cloned();
             let mut textures = serde_json::Map::new();
             for (side, key) in ["down", "up", "north", "south", "west", "east"].iter().enumerate() {
@@ -278,7 +333,18 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             let uniform = ["up", "north", "south", "west", "east"]
                 .iter()
                 .all(|k| textures.get(*k) == textures.get("down"));
-            let model = if uniform {
+            let model = if let Some(b) = &partial {
+                let face = |k: &str| json!({"texture": format!("#{k}"), "cullface": k});
+                let mut faces = serde_json::Map::new();
+                for k in ["down", "up", "north", "south", "west", "east"] {
+                    faces.insert(k.into(), json!({"texture": format!("#{k}")}));
+                }
+                let _ = face;
+                json!({"parent": "minecraft:block/block", "textures": textures,
+                       "elements": [{"from": [b[0]*16.0, b[1]*16.0, b[2]*16.0], "to": [b[3]*16.0, b[4]*16.0, b[5]*16.0], "faces": faces}]})
+            } else if cross {
+                json!({"parent": "minecraft:block/cross", "textures": {"cross": textures["north"]}})
+            } else if uniform {
                 json!({"parent": "minecraft:block/cube_all", "textures": {"all": textures["down"]}})
             } else {
                 json!({"parent": "minecraft:block/cube", "textures": textures})
@@ -290,8 +356,14 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             );
             m.write(
                 &format!("assets/{ns}/items/{path}.json"),
-                &json!({"model": {"type": "minecraft:model", "model": format!("{ns}:block/{path}")}}),
+                &json!({"model": {"type": "minecraft:model", "model": format!("{ns}:{}/{path}", if cross { "item" } else { "block" })}}),
             );
+            if cross {
+                m.write(
+                    &format!("assets/{ns}/models/item/{path}.json"),
+                    &json!({"parent": "minecraft:item/generated", "textures": {"layer0": textures["north"]}}),
+                );
+            }
             let mut properties = serde_json::Map::new();
             if let Some(h) = block["hardness"].as_f64() {
                 properties.insert("hardness".into(), json!(h.max(0.0)));
@@ -302,10 +374,12 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             if let Some(l) = block["light"].as_i64().filter(|&l| l > 0) {
                 properties.insert("light".into(), json!(l.min(15)));
             }
-            m.write(
-                &format!("data/{ns}/horizon/block/{path}.json"),
-                &json!({"template": "minecraft:stone", "properties": properties}),
-            );
+            let mut declaration = json!({"template": if cross { "minecraft:poppy" } else { "minecraft:stone" }, "properties": properties});
+            if let Some(b) = &partial {
+                declaration["shapes"] = json!({"default": [[b[0], b[1], b[2], b[3], b[4], b[5]]]});
+                declaration["occludes"] = json!(false);
+            }
+            m.write(&format!("data/{ns}/horizon/block/{path}.json"), &declaration);
             m.write(
                 &format!("data/{ns}/loot_table/blocks/{path}.json"),
                 &json!({"type": "minecraft:block", "pools": [{
@@ -318,6 +392,11 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             });
             m.names.insert(format!("block.{ns}.{path}"), shown.unwrap_or_else(|| title(&path)));
             ids.insert((id.to_string(), meta_n), format!("{ns}:{path}"));
+            built.forward.insert(format!("{ns}:{path}"), (id.to_string(), meta_n));
+            for also in meta["also"].as_array().into_iter().flatten().filter_map(Value::as_i64) {
+                built.reverse.insert(format!("{id}|{also}"), format!("{ns}:{path}"));
+                ids.entry((id.to_string(), also)).or_insert_with(|| format!("{ns}:{path}"));
+            }
             built.blocks += 1;
         }
     }
@@ -538,7 +617,12 @@ impl Mod {
         let old = if kind == "block" { "blocks" } else { "items" };
         let target = format!("assets/{ns}/textures/{kind}/{path}.png");
         if !self.files.contains_key(&target) {
-            match jars.read(&format!("assets/{ns}/textures/{old}/{path}.png")) {
+            // A connected texture's generated name (`gate_511`) is its base's texture.
+            let base = path.rsplit_once('_').filter(|(_, n)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())).map(|(b, _)| b);
+            let found = jars.read(&format!("assets/{ns}/textures/{old}/{path}.png")).or_else(|| {
+                base.and_then(|b| jars.read(&format!("assets/{ns}/textures/{old}/{b}.png")))
+            });
+            match found {
                 Some(bytes) => {
                     self.files.insert(target, bytes);
                     if let Some(mcmeta) = jars.read(&format!("assets/{ns}/textures/{old}/{path}.png.mcmeta")) {

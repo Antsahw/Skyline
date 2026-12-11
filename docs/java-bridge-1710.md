@@ -117,6 +117,17 @@ Phase 3, first half (2026-12-11): `java_mods_1710.rs` (feature `java-mods-1710`,
 (cached by the jars' stamp; Forge 1.7.10 runs once to make them, then stops) and the game loads
 them like any other. Not built or run yet. Second half: the world mirror (their code running).
 
+Phase 3, second half (2026-12-11): `platform1710`'s `World1710` makes a real `WorldClient` without a
+connection (told it is the server's side), with its own `Content1710` bounds per metadata (slabs and
+the like become partial boxes with their shape), and the calls `world`, `set`, `get`, `tile`, `tick`,
+`use`, `break`; a listener on the world tells which blocks its code changed. Cloud test: a LOTR brick
+set and read back with its metadata, its drops, LOTR's alloy forge with its tile entity ticking.
+`java_mods_1710.rs`'s `tick_java1710` keeps the runtime's world and Horizon's level together (blocks
+of the mods near the player are told to the runtime, ones that went are removed there, what their
+code changed comes back as Horizon's blocks) and `java1710_use_block` passes right clicks. Not yet:
+block entity data (a furnace's contents) either way, screens (phase 5), items used in hand,
+mobs, world generation.
+
 Left for later: the 567 blocks that are not full cubes (phase 4), vanilla icon renames (26.3 renamed
 many textures), ore dictionary as tags, metadata items beyond the listed variants, loading these
 folders into the game (phase 3, with the world mirror). Not yet checked by the game's own content

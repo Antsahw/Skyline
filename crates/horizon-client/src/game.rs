@@ -4591,6 +4591,8 @@ impl Game<'_> {
         self.tick_java121_screens();
         #[cfg(feature = "java-mods-121")]
         self.tick_java121();
+        #[cfg(feature = "java-mods-1710")]
+        self.tick_java1710();
         #[cfg(feature = "java-mods-121")]
         self.tick_java121_random();
         #[cfg(feature = "java-mods-121")]

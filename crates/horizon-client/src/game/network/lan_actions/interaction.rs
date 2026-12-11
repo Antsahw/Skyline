@@ -368,6 +368,13 @@ impl Game<'_> {
                     {
                         return java(swing);
                     }
+                    // And the 1.7.10 mods' (their own JVM, docs/java-bridge-1710.md).
+                    #[cfg(feature = "java-mods-1710")]
+                    if let Some(swing) =
+                        g.java1710_use_block(hit.pos, face_index, hit.point, hand == Hand::Off)
+                    {
+                        return java(swing);
+                    }
                     let attempt = g.was_block_placement_attempt(hand);
                     let saved = (g.forced_hit, g.guest_use);
                     g.forced_hit = Some(hit);
