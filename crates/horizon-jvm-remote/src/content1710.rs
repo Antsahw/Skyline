@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 22;
+const FORMAT: u32 = 23;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -306,6 +306,8 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
     // Blocks that need a tool of at least a tier, by tier name (stone, iron, diamond).
     let mut needs: BTreeMap<(String, &'static str), Vec<String>> = BTreeMap::new();
     let mut joins: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    // The mods' full cubes, which fences, panes and walls join too.
+    let mut solids: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for block in content["blocks"].as_array().into_iter().flatten() {
         let id = block["id"].as_str().unwrap_or_default();
         let (ns, name) = split(id);
@@ -503,6 +505,9 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             });
             m.names.insert(format!("block.{ns}.{path}"), shown.unwrap_or_else(|| title(&path)));
             ids.insert((id.to_string(), meta_n), format!("{ns}:{path}"));
+            if cube && is_full && connect.is_none() && !cross {
+                solids.entry(ns.clone()).or_default().push(format!("{ns}:{path}"));
+            }
             built.forward.insert(format!("{ns}:{path}"), (id.to_string(), meta_n));
             built.item_ids.insert(format!("{id}|{meta_n}"), format!("{ns}:{path}"));
             for also in meta["also"].as_array().into_iter().flatten().filter_map(Value::as_i64) {
@@ -735,6 +740,12 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
     }
     for ((ns, kind), blocks) in joins {
         let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
+        let mut blocks = blocks;
+        // A fence, a pane or a wall joins solid blocks as well: the mod's cubes and vanilla's stone and wood.
+        if kind != "cable" {
+            blocks.extend(solids.get(&ns).into_iter().flatten().cloned());
+            blocks.extend(["#minecraft:planks", "#minecraft:logs", "#minecraft:base_stone_overworld", "#minecraft:dirt", "#minecraft:sand"].map(String::from));
+        }
         m.write(&format!("data/{ns}/tags/block/{kind}_joins.json"), &json!({"values": blocks}));
     }
     for ((ns, tool), blocks) in mineable {

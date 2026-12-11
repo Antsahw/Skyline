@@ -321,3 +321,7 @@ tile (an approximation). `FORMAT` 22.
 `cargo check -p horizon-client --features java-mods-dev,java-mods-120,java-mods-121,java-mods-1710` passes (the
 workspace's sources in the cloud; the only errors were two non-const statics in `java_mods_1710.rs`, fixed with
 `LazyLock`). Nothing of it has run in the game yet.
+
+## Phase 27: fences, panes and walls join solid blocks
+
+Their `*_joins` tag also lists the mod's full cubes and vanilla's planks, logs, stone, dirt and sand. `FORMAT` 23.
