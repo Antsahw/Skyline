@@ -458,15 +458,7 @@ impl super::Game<'_> {
             let mine = match proxies.get(&id).copied() {
                 Some(mob) => mob,
                 None => {
-                    let kind = if v[7] >= 1.0 && v[6] < 0.8 {
-                        "minecraft:villager"
-                    } else if v[6] >= 1.2 {
-                        "minecraft:cow"
-                    } else if v[7] < 0.7 {
-                        "minecraft:chicken"
-                    } else {
-                        "minecraft:pig"
-                    };
+                    let kind = stand_in(f[1], v[6], v[7]);
                     let Some(mob) = self.spawn_mob_raw(kind, [v[0], v[1], v[2]], true) else {
                         continue;
                     };
@@ -969,6 +961,42 @@ pub(in crate::game) fn chunk_generators() -> Vec<(String, std::sync::Arc<dyn Mod
 /// A dimension of the runtime, as terrain: the chunk its provider generates.
 struct Dimension1710 {
     dimension: i32,
+}
+
+/// The Horizon mob that stands in for a runtime mob: by what it is called, else by its size (a person is a
+/// villager, a big beast a cow, a small one a chicken).
+fn stand_in(name: &str, width: f64, height: f64) -> &'static str {
+    let n = name.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
+    if has(&["warg", "wolf", "hound"]) {
+        "minecraft:wolf"
+    } else if has(&["horse", "pony", "mearas", "rohirric"]) {
+        "minecraft:horse"
+    } else if has(&["spider", "mirkwood"]) {
+        "minecraft:spider"
+    } else if has(&["bear"]) {
+        "minecraft:polar_bear"
+    } else if has(&["camel"]) {
+        "minecraft:camel"
+    } else if has(&["bird", "crebain", "swan", "seagull", "duck"]) {
+        "minecraft:chicken"
+    } else if has(&["rabbit", "hare"]) {
+        "minecraft:rabbit"
+    } else if has(&["deer", "elk", "gemsbok"]) {
+        "minecraft:sheep"
+    } else if has(&["orc", "uruk", "goblin", "troll", "morgul", "wight", "barrow", "ghost"]) {
+        "minecraft:zombie"
+    } else if has(&["skeleton"]) {
+        "minecraft:skeleton"
+    } else if height >= 1.0 && width < 0.8 {
+        "minecraft:villager"
+    } else if width >= 1.2 {
+        "minecraft:cow"
+    } else if height < 0.7 {
+        "minecraft:chicken"
+    } else {
+        "minecraft:pig"
+    }
 }
 
 /// 1.7.10's vanilla blocks under the names the game has them by (what the terrain is made of).

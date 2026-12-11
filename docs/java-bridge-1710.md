@@ -303,3 +303,9 @@ The loot tables were written in 1.21's keys (`functions`, `conditions`, `conditi
 An icon given as a resource path (`textures/items/<name>`) is read under the sheet; a drink in its vessel
 (`mugAle_goblet`) is made from `drink_<vessel>.png` (the liquid's place is magenta) and `<drink>_liquid.png`
 (`png` crate). Missing icons: 2042 to 5. `FORMAT` 21.
+
+## Phase 25: nearer stand-ins for the mods' mobs
+
+`stand_in` picks the Horizon mob by name (wargs are wolves, horses horses, orcs and trolls zombies, spiders,
+bears, camels, rabbits, birds), else by size as before. Their own models, biomes (the engine's chunk interface
+has no biome call) and the client-side GUIs of LOTR (NPC dialogue, map) need engine work and are not done.
