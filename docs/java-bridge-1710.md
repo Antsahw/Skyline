@@ -309,3 +309,9 @@ An icon given as a resource path (`textures/items/<name>`) is read under the she
 `stand_in` picks the Horizon mob by name (wargs are wolves, horses horses, orcs and trolls zombies, spiders,
 bears, camels, rabbits, birds), else by size as before. Their own models, biomes (the engine's chunk interface
 has no biome call) and the client-side GUIs of LOTR (NPC dialogue, map) need engine work and are not done.
+
+## Phase 26: Electrical Age cables join
+
+`Eln:Eln.SixNode` (the cable, tile-rendered) becomes a joining cable block (`cable_joins` tag, six arms), so
+cables look joined to each other instead of lone iron blocks. It does not read the real connections from the
+tile (an approximation). `FORMAT` 22.

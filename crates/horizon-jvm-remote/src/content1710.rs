@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 21;
+const FORMAT: u32 = 22;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -365,6 +365,8 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             // Fences (11), panes (18) and walls (32) join their neighbours: Horizon's connecting block
             // (a PipeBlock) with a post and an arm per side.
             let connect = match render {
+                // Electrical Age's cable nodes (a tile renderer of their own): a joining cable, to each other.
+                _ if id.ends_with("SixNode") => Some(("cable", 4.0)),
                 11 if !cross => Some(("fence", 4.0)),
                 18 if !cross => Some(("pane", 2.0)),
                 32 if !cross => Some(("wall", 8.0)),
@@ -418,6 +420,8 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                         {"when": {"east": "true"}, "apply": {"model": side, "y": 90, "uvlock": true}},
                         {"when": {"south": "true"}, "apply": {"model": side, "y": 180, "uvlock": true}},
                         {"when": {"west": "true"}, "apply": {"model": side, "y": 270, "uvlock": true}},
+                        {"when": {"up": "true"}, "apply": {"model": side, "x": 270, "uvlock": true}},
+                        {"when": {"down": "true"}, "apply": {"model": side, "x": 90, "uvlock": true}},
                     ]}),
                 );
                 joins.entry((ns.clone(), kind.to_string())).or_default().push(format!("{ns}:{path}"));
@@ -1042,6 +1046,7 @@ mod tests {
 fn connect_boxes(kind: &str) -> (Vec<[f64; 6]>, Vec<[f64; 6]>) {
     match kind {
         "pane" => (vec![[7.0, 0.0, 7.0, 9.0, 16.0, 9.0]], vec![[7.0, 0.0, 0.0, 9.0, 16.0, 7.0]]),
+        "cable" => (vec![[6.0, 6.0, 6.0, 10.0, 10.0, 10.0]], vec![[6.0, 6.0, 0.0, 10.0, 10.0, 6.0]]),
         "wall" => (vec![[4.0, 0.0, 4.0, 12.0, 16.0, 12.0]], vec![[5.0, 0.0, 0.0, 11.0, 14.0, 8.0]]),
         _ => (
             vec![[6.0, 0.0, 6.0, 10.0, 16.0, 10.0]],
