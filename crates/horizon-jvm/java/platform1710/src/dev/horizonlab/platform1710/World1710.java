@@ -664,6 +664,45 @@ final class World1710 {
         });
     }
 
+    /**
+     * The items lying in the runtime's world (a killed mob's drops, what a machine threw out), `name,meta,count,x,y,z`
+     * each, joined by `;`: they are taken out of the runtime, to be dropped in Horizon's world.
+     */
+    static String drops() throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> entityItem = type("net.minecraft.entity.item.EntityItem");
+            Class<?> stack = type("net.minecraft.item.ItemStack");
+            Class<?> item = type("net.minecraft.item.Item");
+            Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+            Method itemName = null;
+            for (Method m : items.getClass().getMethods()) {
+                if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) itemName = m;
+            }
+            Method stackOf = Content1710.bySignature(entityItem, stack);
+            java.lang.reflect.Field dead = type("net.minecraft.entity.Entity").getDeclaredField("field_70128_L");
+            dead.setAccessible(true);
+            List<?> all = (List<?>) Content1710.field(world, "field_72996_f");
+            StringBuilder out = new StringBuilder();
+            for (Object e : new ArrayList<>(all)) {
+                if (!entityItem.isInstance(e) || Boolean.TRUE.equals(Content1710.field(e, "field_70128_L"))) continue;
+                Object s = stackOf.invoke(e);
+                if (s == null) continue;
+                Object it = Content1710.call(Content1710.bySignature(stack, item), s);
+                if (it == null) continue;
+                out.append(itemName.invoke(items, it)).append(',')
+                        .append(Content1710.call(Content1710.named(stack, "func_77960_j"), s)).append(',')
+                        .append(Content1710.field(s, "field_77994_a"));
+                for (String f : new String[] {"field_70165_t", "field_70163_u", "field_70161_v"}) {
+                    out.append(',').append(String.format(java.util.Locale.ROOT, "%.3f", ((Number) Content1710.field(e, f)).doubleValue()));
+                }
+                out.append(';');
+                dead.set(e, true);
+            }
+            return out.toString();
+        });
+    }
+
     /** Spawns the entity `name` at a position; its id, or "" when no mod knows the name. */
     static String spawn(String name, double x, double y, double z) throws Exception {
         init();

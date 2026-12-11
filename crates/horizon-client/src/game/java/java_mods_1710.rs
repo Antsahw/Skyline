@@ -273,6 +273,29 @@ impl super::Game<'_> {
                 self.chat_line(horizon_client::text::Text::literal(line));
             }
         }
+        // What lies in their world (a killed mob's drops): dropped in Horizon's, near the player; far ones are let go.
+        if self.world.game_time % 10 == 3
+            && let Ok(lying) = runtime.call_with("drops", &[])
+        {
+            let near = self.player.as_ref().map(|p| [p.position.x, p.position.z]);
+            for entry in lying.split(';').filter(|e| !e.is_empty()) {
+                let f: Vec<&str> = entry.split(',').collect();
+                let [name, meta, count, x, y, z] = f[..] else {
+                    continue;
+                };
+                let (Ok(meta), Ok(count), Ok(x), Ok(y), Ok(z)) =
+                    (meta.parse::<i64>(), count.parse::<i64>(), x.parse::<f64>(), y.parse::<f64>(), z.parse::<f64>())
+                else {
+                    continue;
+                };
+                if near.is_none_or(|[px, pz]| (x - px).abs() > 48.0 || (z - pz).abs() > 48.0) {
+                    continue;
+                }
+                if let Some(stack) = horizon_stack(name, meta, count) {
+                    let _ = self.spawn_item_own(stack, [x, y, z], 10);
+                }
+            }
+        }
         // Their mobs.
         if self.world.game_time % 2 == 0 {
             self.java1710_mobs(runtime, link);

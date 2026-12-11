@@ -120,6 +120,16 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         for (qx, qz) in [(0, 0), (400, 0), (-800, 300), (2000, 2000)] {
             println!("world: biomes at quart {qx},{qz}: {:?}", runtime.call_with("biomes", &[I32(100), I32(qx), I32(qz)]).map(|b| b.split(';').take(3).collect::<Vec<_>>().join(" ; ")));
         }
+        // A pig killed in the runtime: its drops are items lying in the world.
+        if let Ok(pig) = runtime.call_with("spawn", &[Str("Pig".into()), F64(12.5), F64(66.0), F64(12.5)]) {
+            if let Ok(id) = pig.parse::<i32>() {
+                for _ in 0..30 {
+                    let _ = runtime.call_with("attack", &[I32(id)]);
+                }
+                let _ = runtime.call_with("tick", &[I32(2)]);
+                println!("world: pig drops {:?}", runtime.call_with("drops", &[]));
+            }
+        }
         let facts: serde_json::Value = serde_json::from_str(&content).unwrap();
         let gear: Vec<&serde_json::Value> = facts["items"].as_array().unwrap().iter().filter(|i| i["gear"].is_object()).collect();
         println!("world: {} items with gear, e.g. {:?}", gear.len(), gear.iter().take(6).map(|i| (i["id"].as_str(), i["gear"].to_string())).collect::<Vec<_>>());

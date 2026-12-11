@@ -339,3 +339,9 @@ The runtime player's connection (an `EmbeddedChannel`) is read: `World1710.chat(
 since the last call (colour codes dropped), `say` sends one (test). The client asks every 5 ticks and puts the
 lines in the game's chat: Electrical Age's probe readings, LOTR NPC speech lines sent as chat. Tested in the cloud
 (`say` then `chat`); the client part type-checks.
+
+## Phase 30: drops of the mods' mobs
+
+`World1710.drops()` takes the items lying in the runtime's world (`name,meta,count,x,y,z`) and kills them there. The
+client asks every 10 ticks and drops the ones within 48 blocks of the player in Horizon's world; far ones are let go
+(structure generation leaves some). Cloud-tested (a killed pig's items arrive); the client part type-checks.
