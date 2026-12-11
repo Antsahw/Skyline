@@ -296,6 +296,29 @@ impl super::Game<'_> {
         }
     }
 
+    /// A right click on one of the mods' mobs (a trader, a pet): the runtime's player clicks it, and a screen
+    /// the click opened is shown. `Some` when the mod used the click.
+    pub(in crate::game) fn java1710_interact(&mut self, mob: i32) -> Option<bool> {
+        use horizon_jvm_remote::wire::Value::I32;
+        if self.remote.is_some() {
+            return None;
+        }
+        let runtime_id = PROXIES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, m)| **m as i32 == mob).map(|(k, _)| *k)?;
+        let mut guard = RUNTIME.try_lock().ok()?;
+        let runtime = guard.as_mut()?;
+        self.java1710_sync_in(runtime);
+        let used = runtime.call_with("interact", &[I32(runtime_id)]).ok()? == "true";
+        let mut opened = false;
+        if let Ok(container) = runtime.call_with("container", &[])
+            && serde_json::from_str::<serde_json::Value>(&container)
+                .is_ok_and(|v| v.get("window").and_then(serde_json::Value::as_i64).unwrap_or(0) != 0)
+        {
+            self.java1710_show(&container);
+            opened = true;
+        }
+        (used || opened).then_some(true)
+    }
+
     /// Reads every tile entity's data from the runtime and writes the file when it changed.
     fn java1710_tiles(&mut self, runtime: &mut forge1710::Runtime1710) {
         let file = (!self.world_root.as_os_str().is_empty()).then(|| self.world_root.join("horizon_1710_tiles.txt"));

@@ -158,6 +158,9 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         assert!(mobs.matches("lotr.Hobbit").count() >= 2, "the egg spawned a Hobbit: {mobs}");
         println!("world: lotr entity names {:?}", json["entities"].as_array().unwrap().iter().filter(|e| e.to_string().contains("lotr") || e.to_string().contains("LOTR")).take(8).collect::<Vec<_>>());
         assert!(mobs.contains("Pig") && mobs.contains("lotr.Hobbit"), "{mobs}");
+        for id in mobs.split(';').filter(|e| e.contains("lotr.Hobbit")).filter_map(|e| e.split(',').next()?.parse::<i32>().ok()).take(1) {
+            println!("world: interact {id}: {:?}", runtime.call_with("interact", &[I32(id)]));
+        }
         if let Some(id) = mobs.split(';').next().and_then(|e| e.split(',').next()).and_then(|i| i.parse::<i32>().ok()) {
             println!("world: attack {id}: {:?}", runtime.call_with("attack", &[I32(id)]));
         }

@@ -236,3 +236,8 @@ It found two real errors the first build would have hit (`occludes` and `resista
 - A block's step sound name (`stone`, `wood`, `gravel`...) picks the vanilla block whose sounds it uses (`properties.sounds`).
 - A block's drop is what 1.7.10 says (`getItemDropped`, `damageDropped`, `quantityDropped`): an item of the mod's, a vanilla item (with `flattened` names), or nothing (188 blocks, glass and the like); the loot table is written once the items are known.
 - Mining: Forge's harvest tool of the block, else a guess from its sound (stone/metal/glass pickaxe, wood axe, gravel/sand/grass/snow shovel), gives `data/minecraft/tags/block/mineable/<tool>.json` in each mod, which the converted tools' `minecraft:tool` rules and vanilla's tools read. Not done: harvest levels of blocks, silk touch and fortune drops.
+
+## Phase 13: right click on the mods' mobs (runtime side tested, client side not compiled)
+
+- Runtime `interact(id)`: the runtime's player right-clicks the entity (`EntityPlayer.interactWith`), so LOTR's traders and pets answer through the mods' own code. A container the click opens (a trade or a chest) is shown by the container screen like a block's.
+- Client `java1710_interact` (hooked in `guest_interact` before the vanilla interaction) maps the clicked Horizon stand-in mob to its runtime id. Open: LOTR's NPC dialogue and map screens are client GUIs without a container; they need the GUI-class renderer (phase "client screens").

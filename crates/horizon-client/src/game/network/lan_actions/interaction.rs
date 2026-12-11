@@ -584,6 +584,13 @@ impl Game<'_> {
         let target = InteractTarget { id, location };
         let used = self
             .as_guest_at(gi, conn, |g| {
+                // One of the 1.7.10 mods' mobs: the mod's own code answers the click.
+                #[cfg(feature = "java-mods-1710")]
+                {
+                    if g.java1710_interact(id).is_some() {
+                        return (false, true);
+                    }
+                }
                 let saved = g.guest_use;
                 let failed = std::mem::replace(&mut g.use_failed, false);
                 g.guest_use = Some(GuestUse::Entity(hand, target));

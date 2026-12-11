@@ -81,6 +81,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.entities()};
             case "spawn":
                 return new Object[] {World1710.spawn((String) args[0], d(args, 1), d(args, 2), d(args, 3))};
+            case "interact":
+                return new Object[] {World1710.interact(i(args, 0))};
             case "attack":
                 return new Object[] {World1710.attack(i(args, 0))};
             case "break":

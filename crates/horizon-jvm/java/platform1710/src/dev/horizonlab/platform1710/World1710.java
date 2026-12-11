@@ -653,6 +653,17 @@ final class World1710 {
         });
     }
 
+    /** The player right-clicks entity `id` (a trader, a pet): whether the mod used the click. */
+    static String interact(int id) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> entity = type("net.minecraft.entity.Entity");
+            Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(world, id);
+            if (e == null) return "false";
+            return String.valueOf(Content1710.named(type("net.minecraft.entity.player.EntityPlayer"), "func_70998_m", entity).invoke(player, e));
+        });
+    }
+
     /** The player hits entity `id` (a mob's attack): its health after, or "" when there is none. */
     static String attack(int id) throws Exception {
         init();
