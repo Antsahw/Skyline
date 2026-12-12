@@ -97,7 +97,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 32;
+const FORMAT: u32 = 33;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -708,9 +708,13 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             // A variant without an icon of its own is drawn as a stick.
             let Some(texture) = meta["icon"].as_str().or(if variant || meta["tints"].is_array() { Some("minecraft:stick") } else { None }) else { continue };
             let meta_n = meta["meta"].as_i64().unwrap_or(0);
-            let path = if first { name.clone() } else { format!("{name}_{meta_n}") };
+            let mut path = if first { name.clone() } else { format!("{name}_{meta_n}") };
+            // Named like a block of the mod (a bed's item beside its block): the item keeps its own, as `<name>_item`.
             if !used_names.insert(format!("{ns}:{path}")) {
-                continue;
+                path = format!("{path}_item");
+                if !used_names.insert(format!("{ns}:{path}")) {
+                    continue;
+                }
             }
             first = false;
             let reference = if texture == "minecraft:stick" && variant {
