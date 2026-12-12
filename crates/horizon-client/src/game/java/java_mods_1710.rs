@@ -1905,6 +1905,7 @@ impl ModChunkGenerator for Dimension1710 {
             .split(';')
             .map(|key| reverse.get(key).cloned().unwrap_or_default())
             .collect();
+        let mut blocks: Vec<String> = Vec::new();
         let states: Vec<Option<BlockStateId>> = palette
             .split(';')
             .map(|key| {
@@ -1913,11 +1914,24 @@ impl ModChunkGenerator for Dimension1710 {
                 let block = match reverse.get(key) {
                     Some(modded) => modded.clone(),
                     None if name.starts_with("minecraft:") => vanilla_block(name, meta),
-                    None => return None,
+                    None => {
+                        blocks.push(String::new());
+                        return None;
+                    }
                 };
+                blocks.push(block.clone());
                 (block != "air").then(|| chunk.state(&block))
             })
             .collect();
+        // What the connecting blocks join: their own kind and solid blocks (as their tag says).
+        let (joins, solids) = {
+            let m = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
+            m.as_ref().map(|m| (m.joins.clone(), m.solids.clone())).unwrap_or_default()
+        };
+        let any_joins = blocks.iter().any(|b| joins.contains_key(b));
+        let height = chunk.height().max(0) as usize;
+        let mut grid: Vec<u16> = if any_joins { vec![0; 16 * 16 * height] } else { Vec::new() };
+        let cell = |x: i32, y: i32, z: i32| ((y as usize * 16 + z as usize) * 16 + x as usize);
         for (column, runs) in columns.split('|').enumerate() {
             let (x, z) = ((column / 16) as i32, (column % 16) as i32);
             let mut y = 0;
@@ -1942,10 +1956,52 @@ impl ModChunkGenerator for Dimension1710 {
                 if let Some(state) = state {
                     for dy in 0..count {
                         chunk.set_block([pos.x * 16 + x, min_y + y + dy, pos.z * 16 + z], state);
+                        if any_joins && ((y + dy) as usize) < height {
+                            grid[cell(x, y + dy, z)] = index as u16 + 1;
+                        }
                     }
                 }
                 below = Some(index);
                 y += count;
+            }
+        }
+        // Connecting blocks (fences, walls, panes) join their neighbours in this chunk: generated terrain gets no
+        // neighbour updates, so they are told here. (The chunk's edge waits for a neighbour's update.)
+        if any_joins {
+            const SIDES: [(&str, i32, i32, i32); 6] =
+                [("north", 0, 0, -1), ("east", 1, 0, 0), ("south", 0, 0, 1), ("west", -1, 0, 0), ("up", 0, 1, 0), ("down", 0, -1, 0)];
+            for y in 0..height as i32 {
+                for z in 0..16 {
+                    for x in 0..16 {
+                        let here = grid[cell(x, y, z)] as usize;
+                        if here == 0 {
+                            continue;
+                        }
+                        let name = &blocks[here - 1];
+                        let Some(kind) = joins.get(name) else { continue };
+                        let mut props: Vec<(&str, &str)> = Vec::new();
+                        for (side, dx, dy, dz) in SIDES {
+                            let (nx, ny, nz) = (x + dx, y + dy, z + dz);
+                            if !(0..16).contains(&nx) || !(0..16).contains(&nz) || !(0..height as i32).contains(&ny) {
+                                continue;
+                            }
+                            let other = grid[cell(nx, ny, nz)] as usize;
+                            if other == 0 {
+                                continue;
+                            }
+                            let n = &blocks[other - 1];
+                            let solid = solids.contains(n)
+                                || ((n.starts_with("minecraft:") || !n.contains(':')) && ["planks", "log", "stone", "dirt", "sand", "grass_block", "cobble", "brick"].iter().any(|w| n.contains(w)));
+                            if n == name || joins.get(n) == Some(kind) || (kind != "cable" && solid) {
+                                props.push((side, "true"));
+                            }
+                        }
+                        if !props.is_empty() {
+                            let state = chunk.state_with(name, &props);
+                            chunk.set_block([pos.x * 16 + x, min_y + y, pos.z * 16 + z], state);
+                        }
+                    }
+                }
             }
         }
     }

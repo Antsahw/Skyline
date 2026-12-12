@@ -39,6 +39,10 @@ pub struct Built {
     pub tints: BTreeMap<String, Vec<String>>,
     /// The mods' living entities: Horizon's entity type to the name the runtime spawns it by (`lotr:hobbit`, `lotr.Hobbit`).
     pub entities: BTreeMap<String, String>,
+    /// The connecting blocks (fences, panes, walls, cables): block id to its kind.
+    pub joins: BTreeMap<String, String>,
+    /// The mods' full cubes, which the connecting blocks join.
+    pub solids: Vec<String>,
 }
 
 /// What a running game needs of a build to map blocks between Horizon's names and 1.7.10's.
@@ -56,6 +60,10 @@ pub struct Mapping {
     pub tints: BTreeMap<String, Vec<String>>,
     /// Horizon's entity type of a mod's living entity to the name the runtime spawns it by.
     pub entities: BTreeMap<String, String>,
+    /// The connecting blocks: block id to its kind (`fence`, `pane`, `wall`, `cable`).
+    pub joins: BTreeMap<String, String>,
+    /// The mods' full cubes.
+    pub solids: std::collections::HashSet<String>,
 }
 
 impl Mapping {
@@ -92,12 +100,17 @@ impl Mapping {
             .as_object()
             .map(|o| o.iter().filter_map(|(k, e)| Some((k.clone(), e.as_str()?.to_string()))).collect())
             .unwrap_or_default();
-        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities })
+        let joins = v["joins"]
+            .as_object()
+            .map(|o| o.iter().filter_map(|(k, e)| Some((k.clone(), e.as_str()?.to_string()))).collect())
+            .unwrap_or_default();
+        let solids = v["solids"].as_array().map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids })
     }
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 33;
+const FORMAT: u32 = 34;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -192,7 +205,7 @@ pub fn make(
                 }
             }
         }
-        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities});
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)
@@ -501,6 +514,8 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 // Electrical Age's cable nodes (a tile renderer of their own): a joining cable, to each other.
                 _ if id.ends_with("SixNode") => Some(("cable", 4.0)),
                 11 if !cross => Some(("fence", 4.0)),
+                // LOTR's fences have a renderer of their own (54): still a fence.
+                _ if !cross && block["class"].as_str().is_some_and(|c| c.ends_with("Fence")) => Some(("fence", 4.0)),
                 18 if !cross => Some(("pane", 2.0)),
                 32 if !cross => Some(("wall", 8.0)),
                 _ => None,
@@ -591,6 +606,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                     ]}),
                 );
                 joins.entry((ns.clone(), kind.to_string())).or_default().push(format!("{ns}:{path}"));
+                built.joins.insert(format!("{ns}:{path}"), kind.to_string());
             } else {
                 // A wall torch's model leans east: turned to the side it is on.
                 let turn = match meta_n {
@@ -685,6 +701,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             ids.insert((id.to_string(), meta_n), format!("{ns}:{path}"));
             if cube && is_full && connect.is_none() && !cross {
                 solids.entry(ns.clone()).or_default().push(format!("{ns}:{path}"));
+                built.solids.push(format!("{ns}:{path}"));
             }
             built.forward.insert(format!("{ns}:{path}"), (id.to_string(), meta_n));
             built.item_ids.insert(format!("{id}|{meta_n}"), format!("{ns}:{path}"));
