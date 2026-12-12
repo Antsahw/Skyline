@@ -434,6 +434,11 @@ impl Game<'_> {
     /// A key of the window, for Java mods' key bindings: pressed while playing (no screen), or
     /// released after it was sent down (KeyboardHandler.keyPress: KeyMapping.set and click).
     pub(super) fn java_bind_key(&mut self, key: KeyCode, pressed: bool) {
+        // The 1.7.10 mods' screens (LOTR's menu and map) open on their keys.
+        #[cfg(feature = "java-mods-1710")]
+        if pressed && self.screen == Screen::Playing && self.java1710_gui_key(key) {
+            return;
+        }
         if (self.java.binds.keys.is_empty()
             && self.java.binds.keys120.is_empty()
             && self.settings.keys.mod_keys().is_empty())

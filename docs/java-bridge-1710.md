@@ -487,3 +487,14 @@ Each living entity the runtime's `EntityList` has under a mod's prefix (`lotr.Ho
 - The runtime's mirror of a mod block (a door, a plant) had nothing under it, so the mod's own code broke it ("cannot stay"): lower door halves and plants vanished and dropped items. The solid ground around a block is now mirrored into the runtime before the block is.
 - Mobs near the player only (96 blocks); ground every 6 ticks per mob.
 - Test: a bed breaks in one piece in the runtime (the other half goes with the first).
+
+## Phase 54 — what the real game showed (mobs, doors, gates, loot, GUIs)
+
+- Mods' mobs: stand-ins are invisible, never burn in daylight (`fire_immune`, no `burns_in_day`), take a knock-back (the runtime's `addVelocity` when the hit moved them too little); non-living entities (banners) answer `attack` with alive/dead so the proxy follows the runtime.
+- Doors: every mod door is a native-style two-block door (`<name>_native`, template `minecraft:oak_door`); structures that place "door birch 2 up/down" use it too (`mapping.doors`).
+- Fence gates: per-meta `gate` models (vanilla `template_fence_gate(_open)` turned by facing) and an empty collision shape when open; `use` toggles meta 2 ↔ 10.
+- Plants: the clover's model is LOTR's own geometry, read with `World1710.quads(name, meta)` (the mod's `RenderBlocks` drawn into the Tessellator and read back).
+- Structures: chests, dispensers and plates are filled from the runtime's tile entities (`contents`); a plate's food is a pinned item on it. The 5x5 chunk ring is loaded around a chunk so structures are not cut at borders.
+- Beds: using a bed at night moves the time to the next morning.
+- Screens of the mods' own client (LOTR's menu `L`, map `M`): the hidden client draws the screen (`Gui1710.open`), the frame is shown as a dynamic image over the whole GUI; mouse, keys and Escape go back to it (`guiMouse`, `guiKey`, `guiClose`).
+- `/locate biome`: the biome cells are asked in 17x17 blocks per trip to the server thread and each biome's text is read once.

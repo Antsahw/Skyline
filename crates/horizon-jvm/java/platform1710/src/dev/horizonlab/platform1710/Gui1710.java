@@ -6,7 +6,6 @@ import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.util.Base64;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.zip.Deflater;
 
 /**
  * The client's screens, seen from outside: a screen is opened on the render thread, the frame it draws is read back
@@ -77,13 +76,11 @@ final class Gui1710 {
             pixels.position((h - 1 - y) * w * 4);
             pixels.get(rows, y * w * 4, w * 4);
         }
-        Deflater z = new Deflater(1);
-        z.setInput(rows);
-        z.finish();
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        byte[] chunk = new byte[65536];
-        while (!z.finished()) out.write(chunk, 0, z.deflate(chunk));
-        return w + "," + h + "," + Base64.getEncoder().encodeToString(out.toByteArray());
+        // The window's gui scale (a click's place in the screen's own units), and the pixels as they are.
+        Class<?> resolution = World1710.type("net.minecraft.client.gui.ScaledResolution");
+        Object sr = resolution.getConstructor(World1710.type("net.minecraft.client.Minecraft"), int.class, int.class).newInstance(game, w, h);
+        int scale = ((Number) Content1710.named(resolution, "func_78325_e").invoke(sr)).intValue();
+        return w + "," + h + "," + scale + "," + Base64.getEncoder().encodeToString(rows);
     }
 
     /** The player the screens belong to: the client's own, joined to the runtime's server like in a game of one. */
@@ -249,6 +246,58 @@ final class Gui1710 {
                 Content1710.named(game, "func_147108_a", World1710.type("net.minecraft.client.gui.GuiScreen")).invoke(mc, screen);
             } catch (Throwable t) {
                 frame = "error:" + t;
+            }
+        });
+        return capture();
+    }
+
+    /** A mouse event on the open screen at (fx, fy) of its frame (0..1): `press`, `release`, `drag` or `move`; the frame after it. */
+    static String mouse(String kind, double fx, double fy, int button) throws Exception {
+        register();
+        TASKS.add(() -> {
+            try {
+                Class<?> game = World1710.type("net.minecraft.client.Minecraft");
+                Object mc = Content1710.named(game, "func_71410_x").invoke(null);
+                Object screen = Content1710.field(mc, "field_71462_r");
+                if (screen == null) return;
+                int w = ((Number) Content1710.field(mc, "field_71443_c")).intValue();
+                int h = ((Number) Content1710.field(mc, "field_71440_d")).intValue();
+                Class<?> resolution = World1710.type("net.minecraft.client.gui.ScaledResolution");
+                Object sr = resolution.getConstructor(game, int.class, int.class).newInstance(mc, w, h);
+                int scale = ((Number) Content1710.named(resolution, "func_78325_e").invoke(sr)).intValue();
+                int gx = (int) (fx * w / scale), gy = (int) (fy * h / scale);
+                // What the screen reads as the mouse (its hover): the window's cursor, from the bottom left.
+                try {
+                    org.lwjgl.input.Mouse.setCursorPosition((int) (fx * w), (int) (h - fy * h));
+                } catch (Throwable t) {
+                    // the window keeps its own
+                }
+                Class<?> gs = World1710.type("net.minecraft.client.gui.GuiScreen");
+                switch (kind) {
+                    case "press" -> Content1710.named(gs, "func_73864_a", int.class, int.class, int.class).invoke(screen, gx, gy, button);
+                    case "release" -> Content1710.named(gs, "func_146286_b", int.class, int.class, int.class).invoke(screen, gx, gy, button);
+                    case "drag" -> Content1710.named(gs, "func_146273_a", int.class, int.class, int.class, long.class).invoke(screen, gx, gy, button, 0L);
+                    default -> { }
+                }
+            } catch (Throwable t) {
+                System.err.println("[horizon] gui mouse: " + t);
+            }
+        });
+        return capture();
+    }
+
+    /** A key typed on the open screen (`keyTyped(char, LWJGL key code)`); the frame after it. */
+    static String key(int ch, int code) throws Exception {
+        register();
+        TASKS.add(() -> {
+            try {
+                Class<?> game = World1710.type("net.minecraft.client.Minecraft");
+                Object mc = Content1710.named(game, "func_71410_x").invoke(null);
+                Object screen = Content1710.field(mc, "field_71462_r");
+                if (screen == null) return;
+                Content1710.named(World1710.type("net.minecraft.client.gui.GuiScreen"), "func_73869_a", char.class, int.class).invoke(screen, (char) ch, code);
+            } catch (Throwable t) {
+                System.err.println("[horizon] gui key: " + t);
             }
         });
         return capture();

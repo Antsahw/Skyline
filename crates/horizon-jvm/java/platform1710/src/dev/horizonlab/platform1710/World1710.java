@@ -951,7 +951,7 @@ final class World1710 {
             Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
             Object t = getTile.invoke(level, x, y, z);
             Class<?> inventory = type("net.minecraft.inventory.IInventory");
-            if (t == null || !inventory.isInstance(t)) return "";
+            if (t == null) return "";
             Class<?> stack = type("net.minecraft.item.ItemStack");
             Class<?> item = type("net.minecraft.item.Item");
             Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
@@ -959,11 +959,26 @@ final class World1710 {
             for (Method m : items.getClass().getMethods()) {
                 if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) itemName = m;
             }
-            int size = (Integer) Content1710.named(inventory, "func_70302_i_").invoke(t);
-            Method at = Content1710.named(inventory, "func_70301_a", int.class);
+            // A tile that is not an inventory but holds stacks of its own (a plate's food): its stack fields are its slots.
+            java.util.List<Object> held = new ArrayList<>();
+            int size;
+            Method at = null;
+            if (inventory.isInstance(t)) {
+                size = (Integer) Content1710.named(inventory, "func_70302_i_").invoke(t);
+                at = Content1710.named(inventory, "func_70301_a", int.class);
+            } else {
+                for (Class<?> k = t.getClass(); k != null && k != Object.class; k = k.getSuperclass()) {
+                    for (java.lang.reflect.Field f : k.getDeclaredFields()) {
+                        if (f.getType() != stack || java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                        f.setAccessible(true);
+                        held.add(f.get(t));
+                    }
+                }
+                size = held.size();
+            }
             StringBuilder out = new StringBuilder();
             for (int i = 0; i < size; i++) {
-                Object st = at.invoke(t, i);
+                Object st = at != null ? at.invoke(t, i) : held.get(i);
                 if (st == null) continue;
                 Object it = Content1710.call(Content1710.bySignature(stack, item), st);
                 if (it == null) continue;
@@ -1436,6 +1451,70 @@ final class World1710 {
         });
     }
 
+    /**
+     * What the mod's own block renderer draws for `name` with metadata `meta`: the quads its Tessellator gets, `x,y,z,u,v,color`
+     * per vertex (four a quad) joined by `;`, then the block class's static icons as `icon|field|minU|minV|maxU|maxV`.
+     */
+    static String quads(String name, int meta) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object block = blockByName.invoke(null, name);
+            if (block == null) return "";
+            int x = 7, y = 120, z = 7;
+            setBlock.invoke(world, x, y, z, block, meta, 2);
+            Class<?> rbClass = type("net.minecraft.client.renderer.RenderBlocks");
+            Object rb = rbClass.getConstructor(type("net.minecraft.world.IBlockAccess")).newInstance(world);
+            Class<?> tessClass = type("net.minecraft.client.renderer.Tessellator");
+            Object t = tessClass.getField("field_78398_a").get(null);
+            Content1710.named(tessClass, "func_78382_b").invoke(t);
+            Content1710.named(rbClass, "func_147805_b", type("net.minecraft.block.Block"), int.class, int.class, int.class).invoke(rb, block, x, y, z);
+            java.lang.reflect.Field raw = null;
+            java.util.List<java.lang.reflect.Field> ints = new ArrayList<>();
+            java.lang.reflect.Field drawing = null;
+            for (java.lang.reflect.Field f : tessClass.getDeclaredFields()) {
+                f.setAccessible(true);
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                if (f.getType() == int[].class) raw = f;
+                else if (f.getType() == int.class) ints.add(f);
+                else if (f.getType() == boolean.class && f.getBoolean(t)) drawing = f;
+            }
+            int[] buffer = (int[]) raw.get(t);
+            int index = 0;
+            for (java.lang.reflect.Field f : ints) {
+                int v = f.getInt(t);
+                if (v > 0 && v % 8 == 0) {
+                    for (java.lang.reflect.Field g : ints) if (g != f && g.getInt(t) == v / 8) index = Math.max(index, v);
+                }
+            }
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i + 7 < index; i += 8) {
+                if (out.length() > 0) out.append(';');
+                out.append(Float.intBitsToFloat(buffer[i]) - x).append(',').append(Float.intBitsToFloat(buffer[i + 1]) - y).append(',')
+                    .append(Float.intBitsToFloat(buffer[i + 2]) - z).append(',').append(Float.intBitsToFloat(buffer[i + 3])).append(',')
+                    .append(Float.intBitsToFloat(buffer[i + 4])).append(',').append(Integer.toHexString(buffer[i + 5]));
+            }
+            for (java.lang.reflect.Field f : ints) {
+                int v = f.getInt(t);
+                if (v == index || v == index / 8) f.setInt(t, 0);
+            }
+            if (drawing != null) drawing.setBoolean(t, false);
+            setBlock.invoke(world, x, y, z, Content1710.named(type("net.minecraft.init.Blocks"), "field_150350_a") == null ? block : type("net.minecraft.init.Blocks").getField("field_150350_a").get(null), 0, 2);
+            Class<?> icon = type("net.minecraft.util.IIcon");
+            for (Class<?> k = block.getClass(); k != null && k != Object.class; k = k.getSuperclass()) {
+                for (java.lang.reflect.Field f : k.getDeclaredFields()) {
+                    if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) || !icon.isAssignableFrom(f.getType())) continue;
+                    f.setAccessible(true);
+                    Object ic = f.get(null);
+                    if (ic == null) continue;
+                    out.append(";icon|").append(f.getName()).append('|')
+                        .append(Content1710.named(icon, "func_94209_e").invoke(ic)).append('|').append(Content1710.named(icon, "func_94206_g").invoke(ic)).append('|')
+                        .append(Content1710.named(icon, "func_94212_f").invoke(ic)).append('|').append(Content1710.named(icon, "func_94210_h").invoke(ic));
+                }
+            }
+            return out.toString();
+        });
+    }
+
     /** Takes entity `id` out of the runtime's world (a mob left far behind). */
     static String despawn(int id) throws Exception {
         init();
@@ -1472,7 +1551,22 @@ final class World1710 {
             Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(playerLevel(), id);
             if (e == null) return "";
             Content1710.named(type("net.minecraft.entity.player.EntityPlayer"), "func_71059_n", entity).invoke(player, e);
-            Object h = Content1710.named(type("net.minecraft.entity.EntityLivingBase"), "func_110143_aJ").invoke(e);
+            Class<?> living = type("net.minecraft.entity.EntityLivingBase");
+            if (living.isInstance(e)) {
+                // The hit's own knockback did not move it (a mob that resists, or the player stood on it): pushed away from the player.
+                double mx = ((Number) Content1710.field(e, "field_70159_w")).doubleValue(), mz = ((Number) Content1710.field(e, "field_70179_y")).doubleValue();
+                if (Math.abs(mx) + Math.abs(mz) < 0.02) {
+                    double dx = ((Number) Content1710.field(e, "field_70165_t")).doubleValue() - ((Number) Content1710.field(player, "field_70165_t")).doubleValue();
+                    double dz = ((Number) Content1710.field(e, "field_70161_v")).doubleValue() - ((Number) Content1710.field(player, "field_70161_v")).doubleValue();
+                    double len = Math.max(0.01, Math.sqrt(dx * dx + dz * dz));
+                    Content1710.named(entity, "func_70024_g", double.class, double.class, double.class).invoke(e, dx / len * 0.4, 0.36, dz / len * 0.4);
+                }
+            }
+            if (!living.isInstance(e)) {
+                // Not a living thing (a banner, a painting): left or taken down by the hit.
+                return String.valueOf(Content1710.field(e, "field_70128_L").equals(Boolean.TRUE) ? "0" : "1");
+            }
+            Object h = Content1710.named(living, "func_110143_aJ").invoke(e);
             return String.valueOf(h);
         });
     }
@@ -1693,6 +1787,9 @@ final class World1710 {
     /** The biomes of the cells around those asked for, made together (the game asks for the next one next). */
     private static final java.util.concurrent.ConcurrentHashMap<String, String> BIOMES_AHEAD = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** What a biome says of itself (name, temperature, rainfall, id), read once. */
+    private static final java.util.concurrent.ConcurrentHashMap<Object, String> BIOME_TEXT = new java.util.concurrent.ConcurrentHashMap<>();
+
     static String biomes(int dim, int qx, int qz) throws Exception {
         init();
         String key = dim + ":" + qx + "," + qz;
@@ -1702,10 +1799,11 @@ final class World1710 {
             Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
             Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
             Method at = Content1710.named(type("net.minecraft.world.World"), "func_72807_a", int.class, int.class);
-            if (BIOMES_AHEAD.size() > 6000) BIOMES_AHEAD.clear();
+            if (BIOMES_AHEAD.size() > 200000) BIOMES_AHEAD.clear();
             String mine = null;
-            for (int cx = -2; cx <= 2; cx++) {
-                for (int cz = -2; cz <= 2; cz++) {
+            // The cells round it too (a /locate biome sweeps wide): one trip to the server thread answers a 17x17 of them.
+            for (int cx = -8; cx <= 8; cx++) {
+                for (int cz = -8; cz <= 8; cz++) {
                     int ox = qx + cx * 4, oz = qz + cz * 4;
                     String k = dim + ":" + ox + "," + oz;
                     String cell = BIOMES_AHEAD.get(k);
@@ -1715,10 +1813,13 @@ final class World1710 {
                             for (int j = 0; j < 4; j++) {
                                 Object biome = at.invoke(level, (ox + i) * 4 + 2, (oz + j) * 4 + 2);
                                 if (out.length() > 0) out.append(';');
-                                out.append(Content1710.field(biome, "field_76791_y")).append('|')
-                                    .append(Content1710.field(biome, "field_76750_F")).append('|')
-                                    .append(Content1710.field(biome, "field_76751_G")).append('|')
-                                    .append(Content1710.field(biome, "field_76756_M"));
+                                String text = BIOME_TEXT.get(biome);
+                                if (text == null) {
+                                    text = Content1710.field(biome, "field_76791_y") + "|" + Content1710.field(biome, "field_76750_F") + "|"
+                                        + Content1710.field(biome, "field_76751_G") + "|" + Content1710.field(biome, "field_76756_M");
+                                    BIOME_TEXT.put(biome, text);
+                                }
+                                out.append(text);
                             }
                         }
                         cell = out.toString();

@@ -637,27 +637,26 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 None
             };
             let model = if let Some(stem) = stem {
-                let petal = |from: [f64; 3], to: [f64; 3]| {
-                    json!({"from": from, "to": to, "faces": {
+                // What LOTR's own renderer draws (read from its tessellator): the stem as two crossed planes half a block
+                // high, and three petals (half a block square, flat, at a quarter of the height) turned 0 and +-60 degrees.
+                let petal = |angle: f64, y: f64| {
+                    let mut e = json!({"from": [4.0, y, 4.0], "to": [12.0, y, 12.0], "faces": {
                         "up": {"uv": [0, 0, 16, 16], "texture": "#petal", "tintindex": 0},
-                        "down": {"uv": [0, 0, 16, 16], "texture": "#petal", "tintindex": 0}}})
+                        "down": {"uv": [0, 0, 16, 16], "texture": "#petal", "tintindex": 0}}});
+                    if angle != 0.0 {
+                        e["rotation"] = json!({"origin": [8.0, y, 8.0], "axis": "y", "angle": angle});
+                    }
+                    e
                 };
-                let blade = |from: [f64; 3], to: [f64; 3]| {
-                    json!({"from": from, "to": to, "faces": {
-                        "north": {"uv": [0, 0, 16, 16], "texture": "#stem", "tintindex": 0},
-                        "south": {"uv": [0, 0, 16, 16], "texture": "#stem", "tintindex": 0},
-                        "east": {"uv": [0, 0, 16, 16], "texture": "#stem", "tintindex": 0},
-                        "west": {"uv": [0, 0, 16, 16], "texture": "#stem", "tintindex": 0}}})
+                let blade = |angle: f64| {
+                    json!({"from": [2.9, 0.0, 8.0], "to": [13.1, 8.0, 8.0],
+                        "rotation": {"origin": [8.0, 0.0, 8.0], "axis": "y", "angle": angle},
+                        "faces": {
+                            "north": {"uv": [0, 0, 16, 16], "texture": "#stem", "tintindex": 0},
+                            "south": {"uv": [0, 0, 16, 16], "texture": "#stem", "tintindex": 0}}})
                 };
                 json!({"parent": "minecraft:block/block", "textures": {"petal": textures["north"], "stem": stem, "particle": textures["north"]},
-                    "elements": [
-                        blade([7.5, 0.0, 6.0], [8.5, 5.0, 10.0]),
-                        blade([6.0, 0.0, 7.5], [10.0, 5.0, 8.5]),
-                        petal([8.0, 5.0, 5.0], [13.0, 5.0, 11.0]),
-                        petal([3.0, 5.0, 5.0], [8.0, 5.0, 11.0]),
-                        petal([5.0, 5.2, 8.0], [11.0, 5.2, 13.0]),
-                        petal([5.0, 5.2, 3.0], [11.0, 5.2, 8.0]),
-                    ]})
+                    "elements": [blade(45.0), blade(-45.0), petal(0.0, 4.0), petal(22.5, 4.04), petal(-22.5, 4.08)]})
             } else if let Some(g) = gate {
                 let open = g & 4 != 0;
                 json!({"parent": if open { "minecraft:block/template_fence_gate_open" } else { "minecraft:block/template_fence_gate" },

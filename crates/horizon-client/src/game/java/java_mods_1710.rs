@@ -1344,6 +1344,7 @@ impl super::Game<'_> {
 
     /// Chests near the player that their code filled (structure loot): copied into Horizon's, once each.
     fn java1710_loot(&mut self, runtime: &mut forge1710::Runtime1710) {
+        use horizon_core::geometry::Vec3;
         use horizon_jvm_remote::wire::Value::I32;
         static FILLED: std::sync::LazyLock<Mutex<std::collections::HashSet<(i32, [i32; 3])>>> = std::sync::LazyLock::new(Default::default);
         let dim = self.java1710_dimension();
@@ -1358,7 +1359,9 @@ impl super::Game<'_> {
                 }
                 for y in p[1] - 8..=p[1] + 8 {
                     let name = self.res.facts().get(self.world.block(x, y, z)).name.clone();
-                    if matches!(&*name, "minecraft:chest" | "minecraft:trapped_chest" | "minecraft:barrel" | "minecraft:dispenser" | "minecraft:dropper")
+                    // A plate (a ceramic or wooden one) shows the food it holds.
+                    let plate = name.starts_with("lotr:") && name.contains("plate") && !name.contains("pressure") && !name.contains("armour");
+                    if (plate || matches!(&*name, "minecraft:chest" | "minecraft:trapped_chest" | "minecraft:barrel" | "minecraft:dispenser" | "minecraft:dropper"))
                         && !FILLED.lock().unwrap_or_else(|e| e.into_inner()).contains(&(dim, [x, y, z]))
                     {
                         found.push([x, y, z]);
@@ -1375,7 +1378,18 @@ impl super::Game<'_> {
                 if let (Ok(slot), Ok(meta), Ok(count)) = (slot.parse::<usize>(), meta.parse::<i64>(), count.parse::<i64>())
                     && let Some(stack) = horizon_stack(name, meta, count)
                 {
-                    self.fill_block_slot(at, slot, stack);
+                    let here = self.res.facts().get(self.world.block(at[0], at[1], at[2])).name.clone();
+                    if here.contains("plate") {
+                        // The food lies on the plate: an item that nobody picks up and that does not go away.
+                        if let Some((id, _)) = self.spawn_item_own(stack, [f64::from(at[0]) + 0.5, f64::from(at[1]) + 0.2, f64::from(at[2]) + 0.5], 32767) {
+                            if let Some(item) = self.dropped_item_mut(id) {
+                                item.age = -32768;
+                                item.velocity = Vec3::new(0.0, 0.0, 0.0);
+                            }
+                        }
+                    } else {
+                        self.fill_block_slot(at, slot, stack);
+                    }
                 }
             }
         }
@@ -1450,6 +1464,12 @@ impl super::Game<'_> {
                     self.java1710_sync_in(runtime);
                     let container = runtime.call_with("container", &[]).unwrap_or(container);
                     self.java1710_show(&container);
+                }
+                // A bed of the mods' (the runtime's player went to sleep in it): the night passes, as when everyone sleeps.
+                let bed = link.to_runtime.get(&state).is_some_and(|(n, _)| n.to_lowercase().ends_with("bed"));
+                if bed && self.dark_outside() {
+                    let day = 24_000;
+                    self.world.day_time = (self.world.day_time / day + 1) * day;
                 }
                 return Some(true);
             }
@@ -1615,7 +1635,131 @@ impl super::Game<'_> {
 
     /// Whether a 1.7.10 container screen is the open one.
     pub(in crate::game) fn java1710_screen_open() -> bool {
-        OPEN.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+        OPEN.lock().unwrap_or_else(|e| e.into_inner()).is_some() || CLIENT_GUI.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// A key of the game's own, while playing: the keys of LOTR's screens (L its menu, with the map, the factions and the
+    /// waypoints). True when it opened one.
+    pub(in crate::game) fn java1710_gui_key(&mut self, key: winit::keyboard::KeyCode) -> bool {
+        if self.java1710_dimension() == i32::MIN && !MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.biomes.len() > 0) {
+            return false;
+        }
+        let class = match key {
+            winit::keyboard::KeyCode::KeyL => "lotr.client.gui.LOTRGuiMenu",
+            winit::keyboard::KeyCode::KeyM => "lotr.client.gui.LOTRGuiMap",
+            _ => return false,
+        };
+        // Only where the mods' world is the game's (the overworld of Horizon has no LOTR to open).
+        if self.java1710_dimension() == i32::MIN {
+            return false;
+        }
+        self.java1710_open_gui(class)
+    }
+
+    /// Opens one of the 1.7.10 client's own screens (the runtime's hidden window draws it): its picture is shown, and the
+    /// clicks and keys go to it.
+    fn java1710_open_gui(&mut self, class: &str) -> bool {
+        use horizon_jvm_remote::wire::Value::Str;
+        let Ok(mut guard) = RUNTIME.try_lock() else {
+            return false;
+        };
+        let Some(runtime) = guard.as_mut() else {
+            return false;
+        };
+        let _ = runtime.call("join");
+        match runtime.call_with("gui", &[Str(class.into())]) {
+            Ok(frame) => self.java1710_show_gui(&frame),
+            Err(e) => {
+                log::warn!("1.7.10 mods: the screen {class} did not open: {e}");
+                false
+            }
+        }
+    }
+
+    /// A frame of the client's screen (`w,h,scale,rgba`) as the mod screen of the window: the picture, over the whole GUI.
+    fn java1710_show_gui(&mut self, frame: &str) -> bool {
+        use serde_json::json;
+        let mut parts = frame.splitn(4, ',');
+        let (Some(w), Some(h), Some(_scale), Some(rgba)) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+            note(&format!("a screen of the client gave no picture: {}", &frame[..frame.len().min(200)]));
+            return false;
+        };
+        if rgba.is_empty() {
+            return false;
+        }
+        let (gw, gh) = {
+            let (gw, gh) = self.gui_size();
+            (gw as i32, gh as i32)
+        };
+        let ops = vec![
+            json!({"op": "image", "name": "horizon:dynamic/forge1710_screen", "width": w.parse::<i64>().unwrap_or(0), "height": h.parse::<i64>().unwrap_or(0), "rgba": rgba}),
+            json!({"op": "blit", "texture": "horizon:dynamic/forge1710_screen", "x0": 0, "y0": 0, "x1": gw, "y1": gh}),
+        ];
+        CLIENT_GUI.store(true, std::sync::atomic::Ordering::Relaxed);
+        let frame = json!({"window": super::java_screen::CLIENT_WINDOW, "ops": ops});
+        self.remote_java_screen(frame.to_string().as_bytes());
+        true
+    }
+
+    /// Input to the open screen of the client: a mouse event at a place of the picture, a key, or closing.
+    fn java1710_gui_input(&mut self, input: &serde_json::Value) {
+        use horizon_jvm_remote::wire::Value::{F64, I32, Str};
+        let kind = input.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default();
+        let (gw, gh) = {
+            let (gw, gh) = self.gui_size();
+            (f64::from(gw as i32), f64::from(gh as i32))
+        };
+        let at = |key: &str| input.get(key).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+        static DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let button = if input.get("button").and_then(serde_json::Value::as_i64) == Some(3) { 1 } else { 0 };
+        let Ok(mut guard) = RUNTIME.try_lock() else {
+            return;
+        };
+        let Some(runtime) = guard.as_mut() else {
+            return;
+        };
+        let answer = match kind {
+            "close" => {
+                CLIENT_GUI.store(false, std::sync::atomic::Ordering::Relaxed);
+                let _ = runtime.call("guiClose");
+                return;
+            }
+            "press" | "release" | "move" => {
+                let pressed = kind == "press";
+                if pressed || kind == "release" {
+                    DOWN.store(pressed, std::sync::atomic::Ordering::Relaxed);
+                }
+                let sent = if kind == "move" && DOWN.load(std::sync::atomic::Ordering::Relaxed) { "drag" } else { kind };
+                runtime.call_with("guiMouse", &[Str(sent.into()), F64(at("x") / gw), F64(at("y") / gh), I32(button)])
+            }
+            "key" => {
+                let code = lwjgl_key(input.get("key").and_then(serde_json::Value::as_i64).unwrap_or(-1) as i32);
+                match code {
+                    // A letter comes as its character (`char`); the rest are keys of their own.
+                    Some((code, ch)) if ch == 0 || code == 1 => runtime.call_with("guiKey", &[I32(if code == 1 { 27 } else { 0 }), I32(code)]),
+                    _ => return,
+                }
+            }
+            "char" => {
+                let ch = input.get("char").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32;
+                let lower = char::from_u32(ch as u32).map_or(' ', |c| c.to_ascii_lowercase());
+                let code = if lower.is_ascii_lowercase() { LETTERS[(lower as u8 - b'a') as usize] } else { 0 };
+                runtime.call_with("guiKey", &[I32(ch), I32(code)])
+            }
+            _ => return,
+        };
+        let Ok(frame) = answer else {
+            return;
+        };
+        let open = runtime.call("guiScreen").map(|s| !s.is_empty()).unwrap_or(true);
+        if !open {
+            CLIENT_GUI.store(false, std::sync::atomic::Ordering::Relaxed);
+            drop(guard);
+            self.remote_java_screen(serde_json::json!({"window": super::java_screen::CLIENT_WINDOW, "close": true}).to_string().as_bytes());
+            return;
+        }
+        drop(guard);
+        self.java1710_show_gui(&frame);
     }
 
     /// Shows the container the runtime said (`{"class","window","slots":[[x,y,stack|null]],"cursor"}`)
@@ -1680,6 +1824,10 @@ impl super::Game<'_> {
     /// a click on a slot is the runtime's `click`; closing releases the container.
     pub(in crate::game) fn java1710_screen_input(&mut self, input: &serde_json::Value) {
         use horizon_jvm_remote::wire::Value::I32;
+        if CLIENT_GUI.load(std::sync::atomic::Ordering::Relaxed) {
+            self.java1710_gui_input(input);
+            return;
+        }
         let kind = input.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default();
         let Ok(mut guard) = RUNTIME.lock() else {
             return;
@@ -1719,6 +1867,33 @@ impl super::Game<'_> {
             _ => {}
         }
     }
+}
+
+/// Whether a screen of the 1.7.10 client (LOTR's menu, map) is the one shown.
+static CLIENT_GUI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// LWJGL's key codes of the letters a to z.
+const LETTERS: [i32; 26] = [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44];
+
+/// LWJGL's key code for an SDL scancode, and whether the key types a character (a letter: its `char` carries it).
+fn lwjgl_key(scancode: i32) -> Option<(i32, i32)> {
+    Some(match scancode {
+        4..=29 => (LETTERS[(scancode - 4) as usize], 1),
+        41 => (1, 0),
+        40 => (28, 0),
+        42 => (14, 0),
+        43 => (15, 0),
+        76 => (211, 0),
+        74 => (199, 0),
+        77 => (207, 0),
+        75 => (201, 0),
+        78 => (209, 0),
+        79 => (205, 0),
+        80 => (203, 0),
+        81 => (208, 0),
+        82 => (200, 0),
+        _ => return None,
+    })
 }
 
 // ---- The mods' dimensions (LOTR's Middle-earth): their chunks are the runtime's. ----

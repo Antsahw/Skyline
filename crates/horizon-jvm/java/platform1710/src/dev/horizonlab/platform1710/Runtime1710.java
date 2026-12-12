@@ -39,6 +39,8 @@ final class Runtime1710 implements RemoteRuntime {
             case "set":
                 World1710.set(i(args, 0), i(args, 1), i(args, 2), (String) args[3], i(args, 4));
                 return new Object[] {"true"};
+            case "quads":
+                return new Object[] {World1710.quads((String) args[0], i(args, 1))};
             case "get":
                 return new Object[] {World1710.get(i(args, 0), i(args, 1), i(args, 2))};
             case "tile":
@@ -98,6 +100,10 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {Gui1710.useEntity(i(args, 0), d(args, 1), d(args, 2), d(args, 3))};
             case "guiScreen":
                 return new Object[] {Gui1710.screen()};
+            case "guiMouse":
+                return new Object[] {Gui1710.mouse(String.valueOf(args[0]), d(args, 1), d(args, 2), i(args, 3))};
+            case "guiKey":
+                return new Object[] {Gui1710.key(i(args, 0), i(args, 1))};
             case "guiClose":
                 return new Object[] {Gui1710.close()};
             case "guiFrame":

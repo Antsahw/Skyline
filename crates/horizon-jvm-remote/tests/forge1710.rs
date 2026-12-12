@@ -117,6 +117,42 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
                 Err(e) => println!("world: dimension {dim} chunk failed: {}", &e[..e.len().min(600)]),
             }
         }
+        // Chunks asked for in walking order, then again: a difference is a chunk handed over before its structures were complete.
+        {
+            let mut first = std::collections::HashMap::new();
+            for cx in 20..26 {
+                for cz in 20..26 {
+                    first.insert((cx, cz), runtime.call_with("chunk", &[I32(100), I32(cx), I32(cz)]).unwrap_or_default());
+                }
+            }
+            let mut changed = 0;
+            for (&(cx, cz), old) in &first {
+                let again = runtime.call_with("chunk", &[I32(100), I32(cx), I32(cz)]).unwrap_or_default();
+                if &again != old {
+                    changed += 1;
+                    let cells = |c: &str| -> Vec<String> {
+                        let (pal, cols) = c.split_once('#').unwrap_or(("", ""));
+                        let pal: Vec<&str> = pal.split(';').collect();
+                        let mut out = Vec::new();
+                        for (i, col) in cols.split('|').enumerate() {
+                            let mut y = 0;
+                            for run in col.split(',') {
+                                let (a, n) = run.split_once(':').unwrap_or(("0", "0"));
+                                let n: usize = n.parse().unwrap_or(0);
+                                for _ in 0..n { out.push(format!("{} {} {} {}", i / 16, y, i % 16, pal.get(a.parse::<usize>().unwrap_or(0)).unwrap_or(&"?"))); y += 1; }
+                            }
+                        }
+                        out
+                    };
+                    let (a, b) = (cells(old), cells(&again));
+                    let mut shown = 0;
+                    for (x, y) in a.iter().zip(b.iter()) {
+                        if x != y && shown < 6 { shown += 1; println!("world: chunk {cx},{cz} cell {x} -> {}", y.rsplit(' ').next().unwrap_or("")); }
+                    }
+                }
+            }
+            println!("world: chunk recheck: {changed} of {} differ", first.len());
+        }
         for (qx, qz) in [(0, 0), (400, 0), (-800, 300), (2000, 2000)] {
             println!("world: biomes at quart {qx},{qz}: {:?}", runtime.call_with("biomes", &[I32(100), I32(qx), I32(qz)]).map(|b| b.split(';').take(3).collect::<Vec<_>>().join(" ; ")));
         }
@@ -129,6 +165,34 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
             }
         }
         println!("world: player {:?}, sounds {:?}", runtime.call_with("player", &[F64(10.0), F64(70.0), F64(10.0), F64(90.0), F64(0.0)]), runtime.call_with("sounds", &[]));
+        for name in ["lotr.Banner", "Banner", "lotr.banner"] {
+            if let Ok(id) = runtime.call_with("spawn", &[Str(name.into()), F64(13.5), F64(72.0), F64(13.5)]) {
+                println!("world: banner spawn {name} -> {id:?}");
+                if let Ok(i) = id.parse::<i32>() {
+                    let _ = runtime.call_with("tick", &[I32(4)]);
+                    println!("world: banner hit {:?}", runtime.call_with("attack", &[I32(i)]));
+                    let _ = runtime.call_with("tick", &[I32(4)]);
+                    println!("world: banner after {:?}", runtime.call_with("entities", &[]).map(|l| l.split(';').filter(|e| e.starts_with(&format!("{i},"))).count()));
+                    break;
+                }
+            }
+        }
+        for (name, meta) in [("lotr:tile.clover", 0), ("lotr:tile.reeds", 0)] {
+            let q = runtime.call_with("quads", &[Str(name.into()), I32(meta)]);
+            println!("world: quads {name} {}", q.as_ref().map(|q| q.replace(';', "\n   ")).unwrap_or_else(|e| e[..e.len().min(400)].to_string()));
+        }
+        // A hit pushes the mob away (1.7.10's knockback is velocity the mob's own tick turns into movement).
+        for kind in ["Pig", "lotr.Hobbit", "lotr.AngmarOrc"] { if let Ok(pig) = runtime.call_with("spawn", &[Str(kind.into()), F64(11.5), F64(71.0), F64(10.5)]) {
+            println!("world: knockback kind {kind}");
+            if let Ok(id) = pig.parse::<i32>() {
+                macro_rules! at { () => { runtime.call_with("entities", &[]).unwrap_or_default().split(';').find(|e| e.starts_with(&format!("{id},"))).map(|e| e.split(',').skip(2).take(3).collect::<Vec<_>>().join(",")).unwrap_or_default() }; }
+                let _ = runtime.call_with("tick", &[I32(40)]);
+                println!("world: knockback before {}", at!());
+                println!("world: knockback hit {:?}", runtime.call_with("attack", &[I32(id)]));
+                for n in 0..4 { let _ = runtime.call_with("tick", &[I32(2)]); println!("world: knockback +{} {}", (n + 1) * 2, at!()); }
+            }
+        }
+        }
         // A mod's code sees Horizon's dropped items: the One Ring burning by the player opens LOTR's own portal, which
         // takes the player to Middle-earth (dimension 100).
         {
