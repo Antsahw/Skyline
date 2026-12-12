@@ -250,7 +250,8 @@ final class Content1710 {
                 }
                 faces.append(']');
                 double[][] box = boxes[meta];
-                String lookKey = faces + (box == null ? "" : "|" + java.util.Arrays.deepToString(box));
+                boolean[] pass = needBounds ? World1710.PASSABLE.get(id) : null;
+                String lookKey = faces + (box == null ? "" : "|" + java.util.Arrays.deepToString(box)) + (pass != null && pass[meta] ? "~pass" : "");
                 looks.computeIfAbsent(lookKey, k -> new ArrayList<>()).add(meta);
             }
             for (List<Integer> metas : looks.values()) for (int mm : metas) blockMetas.add(id + "|" + mm);
@@ -265,9 +266,13 @@ final class Content1710 {
                     Object n = call(displayName, asItem, s);
                     name = n == null ? null : String.valueOf(n);
                 }
-                String[] parts = look.getKey().split("\\|", 2);
+                String key = look.getKey();
+                boolean passable = key.endsWith("~pass");
+                if (passable) key = key.substring(0, key.length() - 5);
+                String[] parts = key.split("\\|", 2);
                 out.append("{\"meta\":").append(meta).append(",\"faces\":").append(parts[0])
                         .append(",\"also\":").append(look.getValue());
+                if (passable) out.append(",\"pass\":true");
                 if (parts.length > 1) out.append(",\"boxes\":").append(parts[1]);
                 if (name != null) out.append(",\"name\":").append(Runtime1710.quote(name));
                 // What breaking it drops: Block.func_149650_a (the item), func_149692_a (its damage), func_149745_a (the count).

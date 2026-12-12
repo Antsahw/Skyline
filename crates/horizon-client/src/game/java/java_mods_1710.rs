@@ -1191,6 +1191,8 @@ impl super::Game<'_> {
             // RendererLivingEntity: rotated by 180 - yaw about the vertical.
             let turn = glam::Mat4::from_translation((at - camera).as_vec3()) * glam::Mat4::from_rotation_y((180.0 - m.body_yaw).to_radians());
             // Walking (moved since the last tick): a frame of the stride; else at rest.
+            // Hit: red for a moment, as every mob.
+            let tint: u32 = if m.hurt_time > 0 { 0xFF60_60FF } else { 0xFFFF_FFFF };
             let moving = (m.position.x - m.previous.x).abs() + (m.position.z - m.previous.z).abs() > 0.004;
             for (sprite, frames) in &model.layers {
             let Some(r) = self.java_sprite(sprite) else {
@@ -1204,7 +1206,7 @@ impl super::Game<'_> {
                     pos: turn.transform_point3(glam::Vec3::new(v[0], v[1], v[2])).to_array(),
                     uv: [r.u0 + (r.u1 - r.u0) * v[3], r.v0 + (r.v1 - r.v0) * v[4]],
                     layer: 0,
-                    color: 0xFFFF_FFFF,
+                    color: tint,
                     light: packed,
                     normal: [n[0], n[1], n[2], -127],
                     glint_uv: [0.0, 0.0],
@@ -1685,6 +1687,10 @@ fn native_mob(name: &str) -> Option<&'static str> {
         "Wolf" => "minecraft:wolf",
         "Ozelot" => "minecraft:ocelot",
         "EntityHorse" | "lotr.Horse" => "minecraft:horse",
+        "EntityHorse.Donkey" => "minecraft:donkey",
+        "EntityHorse.Mule" => "minecraft:mule",
+        "EntityHorse.Zombie" => "minecraft:zombie_horse",
+        "EntityHorse.Skeleton" => "minecraft:skeleton_horse",
         "Villager" => "minecraft:villager",
         "Bat" => "minecraft:bat",
         "Squid" => "minecraft:squid",

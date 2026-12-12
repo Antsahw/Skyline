@@ -999,6 +999,15 @@ final class World1710 {
                 if (Boolean.TRUE.equals(Content1710.field(e, "field_70128_L"))) continue;
                 Object name = nameOf == null ? null : nameOf.invoke(null, e);
                 if (name == null) continue;
+                // A vanilla horse's kind (donkey, mule, undead): Horizon has a mob for each.
+                if ("EntityHorse".equals(String.valueOf(name))) {
+                    try {
+                        Object kind = Content1710.named(e.getClass(), "func_110265_bP").invoke(e);
+                        name = switch (kind instanceof Integer k ? k : 0) { case 1 -> "EntityHorse.Donkey"; case 2 -> "EntityHorse.Mule"; case 3 -> "EntityHorse.Zombie"; case 4 -> "EntityHorse.Skeleton"; default -> name; };
+                    } catch (Throwable t) {
+                        // a plain horse
+                    }
+                }
                 out.append(Content1710.field(e, "field_145783_c")).append(',').append(name);
                 for (String f : new String[] {"field_70165_t", "field_70163_u", "field_70161_v", "field_70177_z", "field_70125_A"}) {
                     out.append(',').append(String.format(java.util.Locale.ROOT, "%.3f", ((Number) Content1710.field(e, f)).doubleValue()));
@@ -1954,6 +1963,9 @@ final class World1710 {
      * world: [minX, minY, minZ, maxX, maxY, maxZ] each, null where they could not be read. One
      * round to the server thread for all 16.
      */
+    /// The metadata values of a block (by name) that have no collision box where the block's other values have one (an open gate).
+    static final java.util.Map<String, boolean[]> PASSABLE = new java.util.concurrent.ConcurrentHashMap<>();
+
     static double[][][] bounds(String name) {
         try {
             init();
@@ -1970,6 +1982,8 @@ final class World1710 {
                 Method make = Content1710.named(aabb, "func_72330_a", double.class, double.class, double.class, double.class, double.class, double.class);
                 String[] fields = {"field_149759_B", "field_149760_C", "field_149754_D", "field_149755_E", "field_149756_F", "field_149757_G"};
                 String[] box = {"field_72340_a", "field_72338_b", "field_72339_c", "field_72336_d", "field_72337_e", "field_72334_f"};
+                boolean[] empty = new boolean[16];
+                boolean[] solid = new boolean[16];
                 for (int meta = 0; meta < 16; meta++) {
                     try {
                         setBlock.invoke(world, 1000, 70, 1000, block, meta, 3);
@@ -2000,6 +2014,9 @@ final class World1710 {
                                 found.clear();
                             }
                         }
+                        if (collide != null && make != null) {
+                            if (found.isEmpty()) empty[meta] = true; else solid[meta] = true;
+                        }
                         all[meta] = found.isEmpty() ? new double[][] {out} : found.toArray(new double[0][]);
                     } catch (Throwable t) {
                         all[meta] = null;
@@ -2007,6 +2024,10 @@ final class World1710 {
                 }
                 setBlock.invoke(world, 1000, 70, 1000, blockByName.invoke(null, "minecraft:air"), 0, 3);
                 LAST.put(key(1000, 70, 1000), "minecraft:air|0");
+                boolean any = false;
+                for (boolean b : solid) any |= b;
+                // Only a block that is solid in some values: the others (open) are passable. A block solid in none (a plant) stays as it was.
+                if (any) PASSABLE.put(name, empty); else PASSABLE.remove(name);
                 return all;
             });
         } catch (Throwable t) {

@@ -271,6 +271,16 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         runtime.call_with("set", &[I32(20), I32(66), I32(20), Str("minecraft:air".into()), I32(0)]).unwrap();
         for _ in 0..3 { runtime.call_with("tick", &[]).unwrap(); }
         println!("world: bed after {:?}", runtime.call_with("get", &[I32(20), I32(66), I32(21)]));
+        // A hobbit gate opens when used (the player's click), on its own or beside others.
+        for (gx, name) in [(30, "lotr:tile.gateHobbitGreen"), (34, "lotr:tile.gateWooden")] {
+            runtime.call_with("set", &[I32(gx), I32(66), I32(30), Str("minecraft:stone".into()), I32(0)]).unwrap();
+            runtime.call_with("set", &[I32(gx), I32(67), I32(30), Str(name.into()), I32(2)]).unwrap();
+            for _ in 0..3 { runtime.call_with("tick", &[]).unwrap(); }
+            let before = runtime.call_with("get", &[I32(gx), I32(67), I32(30)]);
+            let used = runtime.call_with("use", &[I32(gx), I32(67), I32(30), I32(1)]);
+            for _ in 0..3 { runtime.call_with("tick", &[]).unwrap(); }
+            println!("world: gate {name} before {before:?} used {used:?} after {:?}", runtime.call_with("get", &[I32(gx), I32(67), I32(30)]));
+        }
         // A spawn egg used on a block (LOTR's egg 2 is a Hobbit).
         runtime.call_with("set", &[I32(8), I32(69), I32(8), Str("minecraft:stone".into()), I32(0)]).unwrap();
         let egg = runtime.call_with("useItem", &[I32(8), I32(69), I32(8), I32(1), Str("lotr:item.spawnEgg".into()), I32(2), I32(1)]);

@@ -110,7 +110,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 34;
+const FORMAT: u32 = 35;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -343,6 +343,85 @@ fn strip_folder(path: &str) -> String {
         }
     }
     lower
+}
+
+/// 1.7.10's vanilla texture names under the names this game has them by (`planks_oak` is `oak_planks`).
+fn modern_texture(path: &str) -> String {
+    const COLOURS: [&str; 16] = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "silver", "cyan", "purple", "blue", "brown", "green", "red", "black"];
+    let colour = |name: &'static str| -> &'static str { if name == "silver" { "light_gray" } else { name } };
+    for c in COLOURS {
+        if path == format!("hardened_clay_stained_{c}") {
+            return format!("{}_terracotta", colour(c));
+        }
+        if path == format!("wool_colored_{c}") {
+            return format!("{}_wool", colour(c));
+        }
+        if path == format!("glass_{c}") {
+            return format!("{}_stained_glass", colour(c));
+        }
+    }
+    let wood = |w: &str| if w == "big_oak" { "dark_oak".to_string() } else { w.to_string() };
+    for (old, new) in [("planks_", "_planks"), ("log_", "_log"), ("leaves_", "_leaves"), ("sapling_", "_sapling")] {
+        if let Some(rest) = path.strip_prefix(old) {
+            if !rest.contains('_') || rest == "big_oak" {
+                return format!("{}{new}", wood(rest));
+            }
+        }
+    }
+    match path {
+        "hardened_clay" => "terracotta",
+        "stonebrick" => "stone_bricks",
+        "brick" => "bricks",
+        "grass_side" => "grass_block_side",
+        "grass_top" => "grass_block_top",
+        "sandstone_normal" => "sandstone",
+        "sandstone_top" | "sandstone_bottom" => path,
+        "stone_slab_top" => "smooth_stone",
+        "stone_slab_side" => "smooth_stone_slab_side",
+        "tallgrass" => "short_grass",
+        "web" => "cobweb",
+        "dirt_podzol_top" => "podzol_top",
+        "dirt_podzol_side" => "podzol_side",
+        "mycelium_top" => "mycelium_top",
+        "netherrack" | "nether_brick" => path,
+        "quartz_block_side" => "quartz_block_side",
+        "end_stone" => "end_stone",
+        "noteblock" => "note_block",
+        "melon_side" | "melon_top" => path,
+        "hay_block_side" | "hay_block_top" => path,
+        "iron_ingot" | "gold_ingot" => path,
+        "gold_block" | "iron_block" | "diamond_block" | "emerald_block" | "lapis_block" | "redstone_block" | "coal_block" => path,
+        "reeds" => "sugar_cane",
+        "fish_cod_raw" => "cod",
+        "fish_salmon_raw" => "salmon",
+        "beef_raw" => "beef",
+        "beef_cooked" => "cooked_beef",
+        "porkchop_raw" => "porkchop",
+        "porkchop_cooked" => "cooked_porkchop",
+        "chicken_raw" => "chicken",
+        "chicken_cooked" => "cooked_chicken",
+        "mutton_raw" => "mutton",
+        "mutton_cooked" => "cooked_mutton",
+        "rabbit_raw" => "rabbit",
+        "rabbit_cooked" => "cooked_rabbit",
+        "potato_baked" => "baked_potato",
+        "potato_poisonous" => "poisonous_potato",
+        "melon" => "melon_slice",
+        "carrots" => "carrot",
+        "potatoes" => "potato",
+        "wheat" | "bread" | "apple" => path,
+        "dye_powder_black" => "ink_sac",
+        "dye_powder_brown" => "cocoa_beans",
+        "bowl" | "bucket_empty" => path,
+        "bucket_milk" => "milk_bucket",
+        "bucket_water" => "water_bucket",
+        "bucket_lava" => "lava_bucket",
+        "slimeball" | "string" | "feather" | "bone" | "leather" | "flint" | "coal" | "stick" | "paper" | "book_normal" => path,
+        "clay_ball" => "clay_ball",
+        "iron_axe" | "iron_pickaxe" | "iron_sword" | "iron_shovel" | "iron_hoe" => path,
+        _ => path,
+    }
+    .to_string()
 }
 
 /// An icon name (`lotr:rock_gondor`, or `iron_block` for vanilla's) as namespace and path.
@@ -670,6 +749,11 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             }
             if let Some(list) = &partial {
                 declaration["shapes"] = json!({"default": list});
+                declaration["properties"]["occludes"] = json!(false);
+            }
+            // An open gate: drawn as it is, but nothing to bump into.
+            if meta["pass"].as_bool().unwrap_or(false) {
+                declaration["collision_shapes"] = json!({"default": []});
                 declaration["properties"]["occludes"] = json!(false);
             }
             // Light passes it and the faces of what is next to it are drawn (leaves, glass, ice): not an occluder.
@@ -1284,7 +1368,7 @@ impl Mod {
     /// `textures/block/` or `textures/item/`; returns its 26.3 reference.
     fn texture(&mut self, jars: &mut Jars, ns: &str, path: &str, kind: &str, built: &mut Built) -> String {
         if ns == "minecraft" {
-            return format!("minecraft:{kind}/{path}");
+            return format!("minecraft:{kind}/{}", modern_texture(path));
         }
         let old = if kind == "block" { "blocks" } else { "items" };
         // The resource path is lowercase letters, digits and `_ - . /`; the jar's file keeps its own name.
