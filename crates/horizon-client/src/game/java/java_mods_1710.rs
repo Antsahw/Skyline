@@ -226,6 +226,8 @@ impl super::Game<'_> {
         if self.remote.is_some() {
             return;
         }
+        // The One Ring in lava: every tick (an item in lava burns up within a few), whether or not the runtime is up yet.
+        self.java1710_ring();
         let Ok(mut guard) = RUNTIME.try_lock() else {
             return;
         };
@@ -298,8 +300,6 @@ impl super::Game<'_> {
         if self.world.game_time % 5 == 2 {
             self.java1710_player(runtime);
         }
-        // The One Ring in lava: every tick, an item in lava burns up within a few.
-        self.java1710_ring(runtime);
         // What their code said to the player (a probe's reading, a trader's words): the game's chat.
         if self.world.game_time % 5 == 1
             && let Ok(said) = runtime.call_with("chat", &[])
@@ -694,41 +694,69 @@ impl super::Game<'_> {
     /// played near it (the mods' own) are played here.
     /// The One Ring thrown into lava opens the way to Middle-earth (LOTR's portal entity does that in 1.7.10: the ring,
     /// an item entity of Horizon's, is watched here): it is used up and the player goes to Middle-earth's spawn.
-    fn java1710_ring(&mut self, runtime: &mut forge1710::Runtime1710) {
+    fn java1710_ring(&mut self) {
         use horizon_jvm_remote::wire::Value::I32;
+        static SEEN: Mutex<Vec<(u32, [f64; 3])>> = Mutex::new(Vec::new());
         if self.player.is_none() {
             return;
         }
-        let mut at = None;
-        for item in &self.dropped {
-            if !item.stack.item.starts_with("lotr:gold_ring") {
-                continue;
-            }
-            let p = [item.position.x.floor() as i32, item.position.y.floor() as i32, item.position.z.floor() as i32];
-            if !self.world.is_loaded_at(p[0], p[1], p[2]) {
-                continue;
-            }
-            let state = self.world.block(p[0], p[1], p[2]);
-            if matches!(self.res.facts().get(state).fluid, crate::blocks::Fluid::Lava) {
-                at = Some(item.id);
-                break;
-            }
-        }
-        let Some(id) = at else {
+        let Some(player) = self.player.as_ref().map(|p| [p.position.x, p.position.y, p.position.z]) else {
             return;
         };
+        let lava_near = |game: &Self, at: [f64; 3]| -> bool {
+            let p = [at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32];
+            (-1..=1).any(|dy| {
+                let y = p[1] + dy;
+                game.world.is_loaded_at(p[0], y, p[2])
+                    && matches!(game.res.facts().get(game.world.block(p[0], y, p[2])).fluid, crate::blocks::Fluid::Lava)
+            })
+        };
+        // The rings now, and the ones that were here last tick and are not any more (an item in lava is gone within
+        // a tick or two): those that vanished in or by lava, away from the player (not picked up), are the thrown one.
+        let now: Vec<(u32, [f64; 3])> = self
+            .dropped
+            .iter()
+            .filter(|i| i.stack.item.starts_with("lotr:gold_ring"))
+            .map(|i| (i.id, [i.position.x, i.position.y, i.position.z]))
+            .collect();
+        let mut hit = now.iter().find(|(_, at)| lava_near(self, *at)).map(|(id, _)| *id);
+        let gone: Vec<(u32, [f64; 3])> = SEEN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(id, _)| !now.iter().any(|(n, _)| n == id))
+            .copied()
+            .collect();
+        *SEEN.lock().unwrap_or_else(|e| e.into_inner()) = now;
+        let burned = gone.iter().any(|(_, at)| {
+            let far = (at[0] - player[0]).hypot(at[2] - player[2]) > 2.0 || (at[1] - player[1]).abs() > 3.0;
+            far && lava_near(self, *at)
+        });
+        if hit.is_none() && !burned {
+            return;
+        }
         let Some(level) = dimensions().into_iter().find(|(l, _)| l.ends_with("middle_earth")) else {
             return;
         };
         if self.dim.id() == level.0 {
             return;
         }
-        self.dropped.retain(|i| i.id != id);
-        let spawn = runtime.call_with("spawnpoint", &[I32(level.1)]).ok().and_then(|t| {
-            let v: Vec<f64> = t.split(',').filter_map(|n| n.parse().ok()).collect();
-            (v.len() == 3).then_some([v[0], v[1], v[2]])
-        });
-        let [x, y, z] = spawn.unwrap_or([0.0, 100.0, 0.0]);
+        // Where the mods' world puts one in Middle-earth (the runtime may still be starting: then the ring waits).
+        let spawn = match RUNTIME.try_lock() {
+            Ok(mut guard) => guard.as_mut().and_then(|r| r.call_with("spawnpoint", &[I32(level.1)]).ok()).and_then(|t| {
+                let v: Vec<f64> = t.split(',').filter_map(|n| n.parse().ok()).collect();
+                (v.len() == 3).then_some([v[0], v[1], v[2]])
+            }),
+            Err(_) => None,
+        };
+        let Some([x, y, z]) = spawn else {
+            return;
+        };
+        if let Some(id) = hit.take() {
+            self.dropped.retain(|i| i.id != id);
+        }
+        SEEN.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.chat_line(horizon_client::text::Text::literal("The One Ring is taken by the fire... Middle-earth opens."));
         self.run_command_quietly(&format!("execute in {} run tp @s {} {} {}", level.0, x + 0.5, y, z + 0.5));
     }
 
