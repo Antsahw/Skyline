@@ -252,6 +252,11 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
             assert!(metas.len() >= 3, "the stairs face where the player looks: {metas:?}");
         }
         // Mobs: spawn vanilla and LOTR ones, tick, read them back, hit one.
+        // The player is back in the overworld (spawns are made in the level the player is in).
+        for _ in 0..3 {
+            let _ = runtime.call_with("player", &[F64(10.0), F64(70.0), F64(10.0), F64(0.0), F64(0.0), I32(0)]);
+            runtime.call_with("tick", &[]).unwrap();
+        }
         for name in ["Pig", "Zombie", "lotr.Hobbit", "lotr.Orc", "NoSuchMob"] {
             let r = runtime.call_with("spawn", &[Str(name.into()), F64(4.5), F64(66.0), F64(4.5)]);
             println!("world: spawn {name}: {r:?}");

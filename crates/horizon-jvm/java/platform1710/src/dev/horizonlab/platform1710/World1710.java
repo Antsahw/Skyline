@@ -988,9 +988,14 @@ final class World1710 {
             Object level = player != null ? Content1710.field(player, "field_70170_p") : world;
             List<?> all = (List<?>) Content1710.field(level, "field_72996_f");
             StringBuilder out = new StringBuilder();
+            double px = player != null ? ((Number) Content1710.field(player, "field_70165_t")).doubleValue() : 0;
+            double pz = player != null ? ((Number) Content1710.field(player, "field_70161_v")).doubleValue() : 0;
             for (Object e : new ArrayList<>(all)) {
                 // Every entity of the mods' world but players and loose items and orbs (Horizon has its own).
                 if (players.isInstance(e) || items.isInstance(e) || orbs.isInstance(e)) continue;
+                // Only those near the player: Horizon shows no farther, and hundreds of far ones made every turn slow.
+                if (player != null && (Math.abs(((Number) Content1710.field(e, "field_70165_t")).doubleValue() - px) > 96
+                        || Math.abs(((Number) Content1710.field(e, "field_70161_v")).doubleValue() - pz) > 96)) continue;
                 if (Boolean.TRUE.equals(Content1710.field(e, "field_70128_L"))) continue;
                 Object name = nameOf == null ? null : nameOf.invoke(null, e);
                 if (name == null) continue;

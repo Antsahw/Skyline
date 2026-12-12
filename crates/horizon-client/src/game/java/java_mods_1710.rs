@@ -610,7 +610,10 @@ impl super::Game<'_> {
                 continue;
             }
             seen.push(id);
-            self.java1710_ground(runtime, link, [v[0].floor() as i32, v[1].floor() as i32, v[2].floor() as i32]);
+            // The ground under it, kept in the runtime: every few ticks only (it is many block lookups a mob).
+            if (self.world.game_time + i64::from(id)) % 6 == 0 || !proxies.contains_key(&id) {
+                self.java1710_ground(runtime, link, [v[0].floor() as i32, v[1].floor() as i32, v[2].floor() as i32]);
+            }
             let at = Vec3::new(v[0], v[1], v[2]);
             // Not a living thing (a portal, a projectile): drawn by its model only, and nothing to bump into.
             let living = f.get(10).is_none_or(|l| *l != "0");
