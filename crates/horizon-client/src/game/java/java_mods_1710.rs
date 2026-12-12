@@ -658,7 +658,7 @@ impl super::Game<'_> {
         }
         // Said now and then, for a log to tell whether mobs exist in the runtime and are shown.
         if self.world.game_time % 1200 == 0 {
-            println!("1.7.10 mods: {} entit(ies) in their world, {} shown, level {}", seen.len(), proxies.len(), self.dim.id());
+            note(&format!("{} entit(ies) in their world, {} shown, level {}, tick {}", seen.len(), proxies.len(), self.dim.id(), self.world.game_time));
         }
         // Gone from the runtime: dead.
         WEARING.lock().unwrap_or_else(|e| e.into_inner()).retain(|mob, _| proxies.values().any(|p| p == mob));
@@ -735,6 +735,9 @@ impl super::Game<'_> {
             .collect();
         let total: u64 = choices.iter().map(|c| c.1).sum();
         if total == 0 {
+            if self.world.game_time % 1200 == 37 {
+                note(&format!("nothing to spawn here ({}): the biome lists {list:?}", if dark { "dark" } else { "light" }));
+            }
             return;
         }
         let mut roll = next() % total;
@@ -1944,4 +1947,14 @@ pub(in crate::game) fn biome_sources() -> Vec<(String, std::sync::Arc<dyn ModBio
 /// Whether Horizon's mob `id` stands in for a mob of the mods' world (not saved with Horizon's world: theirs keeps it).
 pub(in crate::game) fn is_stand_in(id: u32) -> bool {
     PROXIES.lock().unwrap_or_else(|e| e.into_inner()).values().any(|m| *m == id)
+}
+
+/// Says a line to the terminal and to `bridge.log` in the 1.7.10 cache (the game's own output is not kept anywhere else).
+pub(super) fn note(line: &str) {
+    use std::io::Write;
+    println!("1.7.10 mods: {line}");
+    let path = super::mods::horizon_cache().join("java-1710").join("bridge.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{line}");
+    }
 }
