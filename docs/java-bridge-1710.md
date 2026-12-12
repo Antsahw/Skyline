@@ -481,3 +481,9 @@ Each living entity the runtime's `EntityList` has under a mod's prefix (`lotr.Ho
 - `/summon` of a mod's mob now makes the runtime entity in the level the player is in (it was always dimension 0, so in Middle-earth it was never seen).
 - Vanilla creatures of the runtime (Sheep, Pig, Zombie ...) become Horizon's own mobs (real models, AI); the runtime's copy is despawned. Stand-ins of mods' mobs stay invisible until their model is worn, so no villager flashes.
 - Diagnostics: `bridge.log` "their code removed X at ..." and `[bridge] block removed in dim ...` (with the block below, light, sky) in the 1.7.10 log, to find why plants pop.
+
+## Phase 53 — ground under the mods' blocks in the runtime
+
+- The runtime's mirror of a mod block (a door, a plant) had nothing under it, so the mod's own code broke it ("cannot stay"): lower door halves and plants vanished and dropped items. The solid ground around a block is now mirrored into the runtime before the block is.
+- Mobs near the player only (96 blocks); ground every 6 ticks per mob.
+- Test: a bed breaks in one piece in the runtime (the other half goes with the first).

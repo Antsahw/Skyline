@@ -263,6 +263,14 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
             assert!(r.is_ok(), "{r:?}");
         }
         for _ in 0..40 { runtime.call_with("tick", &[]).unwrap(); }
+        // A bed breaks in one piece: its other half goes with the first one the mod's code is told of.
+        runtime.call_with("set", &[I32(20), I32(66), I32(20), Str("lotr:tile.elvenBed".into()), I32(0)]).unwrap();
+        runtime.call_with("set", &[I32(20), I32(66), I32(21), Str("lotr:tile.elvenBed".into()), I32(8)]).unwrap();
+        for _ in 0..3 { runtime.call_with("tick", &[]).unwrap(); }
+        println!("world: bed halves {:?} {:?}", runtime.call_with("get", &[I32(20), I32(66), I32(20)]), runtime.call_with("get", &[I32(20), I32(66), I32(21)]));
+        runtime.call_with("set", &[I32(20), I32(66), I32(20), Str("minecraft:air".into()), I32(0)]).unwrap();
+        for _ in 0..3 { runtime.call_with("tick", &[]).unwrap(); }
+        println!("world: bed after {:?}", runtime.call_with("get", &[I32(20), I32(66), I32(21)]));
         // A spawn egg used on a block (LOTR's egg 2 is a Hobbit).
         runtime.call_with("set", &[I32(8), I32(69), I32(8), Str("minecraft:stone".into()), I32(0)]).unwrap();
         let egg = runtime.call_with("useItem", &[I32(8), I32(69), I32(8), I32(1), Str("lotr:item.spawnEgg".into()), I32(2), I32(1)]);

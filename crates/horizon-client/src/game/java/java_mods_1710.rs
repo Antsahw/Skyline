@@ -328,6 +328,8 @@ impl super::Game<'_> {
                 }
             }
             for (pos, state) in added.into_iter().take(512) {
+                // The ground under it first: their code breaks a door or a plant it finds nothing to stand on.
+                self.java1710_ground(runtime, link, pos);
                 Self::java1710_put(runtime, link, pos, state);
                 known.retain(|(q, _)| *q != pos);
                 known.push((pos, state));
