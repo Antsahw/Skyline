@@ -1254,6 +1254,9 @@ final class World1710 {
                     draw.invoke(renderer, target, 0.0, 0.0, 0.0, 180f, 0f);
                 } catch (Throwable t) {
                     // what was drawn before it failed is kept
+                    Throwable c = t;
+                    while (c.getCause() != null) c = c.getCause();
+                    if (frame == 0) System.err.println("[horizon] drawing " + target.getClass().getName() + ": " + c + (c.getStackTrace().length > 0 ? " at " + c.getStackTrace()[0] : ""));
                 } finally {
                     Hooks1710.capturing = false;
                     Hooks1710.layers = null;

@@ -30,6 +30,7 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             if ("net.minecraft.world.Teleporter".equals(transformedName)) return teleporter(bytes);
             if ("net.minecraft.server.MinecraftServer".equals(transformedName)) return server(bytes);
             if ("net.minecraft.client.renderer.Tessellator".equals(transformedName)) return tessellator(bytes);
+            if ("net.minecraft.client.renderer.culling.Frustrum".equals(transformedName)) return frustum(bytes);
             if ("net.minecraft.client.renderer.texture.TextureManager".equals(transformedName)) return textureManager(bytes);
         } catch (Throwable t) {
             System.err.println("[horizon1710] " + transformedName + " left as it is: " + t);
@@ -73,6 +74,25 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "tessellate", "(Ljava/lang/Object;)Z", false));
             head.add(new JumpInsnNode(Opcodes.IFEQ, go));
             head.add(new InsnNode(Opcodes.ICONST_0));
+            head.add(new InsnNode(Opcodes.IRETURN));
+            head.add(go);
+            m.instructions.insert(head);
+        }
+        return write(node);
+    }
+
+    /** `Frustrum.isBoundingBoxInFrustum` (and the box test): while a model is read, everything is in view (a renderer that
+     *  culls itself, as LOTR's banners do, draws at the origin of no camera). */
+    private static byte[] frustum(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (!(m.name.equals("func_78546_a") || m.name.equals("func_78548_b")) || !m.desc.endsWith(")Z")) continue;
+            InsnList head = new InsnList();
+            LabelNode go = new LabelNode();
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "capturing", "()Z", false));
+            head.add(new JumpInsnNode(Opcodes.IFEQ, go));
+            head.add(new InsnNode(Opcodes.ICONST_1));
             head.add(new InsnNode(Opcodes.IRETURN));
             head.add(go);
             m.instructions.insert(head);

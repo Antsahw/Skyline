@@ -37,6 +37,11 @@ public final class Hooks1710 {
         World1710.pump(ms);
     }
 
+    /** Whether a model is being read now (the frustum lets everything through then). */
+    public static boolean capturing() {
+        return capturing;
+    }
+
     public static boolean quiet() {
         return quietTeleport;
     }

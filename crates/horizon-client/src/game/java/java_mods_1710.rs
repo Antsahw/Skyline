@@ -752,8 +752,9 @@ impl super::Game<'_> {
                 m.head_pitch = v[4] as f32;
                 m.no_gravity = true;
                 m.fire_ticks = 0;
-                // The hitbox of the runtime's entity (a hobbit is not as tall as the villager standing in for it).
-                if living && v[6] > 0.05 && v[7] > 0.05 {
+                // The hitbox of the runtime's entity (a hobbit is not as tall as the villager standing in for it; a banner is
+                // a block wide and three high, not a bat).
+                if v[6] > 0.05 && v[7] > 0.05 {
                     let (w, h) = (v[6] as f32, v[7] as f32);
                     m.size_answer = Some(crate::pose::SizeAnswer { pose: m.pose(), vanilla: m.vanilla_dims(), size: Some([w, h, h * 0.9]) });
                 }
