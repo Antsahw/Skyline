@@ -76,7 +76,13 @@ final class Runtime1710 implements RemoteRuntime {
             case "sounds":
                 return new Object[] {World1710.sounds()};
             case "player":
-                return new Object[] {World1710.player(d(args, 0), d(args, 1), d(args, 2), (float) d(args, 3), (float) d(args, 4))};
+                return new Object[] {args.length > 5
+                        ? World1710.player(d(args, 0), d(args, 1), d(args, 2), (float) d(args, 3), (float) d(args, 4), i(args, 5))
+                        : World1710.player(d(args, 0), d(args, 1), d(args, 2), (float) d(args, 3), (float) d(args, 4))};
+            case "changes":
+                return new Object[] {World1710.changes()};
+            case "items":
+                return new Object[] {World1710.items(String.valueOf(args[0]))};
             case "spawnpoint":
                 return new Object[] {World1710.spawnPoint(i(args, 0))};
             case "gui":

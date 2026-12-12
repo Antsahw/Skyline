@@ -414,3 +414,14 @@ sound names with their namespace) and the `.ogg` files it names (LOTR 9 MB). `FO
 ## Phase 40 - Middle-earth portal
 - The One Ring burned in lava opens a portal 2 blocks above the spot (no instant teleport). It is drawn as two spinning bands of LOTR's `misc/portal_writing.png`, full bright, and kept in the world (`horizon_1710_portals.txt`).
 - Walking into it (within 1.6 blocks) sends the player to Middle-earth's spawn; a portal back opens 3 blocks beside the arrival, leading back beside the first portal. 3 s cooldown.
+
+## Phase 41 - generic blockers instead of mod-specific code
+Phase 40's hardcoded One Ring portal is removed. The bridge now lets the mods' own code do it:
+- The bridge's player is logged in to the runtime's server (`playerLoggedIn`) and updated each tick like a joined player (`onUpdateEntity`), pinned to Horizon's position; its chunks load as it moves. Mods' per-player code (player ticks, things looked for near players) runs for it.
+- The hidden client counts as singleplayer (`integratedServerIsRunning`), its server is "public" so the menu does not pause it. Mods' client proxies hand things to the server only in singleplayer.
+- Horizon's dropped items near the player are item entities in the runtime (`items`): position and burning state follow Horizon's; one the mods' code takes is removed from Horizon.
+- Every runtime entity but players, items and orbs is listed (non-living too: portals, projectiles).
+- Models are read through the entity's own renderer: a class transformer (`Transformer1710`, coremod sorting index 1001) makes `ModelRenderer.render` record its boxes under the current GL matrix while capturing; any renderer, living or not. The box walk stays as the fallback.
+- Dimensions follow both ways (`player` with a dimension): a mod moving the player (a portal) moves Horizon's player to that level; Horizon's player changing level moves the runtime's player (vanilla `Teleporter` is silenced by the transformer during that move).
+- Block changes in the mods' own dimensions, in chunks Horizon already has, come back (`changes`).
+Verified (forge1710 test): a burning `lotr:item.goldRing` from `items` makes LOTR spawn `lotr.Portal` (its model read through its renderer, `lotr:misc/portal.png`); standing in it, LOTR's tick handler takes the player to dimension 100 and builds its arrival portal there; going back to dim 0 is quiet.

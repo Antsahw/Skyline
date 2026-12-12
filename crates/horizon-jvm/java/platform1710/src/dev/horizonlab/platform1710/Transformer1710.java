@@ -1,0 +1,85 @@
+package dev.horizonlab.platform1710;
+
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.InsnList;
+import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.JumpInsnNode;
+import org.objectweb.asm.tree.LabelNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.VarInsnNode;
+
+/**
+ * The game's classes as the bridge needs them, changed while they load (after FML's renaming, so by their run-time
+ * names): `ModelRenderer.render`/`renderWithRotation` ask {@link Hooks1710#part} first (a model being read is
+ * recorded, not drawn), and a `Teleporter`'s portal placing asks {@link Hooks1710#quiet} (the bridge moving its
+ * player between dimensions builds no portal).
+ */
+public final class Transformer1710 implements net.minecraft.launchwrapper.IClassTransformer {
+    private static final String HOOKS = "dev/horizonlab/platform1710/Hooks1710";
+
+    @Override
+    public byte[] transform(String name, String transformedName, byte[] bytes) {
+        if (bytes == null) return null;
+        try {
+            if ("net.minecraft.client.model.ModelRenderer".equals(transformedName)) return modelRenderer(bytes);
+            if ("net.minecraft.world.Teleporter".equals(transformedName)) return teleporter(bytes);
+        } catch (Throwable t) {
+            System.err.println("[horizon1710] " + transformedName + " left as it is: " + t);
+        }
+        return bytes;
+    }
+
+    private static byte[] write(ClassNode node) {
+        ClassWriter w = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        node.accept(w);
+        return w.toByteArray();
+    }
+
+    private static byte[] modelRenderer(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (!(m.name.equals("func_78785_a") || m.name.equals("func_78791_b")) || !m.desc.equals("(F)V")) continue;
+            InsnList head = new InsnList();
+            LabelNode go = new LabelNode();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            head.add(new VarInsnNode(Opcodes.FLOAD, 1));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "part", "(Ljava/lang/Object;F)Z", false));
+            head.add(new JumpInsnNode(Opcodes.IFEQ, go));
+            head.add(new InsnNode(Opcodes.RETURN));
+            head.add(go);
+            m.instructions.insert(head);
+        }
+        return write(node);
+    }
+
+    private static byte[] teleporter(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (m.name.startsWith("<") || (m.access & Opcodes.ACC_STATIC) != 0) continue;
+            Type[] args = Type.getArgumentTypes(m.desc);
+            if (args.length == 0 || !args[0].getInternalName().equals("net/minecraft/entity/Entity")) continue;
+            Type back = Type.getReturnType(m.desc);
+            if (back != Type.VOID_TYPE && back != Type.BOOLEAN_TYPE) continue;
+            InsnList head = new InsnList();
+            LabelNode go = new LabelNode();
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "quiet", "()Z", false));
+            head.add(new JumpInsnNode(Opcodes.IFEQ, go));
+            if (back == Type.BOOLEAN_TYPE) {
+                head.add(new InsnNode(Opcodes.ICONST_1));
+                head.add(new InsnNode(Opcodes.IRETURN));
+            } else {
+                head.add(new InsnNode(Opcodes.RETURN));
+            }
+            head.add(go);
+            m.instructions.insert(head);
+        }
+        return write(node);
+    }
+}

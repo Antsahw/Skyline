@@ -56,6 +56,14 @@ final class Gui1710 {
         registered = true;
     }
 
+    /** Runs `job` on the render thread (before its next frame) and waits for its answer. */
+    static Object onRender(java.util.concurrent.Callable<Object> job) throws Exception {
+        register();
+        java.util.concurrent.FutureTask<Object> task = new java.util.concurrent.FutureTask<>(job);
+        TASKS.add(task);
+        return task.get(3, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
     /** `w,h,base64(zlib(RGBA, top row first))` of the window's last frame. */
     private static String read() throws Exception {
         Object game = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);

@@ -13,6 +13,7 @@ import java.util.Map;
  * FML 1.7.10's classes are obfuscated in the jar it ships and renamed while loading, so the
  * platform reaches the game by reflection, by the names they have at run time.
  */
+@cpw.mods.fml.relauncher.IFMLLoadingPlugin.SortingIndex(1001)
 public final class Horizon1710Plugin implements cpw.mods.fml.relauncher.IFMLLoadingPlugin {
     public Horizon1710Plugin() {
         String connect = System.getenv("HORIZON_REMOTE_CONNECT");
@@ -27,7 +28,7 @@ public final class Horizon1710Plugin implements cpw.mods.fml.relauncher.IFMLLoad
 
     @Override
     public String[] getASMTransformerClass() {
-        return new String[0];
+        return new String[] {"dev.horizonlab.platform1710.Transformer1710"};
     }
 
     @Override

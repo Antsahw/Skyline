@@ -129,9 +129,41 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
             }
         }
         println!("world: player {:?}, sounds {:?}", runtime.call_with("player", &[F64(10.0), F64(70.0), F64(10.0), F64(90.0), F64(0.0)]), runtime.call_with("sounds", &[]));
+        // A mod's code sees Horizon's dropped items: the One Ring burning by the player opens LOTR's own portal, which
+        // takes the player to Middle-earth (dimension 100).
+        {
+            for _ in 0..3 {
+                println!("world: items {:?}", runtime.call_with("items", &[Str("7,lotr:item.goldRing,0,1,12.5,70,10.5,1".into())]));
+                let _ = runtime.call_with("player", &[F64(10.0), F64(70.0), F64(10.0), F64(0.0), F64(0.0)]);
+                let _ = runtime.call_with("tick", &[I32(2)]);
+            }
+            println!("world: items after {:?}", runtime.call_with("items", &[Str(String::new())]));
+            let list = runtime.call_with("entities", &[]).unwrap_or_default();
+            let portal = list.split(';').find(|e| e.to_lowercase().contains("portal")).map(str::to_string);
+            println!("world: portal entity {portal:?}");
+            if let Some(p) = portal {
+                let f: Vec<&str> = p.split(',').collect();
+                let model = runtime.call_with("model", &[I32(f[0].parse().unwrap())]);
+                println!("world: portal model {:?}", model.as_ref().map(|m| (m.split('|').next().unwrap_or("").to_string(), m.len())));
+                let (x, y, z): (f64, f64, f64) = (f[2].parse().unwrap(), f[3].parse().unwrap(), f[4].parse().unwrap());
+                let mut went = String::new();
+                for _ in 0..120 {
+                    went = runtime.call_with("player", &[F64(x), F64(y), F64(z), F64(0.0), F64(0.0), I32(0)]).unwrap_or_default();
+                    if went.ends_with("|1") { break; }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+                println!("world: through the portal {went:?}");
+                assert!(went.starts_with("0.0|100|") || went.contains("|100|"), "LOTR's portal takes the player to Middle-earth");
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                let changed = runtime.call("changes").unwrap_or_default();
+                println!("world: changes in other dimensions {} e.g. {:?}", changed.split(';').filter(|e| !e.is_empty()).count(), changed.split(';').next());
+                let there = runtime.call_with("entities", &[]).unwrap_or_default();
+                println!("world: entities where the player is now {}, portal {:?}", there.split(';').filter(|e| !e.is_empty()).count(), there.split(';').find(|e| e.contains("Portal")));
+                let back = runtime.call_with("player", &[F64(10.0), F64(70.0), F64(10.0), F64(0.0), F64(0.0), I32(0)]);
+                println!("world: back to the overworld {back:?}");
+            }
+        }
         println!("world: spawnpoint {:?}", runtime.call_with("spawnpoint", &[horizon_jvm_remote::wire::Value::I32(0)]));
-        println!("world: join {:?}", runtime.call("join"));
-        { let g = runtime.call_with("gui", &[horizon_jvm_remote::wire::Value::Str("net.minecraft.client.gui.GuiMainMenu".into())]); if let Ok(t) = &g { let _ = std::fs::write("/tmp/gui.txt", t); } println!("world: gui {:?}", g.as_ref().map(|t| t.chars().take(30).collect::<String>()).map_err(|e| e.to_string())); }
         let _ = runtime.call_with("sound", &[Str("lotr:orc.say".into()), F64(12.0), F64(70.0), F64(12.0)]);
         let _ = runtime.call_with("tick", &[I32(1)]);
         println!("world: played sound {:?}", runtime.call_with("sounds", &[]));
