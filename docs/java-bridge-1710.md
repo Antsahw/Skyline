@@ -396,3 +396,9 @@ damage it took (its health back to full): a mob of theirs near the player (24 bl
 ones with a mod namespace (`lotr:orc.say`) near the player. The content now carries each mod's `sounds.json` (ids lower case,
 sound names with their namespace) and the `.ogg` files it names (LOTR 9 MB). `FORMAT` 27. Vanilla sound names
 (`mob.pig.say`) are not played: the stand-ins make their own.
+
+## Phase 37 - hidden window, biome colours, world type
+- The 1.7.10 child runs with `SDL_VIDEODRIVER=offscreen` on Linux (no window; falls back to the window on failure; `HORIZON_1710_VIDEODRIVER=window` disables).
+- Biomes of the game and of Middle-earth are reported with their grass/foliage/water/sky colours and written as `data/<mod>/worldgen/biome/b<id>.json`; the dimension's biome source uses them.
+- Each mod dimension gets a `worldgen/world_preset` (world type in create-world) selecting its level.
+- Open: One Ring in lava -> portal (needs runtime item entity + dimension travel).

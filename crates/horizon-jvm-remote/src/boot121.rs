@@ -141,6 +141,7 @@ pub fn start(config: &Fabric120) -> Result<(Runtime121, String), String> {
         read_timeout: Some(config.timeout),
         log: config.log.clone(),
         gives_up: None,
+        env: Vec::new(),
     };
     let child = child::spawn(&child_config)?;
     let mut runtime = Runtime121 {

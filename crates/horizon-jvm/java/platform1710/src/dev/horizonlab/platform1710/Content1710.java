@@ -389,13 +389,79 @@ final class Content1710 {
             }
             out.append("]}");
         }
-        out.append("],\"recipes\":");
+        out.append("],\"biomes\":");
+        try {
+            out.append(biomes());
+        } catch (Throwable t) {
+            out.append("[]");
+        }
+        out.append(",\"recipes\":");
         try {
             out.append(recipes(item, stack));
         } catch (Throwable t) {
             out.append("[]");
         }
         return out.append("}").toString();
+    }
+
+    /** The biomes of the game: id, name, climate, the class, and the colours the game gives them. */
+    private static String biomes() throws Exception {
+        Class<?> base = type("net.minecraft.world.biome.BiomeGenBase");
+        Object[] list = null;
+        for (java.lang.reflect.Field f : base.getDeclaredFields()) {
+            if (f.getType() == base.arrayType() && java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                f.setAccessible(true);
+                list = (Object[]) f.get(null);
+                break;
+            }
+        }
+        StringBuilder out = new StringBuilder("[");
+        if (list == null) return "[]";
+        Method grass = named(base, "func_150558_b", int.class, int.class, int.class);
+        Method foliage = named(base, "func_150571_c", int.class, int.class, int.class);
+        Method sky = named(base, "func_76731_a", float.class);
+        java.util.List<Object> all = new java.util.ArrayList<>(java.util.Arrays.asList(list));
+        // The biomes of the mods' own dimensions (Middle-earth keeps its biomes in the dimension's own list).
+        try {
+            Class<?> dim = type("lotr.common.LOTRDimension");
+            for (Object d : dim.getEnumConstants()) {
+                for (java.lang.reflect.Field f : dim.getDeclaredFields()) {
+                    if (f.getType().isArray() && base.isAssignableFrom(f.getType().getComponentType()) && !java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        f.setAccessible(true);
+                        Object[] own = (Object[]) f.get(d);
+                        if (own != null) all.addAll(java.util.Arrays.asList(own));
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            // no such mod
+        }
+        java.util.Set<Object> seen = new java.util.HashSet<>();
+        for (Object b : all) {
+            if (b == null || !seen.add(b)) continue;
+            try {
+                Object temp = field(b, "field_76750_F");
+                StringBuilder one = new StringBuilder();
+                one.append("{\"id\":").append(field(b, "field_76756_M"))
+                        .append(",\"name\":").append(Runtime1710.quote(String.valueOf(field(b, "field_76791_y"))))
+                        .append(",\"temp\":").append(temp).append(",\"rain\":").append(field(b, "field_76751_G"))
+                        .append(",\"class\":").append(Runtime1710.quote(b.getClass().getName()))
+                        .append(",\"water\":").append(field(b, "field_76759_H"));
+                Object g = null, fo = null, sk = null;
+                try { if (grass != null) g = grass.invoke(b, 0, 64, 0); } catch (Throwable t) { }
+                try { if (foliage != null) fo = foliage.invoke(b, 0, 64, 0); } catch (Throwable t) { }
+                try { if (sky != null) sk = sky.invoke(b, temp); } catch (Throwable t) { }
+                if (g instanceof Integer) one.append(",\"grass\":").append(g);
+                if (fo instanceof Integer) one.append(",\"foliage\":").append(fo);
+                if (sk instanceof Integer) one.append(",\"sky\":").append(sk);
+                one.append('}');
+                if (out.length() > 1) out.append(',');
+                out.append(one);
+            } catch (Throwable t) {
+                // one that does not say: left out
+            }
+        }
+        return out.append(']').toString();
     }
 
     /** `[id, meta]` of a stack, or `null`; an ore dictionary list is its first stack. */

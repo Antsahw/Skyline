@@ -221,9 +221,32 @@ impl Runtime1710 {
     }
 }
 
+/// Where the game draws: on Linux, SDL's `offscreen` driver (an OpenGL context of its own, from EGL, and no window at
+/// all, hidden or not, on X11 or Wayland). `HORIZON_1710_VIDEODRIVER` names another driver, or `window` for the game's
+/// own (hidden) window.
+fn video_env() -> Vec<(String, String)> {
+    let wanted = std::env::var("HORIZON_1710_VIDEODRIVER").unwrap_or_else(|_| if cfg!(target_os = "linux") { "offscreen".into() } else { "window".into() });
+    if wanted == "window" || wanted.is_empty() {
+        return Vec::new();
+    }
+    vec![("SDL_VIDEODRIVER".into(), wanted)]
+}
+
 /// Starts the game with the mods and waits for the platform to connect and every mod to load.
 /// Returns the runtime and its report (JSON: mods, blocks, items, biomes, entities).
 pub fn start(config: &Forge1710) -> Result<(Runtime1710, String), String> {
+    let env = video_env();
+    match start_with(config, env.clone()) {
+        // No offscreen OpenGL here (no EGL): the game's own window, hidden.
+        Err(e) if !env.is_empty() => {
+            (config.log)(&format!("1.7.10: no offscreen window ({e}); starting with the game's own, hidden"));
+            start_with(config, Vec::new())
+        }
+        other => other,
+    }
+}
+
+fn start_with(config: &Forge1710, env: Vec<(String, String)>) -> Result<(Runtime1710, String), String> {
     let launch = launch(&config.install)?;
     prepare(&config.game_dir, &launch.mods, &config.mods)?;
     let mut jvm_args = vec![
@@ -248,6 +271,7 @@ pub fn start(config: &Forge1710) -> Result<(Runtime1710, String), String> {
         read_timeout: Some(config.timeout),
         log: config.log.clone(),
         gives_up: Some(child::crash_report),
+        env,
     };
     let child = child::spawn(&child_config)?;
     let mut runtime = Runtime1710 {

@@ -1530,6 +1530,8 @@ fn biome_index(name: &str, temperature: f64, rainfall: f64) -> u16 {
 struct Biomes1710 {
     dimension: i32,
     names: Vec<String>,
+    /// The runtime's biome id to its place in `names` (after the 16 vanilla ones): the biomes of the content, with their colours.
+    own: HashMap<i32, u16>,
 }
 
 impl ModBiomeSource for Biomes1710 {
@@ -1561,7 +1563,8 @@ impl ModBiomeSource for Biomes1710 {
             let name = parts.next().unwrap_or_default();
             let temperature = parts.next().and_then(|t| t.parse().ok()).unwrap_or(0.5);
             let rainfall = parts.next().and_then(|t| t.parse().ok()).unwrap_or(0.5);
-            cell[i] = biome_index(name, temperature, rainfall);
+            let id: Option<i32> = parts.next().and_then(|t| t.parse().ok());
+            cell[i] = id.and_then(|id| self.own.get(&id).copied()).unwrap_or_else(|| biome_index(name, temperature, rainfall));
         }
         BIOME_CACHE.lock().unwrap_or_else(|e| e.into_inner()).insert(key, cell);
         cell[slot]
@@ -1573,8 +1576,14 @@ pub(in crate::game) fn biome_sources() -> Vec<(String, std::sync::Arc<dyn ModBio
     dimensions()
         .into_iter()
         .map(|(level, dimension)| {
-            let names = BIOMES.iter().map(|b| (*b).to_string()).collect();
-            (level, std::sync::Arc::new(Biomes1710 { dimension, names }) as std::sync::Arc<dyn ModBiomeSource>)
+            let mut names: Vec<String> = BIOMES.iter().map(|b| (*b).to_string()).collect();
+            let mut own = HashMap::new();
+            let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
+            for (id, biome) in mapping.as_ref().map(|m| m.biomes.clone()).unwrap_or_default() {
+                own.insert(id, names.len() as u16);
+                names.push(biome);
+            }
+            (level, std::sync::Arc::new(Biomes1710 { dimension, names, own }) as std::sync::Arc<dyn ModBiomeSource>)
         })
         .collect()
 }

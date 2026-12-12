@@ -33,6 +33,8 @@ pub struct Built {
     pub reverse: BTreeMap<String, String>,
     /// `registry name|metadata` of an item to Horizon's item id.
     pub item_ids: BTreeMap<String, String>,
+    /// The runtime's biome id to the biome of the content that has its colours (`lotr:b40`).
+    pub biomes: BTreeMap<i32, String>,
 }
 
 /// What a running game needs of a build to map blocks between Horizon's names and 1.7.10's.
@@ -44,6 +46,8 @@ pub struct Mapping {
     pub items: BTreeMap<String, String>,
     /// The dimensions the mods register: the runtime's id and name.
     pub dimensions: Vec<(i32, String)>,
+    /// The runtime's biome id to the content's biome.
+    pub biomes: BTreeMap<i32, String>,
 }
 
 impl Mapping {
@@ -68,12 +72,16 @@ impl Mapping {
             .as_array()
             .map(|a| a.iter().filter_map(|e| Some((e[0].as_i64()? as i32, e[1].as_str()?.to_string()))).collect())
             .unwrap_or_default();
-        Some(Mapping { forward, reverse, items, dimensions })
+        let biomes = v["biomes"]
+            .as_object()
+            .map(|o| o.iter().filter_map(|(k, e)| Some((k.parse().ok()?, e.as_str()?.to_string()))).collect())
+            .unwrap_or_default();
+        Some(Mapping { forward, reverse, items, dimensions, biomes })
     }
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 27;
+const FORMAT: u32 = 29;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -140,7 +148,35 @@ pub fn make(
                 Some(json!([id.parse::<i64>().ok()?, name]))
             })
             .collect();
-        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions});
+        // A world type for each dimension the mods register (Middle-earth): its generator as the overworld, in the create
+        // screen's list (a content mod's `worldgen/world_preset`).
+        if let Some(dir) = built.mods.last() {
+            let mod_ns = dir.file_name().and_then(|n| n.to_str()).unwrap_or("forge1710").to_string();
+            for entry in &dimensions {
+                let (Some(id), Some(name)) = (entry[0].as_i64(), entry[1].as_str()) else { continue };
+                if (-1..=1).contains(&id) {
+                    continue;
+                }
+                let path = clean("forge1710", name);
+                let level = format!("forge1710:{path}");
+                let preset = json!({"dimensions": {"minecraft:overworld": {
+                    "type": level,
+                    "generator": {"type": level, "settings": "minecraft:overworld", "biome_source": {"type": level}},
+                }}});
+                let at = dir.join(format!("data/{mod_ns}/worldgen/world_preset/{path}.json"));
+                if let Some(parent) = at.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(&at, preset.to_string());
+                // The button's label.
+                let lang = dir.join(format!("assets/{mod_ns}/lang/en_us.json"));
+                if let Some(mut names) = std::fs::read_to_string(&lang).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+                    names[format!("generator.{mod_ns}.{path}")] = json!(name);
+                    let _ = std::fs::write(&lang, serde_json::to_vec_pretty(&names).unwrap_or_default());
+                }
+            }
+        }
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)
@@ -850,6 +886,26 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         count += 1;
     }
     built.recipes = count;
+    // The mods' biomes: each its own, with the colours the runtime gives it, in the namespace its class is in.
+    for biome in content["biomes"].as_array().into_iter().flatten() {
+        let (Some(id), Some(class)) = (biome["id"].as_i64(), biome["class"].as_str()) else { continue };
+        let root = class.split('.').next().unwrap_or_default().to_lowercase();
+        let Some(m) = mods.get_mut(&root) else { continue };
+        let hex = |key: &str, fallback: i64| format!("#{:06x}", biome[key].as_i64().unwrap_or(fallback) & 0xff_ffff);
+        let temperature = biome["temp"].as_f64().unwrap_or(0.5);
+        let rain = biome["rain"].as_f64().unwrap_or(0.5);
+        let file = json!({
+            "attributes": {"minecraft:visual/sky_color": hex("sky", 0x78a7ff)},
+            "carvers": ["minecraft:cave"],
+            "downfall": rain,
+            "effects": {"foliage_color": hex("foliage", 0x48b518), "grass_color": hex("grass", 0x91bd59), "water_color": hex("water", 0x3f76e4)},
+            "features": [[], [], [], [], [], [], [], [], [], [], []],
+            "has_precipitation": rain > 0.0,
+            "temperature": temperature,
+        });
+        m.write(&format!("data/{root}/worldgen/biome/b{id}.json"), &file);
+        built.biomes.insert(id as i32, format!("{root}:b{id}"));
+    }
     // The mods' sounds: their `sounds.json` (the names get their namespace) and the files it names.
     for (ns, m) in mods.iter_mut() {
         let Some(text) = jars.read(&format!("assets/{ns}/sounds.json")) else { continue };

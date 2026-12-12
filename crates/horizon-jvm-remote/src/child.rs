@@ -62,6 +62,8 @@ pub struct Config {
     /// mod-loading error screen ([`crash_report`]) waits on it for good. `None`: only the
     /// child exiting or the timeout ends the wait.
     pub gives_up: Option<fn(&str) -> bool>,
+    /// Variables the child has besides this process's.
+    pub env: Vec<(String, String)>,
 }
 
 /// A ModLauncher game (Forge, NeoForge) that failed to load its mods: it saves a crash report
@@ -250,6 +252,7 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
             command.env_remove(name);
         }
     }
+    command.envs(config.env.iter().map(|(k, v)| (k, v)));
     command
         .current_dir(&config.dir)
         .env("HORIZON_REMOTE_TOKEN", &token)

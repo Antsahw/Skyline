@@ -1090,7 +1090,8 @@ final class World1710 {
                     if (out.length() > 0) out.append(';');
                     out.append(Content1710.field(biome, "field_76791_y")).append('|')
                         .append(Content1710.field(biome, "field_76750_F")).append('|')
-                        .append(Content1710.field(biome, "field_76751_G"));
+                        .append(Content1710.field(biome, "field_76751_G")).append('|')
+                        .append(Content1710.field(biome, "field_76756_M"));
                 }
             }
             return out.toString();
