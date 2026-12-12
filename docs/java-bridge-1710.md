@@ -464,3 +464,7 @@ Content format 30.
 ## Phase 49: the game's turn goes before the terrain
 
 The runtime is one stream: a chunk call held it for the whole generation, and the game's turn (their mobs, items, spawning, portals) only tries it, so a long run of chunks (view distance 12) starved the turn and no mob was ever shown. The turn now says it is waiting, and the terrain's next call (a chunk, a cell's biomes) lets it go first. `bridge.log` in the 1.7.10 cache keeps the mob and spawn lines.
+
+## Phase 50: the mods' mobs by name (`/summon`)
+
+Each living entity the runtime's `EntityList` has under a mod's prefix (`lotr.Hobbit`) is an entity type of the content (`lotr:hobbit`, a villager's look, its language name from the mod's own), so `/summon`, eggs and the command completion know it (format 31, `entities` in `mapping.json`). A mob of such a type made here is taken out and the runtime's entity of that name is made where it stood; the usual mirror then shows it.

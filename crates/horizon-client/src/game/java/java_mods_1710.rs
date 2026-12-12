@@ -385,6 +385,7 @@ impl super::Game<'_> {
         }
         // Their mobs.
         if self.world.game_time % 2 == 0 {
+            self.java1710_summoned(runtime);
             self.java1710_mobs(runtime, link);
         }
         // In a level of their own dimensions (Middle-earth), what their code changed there since Horizon had the chunk.
@@ -670,6 +671,25 @@ impl super::Game<'_> {
             if let Some(mob) = proxies.remove(&id) {
                 self.remove_mob_now(mob, true);
             }
+        }
+    }
+
+    /// A mod's mob made here (summoned, from an egg): its entity type is a stand-in, and the runtime's entity is the mob, made
+    /// where the type stands (then shown as any of theirs).
+    fn java1710_summoned(&mut self, runtime: &mut forge1710::Runtime1710) {
+        use horizon_jvm_remote::wire::Value::{F64, Str};
+        let names = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.entities.clone()).unwrap_or_default();
+        if names.is_empty() {
+            return;
+        }
+        let made: Vec<(u32, String, [f64; 3])> = self
+            .mobs
+            .iter()
+            .filter_map(|m| names.get(&m.kind.id).map(|name| (m.id, name.clone(), [m.position.x, m.position.y, m.position.z])))
+            .collect();
+        for (id, name, at) in made {
+            self.remove_mob_now(id, true);
+            let _ = runtime.call_with("spawn", &[Str(name), F64(at[0]), F64(at[1]), F64(at[2])]);
         }
     }
 

@@ -398,6 +398,12 @@ final class Content1710 {
         } catch (Throwable t) {
             out.append("[]");
         }
+        out.append(",\"entities\":");
+        try {
+            out.append(entityNames());
+        } catch (Throwable t) {
+            out.append("[]");
+        }
         out.append(",\"recipes\":");
         try {
             out.append(recipes(item, stack));
@@ -489,6 +495,24 @@ final class Content1710 {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /** The mods' living entities by the name `EntityList` has them (`lotr.Hobbit`: a mod's has its prefix and a dot). */
+    private static String entityNames() throws Exception {
+        Class<?> list = type("net.minecraft.entity.EntityList");
+        Class<?> living = type("net.minecraft.entity.EntityLivingBase");
+        java.lang.reflect.Field f = list.getDeclaredField("field_75625_b");
+        f.setAccessible(true);
+        java.util.Map<?, ?> map = (java.util.Map<?, ?>) f.get(null);
+        StringBuilder out = new StringBuilder("[");
+        for (java.util.Map.Entry<?, ?> e : map.entrySet()) {
+            String name = String.valueOf(e.getKey());
+            if (name.indexOf('.') < 0 || !(e.getValue() instanceof Class<?> c)) continue;
+            if (!living.isAssignableFrom(c) || java.lang.reflect.Modifier.isAbstract(c.getModifiers())) continue;
+            if (out.length() > 1) out.append(',');
+            out.append(Runtime1710.quote(name));
+        }
+        return out.append(']').toString();
     }
 
     /** The biomes of the game: id, name, climate, the class, and the colours the game gives them. */

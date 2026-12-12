@@ -37,6 +37,8 @@ pub struct Built {
     pub biomes: BTreeMap<i32, String>,
     /// The blocks the biome colours: block id to the tint of each tint index (`grass`, `foliage`, `#rrggbb`).
     pub tints: BTreeMap<String, Vec<String>>,
+    /// The mods' living entities: Horizon's entity type to the name the runtime spawns it by (`lotr:hobbit`, `lotr.Hobbit`).
+    pub entities: BTreeMap<String, String>,
 }
 
 /// What a running game needs of a build to map blocks between Horizon's names and 1.7.10's.
@@ -52,6 +54,8 @@ pub struct Mapping {
     pub biomes: BTreeMap<i32, String>,
     /// The blocks the biome colours (`grass`, `foliage` or `#rrggbb` for their tint index 0).
     pub tints: BTreeMap<String, Vec<String>>,
+    /// Horizon's entity type of a mod's living entity to the name the runtime spawns it by.
+    pub entities: BTreeMap<String, String>,
 }
 
 impl Mapping {
@@ -84,12 +88,16 @@ impl Mapping {
             .as_object()
             .map(|o| o.iter().filter_map(|(k, e)| Some((k.clone(), e.as_array()?.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()))).collect())
             .unwrap_or_default();
-        Some(Mapping { forward, reverse, items, dimensions, biomes, tints })
+        let entities = v["entities"]
+            .as_object()
+            .map(|o| o.iter().filter_map(|(k, e)| Some((k.clone(), e.as_str()?.to_string()))).collect())
+            .unwrap_or_default();
+        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities })
     }
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 30;
+const FORMAT: u32 = 31;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -184,7 +192,7 @@ pub fn make(
                 }
             }
         }
-        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints});
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)
@@ -955,6 +963,42 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         }
         m.write(&format!("data/{root}/worldgen/biome/{path}.json"), &file);
         built.biomes.insert(id as i32, format!("{root}:{path}"));
+    }
+    // The mods' living entities: an entity type each (a villager's look and nothing of its own: the runtime's entity is the
+    // mob, and takes the place of the type's where it is summoned or spawned), so the commands know their names.
+    for name in content["entities"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        let Some((prefix, rest)) = name.split_once('.') else { continue };
+        let ns = clean_ns(prefix);
+        let mut path = String::new();
+        let mut before_lower = false;
+        for c in rest.chars() {
+            if c.is_ascii_uppercase() {
+                if before_lower {
+                    path.push('_');
+                }
+                path.push(c.to_ascii_lowercase());
+                before_lower = false;
+            } else if c.is_ascii_alphanumeric() {
+                path.push(c);
+                before_lower = true;
+            } else {
+                path.push('_');
+                before_lower = false;
+            }
+        }
+        if path.is_empty() || !mods.contains_key(&ns) {
+            continue;
+        }
+        let id = format!("{ns}:{path}");
+        if built.entities.contains_key(&id) {
+            continue;
+        }
+        let Some(m) = mods.get_mut(&ns) else { continue };
+        let lang = m.lang(&mut jars, &ns).clone();
+        let shown = lang.get(&format!("entity.{name}.name")).cloned().unwrap_or_else(|| title(&path));
+        m.names.insert(format!("entity.{ns}.{path}"), shown);
+        m.write(&format!("data/{ns}/horizon/entity_type/{path}.json"), &json!({"template": "minecraft:villager"}));
+        built.entities.insert(id, name.to_string());
     }
     // The mods' sounds: their `sounds.json` (the names get their namespace) and the files it names.
     for (ns, m) in mods.iter_mut() {
