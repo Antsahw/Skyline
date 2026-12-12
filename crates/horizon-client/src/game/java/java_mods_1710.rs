@@ -638,6 +638,8 @@ impl super::Game<'_> {
                         m.silent = true;
                         m.health = FULL;
                         // Not shown until its own model is: no stand-in's look flashes (or stays) in it.
+                        // As a mob is made invisible for good: its flag alone is recomputed from its effects at once.
+                        m.add_effect_with("minecraft:invisibility", 1_000_000_000, 0, true, false);
                         m.invisible = true;
                     }
                     proxies.insert(id, mob);
