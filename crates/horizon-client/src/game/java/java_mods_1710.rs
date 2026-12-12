@@ -46,6 +46,8 @@ static TILES: Mutex<Option<HashMap<[i32; 3], String>>> = Mutex::new(None);
 /// Positions where the runtime has a stone standing in for one of Horizon's solid blocks (so its mobs stand on the ground).
 /// The runtime's vanilla creatures already made Horizon's own (by their ids there).
 static NATIVE: std::sync::LazyLock<Mutex<std::collections::HashSet<i32>>> = std::sync::LazyLock::new(Default::default);
+/// Where the runtime put each of their mobs (by stand-in id): the stand-in is there by the next tick.
+static MOB_TARGET: std::sync::LazyLock<Mutex<HashMap<u32, horizon_core::geometry::Vec3>>> = std::sync::LazyLock::new(Default::default);
 static GROUND: std::sync::LazyLock<Mutex<std::collections::HashSet<[i32; 3]>>> = std::sync::LazyLock::new(Default::default);
 /// The runtime's mob id to the Horizon mob standing in for it.
 /// A mob's own model: its texture (the name it was stored under as an image) and its quads, `x, y, z, u, v, nx, ny, nz`
@@ -391,6 +393,13 @@ impl super::Game<'_> {
         if self.world.game_time % 2 == 0 {
             self.java1710_summoned(runtime);
             self.java1710_mobs(runtime, link);
+        } else {
+            for (id, at) in std::mem::take(&mut *MOB_TARGET.lock().unwrap_or_else(|e| e.into_inner())) {
+                if let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) {
+                    m.previous = m.position;
+                    m.position = at;
+                }
+            }
         }
         // In a level of their own dimensions (Middle-earth), what their code changed there since Horizon had the chunk.
         if self.world.game_time % 5 == 4 {
@@ -658,8 +667,15 @@ impl super::Game<'_> {
             }
             let mut hurt = false;
             if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mine) {
+                // The runtime's answer comes every second tick: half the way now, the rest on the tick between (smooth walking).
                 m.previous = m.position;
-                m.position = at;
+                let far = (m.position.x - at.x).abs() + (m.position.z - at.z).abs() > 4.0;
+                if far || m.previous == at {
+                    m.position = at;
+                } else {
+                    m.position = Vec3::new((m.position.x + at.x) / 2.0, (m.position.y + at.y) / 2.0, (m.position.z + at.z) / 2.0);
+                    MOB_TARGET.lock().unwrap_or_else(|e| e.into_inner()).insert(mine, at);
+                }
                 m.velocity = Vec3::new(0.0, 0.0, 0.0);
                 let yaw = v[3] as f32;
                 m.yaw = yaw;
