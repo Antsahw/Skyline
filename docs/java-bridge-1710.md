@@ -381,3 +381,8 @@ The runtime samples a door's icon without its world, so the upper half (metadata
 Each lower variant now has a `<name>_up` block with the `_upper` icon and the lower's shape; the client puts it above a
 lower half (`java1710_upper`), and when a lower half turns or opens, the upper one follows. `FORMAT` 25. A door seen only
 in a generated chunk also gets the upper half of the lower half below it.
+
+## Phase 35: crops
+
+Crops (render type 6: pipeweed, flax, leek...) were drawn as the flat slab they collide with. They are now the crossing
+planes of `minecraft:block/crop` with their stage's icon, and walk-through. `FORMAT` 26.

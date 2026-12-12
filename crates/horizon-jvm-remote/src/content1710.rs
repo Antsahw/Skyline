@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 25;
+const FORMAT: u32 = 26;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -335,7 +335,9 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         let full_block = block["full"].as_bool().unwrap_or(true);
         // A cube-like block that is not a full cube has its bounds by metadata (slabs): a partial box.
         let cube = matches!(render, 0 | 31 | 62 | 72 | 76 | 77) && (full_block || render == 0);
-        let cross = render == 1;
+        // Crops (6) are two crossing pairs of planes (`block/crop`), the rest of the plants a cross.
+        let crop = render == 6;
+        let cross = render == 1 || crop;
         // Other render types (stairs, fences, panes, doors...) are drawn as the boxes they collide with,
         // when the runtime found any.
         let boxed = render != 4 && block["metas"].as_array().is_some_and(|m| m.iter().any(|e| e["boxes"].is_array()));
@@ -476,7 +478,11 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                     .collect();
                 json!({"parent": "minecraft:block/block", "textures": textures, "elements": elements})
             } else if cross {
-                json!({"parent": "minecraft:block/cross", "textures": {"cross": textures["north"]}})
+                if crop {
+                    json!({"parent": "minecraft:block/crop", "textures": {"crop": textures["north"]}})
+                } else {
+                    json!({"parent": "minecraft:block/cross", "textures": {"cross": textures["north"]}})
+                }
             } else if uniform {
                 json!({"parent": "minecraft:block/cube_all", "textures": {"all": textures["down"]}})
             } else {
