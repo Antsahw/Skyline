@@ -428,3 +428,7 @@ Verified (forge1710 test): a burning `lotr:item.goldRing` from `items` makes LOT
 
 ## Phase 42 - the 1.7.10 turn on the integrated server
 Single player runs the world on the integrated server thread, whose game has no local player (the window's player is a guest there). Every player-dependent 1.7.10 step (player sync and damage, dropped items, mod blocks near the player, generators, spawning, mobs, sounds, dimension changes) was skipped there. The turn now runs as the first placed guest, in their level (`for_player`); a mod moving the player to another dimension uses `teleport_across`.
+
+## Phase 43 - non-living entities' stand-ins
+- `entities` says whether each is living (11th field). A non-living one (a portal, a projectile) stands in as an invisible, silent bat (bats are never pushable: nothing to bump into) and is seen only through its model; no stand-in has a name tag.
+- A model that could not be read is tried again 100 ticks later instead of never; a non-living entity's model is read again every 40 ticks (a portal grows and turns).

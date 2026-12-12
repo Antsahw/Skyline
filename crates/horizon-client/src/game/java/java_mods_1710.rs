@@ -569,10 +569,12 @@ impl super::Game<'_> {
             seen.push(id);
             self.java1710_ground(runtime, link, [v[0].floor() as i32, v[1].floor() as i32, v[2].floor() as i32]);
             let at = Vec3::new(v[0], v[1], v[2]);
+            // Not a living thing (a portal, a projectile): drawn by its model only, and nothing to bump into.
+            let living = f.get(10).is_none_or(|l| *l != "0");
             let mine = match proxies.get(&id).copied() {
                 Some(mob) => mob,
                 None => {
-                    let kind = stand_in(f[1], v[6], v[7]);
+                    let kind = if living { stand_in(f[1], v[6], v[7]) } else { "minecraft:bat" };
                     let Some(mob) = self.spawn_mob_raw(kind, [v[0], v[1], v[2]], true) else {
                         continue;
                     };
@@ -580,14 +582,16 @@ impl super::Game<'_> {
                         m.no_ai = true;
                         m.silent = true;
                         m.health = FULL;
-                        m.custom_name = Some(f[1].trim_start_matches("lotr.").to_string());
+                        m.invisible = !living;
                     }
                     proxies.insert(id, mob);
                     mob
                 }
             };
-            if !WEARING.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&mine)
-                && let Some(model) = self.java1710_model(runtime, id, f[1])
+            // A thing's look changes as it goes (a portal grows and turns): read again now and then.
+            let refresh = !living && (self.world.game_time + i64::from(id)) % 40 == 0;
+            if (refresh || !WEARING.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&mine))
+                && let Some(model) = self.java1710_model(runtime, id, f[1], !living)
             {
                 if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mine) {
                     m.invisible = true;
@@ -883,10 +887,18 @@ impl super::Game<'_> {
 
     /// The model of the mob `id` (called `name`), read from the runtime once per kind: its renderer's model as a mesh and
     /// its texture as an image of this game's. None when the renderer is not one that has a model.
-    fn java1710_model(&mut self, runtime: &mut forge1710::Runtime1710, id: i32, name: &str) -> Option<Arc<MobModel>> {
+    fn java1710_model(&mut self, runtime: &mut forge1710::Runtime1710, id: i32, name: &str, fresh: bool) -> Option<Arc<MobModel>> {
         use horizon_jvm_remote::wire::Value::{I32, Str};
-        if let Some(known) = MODELS.lock().unwrap_or_else(|e| e.into_inner()).get(name) {
+        static FAILED: Mutex<Option<HashMap<String, i64>>> = Mutex::new(None);
+        let now = self.world.game_time;
+        if !fresh && let Some(known) = MODELS.lock().unwrap_or_else(|e| e.into_inner()).get(name) {
             return known.clone();
+        }
+        // One that could not be read is tried again a while later (it may not have been drawable yet).
+        if let Some(at) = FAILED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(name)
+            && now - at < 100
+        {
+            return None;
         }
         let made = (|| {
             let text = runtime.call_with("model", &[I32(id)]).ok()?;
@@ -915,7 +927,15 @@ impl super::Game<'_> {
             self.store_java_image(&serde_json::json!({"name": sprite, "width": w, "height": h, "rgba": rgba}));
             Some(Arc::new(MobModel { sprite, frames }))
         })();
-        MODELS.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string(), made.clone());
+        match &made {
+            Some(_) if !fresh => {
+                MODELS.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string(), made.clone());
+            }
+            Some(_) => {}
+            None => {
+                FAILED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(name.to_string(), now);
+            }
+        }
         made
     }
 

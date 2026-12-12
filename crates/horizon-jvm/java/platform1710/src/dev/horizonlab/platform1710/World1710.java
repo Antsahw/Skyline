@@ -905,6 +905,7 @@ final class World1710 {
                     Object v = Content1710.field(e, f);
                     out.append(',').append(String.format(java.util.Locale.ROOT, "%.2f", v == null ? 0.6 : ((Number) v).doubleValue()));
                 }
+                out.append(',').append(living.isInstance(e) ? 1 : 0);
                 out.append(';');
             }
             return out.toString();
