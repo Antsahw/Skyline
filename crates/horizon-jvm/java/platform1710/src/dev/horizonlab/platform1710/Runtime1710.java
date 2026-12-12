@@ -71,6 +71,12 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.spawnable(i(args, 0), i(args, 1), i(args, 2))};
             case "despawn":
                 return new Object[] {World1710.despawn(i(args, 0))};
+            case "sound":
+                return new Object[] {World1710.sound(String.valueOf(args[0]), d(args, 1), d(args, 2), d(args, 3))};
+            case "sounds":
+                return new Object[] {World1710.sounds()};
+            case "player":
+                return new Object[] {World1710.player(d(args, 0), d(args, 1), d(args, 2), (float) d(args, 3), (float) d(args, 4))};
             case "model":
                 return new Object[] {World1710.model(i(args, 0))};
             case "texture":

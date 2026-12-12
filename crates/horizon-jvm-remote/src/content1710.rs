@@ -73,7 +73,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 26;
+const FORMAT: u32 = 27;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -850,6 +850,41 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         count += 1;
     }
     built.recipes = count;
+    // The mods' sounds: their `sounds.json` (the names get their namespace) and the files it names.
+    for (ns, m) in mods.iter_mut() {
+        let Some(text) = jars.read(&format!("assets/{ns}/sounds.json")) else { continue };
+        let Ok(raw) = serde_json::from_slice::<Value>(&text) else { continue };
+        // Ids are lower case here.
+        let mut events = json!({});
+        for (event, body) in raw.as_object().into_iter().flatten() {
+            events[event.to_lowercase()] = body.clone();
+        }
+        let mut names: Vec<String> = Vec::new();
+        for event in events.as_object_mut().into_iter().flat_map(|e| e.values_mut()) {
+            for sound in event["sounds"].as_array_mut().into_iter().flatten() {
+                let name = sound.as_str().map(str::to_string).or_else(|| sound["name"].as_str().map(str::to_string));
+                let Some(name) = name else { continue };
+                let name = name.to_lowercase();
+                let (sound_ns, path) = name.split_once(':').unwrap_or((ns.as_str(), name.as_str()));
+                names.push(format!("{sound_ns}/{path}"));
+                let full = json!(format!("{sound_ns}:{path}"));
+                if sound.is_string() {
+                    *sound = full;
+                } else {
+                    sound["name"] = full;
+                }
+            }
+        }
+        m.write(&format!("assets/{ns}/sounds.json"), &events);
+        names.sort();
+        names.dedup();
+        for name in names {
+            let (sound_ns, path) = name.split_once('/').unwrap_or((ns.as_str(), name.as_str()));
+            if let Some(bytes) = jars.read(&format!("assets/{sound_ns}/sounds/{path}.ogg")) {
+                m.files.insert(format!("assets/{sound_ns}/sounds/{path}.ogg"), bytes);
+            }
+        }
+    }
     for (ns, m) in mods {
         let dir = out.join(&ns);
         let _ = std::fs::remove_dir_all(&dir);

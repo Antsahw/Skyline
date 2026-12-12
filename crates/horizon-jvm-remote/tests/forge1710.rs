@@ -128,6 +128,10 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
                 println!("world: cow gone {}", !runtime.call_with("entities", &[]).unwrap_or_default().contains(&format!("{id},")));
             }
         }
+        println!("world: player {:?}, sounds {:?}", runtime.call_with("player", &[F64(10.0), F64(70.0), F64(10.0), F64(90.0), F64(0.0)]), runtime.call_with("sounds", &[]));
+        let _ = runtime.call_with("sound", &[Str("lotr:orc.say".into()), F64(12.0), F64(70.0), F64(12.0)]);
+        let _ = runtime.call_with("tick", &[I32(1)]);
+        println!("world: played sound {:?}", runtime.call_with("sounds", &[]));
         // A pig killed in the runtime: its drops are items lying in the world.
         if let Ok(pig) = runtime.call_with("spawn", &[Str("Pig".into()), F64(12.5), F64(66.0), F64(12.5)]) {
             if let Ok(id) = pig.parse::<i32>() {
@@ -149,6 +153,7 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
                 }
                 let _ = runtime.call_with("tick", &[I32(2)]);
                 println!("world: pig drops {:?}", runtime.call_with("drops", &[]));
+                println!("world: pig sounds {:?}", runtime.call_with("sounds", &[]));
             }
         }
         let facts: serde_json::Value = serde_json::from_str(&content).unwrap();

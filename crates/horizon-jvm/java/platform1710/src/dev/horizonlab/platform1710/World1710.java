@@ -156,6 +156,7 @@ final class World1710 {
             channelField.setAccessible(true);
             channelField.set(connection, channel);
             outbound = channel;
+            listen();
             Class<?> dispatcher = type("cpw.mods.fml.common.network.handshake.NetworkDispatcher");
             Constructor<?> dc = dispatcher.getDeclaredConstructor(network);
             dc.setAccessible(true);
@@ -977,27 +978,103 @@ final class World1710 {
         });
     }
 
-    static String chat() throws Exception {
+    /** Plays a sound in the runtime's world (what a mod's code does with `playSoundEffect`). */
+    static String sound(String name, double x, double y, double z) throws Exception {
         init();
+        return (String) onServer(() -> {
+            Content1710.named(type("net.minecraft.world.World"), "func_72908_a", double.class, double.class, double.class, String.class, float.class, float.class)
+                    .invoke(world, x, y, z, name, 1f, 1f);
+            return "true";
+        });
+    }
+
+    /** Hears every sound the world plays (an IWorldAccess), where the player is or not. */
+    private static void listen() {
+        try {
+            Class<?> access = type("net.minecraft.world.IWorldAccess");
+            Object ear = java.lang.reflect.Proxy.newProxyInstance(access.getClassLoader(), new Class<?>[] {access}, (proxy, method, args) -> {
+                if (method.getName().equals("func_72704_a") && args != null && args.length == 6 && args[0] instanceof String) {
+                    synchronized (soundLog) {
+                        if (soundLog.length() < 8000) {
+                            soundLog.append(String.format(java.util.Locale.ROOT, "%s,%.1f,%.1f,%.1f,%.2f,%.2f;", args[0],
+                                    ((Number) args[1]).doubleValue(), ((Number) args[2]).doubleValue(), ((Number) args[3]).doubleValue(),
+                                    ((Number) args[4]).doubleValue(), ((Number) args[5]).doubleValue()));
+                        }
+                    }
+                }
+                return null;
+            });
+            Content1710.named(type("net.minecraft.world.World"), "func_72954_a", access).invoke(world, ear);
+        } catch (Throwable t) {
+            System.err.println("1.7.10 runtime: sounds are not heard: " + t);
+        }
+    }
+
+    private static final StringBuilder chatLog = new StringBuilder();
+    private static final StringBuilder soundLog = new StringBuilder();
+
+    /** Reads what the runtime sent its player: chat lines and sounds. */
+    private static void drain() {
         io.netty.channel.embedded.EmbeddedChannel channel = outbound;
-        if (channel == null) return "";
-        StringBuilder out = new StringBuilder();
+        if (channel == null) return;
         synchronized (channel) {
             Object packet;
             while ((packet = channel.readOutbound()) != null) {
-                if (!packet.getClass().getSimpleName().equals("S02PacketChat")) continue;
+                String kind = packet.getClass().getSimpleName();
                 try {
-                    Object component = Content1710.field(packet, "field_148919_a");
-                    Object text = Content1710.named(component.getClass(), "func_150260_c").invoke(component);
-                    if (text != null && !String.valueOf(text).isEmpty()) {
-                        if (out.length() > 0) out.append('\n');
-                        out.append(String.valueOf(text).replaceAll("\u00a7.", ""));
+                    if (kind.equals("S02PacketChat")) {
+                        Object component = Content1710.field(packet, "field_148919_a");
+                        Object text = Content1710.named(component.getClass(), "func_150260_c").invoke(component);
+                        if (text != null && !String.valueOf(text).isEmpty()) {
+                            if (chatLog.length() > 0) chatLog.append('\n');
+                            chatLog.append(String.valueOf(text).replaceAll("\u00a7.", ""));
+                        }
                     }
                 } catch (Throwable ignored) {
                 }
             }
         }
-        return out.toString();
+    }
+
+    static String chat() throws Exception {
+        init();
+        drain();
+        String lines = chatLog.toString();
+        chatLog.setLength(0);
+        return lines;
+    }
+
+    /** The sounds the runtime played near its player since the last call: `name,x,y,z,volume,pitch;`. */
+    static String sounds() throws Exception {
+        init();
+        synchronized (soundLog) {
+            String lines = soundLog.toString();
+            soundLog.setLength(0);
+            return lines;
+        }
+    }
+
+    /**
+     * Puts the runtime's player where Horizon's is (the mods' mobs go for it, and what is played near it reaches it) and
+     * gives back the damage it took since (its health back to full).
+     */
+    static String player(double x, double y, double z, float yaw, float pitch) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            if (player == null) return "0";
+            Class<?> living = type("net.minecraft.entity.EntityLivingBase");
+            double hp = ((Number) Content1710.named(living, "func_110143_aJ").invoke(player)).doubleValue();
+            Content1710.named(type("net.minecraft.entity.Entity"), "func_70012_b", double.class, double.class, double.class, float.class, float.class)
+                    .invoke(player, x, y, z, yaw, pitch);
+            Content1710.named(living, "func_70606_j", float.class).invoke(player, 20f);
+            Object fall = Content1710.field(player, "field_70143_R");
+            if (fall instanceof Float) {
+                java.lang.reflect.Field f = type("net.minecraft.entity.Entity").getDeclaredField("field_70143_R");
+                f.setAccessible(true);
+                f.setFloat(player, 0f);
+            }
+            return String.format(java.util.Locale.ROOT, "%.1f", Math.max(0, 20 - hp));
+        });
     }
 
     static String biomes(int dim, int qx, int qz) throws Exception {

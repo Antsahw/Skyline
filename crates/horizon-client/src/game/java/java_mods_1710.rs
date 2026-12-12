@@ -283,6 +283,10 @@ impl super::Game<'_> {
         if self.world.game_time % 100 == 53 {
             self.java1710_tiles(runtime);
         }
+        // Their world's player where Horizon's is: their mobs go for it, and the sounds near it are heard.
+        if self.world.game_time % 5 == 2 {
+            self.java1710_player(runtime);
+        }
         // What their code said to the player (a probe's reading, a trader's words): the game's chat.
         if self.world.game_time % 5 == 1
             && let Ok(said) = runtime.call_with("chat", &[])
@@ -670,6 +674,57 @@ impl super::Game<'_> {
                 return;
             }
             roll -= weight;
+        }
+    }
+
+    /// The runtime's player takes Horizon's place and look; what its mobs did to it hurts Horizon's, and the sounds their code
+    /// played near it (the mods' own) are played here.
+    fn java1710_player(&mut self, runtime: &mut forge1710::Runtime1710) {
+        use horizon_jvm_remote::wire::Value::F64;
+        let Some(([x, y, z], yaw, pitch)) = self.player.as_ref().map(|p| ([p.position.x, p.position.y, p.position.z], self.yaw, self.pitch)) else {
+            return;
+        };
+        let near_mob = {
+            let proxies = PROXIES.lock().unwrap_or_else(|e| e.into_inner());
+            self.mobs.iter().any(|m| proxies.values().any(|id| *id == m.id) && (m.position.x - x).abs() < 24.0 && (m.position.z - z).abs() < 24.0)
+        };
+        if let Ok(taken) = runtime.call_with("player", &[F64(x), F64(y), F64(z), F64(f64::from(yaw)), F64(f64::from(pitch))])
+            && let Ok(damage) = taken.parse::<f32>()
+            && damage > 0.0
+            && near_mob
+        {
+            self.hurt_player_by("minecraft:mob_attack", damage);
+        }
+        let Ok(heard) = runtime.call_with("sounds", &[]) else {
+            return;
+        };
+        let dimension = self.dim.id();
+        for entry in heard.split(';').filter(|e| !e.is_empty()) {
+            let f: Vec<&str> = entry.split(',').collect();
+            let [name, sx, sy, sz, volume, pitch] = f[..] else {
+                continue;
+            };
+            // The mods' own sounds only: the vanilla ones are Horizon's to play (a stand-in makes them itself).
+            if !name.contains(':') || name.starts_with("minecraft:") {
+                continue;
+            }
+            let (Ok(sx), Ok(sy), Ok(sz), Ok(volume), Ok(pitch)) = (sx.parse::<f64>(), sy.parse::<f64>(), sz.parse::<f64>(), volume.parse::<f32>(), pitch.parse::<f32>()) else {
+                continue;
+            };
+            if (sx - x).abs() > 48.0 || (sz - z).abs() > 48.0 {
+                continue;
+            }
+            self.creatures.lan_sounds.push(super::creatures::NativeSound {
+                dimension,
+                sound: name.to_lowercase(),
+                at: [sx, sy, sz],
+                source: 6,
+                volume,
+                pitch,
+                seed: self.lan.as_ref().map_or(0, |h| h.hub.next_sound_seed()),
+                except: None,
+                entity: None,
+            });
         }
     }
 

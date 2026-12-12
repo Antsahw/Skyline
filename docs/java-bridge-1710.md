@@ -386,3 +386,13 @@ in a generated chunk also gets the upper half of the lower half below it.
 
 Crops (render type 6: pipeweed, flax, leek...) were drawn as the flat slab they collide with. They are now the crossing
 planes of `minecraft:block/crop` with their stage's icon, and walk-through. `FORMAT` 26.
+
+## Phase 36: their player where Horizon's is, hurt, and their sounds
+
+The runtime's player was never moved: the mods' mobs went for a player at the world's spawn, and nothing of what they did
+reached Horizon's player. `World1710.player` now puts it at Horizon's position and look every 5 ticks, and gives back the
+damage it took (its health back to full): a mob of theirs near the player (24 blocks) hurts the real player
+(`mob_attack`). Their sounds: an `IWorldAccess` hears everything the world plays (`sounds`), and the client plays the
+ones with a mod namespace (`lotr:orc.say`) near the player. The content now carries each mod's `sounds.json` (ids lower case,
+sound names with their namespace) and the `.ogg` files it names (LOTR 9 MB). `FORMAT` 27. Vanilla sound names
+(`mob.pig.say`) are not played: the stand-ins make their own.
