@@ -986,7 +986,7 @@ impl super::Game<'_> {
                 let at = horizon_core::position::BlockPos::new(x, y, z);
                 let joins = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| {
                     let n = &self.res.facts().get(want).name;
-                    m.joins.contains_key(&**n)
+                    join_kind(n, &m.joins).is_some()
                 });
                 if bed_of(now).is_some() {
                     NATIVE_BEDS.lock().unwrap_or_else(|e| e.into_inner()).push(([x, y, z], want));
@@ -1400,23 +1400,28 @@ impl super::Game<'_> {
         let Some(p) = self.player.as_ref().map(|p| [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32]) else {
             return;
         };
-        // The food on the plates: it falls off (and is picked up) when the plate is broken, and goes when it was eaten.
-        let tracked: Vec<([i32; 3], u32)> =
-            PLATES.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|((d, _), _)| *d == dim).map(|((_, at), id)| (*at, *id)).collect();
-        for (at, id) in tracked {
+        // The food on the plates (shown lying on them, as in an item frame): it drops when the plate is broken, and goes
+        // when it was eaten.
+        let tracked: Vec<([i32; 3], u32, horizon_items::items::ItemStack)> = PLATES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|((d, _), _)| *d == dim)
+            .map(|((_, at), (id, stack))| (*at, *id, stack.clone()))
+            .collect();
+        for (at, id, stack) in tracked {
             if !self.world.loaded(at[0], at[2]) || (at[0] - p[0]).abs() > 24 || (at[2] - p[2]).abs() > 24 {
                 continue;
             }
             let here = self.res.facts().get(self.world.block(at[0], at[1], at[2])).name.clone();
-            if !here.contains("plate") {
-                if let Some(item) = self.dropped_item_mut(id) {
-                    item.pickup_delay = 10;
-                    item.age = 0;
+            let gone = !here.contains("plate");
+            let eaten = !gone && runtime.call_with("contents", &[I32(dim), I32(at[0]), I32(at[1]), I32(at[2])]).is_ok_and(|l| l.trim().is_empty());
+            if gone || eaten {
+                if self.others.iter().any(|o| o.id == id) {
+                    self.kill_target(super::commands::Target::Other(id));
                 }
-                PLATES.lock().unwrap_or_else(|e| e.into_inner()).remove(&(dim, at));
-            } else if runtime.call_with("contents", &[I32(dim), I32(at[0]), I32(at[1]), I32(at[2])]).is_ok_and(|l| l.trim().is_empty()) {
-                if let Some(i) = self.dropped.iter().position(|d| d.id == id) {
-                    self.remove_dropped(i);
+                if gone {
+                    let _ = self.spawn_item_own(stack, [f64::from(at[0]) + 0.5, f64::from(at[1]) + 0.2, f64::from(at[2]) + 0.5], 10);
                 }
                 PLATES.lock().unwrap_or_else(|e| e.into_inner()).remove(&(dim, at));
             }
@@ -1450,13 +1455,22 @@ impl super::Game<'_> {
                 {
                     let here = self.res.facts().get(self.world.block(at[0], at[1], at[2])).name.clone();
                     if here.contains("plate") {
-                        // The food lies on the plate: an item that nobody picks up and that does not go away.
-                        if let Some((id, _)) = self.spawn_item_own(stack, [f64::from(at[0]) + 0.5, f64::from(at[1]) + 0.2, f64::from(at[2]) + 0.5], 32767) {
-                            if let Some(item) = self.dropped_item_mut(id) {
-                                item.age = -32768;
-                                item.velocity = Vec3::new(0.0, 0.0, 0.0);
-                            }
-                            PLATES.lock().unwrap_or_else(|e| e.into_inner()).insert((dim, at), id);
+                        // The food lies flat on the plate: an item display (as an item frame shows its item), not an item.
+                        let centre = Vec3::new(f64::from(at[0]) + 0.5, f64::from(at[1]) + 0.14, f64::from(at[2]) + 0.5);
+                        let near = |o: &Vec3| (o.x - centre.x).abs() < 0.05 && (o.y - centre.y).abs() < 0.05 && (o.z - centre.z).abs() < 0.05;
+                        let shown = self.others.iter().find(|o| o.kind == "minecraft:item_display" && near(&o.position)).map(|o| o.id);
+                        let id = shown.or_else(|| {
+                            let snbt = format!(
+                                "{{id:\"minecraft:item_display\",Pos:[{}d,{}d,{}d],item:{{id:\"{}\",count:1}},item_display:\"fixed\",\
+                                 transformation:{{left_rotation:[-0.70710677f,0f,0f,0.70710677f],right_rotation:[0f,0f,0f,1f],translation:[0f,0f,0f],scale:[0.5f,0.5f,0.5f]}}}}",
+                                centre.x, centre.y, centre.z, stack.item
+                            );
+                            let (tag, _) = horizon_core::nbt::parse_snbt(&snbt).ok()?;
+                            self.spawn_entity_from_nbt(tag)?;
+                            self.others.iter().find(|o| o.kind == "minecraft:item_display" && near(&o.position)).map(|o| o.id)
+                        });
+                        if let Some(id) = id {
+                            PLATES.lock().unwrap_or_else(|e| e.into_inner()).insert((dim, at), (id, stack));
                         }
                     } else {
                         self.fill_block_slot(at, slot, stack);
@@ -1963,7 +1977,7 @@ impl super::Game<'_> {
 static NATIVE_BEDS: Mutex<Vec<([i32; 3], BlockStateId)>> = Mutex::new(Vec::new());
 
 /// The food lying on the mods' plates: (dimension, plate) to its item.
-static PLATES: std::sync::LazyLock<Mutex<HashMap<(i32, [i32; 3]), u32>>> = std::sync::LazyLock::new(Default::default);
+static PLATES: std::sync::LazyLock<Mutex<HashMap<(i32, [i32; 3]), (u32, horizon_items::items::ItemStack)>>> = std::sync::LazyLock::new(Default::default);
 
 /// Whether a screen of the 1.7.10 client (LOTR's menu, map) is the one shown.
 static CLIENT_GUI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -2229,6 +2243,28 @@ fn vanilla_props(block: &str, plain: &str, meta: i64) -> Option<(String, Vec<(&'
     None
 }
 
+/// What a block joins as (`fence`, `wall`, `pane`, `cable`): a mod's connecting block by the mapping, a vanilla one by its
+/// name (true: vanilla's, whose sides are its own properties).
+fn join_kind(name: &str, joins: &std::collections::BTreeMap<String, String>) -> Option<(String, bool)> {
+    if let Some(kind) = joins.get(name) {
+        return Some((kind.clone(), false));
+    }
+    let plain = name.strip_prefix("minecraft:").unwrap_or(name);
+    if name.contains(':') && !name.starts_with("minecraft:") {
+        return None;
+    }
+    let kind = if plain.ends_with("_fence") {
+        "fence"
+    } else if plain.ends_with("_wall") && !plain.ends_with("_sign") {
+        "wall"
+    } else if plain.ends_with("_pane") || plain == "iron_bars" {
+        "pane"
+    } else {
+        return None;
+    };
+    Some((kind.to_string(), true))
+}
+
 /// A bed of a mod's (`name|meta`) as its native bed: the block and its state's properties.
 fn bed_of(key: &str) -> Option<(String, &'static str, &'static str)> {
     let (name, meta) = key.rsplit_once('|')?;
@@ -2473,7 +2509,7 @@ impl ModChunkGenerator for Dimension1710 {
             let m = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
             m.as_ref().map(|m| (m.joins.clone(), m.solids.clone())).unwrap_or_default()
         };
-        let any_joins = blocks.iter().any(|b| joins.contains_key(b));
+        let any_joins = blocks.iter().any(|b| join_kind(b, &joins).is_some());
         let height = chunk.height().max(0) as usize;
         let mut grid: Vec<u16> = if any_joins { vec![0; 16 * 16 * height] } else { Vec::new() };
         let cell = |x: i32, y: i32, z: i32| ((y as usize * 16 + z as usize) * 16 + x as usize);
@@ -2534,7 +2570,7 @@ impl ModChunkGenerator for Dimension1710 {
                         if (x != 0 && x != 15 && z != 0 && z != 15) || grid[cell(x, y, z)] == 0 {
                             continue;
                         }
-                        let Some(kind) = joins.get(&blocks[grid[cell(x, y, z)] as usize - 1]) else { continue };
+                        let Some(kind) = join_kind(&blocks[grid[cell(x, y, z)] as usize - 1], &joins) else { continue };
                         let _ = kind;
                         for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
                             let (nx, nz) = (x + dx, z + dz);
@@ -2581,9 +2617,14 @@ impl ModChunkGenerator for Dimension1710 {
                             continue;
                         }
                         let name = &blocks[here - 1];
-                        let Some(kind) = joins.get(name) else { continue };
+                        let Some((kind, vanilla)) = join_kind(name, &joins) else { continue };
                         let mut props: Vec<(&str, &str)> = Vec::new();
+                        // A vanilla fence, wall or pane joins sideways only; a wall's side is low.
+                        let joined = if vanilla && kind == "wall" { "low" } else { "true" };
                         for (side, dx, dy, dz) in SIDES {
+                            if vanilla && dy != 0 {
+                                continue;
+                            }
                             let (nx, ny, nz) = (x + dx, y + dy, z + dz);
                             if !(0..height as i32).contains(&ny) {
                                 continue;
@@ -2601,8 +2642,8 @@ impl ModChunkGenerator for Dimension1710 {
                             };
                             let solid = solids.contains(n)
                                 || ((n.starts_with("minecraft:") || !n.contains(':')) && ["planks", "log", "stone", "dirt", "sand", "grass_block", "cobble", "brick"].iter().any(|w| n.contains(w)));
-                            if n == name || joins.get(n) == Some(kind) || (kind != "cable" && solid) {
-                                props.push((side, "true"));
+                            if n == name || join_kind(n, &joins).is_some_and(|(k, _)| k == kind) || (kind != "cable" && solid) {
+                                props.push((side, joined));
                             }
                         }
                         if !props.is_empty() {

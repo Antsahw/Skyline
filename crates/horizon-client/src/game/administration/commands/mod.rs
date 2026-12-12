@@ -50,7 +50,7 @@ pub(super) type R<T> = Result<T, CommandError>;
 
 /// An entity a selector found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Target {
+pub(in crate::game) enum Target {
     /// The player in place: the host's, or the guest whose turn it is.
     Player,
     /// Another player of a hosted world or server: a guest by connection
@@ -2079,7 +2079,7 @@ impl Game<'_> {
     fn cmd_weather(&mut self, ctx: &Context) -> R<i32> {
         horizon_gameplay::commands::weather::weather(self, ctx)
     }
-    pub(super) fn kill_target(&mut self, t: Target) {
+    pub(in crate::game) fn kill_target(&mut self, t: Target) {
         // An entity in another level is killed in the level that holds it.
         let _ = self.in_target_level(t, |g| g.kill_target_in_level(t));
     }

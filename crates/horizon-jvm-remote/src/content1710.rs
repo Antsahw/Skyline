@@ -124,7 +124,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 36;
+const FORMAT: u32 = 37;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -643,7 +643,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             };
             let model = if let Some(stem) = stem {
                 // What LOTR's own renderer draws (read from its tessellator): the stem as two crossed planes half a block
-                // high, and three petals (half a block square, flat, at a quarter of the height) turned 0 and +-60 degrees.
+                // high, and three petals (half a block square, flat, at a quarter of the height) turned 0 and +-120 degrees (a leaf in each third).
                 let petal = |angle: f64, y: f64| {
                     let mut e = json!({"from": [4.0, y, 4.0], "to": [12.0, y, 12.0], "faces": {
                         "up": {"uv": [0, 0, 16, 16], "texture": "#petal", "tintindex": 0},
@@ -661,7 +661,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                             "south": {"uv": [0, 0, 16, 16], "texture": "#stem", "tintindex": 0}}})
                 };
                 json!({"parent": "minecraft:block/block", "textures": {"petal": textures["north"], "stem": stem, "particle": textures["north"]},
-                    "elements": [blade(45.0), blade(-45.0), petal(0.0, 4.0), petal(60.0, 4.04), petal(120.0, 4.08)]})
+                    "elements": [blade(45.0), blade(-45.0), petal(0.0, 4.0), petal(120.0, 4.04), petal(-120.0, 4.08)]})
             } else if let Some(g) = gate {
                 let open = g & 4 != 0;
                 json!({"parent": if open { "minecraft:block/template_fence_gate_open" } else { "minecraft:block/template_fence_gate" },
@@ -679,10 +679,19 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                     }
                     // A bed's top is drawn turned by the way it lies (BlockBed's renderer): the head's end is its far
                     // side, the foot's the near one.
+                    // As 1.7.10's RenderBlocks.renderBlockBed lays it (read from its tessellator: a turn and a mirror), the
+                    // same for the head and the foot of a direction.
                     if render == 14 && k == "up" {
-                        let head = meta_n & 8 != 0;
-                        let turn = [180, 270, 0, 90][(meta_n & 3) as usize] + if head { 0 } else { 180 };
-                        face["rotation"] = json!(turn % 360);
+                        let (turn, uv) = match meta_n & 3 {
+                            0 => (90, [0, 16, 16, 0]),
+                            1 => (0, [16, 0, 0, 16]),
+                            2 => (90, [16, 0, 0, 16]),
+                            _ => (0, [0, 16, 16, 0]),
+                        };
+                        face["uv"] = json!(uv);
+                        if turn != 0 {
+                            face["rotation"] = json!(turn);
+                        }
                     }
                     faces.insert(k.into(), face);
                 }
