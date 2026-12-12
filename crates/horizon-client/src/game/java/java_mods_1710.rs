@@ -223,10 +223,22 @@ impl super::Game<'_> {
     /// mods' blocks near the player is told to the runtime, the runtime's ticks run, and what its
     /// code changed comes back as Horizon's blocks.
     pub(in crate::game) fn tick_java1710(&mut self) {
-        use horizon_jvm_remote::wire::Value::I32;
         if self.remote.is_some() {
             return;
         }
+        // A server (single player's integrated one too) has no player of its own: its players are guests. The turn is
+        // the first player's, in their level, with their state in place (where they stand, their items, their level).
+        if self.player.is_none()
+            && let Some(conn) = self.lan.as_ref().and_then(|h| h.hub.guests.iter().find(|g| g.placed).map(|g| g.conn))
+        {
+            let _ = self.for_player(super::commands::Target::Guest(conn), |game| game.tick_java1710_turn());
+            return;
+        }
+        self.tick_java1710_turn();
+    }
+
+    fn tick_java1710_turn(&mut self) {
+        use horizon_jvm_remote::wire::Value::I32;
         let Ok(mut guard) = RUNTIME.try_lock() else {
             return;
         };
@@ -820,7 +832,17 @@ impl super::Game<'_> {
                 let level = if to == 0 { Some("minecraft:overworld".to_string()) } else { dimensions().into_iter().find(|(_, d)| *d == to).map(|(l, _)| l) };
                 match level {
                     Some(level) => {
-                        self.run_command_quietly(&format!("execute in {level} run tp @s {tx} {ty} {tz}"));
+                        let to = super::Dim::from_id(&level);
+                        let target = super::commands::Target::Player;
+                        let moved = if to == self.dim {
+                            self.teleport_to_in_level(target, [tx, ty, tz], None, [false; 3], false);
+                            Ok(true)
+                        } else {
+                            self.teleport_across(target, to, [tx, ty, tz], None, false, crate::game::vehicle_teleport::TeleportMotion::Stop)
+                        };
+                        if let Err(e) = moved {
+                            log::warn!("1.7.10 mods: the move into {level} failed: {e:?}");
+                        }
                     }
                     None => log::warn!("1.7.10 mods: the player went to their dimension {to}, which Horizon has no level for"),
                 }

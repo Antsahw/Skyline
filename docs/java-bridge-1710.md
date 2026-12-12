@@ -425,3 +425,6 @@ Phase 40's hardcoded One Ring portal is removed. The bridge now lets the mods' o
 - Dimensions follow both ways (`player` with a dimension): a mod moving the player (a portal) moves Horizon's player to that level; Horizon's player changing level moves the runtime's player (vanilla `Teleporter` is silenced by the transformer during that move).
 - Block changes in the mods' own dimensions, in chunks Horizon already has, come back (`changes`).
 Verified (forge1710 test): a burning `lotr:item.goldRing` from `items` makes LOTR spawn `lotr.Portal` (its model read through its renderer, `lotr:misc/portal.png`); standing in it, LOTR's tick handler takes the player to dimension 100 and builds its arrival portal there; going back to dim 0 is quiet.
+
+## Phase 42 - the 1.7.10 turn on the integrated server
+Single player runs the world on the integrated server thread, whose game has no local player (the window's player is a guest there). Every player-dependent 1.7.10 step (player sync and damage, dropped items, mod blocks near the player, generators, spawning, mobs, sounds, dimension changes) was skipped there. The turn now runs as the first placed guest, in their level (`for_player`); a mod moving the player to another dimension uses `teleport_across`.
