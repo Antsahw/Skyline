@@ -774,7 +774,13 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             }
             let mut item_model = json!({"type": "minecraft:model", "model": format!("{ns}:{}/{path}", if cross || torch { "item" } else { "block" })});
             // A block the game colours has its item coloured (by the block's `getRenderColor`).
-            if let Some(colour) = block["itemColor"].as_i64().filter(|_| tint.is_some() && connect.is_none() && partial.is_none() && !torch) {
+            // (Without a colour of its own, a grass or foliage item gets the plains' green, not grey.)
+            let default_colour = tint.as_deref().and_then(|t| match t {
+                "grass" => Some(0x7CBD6B),
+                "foliage" => Some(0x48B518),
+                hex => i64::from_str_radix(hex.trim_start_matches('#'), 16).ok(),
+            });
+            if let Some(colour) = block["itemColor"].as_i64().or(default_colour).filter(|_| tint.is_some() && connect.is_none() && partial.is_none() && !torch) {
                 item_model["tints"] = json!([{"type": "minecraft:constant", "value": colour & 0xffffff}]);
             }
             m.write(&format!("assets/{ns}/items/{path}.json"), &json!({"model": item_model}));

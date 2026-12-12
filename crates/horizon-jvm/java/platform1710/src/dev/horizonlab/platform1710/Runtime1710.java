@@ -120,6 +120,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.chat()};
             case "biomes":
                 return new Object[] {World1710.biomes(i(args, 0), i(args, 1), i(args, 2))};
+            case "blocksAt":
+                return new Object[] {World1710.blocksAt(i(args, 0), String.valueOf(args[1]))};
             case "generate":
                 return new Object[] {World1710.generate(i(args, 0), i(args, 1))};
             case "setSlot":

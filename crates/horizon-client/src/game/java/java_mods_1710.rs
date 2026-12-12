@@ -2325,6 +2325,52 @@ impl ModChunkGenerator for Dimension1710 {
         }
         // Connecting blocks (fences, walls, panes) join their neighbours in this chunk: generated terrain gets no
         // neighbour updates, so they are told here. (The chunk's edge waits for a neighbour's update.)
+        // The edge: what is across it is the runtime's (its chunk is loaded, as this one's ring was).
+        let mut across: HashMap<(i32, i32, i32), String> = HashMap::new();
+        if any_joins {
+            let mut asked: Vec<(i32, i32, i32)> = Vec::new();
+            for y in 0..height as i32 {
+                for z in 0..16 {
+                    for x in 0..16 {
+                        if (x != 0 && x != 15 && z != 0 && z != 15) || grid[cell(x, y, z)] == 0 {
+                            continue;
+                        }
+                        let Some(kind) = joins.get(&blocks[grid[cell(x, y, z)] as usize - 1]) else { continue };
+                        let _ = kind;
+                        for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                            let (nx, nz) = (x + dx, z + dz);
+                            if !(0..16).contains(&nx) || !(0..16).contains(&nz) {
+                                asked.push((pos.x * 16 + nx, min_y + y, pos.z * 16 + nz));
+                            }
+                        }
+                    }
+                }
+            }
+            asked.sort_unstable();
+            asked.dedup();
+            if !asked.is_empty() {
+                let list = asked.iter().map(|(x, y, z)| format!("{x},{y},{z}")).collect::<Vec<_>>().join(";");
+                let said = {
+                    let mut guard = lock_for_terrain();
+                    guard.as_mut().and_then(|r| r.call_with("blocksAt", &[I32(self.dimension), horizon_jvm_remote::wire::Value::Str(list)]).ok())
+                };
+                if let Some(said) = said {
+                    for (at, key) in asked.iter().zip(said.split(';')) {
+                        if key.is_empty() {
+                            continue;
+                        }
+                        let name = match reverse.get(key) {
+                            Some(modded) => modded.clone(),
+                            None => match key.rsplit_once('|') {
+                                Some((n, m)) if n.starts_with("minecraft:") => vanilla_block(n, m.parse().unwrap_or(0)),
+                                _ => continue,
+                            },
+                        };
+                        across.insert(*at, name);
+                    }
+                }
+            }
+        }
         if any_joins {
             const SIDES: [(&str, i32, i32, i32); 6] =
                 [("north", 0, 0, -1), ("east", 1, 0, 0), ("south", 0, 0, 1), ("west", -1, 0, 0), ("up", 0, 1, 0), ("down", 0, -1, 0)];
@@ -2340,14 +2386,20 @@ impl ModChunkGenerator for Dimension1710 {
                         let mut props: Vec<(&str, &str)> = Vec::new();
                         for (side, dx, dy, dz) in SIDES {
                             let (nx, ny, nz) = (x + dx, y + dy, z + dz);
-                            if !(0..16).contains(&nx) || !(0..16).contains(&nz) || !(0..height as i32).contains(&ny) {
+                            if !(0..height as i32).contains(&ny) {
                                 continue;
                             }
-                            let other = grid[cell(nx, ny, nz)] as usize;
-                            if other == 0 {
+                            let n = if (0..16).contains(&nx) && (0..16).contains(&nz) {
+                                let other = grid[cell(nx, ny, nz)] as usize;
+                                if other == 0 {
+                                    continue;
+                                }
+                                &blocks[other - 1]
+                            } else if let Some(n) = across.get(&(pos.x * 16 + nx, min_y + ny, pos.z * 16 + nz)) {
+                                n
+                            } else {
                                 continue;
-                            }
-                            let n = &blocks[other - 1];
+                            };
                             let solid = solids.contains(n)
                                 || ((n.starts_with("minecraft:") || !n.contains(':')) && ["planks", "log", "stone", "dirt", "sand", "grass_block", "cobble", "brick"].iter().any(|w| n.contains(w)));
                             if n == name || joins.get(n) == Some(kind) || (kind != "cable" && solid) {

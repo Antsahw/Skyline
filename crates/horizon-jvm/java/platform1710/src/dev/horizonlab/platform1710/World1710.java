@@ -557,6 +557,28 @@ final class World1710 {
         return x + "," + y + "," + z;
     }
 
+    /** The blocks at world positions "x,y,z;..." of dimension `dim` as "name|meta;..." (the chunk edges' neighbours). */
+    static String blocksAt(int dim, String list) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+            Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
+            Class<?> w = type("net.minecraft.world.World");
+            Method chunkLoaded = Content1710.named(w, "func_72899_e", int.class, int.class, int.class);
+            StringBuilder out = new StringBuilder();
+            String[] all = list.split(";");
+            for (int n = 0; n < all.length; n++) {
+                String[] c = all[n].split(",");
+                if (n > 0) out.append(';');
+                int x = Integer.parseInt(c[0]), y = Integer.parseInt(c[1]), z = Integer.parseInt(c[2]);
+                if (!((Boolean) chunkLoaded.invoke(level, x, y, z))) continue;
+                Object block = getBlock.invoke(level, x, y, z);
+                out.append(nameOf.invoke(blockRegistry, block)).append('|').append(getMeta.invoke(level, x, y, z));
+            }
+            return out.toString();
+        });
+    }
+
     private static String at(int x, int y, int z) throws Exception {
         Object block = getBlock.invoke(world, x, y, z);
         return nameOf.invoke(blockRegistry, block) + "|" + getMeta.invoke(world, x, y, z);
