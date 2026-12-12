@@ -22,6 +22,19 @@ use std::time::Duration;
 /// The running Forge 1.7.10 with the mods' world (once it is up).
 static RUNTIME: Mutex<Option<forge1710::Runtime1710>> = Mutex::new(None);
 
+/// A portal the One Ring opened: in level `dim` at `at`, to level `to` (Middle-earth's spawn), or, for the portal back,
+/// to the place `back` names.
+#[derive(Clone)]
+struct Portal {
+    dim: String,
+    at: [f64; 3],
+    to: String,
+    back: Option<(String, [f64; 3])>,
+}
+static PORTALS: Mutex<Vec<Portal>> = Mutex::new(Vec::new());
+static PORTALS_OF: Mutex<Option<PathBuf>> = Mutex::new(None);
+static PORTAL_SPRITE: Mutex<Option<String>> = Mutex::new(None);
+
 /// The blocks mapped between Horizon's states and 1.7.10's `registry name|metadata`.
 static MAPPING: Mutex<Option<content1710::Mapping>> = Mutex::new(None);
 
@@ -228,6 +241,7 @@ impl super::Game<'_> {
         }
         // The One Ring in lava: every tick (an item in lava burns up within a few), whether or not the runtime is up yet.
         self.java1710_ring();
+        self.java1710_portal_tick();
         let Ok(mut guard) = RUNTIME.try_lock() else {
             return;
         };
@@ -695,7 +709,6 @@ impl super::Game<'_> {
     /// The One Ring thrown into lava opens the way to Middle-earth (LOTR's portal entity does that in 1.7.10: the ring,
     /// an item entity of Horizon's, is watched here): it is used up and the player goes to Middle-earth's spawn.
     fn java1710_ring(&mut self) {
-        use horizon_jvm_remote::wire::Value::I32;
         static SEEN: Mutex<Vec<(u32, [f64; 3])>> = Mutex::new(Vec::new());
         if self.player.is_none() {
             return;
@@ -741,23 +754,128 @@ impl super::Game<'_> {
         if self.dim.id() == level.0 {
             return;
         }
-        // Where the mods' world puts one in Middle-earth (the runtime may still be starting: then the ring waits).
-        let spawn = match RUNTIME.try_lock() {
-            Ok(mut guard) => guard.as_mut().and_then(|r| r.call_with("spawnpoint", &[I32(level.1)]).ok()).and_then(|t| {
-                let v: Vec<f64> = t.split(',').filter_map(|n| n.parse().ok()).collect();
-                (v.len() == 3).then_some([v[0], v[1], v[2]])
-            }),
-            Err(_) => None,
-        };
-        let Some([x, y, z]) = spawn else {
-            return;
-        };
+        // The portal opens where the ring burned (LOTR's LOTREntityPortal), a little above the fire.
+        let at = gone
+            .iter()
+            .chain(self.dropped.iter().filter(|i| Some(i.id) == hit).map(|i| (i.id, [i.position.x, i.position.y, i.position.z])).collect::<Vec<_>>().iter())
+            .map(|(_, at)| *at)
+            .next()
+            .unwrap_or(player);
         if let Some(id) = hit.take() {
             self.dropped.retain(|i| i.id != id);
         }
         SEEN.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        self.chat_line(horizon_client::text::Text::literal("The One Ring is taken by the fire... Middle-earth opens."));
-        self.run_command_quietly(&format!("execute in {} run tp @s {} {} {}", level.0, x + 0.5, y, z + 0.5));
+        let here = self.dim.id().to_string();
+        let mut portals = self.java1710_portals();
+        portals.push(Portal { dim: here, at: [at[0].floor() + 0.5, at[1].floor() + 2.0, at[2].floor() + 0.5], to: level.0.clone(), back: None });
+        self.java1710_save_portals(&portals);
+        drop(portals);
+        self.chat_line(horizon_client::text::Text::literal("The One Ring is taken by the fire... a portal to Middle-earth opens."));
+    }
+
+    /// The portals the One Ring opened in this world (kept in `horizon_1710_portals.txt`).
+    fn java1710_portals(&self) -> std::sync::MutexGuard<'static, Vec<Portal>> {
+        let mut portals = PORTALS.lock().unwrap_or_else(|e| e.into_inner());
+        let file = self.world_root.join("horizon_1710_portals.txt");
+        if PORTALS_OF.lock().unwrap_or_else(|e| e.into_inner()).as_deref() != Some(file.as_path()) {
+            *PORTALS_OF.lock().unwrap_or_else(|e| e.into_inner()) = Some(file.clone());
+            *portals = std::fs::read_to_string(&file)
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| {
+                    let f: Vec<&str> = l.split(' ').collect();
+                    let n = |i: usize| f.get(i).and_then(|v| v.parse::<f64>().ok());
+                    let back = (f.len() >= 9).then(|| Some((f[5].to_string(), [n(6)?, n(7)?, n(8)?]))).flatten();
+                    Some(Portal { dim: f.first()?.to_string(), at: [n(1)?, n(2)?, n(3)?], to: f.get(4)?.to_string(), back })
+                })
+                .collect();
+        }
+        portals
+    }
+
+    fn java1710_save_portals(&self, portals: &[Portal]) {
+        if self.world_root.as_os_str().is_empty() {
+            return;
+        }
+        let text: String = portals
+            .iter()
+            .map(|p| {
+                let back = p.back.as_ref().map_or(String::new(), |(d, a)| format!(" {d} {} {} {}", a[0], a[1], a[2]));
+                format!("{} {} {} {} {}{back}\n", p.dim, p.at[0], p.at[1], p.at[2], p.to)
+            })
+            .collect();
+        let _ = std::fs::write(self.world_root.join("horizon_1710_portals.txt"), text);
+    }
+
+    /// A player in a portal goes through: to Middle-earth's spawn (where a portal back opens, beside the arrival), or
+    /// back to the portal it came from. The texture of the portals is read from the mod once.
+    fn java1710_portal_tick(&mut self) {
+        use horizon_jvm_remote::wire::Value::{I32, Str};
+        static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let Some(player) = self.player.as_ref().map(|p| [p.position.x, p.position.y, p.position.z]) else {
+            return;
+        };
+        let here = self.dim.id().to_string();
+        let inside = {
+            let portals = self.java1710_portals();
+            if portals.is_empty() {
+                return;
+            }
+            portals
+                .iter()
+                .position(|p| p.dim == here && (p.at[0] - player[0]).hypot(p.at[2] - player[2]) < 1.6 && player[1] > p.at[1] - 3.0 && player[1] < p.at[1] + 1.0)
+        };
+        // The texture: LOTR's portal writing, through the runtime once it is up.
+        if PORTAL_SPRITE.lock().unwrap_or_else(|e| e.into_inner()).is_none()
+            && let Ok(mut guard) = RUNTIME.try_lock()
+            && let Some(runtime) = guard.as_mut()
+            && let Ok(image) = runtime.call_with("texture", &[Str("lotr".into()), Str("misc/portal_writing.png".into())])
+        {
+            let mut parts = image.splitn(3, ',');
+            if let (Some(Ok(w)), Some(Ok(h)), Some(rgba)) = (parts.next().map(str::parse::<u32>), parts.next().map(str::parse::<u32>), parts.next()) {
+                let sprite = "forge1710:lotr:misc/portal_writing.png".to_string();
+                self.store_java_image(&serde_json::json!({"name": sprite, "width": w, "height": h, "rgba": rgba}));
+                *PORTAL_SPRITE.lock().unwrap_or_else(|e| e.into_inner()) = Some(sprite);
+            }
+        }
+        let now = self.world.game_time as u64;
+        let Some(i) = inside else {
+            return;
+        };
+        if now.saturating_sub(LAST.load(std::sync::atomic::Ordering::Relaxed)) < 60 {
+            return;
+        }
+        let (to, back, from_at) = {
+            let portals = self.java1710_portals();
+            (portals[i].to.clone(), portals[i].back.clone(), portals[i].at)
+        };
+        let target = match back {
+            Some((_, at)) => Some(at),
+            None => {
+                let level = dimensions().into_iter().find(|(l, _)| *l == to);
+                match (level, RUNTIME.try_lock()) {
+                    (Some((_, dim)), Ok(mut guard)) => guard.as_mut().and_then(|r| r.call_with("spawnpoint", &[I32(dim)]).ok()).and_then(|t| {
+                        let v: Vec<f64> = t.split(',').filter_map(|n| n.parse().ok()).collect();
+                        (v.len() == 3).then_some([v[0] + 0.5, v[1], v[2] + 0.5])
+                    }),
+                    _ => None,
+                }
+            }
+        };
+        let Some(target) = target else {
+            return;
+        };
+        LAST.store(now, std::sync::atomic::Ordering::Relaxed);
+        // The way back: a portal beside where one arrives, to the portal one came through (once per portal).
+        {
+            let mut portals = self.java1710_portals();
+            let returning = portals.iter().any(|p| p.dim == to && p.back.as_ref().is_some_and(|(d, a)| *d == here && *a == from_at));
+            if portals[i].back.is_none() && !returning {
+                portals.push(Portal { dim: to.clone(), at: [target[0] + 3.0, target[1] + 2.0, target[2]], to: here.clone(), back: Some((here.clone(), [from_at[0] + 3.0, from_at[1] - 2.0, from_at[2]])) });
+                self.java1710_save_portals(&portals);
+            }
+        }
+        self.run_command_quietly(&format!("execute in {to} run tp @s {} {} {}", target[0], target[1], target[2]));
     }
 
     fn java1710_player(&mut self, runtime: &mut forge1710::Runtime1710) {
@@ -849,6 +967,7 @@ impl super::Game<'_> {
 
     /// The mods' mobs' own models, drawn where their stand-ins are (which are invisible).
     pub(in crate::game) fn java1710_mob_geometry(&self, camera: glam::DVec3, alpha: f64, out: &mut Vec<horizon_client::mesher::Vertex>) {
+        self.java1710_portal_geometry(camera, alpha, out);
         let wearing = WEARING.lock().unwrap_or_else(|e| e.into_inner());
         if wearing.is_empty() {
             return;
@@ -884,6 +1003,53 @@ impl super::Game<'_> {
                     normal: [n[0], n[1], n[2], -127],
                     glint_uv: [0.0, 0.0],
                 });
+            }
+        }
+    }
+
+    /// The portals: a spinning ring of LOTR's portal writing, two bands (one turning each way), drawn from both sides.
+    fn java1710_portal_geometry(&self, camera: glam::DVec3, alpha: f64, out: &mut Vec<horizon_client::mesher::Vertex>) {
+        let Some(sprite) = PORTAL_SPRITE.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+            return;
+        };
+        let Some(r) = self.java_sprite(&sprite) else {
+            return;
+        };
+        let here = self.dim.id();
+        let portals: Vec<[f64; 3]> = PORTALS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|p| p.dim == here).map(|p| p.at).collect();
+        let time = self.world.game_time as f32 + alpha as f32;
+        const SIDES: usize = 32;
+        for at in portals {
+            let centre = (glam::DVec3::from_array(at) - camera).as_vec3();
+            for (band, (radius, height, y, speed)) in [(1.5f32, 0.5f32, 0.0f32, 2.0f32), (1.2, 0.35, 0.05, -3.0)].into_iter().enumerate() {
+                let spin = (time * speed).to_radians();
+                for k in 0..SIDES {
+                    let a0 = spin + k as f32 / SIDES as f32 * std::f32::consts::TAU;
+                    let a1 = spin + (k + 1) as f32 / SIDES as f32 * std::f32::consts::TAU;
+                    let p = |a: f32, dy: f32| centre + glam::Vec3::new(a.cos() * radius, y + dy, a.sin() * radius);
+                    // The writing strip goes once round the band (the second band shows its other half).
+                    let _ = band;
+                    let (u0, u1) = (k as f32 / SIDES as f32, (k + 1) as f32 / SIDES as f32);
+                    let quad = [(p(a0, 0.0), u0, 1.0), (p(a1, 0.0), u1, 1.0), (p(a1, height), u1, 0.0), (p(a0, height), u0, 0.0)];
+                    let mid = (a0 + a1) * 0.5;
+                    for outward in [true, false] {
+                        let n = if outward { glam::Vec3::new(mid.cos(), 0.0, mid.sin()) } else { -glam::Vec3::new(mid.cos(), 0.0, mid.sin()) };
+                        let n = [n.x, n.y, n.z].map(|c| (c * 127.0) as i8);
+                        let order: [usize; 4] = if outward { [0, 3, 2, 1] } else { [0, 1, 2, 3] };
+                        for i in order {
+                            let (pos, uu, vv) = quad[i];
+                            out.push(horizon_client::mesher::Vertex {
+                                pos: pos.to_array(),
+                                uv: [r.u0 + (r.u1 - r.u0) * uu, r.v0 + (r.v1 - r.v0) * vv],
+                                layer: 0,
+                                color: 0xFFFF_FFFF,
+                                light: 240 | (240 << 8),
+                                normal: [n[0], n[1], n[2], -127],
+                                glint_uv: [0.0, 0.0],
+                            });
+                        }
+                    }
+                }
             }
         }
     }
