@@ -43,7 +43,7 @@ final class World1710 {
     private static Method getBlock, getMeta, setBlock, getTile, blockByName, nameOf;
     private static Object blockRegistry;
 
-    private static Class<?> type(String name) throws ClassNotFoundException {
+    static Class<?> type(String name) throws ClassNotFoundException {
         return Content1710.type(name);
     }
 
@@ -62,6 +62,25 @@ final class World1710 {
                 }
             }
         }
+    }
+
+    /** Makes `next` the player the actions are made by (server thread only); the one it replaces. */
+    static Object takePlayer(Object next) {
+        Object was = player;
+        player = next;
+        return was;
+    }
+
+    static Object worldObject() {
+        return world;
+    }
+
+    static Object blockAt(int x, int y, int z) throws Exception {
+        return getBlock.invoke(world, x, y, z);
+    }
+
+    static Object serverObject() {
+        return server;
     }
 
     static synchronized void init() throws Exception {

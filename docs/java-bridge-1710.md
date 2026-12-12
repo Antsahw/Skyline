@@ -406,3 +406,7 @@ sound names with their namespace) and the `.ogg` files it names (LOTR 9 MB). `FO
 ## Phase 38 - One Ring to Middle-earth
 - The One Ring (`lotr:gold_ring`) as an item entity in lava (Horizon's) is used up and the player is sent to Middle-earth's spawn (`spawnpoint` call, `execute in ... tp`). LOTR's own portal entity/animation is not used.
 - Middle-earth is a world type in create-world (a `worldgen/world_preset`).
+
+## Phase 39 - ring fix, GUI groundwork
+- Fix: the One Ring check ran only on ticks it never matched; it now runs every tick (an item in lava burns up within a few ticks).
+- Groundwork (not wired into the game): `Gui1710` can open a client screen, read its frame back as an image (works offscreen: main menu captured) and join the client's own player to the runtime's server (`join`). Opening a mod container screen with that player (`guiUse`) crashes the client (S30 window items go into the 45-slot player container); not solved yet.

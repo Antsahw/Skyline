@@ -79,6 +79,21 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.player(d(args, 0), d(args, 1), d(args, 2), (float) d(args, 3), (float) d(args, 4))};
             case "spawnpoint":
                 return new Object[] {World1710.spawnPoint(i(args, 0))};
+            case "gui":
+                return new Object[] {Gui1710.open(String.valueOf(args[0]))};
+            case "join":
+                World1710.init();
+                return new Object[] {Gui1710.join()};
+            case "guiUse":
+                return new Object[] {Gui1710.useBlock(i(args, 0), i(args, 1), i(args, 2), i(args, 3))};
+            case "guiEntity":
+                return new Object[] {Gui1710.useEntity(i(args, 0), d(args, 1), d(args, 2), d(args, 3))};
+            case "guiScreen":
+                return new Object[] {Gui1710.screen()};
+            case "guiClose":
+                return new Object[] {Gui1710.close()};
+            case "guiFrame":
+                return new Object[] {Gui1710.capture()};
             case "model":
                 return new Object[] {World1710.model(i(args, 0))};
             case "texture":
