@@ -722,7 +722,7 @@ impl super::Game<'_> {
     /// The runtime's dimension of the level Horizon's player is in: the mods' own level's, the overworld's (0), or the one
     /// the level is generated from (a world made as the mods' world type has the mods' dimension as its overworld). `i32::MIN`
     /// for a level the runtime has none for.
-    fn java1710_dimension(&self) -> i32 {
+    pub(in crate::game) fn java1710_dimension(&self) -> i32 {
         static SEEN: Mutex<Option<(PathBuf, String, i32)>> = Mutex::new(None);
         let here = self.dim.id().to_string();
         if let Some(d) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(root, level, _)| *root == self.world_root && *level == here).map(|(_, _, d)| *d) {

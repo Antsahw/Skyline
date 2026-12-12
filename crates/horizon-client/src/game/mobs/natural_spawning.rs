@@ -1408,6 +1408,12 @@ impl<'a> Game<'a> {
         if !rules.bool_at(horizon_client::gamerules::vanilla::SPAWN_MOBS) {
             return Vec::new();
         }
+        // A level the 1.7.10 mods' dimension makes (Middle-earth): their own code spawns its mobs there, not the vanilla
+        // biomes' lists (which put polar bears and donkeys in the Shire).
+        #[cfg(feature = "java-mods-1710")]
+        if !matches!(self.java1710_dimension(), 0 | i32::MIN) {
+            return Vec::new();
+        }
         state.policy_categories(
             self.spawn_policy(self.dim.key()).flags,
             rules.bool_at(horizon_client::gamerules::vanilla::SPAWN_MONSTERS),
