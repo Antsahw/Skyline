@@ -49,9 +49,9 @@ static GROUND: std::sync::LazyLock<Mutex<std::collections::HashSet<[i32; 3]>>> =
 /// A mob's own model: its texture (the name it was stored under as an image) and its quads, `x, y, z, u, v, nx, ny, nz`
 /// per vertex in render space (facing south, feet at 0).
 struct MobModel {
-    sprite: String,
-    /// Frame 0 at rest, then the frames of a walk's stride.
-    frames: Vec<Vec<[f32; 8]>>,
+    /// One layer a texture the renderer drew with (a ring and its writing): the sprite and its frames, frame 0 at rest,
+    /// then the frames of a walk's stride.
+    layers: Vec<(String, Vec<Vec<[f32; 8]>>)>,
 }
 
 /// The models by what the mob is called (none: its renderer or texture could not be read), and which stand-in wears which.
@@ -965,31 +965,50 @@ impl super::Game<'_> {
             return None;
         }
         let made = (|| {
+            static STORED: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
             let text = runtime.call_with("model", &[I32(id)]).ok()?;
-            let (texture, quads) = text.split_once('|')?;
-            let (domain, path) = texture.split_once(':')?;
-            let image = runtime.call_with("texture", &[Str(domain.into()), Str(path.into())]).ok()?;
-            let mut parts = image.splitn(3, ',');
-            let (w, h, rgba) = (parts.next()?.parse::<u32>().ok()?, parts.next()?.parse::<u32>().ok()?, parts.next()?);
-            let sprite = format!("forge1710:{domain}:{path}");
-            let frames: Vec<Vec<[f32; 8]>> = quads
-                .split('#')
-                .map(|frame| {
-                    frame
-                        .split(';')
-                        .filter(|v| !v.is_empty())
-                        .filter_map(|v| {
-                            let n: Vec<f32> = v.split(',').filter_map(|c| c.parse().ok()).collect();
-                            (n.len() == 8).then(|| std::array::from_fn(|i| n[i]))
-                        })
-                        .collect()
-                })
-                .collect();
-            if frames.iter().any(|f| f.is_empty() || f.len() % 4 != 0) {
-                return None;
+            let mut layers = Vec::new();
+            for layer in text.split('\u{1e}').filter(|l| !l.is_empty()) {
+                let Some((texture, quads)) = layer.split_once('|') else {
+                    continue;
+                };
+                let Some((domain, path)) = texture.split_once(':') else {
+                    continue;
+                };
+                let sprite = format!("forge1710:{domain}:{path}");
+                let frames: Vec<Vec<[f32; 8]>> = quads
+                    .split('#')
+                    .map(|frame| {
+                        frame
+                            .split(';')
+                            .filter(|v| !v.is_empty())
+                            .filter_map(|v| {
+                                let n: Vec<f32> = v.split(',').filter_map(|c| c.parse().ok()).collect();
+                                (n.len() == 8).then(|| std::array::from_fn(|i| n[i]))
+                            })
+                            .collect()
+                    })
+                    .collect();
+                if frames.is_empty() || frames.iter().any(|f| f.is_empty() || f.len() % 4 != 0) {
+                    continue;
+                }
+                // Its texture, read from the mod once.
+                if !STORED.lock().unwrap_or_else(|e| e.into_inner()).contains(&sprite) {
+                    let Ok(image) = runtime.call_with("texture", &[Str(domain.into()), Str(path.into())]) else {
+                        continue;
+                    };
+                    let mut parts = image.splitn(3, ',');
+                    let (Some(Ok(w)), Some(Ok(h)), Some(rgba)) =
+                        (parts.next().map(str::parse::<u32>), parts.next().map(str::parse::<u32>), parts.next())
+                    else {
+                        continue;
+                    };
+                    self.store_java_image(&serde_json::json!({"name": sprite, "width": w, "height": h, "rgba": rgba}));
+                    STORED.lock().unwrap_or_else(|e| e.into_inner()).insert(sprite.clone());
+                }
+                layers.push((sprite, frames));
             }
-            self.store_java_image(&serde_json::json!({"name": sprite, "width": w, "height": h, "rgba": rgba}));
-            Some(Arc::new(MobModel { sprite, frames }))
+            (!layers.is_empty()).then(|| Arc::new(MobModel { layers }))
         })();
         match &made {
             Some(_) if !fresh => {
@@ -1013,9 +1032,6 @@ impl super::Game<'_> {
             let Some(model) = wearing.get(&m.id) else {
                 continue;
             };
-            let Some(r) = self.java_sprite(&model.sprite) else {
-                continue;
-            };
             let at = glam::DVec3::new(
                 m.previous.x + (m.position.x - m.previous.x) * alpha,
                 m.previous.y + (m.position.y - m.previous.y) * alpha,
@@ -1027,8 +1043,12 @@ impl super::Game<'_> {
             let turn = glam::Mat4::from_translation((at - camera).as_vec3()) * glam::Mat4::from_rotation_y((180.0 - m.body_yaw).to_radians());
             // Walking (moved since the last tick): a frame of the stride; else at rest.
             let moving = (m.position.x - m.previous.x).abs() + (m.position.z - m.previous.z).abs() > 0.004;
-            let frame = if moving && model.frames.len() > 1 { 1 + (self.world.game_time as usize / 2) % (model.frames.len() - 1) } else { 0 };
-            for v in &model.frames[frame] {
+            for (sprite, frames) in &model.layers {
+            let Some(r) = self.java_sprite(sprite) else {
+                continue;
+            };
+            let frame = if moving && frames.len() > 1 { 1 + (self.world.game_time as usize / 2) % (frames.len() - 1) } else { 0 };
+            for v in &frames[frame.min(frames.len() - 1)] {
                 let n = turn.transform_vector3(glam::Vec3::new(v[5], v[6], v[7])).normalize_or_zero();
                 let n = [n.x, n.y, n.z].map(|c| (c.clamp(-1.0, 1.0) * 127.0) as i8);
                 out.push(horizon_client::mesher::Vertex {
@@ -1040,6 +1060,7 @@ impl super::Game<'_> {
                     normal: [n[0], n[1], n[2], -127],
                     glint_uv: [0.0, 0.0],
                 });
+            }
             }
         }
     }

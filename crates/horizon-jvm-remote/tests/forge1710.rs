@@ -148,7 +148,8 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
             if let Some(p) = portal {
                 let f: Vec<&str> = p.split(',').collect();
                 let model = runtime.call_with("model", &[I32(f[0].parse().unwrap())]);
-                println!("world: portal model {:?}", model.as_ref().map(|m| (m.split('|').next().unwrap_or("").to_string(), m.len())));
+                if let Ok(m) = &model { let _ = std::fs::write("/tmp/portal_model.txt", m); }
+                println!("world: portal model layers {:?}", model.as_ref().map(|m| m.split('\u{1e}').map(|l| (l.split('|').next().unwrap_or("").to_string(), l.len())).collect::<Vec<_>>()));
                 let (x, y, z): (f64, f64, f64) = (f[2].parse().unwrap(), f[3].parse().unwrap(), f[4].parse().unwrap());
                 let mut went = String::new();
                 for _ in 0..120 {

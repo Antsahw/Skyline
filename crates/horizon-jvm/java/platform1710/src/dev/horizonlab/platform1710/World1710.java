@@ -1077,8 +1077,7 @@ final class World1710 {
         java.util.Map<String, Object> was = new java.util.HashMap<>();
         for (String f : turns) was.put(f, Content1710.field(target, f));
         for (String f : limbs) was.put(f, Content1710.field(target, f));
-        StringBuilder out = new StringBuilder(texture).append('|');
-        List<String> frames = new ArrayList<>();
+        List<java.util.LinkedHashMap<String, StringBuilder>> frames = new ArrayList<>();
         boolean any = false;
         try {
             for (int frame = 0; frame < (living ? 9 : 1); frame++) {
@@ -1091,11 +1090,12 @@ final class World1710 {
                     setField(target, "field_70722_aY", amount);
                     setField(target, "field_70721_aZ", amount);
                 }
-                StringBuilder one = new StringBuilder();
+                java.util.LinkedHashMap<String, StringBuilder> one = new java.util.LinkedHashMap<>();
                 org.lwjgl.opengl.GL11.glMatrixMode(org.lwjgl.opengl.GL11.GL_MODELVIEW);
                 org.lwjgl.opengl.GL11.glPushMatrix();
                 org.lwjgl.opengl.GL11.glLoadIdentity();
-                Hooks1710.captured = one;
+                Hooks1710.layers = one;
+                Hooks1710.texture = texture;
                 Hooks1710.capturing = true;
                 try {
                     draw.invoke(renderer, target, 0.0, 0.0, 0.0, 180f, 0f);
@@ -1103,22 +1103,33 @@ final class World1710 {
                     // what was drawn before it failed is kept
                 } finally {
                     Hooks1710.capturing = false;
-                    Hooks1710.captured = null;
+                    Hooks1710.layers = null;
                     org.lwjgl.opengl.GL11.glPopMatrix();
                 }
-                if (one.length() > 0) any = true;
-                frames.add(one.toString());
+                one.values().removeIf(b -> b.length() == 0);
+                if (!one.isEmpty()) any = true;
+                frames.add(one);
             }
         } finally {
             for (java.util.Map.Entry<String, Object> e : was.entrySet()) if (e.getValue() != null) setField(target, e.getKey(), e.getValue());
         }
         if (!any) return "";
-        String first = frames.stream().filter(f -> !f.isEmpty()).findFirst().orElse("");
-        for (int i = 0; i < frames.size(); i++) {
-            if (i > 0) out.append('#');
-            out.append(frames.get(i).isEmpty() ? first : frames.get(i));
+        // One layer a texture ("texture|frame#frame...", layers joined by \u001e); a frame without a layer has its first.
+        java.util.LinkedHashSet<String> textures = new java.util.LinkedHashSet<>();
+        for (java.util.Map<String, StringBuilder> f : frames) textures.addAll(f.keySet());
+        StringBuilder all = new StringBuilder();
+        for (String tex : textures) {
+            String first = "";
+            for (java.util.Map<String, StringBuilder> f : frames) if (f.containsKey(tex)) { first = f.get(tex).toString(); break; }
+            if (all.length() > 0) all.append('\u001e');
+            all.append(tex).append('|');
+            for (int i = 0; i < frames.size(); i++) {
+                if (i > 0) all.append('#');
+                StringBuilder b = frames.get(i).get(tex);
+                all.append(b == null ? first : b);
+            }
         }
-        return out.toString();
+        return all.toString();
     }
 
     /** The model of a living mob's renderer from its boxes (the renderer not drawn). */
@@ -1239,25 +1250,30 @@ final class World1710 {
                         p[i] = raw ? new double[] {mx, my, mz} : new double[] {-mx, 1.5078125 - my, mz};
                         uv[i] = new double[] {f(vertices[i], "field_78241_b"), f(vertices[i], "field_78242_c")};
                     }
-                    double ax = p[1][0] - p[0][0], ay = p[1][1] - p[0][1], az = p[1][2] - p[0][2];
-                    double bx = p[2][0] - p[0][0], by = p[2][1] - p[0][1], bz = p[2][2] - p[0][2];
-                    double nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
-                    double len = Math.sqrt(nx * nx + ny * ny + nz * nz);
-                    if (len > 0) { nx /= len; ny /= len; nz /= len; }
-                    // Both faces: the model's culling is not known here.
-                    for (int side = 0; side < 2; side++) {
-                        for (int k = 0; k < 4; k++) {
-                            int i = side == 0 ? k : 3 - k;
-                            double sg = side == 0 ? 1 : -1;
-                            out.append(String.format(java.util.Locale.ROOT, "%.4f,%.4f,%.4f,%.5f,%.5f,%.3f,%.3f,%.3f;",
-                                    p[i][0], p[i][1], p[i][2], uv[i][0], uv[i][1], nx * sg, ny * sg, nz * sg));
-                        }
-                    }
+                    quad(p, uv, out);
                 }
             }
         }
         List<?> kids = (List<?>) Content1710.field(part, "field_78805_m");
         if (kids != null) for (Object kid : kids) modelPart(kid, m, out, u, raw);
+    }
+
+    /** One quad, both faces (a model's culling is not known here), as `x,y,z,u,v,nx,ny,nz;` x4 each. */
+    static void quad(double[][] p, double[][] uv, StringBuilder out) {
+                    double ax = p[1][0] - p[0][0], ay = p[1][1] - p[0][1], az = p[1][2] - p[0][2];
+        double bx = p[2][0] - p[0][0], by = p[2][1] - p[0][1], bz = p[2][2] - p[0][2];
+        double nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+        double len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (len > 0) { nx /= len; ny /= len; nz /= len; }
+        // Both faces: the model's culling is not known here.
+        for (int side = 0; side < 2; side++) {
+            for (int k = 0; k < 4; k++) {
+                int i = side == 0 ? k : 3 - k;
+                double sg = side == 0 ? 1 : -1;
+                out.append(String.format(java.util.Locale.ROOT, "%.4f,%.4f,%.4f,%.5f,%.5f,%.3f,%.3f,%.3f;",
+                        p[i][0], p[i][1], p[i][2], uv[i][0], uv[i][1], nx * sg, ny * sg, nz * sg));
+            }
+        }
     }
 
     /** A texture from the mods' jars as `width,height,base64 of RGBA`, empty when there is none. */

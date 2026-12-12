@@ -437,3 +437,7 @@ Single player runs the world on the integrated server thread, whose game has no 
 - Each Horizon world has a save of its own in the runtime (`openWorld`, named `<folder>-<hash of its path>`): the runtime's server is stopped (saved) and started on it, and its hidden client goes through a "leaving" screen back to a new main menu as the game's client does when a world is left (mods' client code resets its per-world data then: LOTR reloads its level data). To the mods each Horizon world is another world (LOTR allows one ring portal per world: now one per Horizon world). Horizon's per-world runtime state (known blocks, generated chunks, tile data, stand-ins) is let go on the switch.
 - Stand-ins for the runtime's mobs are not written into Horizon's world save (they came back as plain named mobs).
 Verified (forge1710): after a portal in one save, `openWorld("world_b")`, a burning ring makes a new LOTR portal there.
+
+## Phase 45 - models with every part and texture their renderer draws
+- The capture also records what renderers draw straight through the `Tessellator` (its `draw()` is changed like `ModelRenderer.render`), and follows `TextureManager.bindTexture`: a model is one layer per texture (`texture|frames`, layers joined by \u001e). The client draws every layer with its own sprite; textures are read once.
+- Verified: LOTR's portal comes as its gold ring (`lotr:misc/portal.png`, model boxes) and its two bands of writing (`lotr:misc/portal_writing.png`, drawn by the tessellator).

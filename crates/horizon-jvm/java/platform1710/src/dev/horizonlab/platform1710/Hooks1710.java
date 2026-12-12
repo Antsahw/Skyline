@@ -10,7 +10,10 @@ public final class Hooks1710 {
     static volatile boolean quietTeleport;
     /** Set on the render thread while a model is read: its parts are recorded into `captured`, not drawn. */
     static boolean capturing;
-    static StringBuilder captured;
+    /** What was recorded, by the texture it was drawn with ("domain:path"), in the order the textures came. */
+    static java.util.LinkedHashMap<String, StringBuilder> layers;
+    /** The texture bound last while capturing. */
+    static String texture = "";
     private static final FloatBuffer MATRIX = org.lwjgl.BufferUtils.createFloatBuffer(16);
 
     private static java.lang.reflect.Method get;
@@ -34,16 +37,81 @@ public final class Hooks1710 {
     }
 
     /** `ModelRenderer.render(scale)`: while a model is read, the part (and its children) under the current matrix. */
-    public static boolean part(Object part, float scale) {
-        if (!capturing || captured == null) return false;
+    static StringBuilder current() {
+        return layers.computeIfAbsent(texture, k -> new StringBuilder());
+    }
+
+    /** `TextureManager.bindTexture`: while capturing, what follows is drawn with `location`. */
+    public static void bound(Object location) {
+        if (!capturing || location == null) return;
+        texture = Content1710.field(location, "field_110626_a") + ":" + Content1710.field(location, "field_110625_b");
+    }
+
+    private static java.lang.reflect.Field raw, count, mode, drawing;
+    private static java.lang.reflect.Method reset;
+
+    private static java.lang.reflect.Field field(Class<?> c, String name) throws Exception {
+        java.lang.reflect.Field f = c.getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
+    }
+
+    /**
+     * `Tessellator.draw()`: while a model is read, its vertices (quads, or triangles as degenerate quads) are recorded
+     * under the current matrix and texture, and the tessellator is cleared as a draw would.
+     */
+    public static boolean tessellate(Object t) {
+        if (!capturing || layers == null) return false;
         try {
-            MATRIX.clear();
-            getMatrix().invoke(null, 0x0BA6, MATRIX);
-            double[] m = new double[16];
-            // GL's column-major to row-major.
-            for (int c = 0; c < 4; c++)
-                for (int r = 0; r < 4; r++) m[r * 4 + c] = MATRIX.get(c * 4 + r);
-            World1710.modelPart(part, m, captured, scale, true);
+            Class<?> c = t.getClass();
+            if (raw == null) {
+                raw = field(c, "field_78405_h");
+                count = field(c, "field_78406_i");
+                mode = field(c, "field_78409_u");
+                drawing = field(c, "field_78415_z");
+                reset = c.getDeclaredMethod("func_78379_d");
+                reset.setAccessible(true);
+            }
+            int[] buffer = (int[]) raw.get(t);
+            int n = count.getInt(t);
+            int how = mode.getInt(t);
+            double[] m = matrix();
+            int per = how == 4 ? 3 : how == 7 ? 4 : 0;
+            StringBuilder out = current();
+            for (int v = 0; per > 0 && v + per <= n; v += per) {
+                double[][] p = new double[4][];
+                double[][] uv = new double[4][];
+                for (int k = 0; k < 4; k++) {
+                    int i = (v + Math.min(k, per - 1)) * 8;
+                    double x = Float.intBitsToFloat(buffer[i]), y = Float.intBitsToFloat(buffer[i + 1]), z = Float.intBitsToFloat(buffer[i + 2]);
+                    p[k] = new double[] {m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11]};
+                    uv[k] = new double[] {Float.intBitsToFloat(buffer[i + 3]), Float.intBitsToFloat(buffer[i + 4])};
+                }
+                World1710.quad(p, uv, out);
+            }
+            drawing.setBoolean(t, false);
+            reset.invoke(t);
+        } catch (Throwable e) {
+            System.err.println("[horizon] tessellated: " + e);
+            return false;
+        }
+        return true;
+    }
+
+    /** The current model-view matrix, row-major. */
+    static double[] matrix() throws Exception {
+        MATRIX.clear();
+        getMatrix().invoke(null, 0x0BA6, MATRIX);
+        double[] m = new double[16];
+        for (int c = 0; c < 4; c++)
+            for (int r = 0; r < 4; r++) m[r * 4 + c] = MATRIX.get(c * 4 + r);
+        return m;
+    }
+
+    public static boolean part(Object part, float scale) {
+        if (!capturing || layers == null) return false;
+        try {
+            World1710.modelPart(part, matrix(), current(), scale, true);
         } catch (Throwable t) {
             System.err.println("[horizon] model part: " + t);
         }

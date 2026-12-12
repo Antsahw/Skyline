@@ -28,6 +28,8 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
         try {
             if ("net.minecraft.client.model.ModelRenderer".equals(transformedName)) return modelRenderer(bytes);
             if ("net.minecraft.world.Teleporter".equals(transformedName)) return teleporter(bytes);
+            if ("net.minecraft.client.renderer.Tessellator".equals(transformedName)) return tessellator(bytes);
+            if ("net.minecraft.client.renderer.texture.TextureManager".equals(transformedName)) return textureManager(bytes);
         } catch (Throwable t) {
             System.err.println("[horizon1710] " + transformedName + " left as it is: " + t);
         }
@@ -53,6 +55,39 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             head.add(new JumpInsnNode(Opcodes.IFEQ, go));
             head.add(new InsnNode(Opcodes.RETURN));
             head.add(go);
+            m.instructions.insert(head);
+        }
+        return write(node);
+    }
+
+    /** `Tessellator.draw()`: while a model is read, what it would draw is recorded instead ({@link Hooks1710#tessellate}). */
+    private static byte[] tessellator(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (!m.name.equals("func_78381_a") || !m.desc.equals("()I")) continue;
+            InsnList head = new InsnList();
+            LabelNode go = new LabelNode();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "tessellate", "(Ljava/lang/Object;)Z", false));
+            head.add(new JumpInsnNode(Opcodes.IFEQ, go));
+            head.add(new InsnNode(Opcodes.ICONST_0));
+            head.add(new InsnNode(Opcodes.IRETURN));
+            head.add(go);
+            m.instructions.insert(head);
+        }
+        return write(node);
+    }
+
+    /** `TextureManager.bindTexture(location)`: the texture a model's next parts are drawn with ({@link Hooks1710#bound}). */
+    private static byte[] textureManager(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (!m.name.equals("func_110577_a") || !m.desc.equals("(Lnet/minecraft/util/ResourceLocation;)V")) continue;
+            InsnList head = new InsnList();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "bound", "(Ljava/lang/Object;)V", false));
             m.instructions.insert(head);
         }
         return write(node);
