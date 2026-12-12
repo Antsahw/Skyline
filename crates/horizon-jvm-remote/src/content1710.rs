@@ -124,7 +124,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 38;
+const FORMAT: u32 = 39;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -612,6 +612,9 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 // LOTR's fences have a renderer of their own (54): still a fence.
                 _ if !cross && block["class"].as_str().is_some_and(|c| c.ends_with("Fence")) => Some(("fence", 4.0)),
                 18 if !cross => Some(("pane", 2.0)),
+                // LOTR's glass panes have a renderer of their own (41): still a pane (BlockPane's class).
+                _ if !cross && block["class"].as_str().is_some_and(|c| c.ends_with("Pane") || c.ends_with("Bars")) => Some(("pane", 2.0)),
+                _ if !cross && block["class"].as_str().is_some_and(|c| c.ends_with("BlockWall")) => Some(("wall", 8.0)),
                 32 if !cross => Some(("wall", 8.0)),
                 _ => None,
             };
