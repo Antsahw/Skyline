@@ -281,6 +281,69 @@ final class World1710 {
         return server;
     }
 
+    /** The save the runtime's server plays: one per Horizon world (`openWorld`), "horizon" before any. */
+    private static String worldName = "horizon";
+    private static Thread serverThread;
+    private static boolean ticksRegistered;
+
+    /**
+     * The runtime's world becomes the save `name` (one per Horizon world): the server playing another is stopped (and
+     * saved) and one is started on `name`, as the game's client does going from one single-player world to another.
+     * To the mods it is another world, with its own data (what they keep per world). "same" when it already plays it.
+     */
+    static synchronized String openWorld(String name) throws Exception {
+        if (!name.matches("[A-Za-z0-9_.-]{1,64}")) throw new IllegalArgumentException("not a save name: " + name);
+        if (server != null && name.equals(worldName)) return "same";
+        if (server != null) stopServer();
+        worldName = name;
+        init();
+        return "opened " + name;
+    }
+
+    /** Stops the server (it saves its world on the way) and forgets what belonged to its world. */
+    private static void stopServer() throws Exception {
+        Object was = server;
+        // Nothing reaches the stopping server any more.
+        server = null;
+        Content1710.named(type("net.minecraft.server.MinecraftServer"), "func_71263_m").invoke(was);
+        if (serverThread != null) serverThread.join(120_000);
+        // As the game's client leaving a world: back to the main menu (a new one), where the mods' client code forgets
+        // the world it was in (LOTR's level data is loaded again for the next).
+        // A world being left shows another screen first (the game's "saving" one), then the menu: what the mods' client
+        // code watches for is that change.
+        try {
+            for (String screen : new String[] {"net.minecraft.client.gui.GuiScreen", "net.minecraft.client.gui.GuiMainMenu"}) {
+                Gui1710.onRender(() -> {
+                    Class<?> mcClass = type("net.minecraft.client.Minecraft");
+                    Object mc = Content1710.named(mcClass, "func_71410_x").invoke(null);
+                    Object shown = type(screen).getDeclaredConstructor().newInstance();
+                    Content1710.named(mcClass, "func_147108_a", type("net.minecraft.client.gui.GuiScreen")).invoke(mc, shown);
+                    return null;
+                });
+                Thread.sleep(400);
+            }
+        } catch (Throwable t) {
+            System.err.println("[horizon] back to the menu: " + t);
+        }
+        world = null;
+        player = null;
+        outbound = null;
+        serverTicks = 0;
+        expectedDim = 0;
+        pendingDamage = 0;
+        itemSpec = null;
+        for (FutureTask<Object> task; (task = QUEUE.poll()) != null; ) task.cancel(false);
+        synchronized (DIRTY) { DIRTY.clear(); }
+        synchronized (READY) { READY.setLength(0); }
+        synchronized (TAKEN) { TAKEN.clear(); }
+        synchronized (OTHER_DIRTY) { OTHER_DIRTY.clear(); }
+        LAST.clear();
+        ITEMS.clear();
+        GONE.clear();
+        SENT_CHUNKS.clear();
+        HEARD_WORLDS.clear();
+    }
+
     static synchronized void init() throws Exception {
         if (server != null) return;
         Class<?> minecraft = type("net.minecraft.client.Minecraft");
@@ -312,7 +375,7 @@ final class World1710 {
         }
         Constructor<?> c = integrated.getDeclaredConstructor(minecraft, String.class, String.class, settings);
         c.setAccessible(true);
-        Object made1 = c.newInstance(game, "horizon", "horizon", made);
+        Object made1 = c.newInstance(game, worldName, worldName, made);
         // FML asks the client for the server it plays: this one.
         Field held = minecraft.getDeclaredField("field_71437_Z");
         held.setAccessible(true);
@@ -340,10 +403,14 @@ final class World1710 {
         }
         Object common = type("cpw.mods.fml.common.FMLCommonHandler").getMethod("instance").invoke(null);
         Object bus = common.getClass().getMethod("bus").invoke(common);
-        for (Method m : bus.getClass().getMethods()) {
-            if (m.getName().equals("register") && m.getParameterTypes().length == 1) m.invoke(bus, new Ticks());
+        if (!ticksRegistered) {
+            for (Method m : bus.getClass().getMethods()) {
+                if (m.getName().equals("register") && m.getParameterTypes().length == 1) m.invoke(bus, new Ticks());
+            }
+            ticksRegistered = true;
         }
         Thread thread = new Thread((Runnable) made1, "Server thread");
+        serverThread = thread;
         thread.start();
         long until = System.currentTimeMillis() + 120_000;
         while (serverTicks < 2) {

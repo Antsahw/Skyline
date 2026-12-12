@@ -132,10 +132,14 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         // A mod's code sees Horizon's dropped items: the One Ring burning by the player opens LOTR's own portal, which
         // takes the player to Middle-earth (dimension 100).
         {
-            for _ in 0..3 {
-                println!("world: items {:?}", runtime.call_with("items", &[Str("7,lotr:item.goldRing,0,1,12.5,70,10.5,1".into())]));
+            for _ in 0..40 {
+                let taken = runtime.call_with("items", &[Str("7,lotr:item.goldRing,0,1,12.5,70,10.5,1".into())]).unwrap_or_default();
                 let _ = runtime.call_with("player", &[F64(10.0), F64(70.0), F64(10.0), F64(0.0), F64(0.0)]);
-                let _ = runtime.call_with("tick", &[I32(2)]);
+                if taken.split(',').any(|t| t == "7") {
+                    println!("world: the ring was taken by the mods' code");
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(150));
             }
             println!("world: items after {:?}", runtime.call_with("items", &[Str(String::new())]));
             let list = runtime.call_with("entities", &[]).unwrap_or_default();
@@ -161,6 +165,20 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
                 println!("world: entities where the player is now {}, portal {:?}", there.split(';').filter(|e| !e.is_empty()).count(), there.split(';').find(|e| e.contains("Portal")));
                 let back = runtime.call_with("player", &[F64(10.0), F64(70.0), F64(10.0), F64(0.0), F64(0.0), I32(0)]);
                 println!("world: back to the overworld {back:?}");
+                // Another Horizon world is another save of the runtime: to the mods another world (a new portal there).
+                println!("world: open another world {:?}", runtime.call_with("openWorld", &[Str("world_b".into())]));
+                let mut again = None;
+                for _ in 0..40 {
+                    let _ = runtime.call_with("items", &[Str("8,lotr:item.goldRing,0,1,12.5,70,10.5,1".into())]);
+                    let _ = runtime.call_with("player", &[F64(10.0), F64(70.0), F64(10.0), F64(0.0), F64(0.0), I32(0)]);
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    let list = runtime.call_with("entities", &[]).unwrap_or_default();
+                    again = list.split(';').find(|e| e.contains("Portal")).map(str::to_string);
+                    if again.is_some() { break; }
+                }
+                println!("world: a portal in the other world {again:?}");
+                assert!(again.is_some(), "the other save is another world to the mods");
+                println!("world: back to the first {:?}", runtime.call_with("openWorld", &[Str("horizon".into())]));
             }
         }
         println!("world: spawnpoint {:?}", runtime.call_with("spawnpoint", &[horizon_jvm_remote::wire::Value::I32(0)]));

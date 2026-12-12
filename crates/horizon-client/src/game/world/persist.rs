@@ -2198,6 +2198,8 @@ impl Game<'_> {
                 .mount
                 .is_none_or(|v| self.boat_object(v).is_none() && self.cart_object(v).is_none())
             && keys.contains(&chunk_of(m.position))
+            // A stand-in of a mob of the 1.7.10 mods is theirs to keep (their world saves it), not Horizon's.
+            && !java_stand_in(m.id)
             && !m.removed;
         saves.then(|| (chunk_of(self.mobs[i].position), self.mob_tree_nbt(i)))
     }
@@ -5448,5 +5450,17 @@ mod trader_llama_discard_tests {
             }
             assert!(failures.is_empty(), "trader llama discard: {failures:#?}");
         });
+    }
+}
+
+/// Whether mob `id` stands in for a mob of the 1.7.10 mods' world (that world keeps it; Horizon's does not save it).
+fn java_stand_in(_id: u32) -> bool {
+    #[cfg(feature = "java-mods-1710")]
+    {
+        crate::game::java_mods_1710::is_stand_in(_id)
+    }
+    #[cfg(not(feature = "java-mods-1710"))]
+    {
+        false
     }
 }

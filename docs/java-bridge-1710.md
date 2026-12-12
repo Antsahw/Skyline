@@ -432,3 +432,8 @@ Single player runs the world on the integrated server thread, whose game has no 
 ## Phase 43 - non-living entities' stand-ins
 - `entities` says whether each is living (11th field). A non-living one (a portal, a projectile) stands in as an invisible, silent bat (bats are never pushable: nothing to bump into) and is seen only through its model; no stand-in has a name tag.
 - A model that could not be read is tried again 100 ticks later instead of never; a non-living entity's model is read again every 40 ticks (a portal grows and turns).
+
+## Phase 44 - a runtime save per Horizon world; stand-ins not saved
+- Each Horizon world has a save of its own in the runtime (`openWorld`, named `<folder>-<hash of its path>`): the runtime's server is stopped (saved) and started on it, and its hidden client goes through a "leaving" screen back to a new main menu as the game's client does when a world is left (mods' client code resets its per-world data then: LOTR reloads its level data). To the mods each Horizon world is another world (LOTR allows one ring portal per world: now one per Horizon world). Horizon's per-world runtime state (known blocks, generated chunks, tile data, stand-ins) is let go on the switch.
+- Stand-ins for the runtime's mobs are not written into Horizon's world save (they came back as plain named mobs).
+Verified (forge1710): after a portal in one save, `openWorld("world_b")`, a burning ring makes a new LOTR portal there.

@@ -245,6 +245,10 @@ impl super::Game<'_> {
         let Some(runtime) = guard.as_mut() else {
             return;
         };
+        // Each Horizon world is a world of its own to the mods: the runtime plays a save of its own for it.
+        if !self.java1710_open_world(runtime) {
+            return;
+        }
         // Horizon's dropped items in the mods' world (their code may look for them, or take them).
         self.java1710_items(runtime);
         let registry = self.pack.assets.registry;
@@ -755,6 +759,66 @@ impl super::Game<'_> {
                 && self.world.block(x, y, z) != want
             {
                 let _ = self.world.set(x, y, z, want);
+            }
+        }
+    }
+
+    /// The runtime plays this Horizon world's own save (`openWorld`), switching from another's (as the game's client goes
+    /// from one single-player world to the next); what Horizon kept of the other world's runtime state is let go. False
+    /// while it could not.
+    fn java1710_open_world(&mut self, runtime: &mut forge1710::Runtime1710) -> bool {
+        use horizon_jvm_remote::wire::Value::Str;
+        static OPENED: Mutex<Option<PathBuf>> = Mutex::new(None);
+        static FAILED_AT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
+        if self.world_root.as_os_str().is_empty() {
+            return true;
+        }
+        let root = self.world_root.clone();
+        if OPENED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() == Some(&root) {
+            return true;
+        }
+        let now = self.world.game_time;
+        if now.saturating_sub(FAILED_AT.load(std::sync::atomic::Ordering::Relaxed)) < 200 {
+            return false;
+        }
+        // The folder's name (readable) and a hash of its whole path (two worlds of one name elsewhere differ).
+        let folder: String = root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("world")
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .take(40)
+            .collect();
+        let hash = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            root.to_string_lossy().hash(&mut h);
+            h.finish() as u32
+        };
+        let name = format!("{folder}-{hash:08x}");
+        match runtime.call_with("openWorld", &[Str(name.clone())]) {
+            Ok(answer) => {
+                log::info!("1.7.10 mods: their world for this one is the save {name} ({answer})");
+                *OPENED.lock().unwrap_or_else(|e| e.into_inner()) = Some(root);
+                if answer != "same" {
+                    // What was the other world's.
+                    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                    *GENERATED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    *TILES.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    GROUND.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                    let gone: Vec<u32> = PROXIES.lock().unwrap_or_else(|e| e.into_inner()).drain().map(|(_, m)| m).collect();
+                    for mob in gone {
+                        self.remove_mob_now(mob, true);
+                    }
+                    WEARING.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                }
+                true
+            }
+            Err(e) => {
+                log::warn!("1.7.10 mods: their world for this one ({name}) did not open: {e}");
+                FAILED_AT.store(now, std::sync::atomic::Ordering::Relaxed);
+                false
             }
         }
     }
@@ -1759,4 +1823,9 @@ pub(in crate::game) fn biome_sources() -> Vec<(String, std::sync::Arc<dyn ModBio
             (level, std::sync::Arc::new(Biomes1710 { dimension, names, own }) as std::sync::Arc<dyn ModBiomeSource>)
         })
         .collect()
+}
+
+/// Whether Horizon's mob `id` stands in for a mob of the mods' world (not saved with Horizon's world: theirs keeps it).
+pub(in crate::game) fn is_stand_in(id: u32) -> bool {
+    PROXIES.lock().unwrap_or_else(|e| e.into_inner()).values().any(|m| *m == id)
 }
