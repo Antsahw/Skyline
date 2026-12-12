@@ -626,8 +626,14 @@ impl super::Game<'_> {
                     let solid = state != link.air && !SOFT.contains(&name) && !SOFT_PARTS.iter().any(|n| name.contains(n));
                     let here = ground.contains(&[x, y, z]);
                     if solid != here {
-                        let block = if solid { "minecraft:stone" } else { "minecraft:air" };
-                        if runtime.call_with("set", &[I32(x), I32(y), I32(z), Str(block.into()), I32(0)]).is_ok() {
+                        // The runtime keeps what it has there (its own grass under its plants): only open ground is filled.
+                        // As the 1.7.10 block it is where that matters (a plant is placed only on grass or dirt).
+                        let as_old = match name {
+                            "grass_block" => "minecraft:grass",
+                            "dirt" | "coarse_dirt" | "podzol" | "farmland" | "sand" | "gravel" => full.as_str(),
+                            _ => "minecraft:stone",
+                        };
+                        if runtime.call_with("ground", &[I32(x), I32(y), I32(z), I32(solid as i32), Str(as_old.into())]).is_ok() {
                             if solid {
                                 ground.insert([x, y, z]);
                             } else {
@@ -908,6 +914,18 @@ impl super::Game<'_> {
         let Some(dim) = Some(self.java1710_dimension()).filter(|d| *d != i32::MIN) else {
             return;
         };
+        // The native beds their beds became: one broken here is broken in the runtime too (its other half goes with it).
+        {
+            use horizon_jvm_remote::wire::Value::{I32, Str};
+            let mut beds = NATIVE_BEDS.lock().unwrap_or_else(|e| e.into_inner());
+            beds.retain(|(at, state)| {
+                if !self.world.loaded(at[0], at[2]) || self.world.block(at[0], at[1], at[2]) == *state {
+                    return true;
+                }
+                let _ = runtime.call_with("set", &[I32(at[0]), I32(at[1]), I32(at[2]), Str("minecraft:air".into()), I32(0)]);
+                false
+            });
+        }
         let Ok(changed) = runtime.call("changes") else {
             return;
         };
@@ -930,12 +948,18 @@ impl super::Game<'_> {
                 continue;
             }
             let (name, meta) = now.rsplit_once('|').unwrap_or((now, "0"));
+            let meta_n: i64 = meta.parse().unwrap_or(0);
             let want = if name == "minecraft:air" {
                 Some(link.air)
+            } else if let Some((native, facing, part)) = bed_of(now) {
+                super::render_control::parse_state(registry, &format!("{native}[facing={facing},part={part}]")).ok()
             } else if let Some(s) = link.to_horizon.get(now) {
                 Some(*s)
             } else if name.starts_with("minecraft:") {
-                super::render_control::parse_state(registry, &vanilla_block(name, meta.parse().unwrap_or(0))).ok()
+                // As it faces (a torch on its wall, stairs, a chest), as the chunks' blocks are.
+                let block = vanilla_block(name, meta_n);
+                let text = vanilla_state_text(&block, name.strip_prefix("minecraft:").unwrap_or(name), meta_n).unwrap_or(block);
+                super::render_control::parse_state(registry, &text).ok()
             } else {
                 None
             };
@@ -957,7 +981,21 @@ impl super::Game<'_> {
                         note(&format!("their code removed {was} at {x},{y},{z}"));
                     }
                 }
-                let _ = self.world.set(x, y, z, want);
+                // As a block set in the level (`Level.setBlock` with its updates): a fence joins what is beside it and
+                // its neighbours join it, as their shapes are updated.
+                let at = horizon_core::position::BlockPos::new(x, y, z);
+                let joins = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| {
+                    let n = &self.res.facts().get(want).name;
+                    m.joins.contains_key(&**n)
+                });
+                if bed_of(now).is_some() {
+                    NATIVE_BEDS.lock().unwrap_or_else(|e| e.into_inner()).push(([x, y, z], want));
+                }
+                self.with_level(|b, level, ticks| {
+                    let state = if joins { b.update_from_neighbour_shapes(level, ticks, at, want) } else { want };
+                    // UPDATE_CLIENTS without UPDATE_KNOWN_SHAPE: the neighbours' shapes are updated.
+                    b.set_block(level, ticks, at, state, 2);
+                });
             }
         }
     }
@@ -1362,6 +1400,27 @@ impl super::Game<'_> {
         let Some(p) = self.player.as_ref().map(|p| [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32]) else {
             return;
         };
+        // The food on the plates: it falls off (and is picked up) when the plate is broken, and goes when it was eaten.
+        let tracked: Vec<([i32; 3], u32)> =
+            PLATES.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|((d, _), _)| *d == dim).map(|((_, at), id)| (*at, *id)).collect();
+        for (at, id) in tracked {
+            if !self.world.loaded(at[0], at[2]) || (at[0] - p[0]).abs() > 24 || (at[2] - p[2]).abs() > 24 {
+                continue;
+            }
+            let here = self.res.facts().get(self.world.block(at[0], at[1], at[2])).name.clone();
+            if !here.contains("plate") {
+                if let Some(item) = self.dropped_item_mut(id) {
+                    item.pickup_delay = 10;
+                    item.age = 0;
+                }
+                PLATES.lock().unwrap_or_else(|e| e.into_inner()).remove(&(dim, at));
+            } else if runtime.call_with("contents", &[I32(dim), I32(at[0]), I32(at[1]), I32(at[2])]).is_ok_and(|l| l.trim().is_empty()) {
+                if let Some(i) = self.dropped.iter().position(|d| d.id == id) {
+                    self.remove_dropped(i);
+                }
+                PLATES.lock().unwrap_or_else(|e| e.into_inner()).remove(&(dim, at));
+            }
+        }
         let mut found = Vec::new();
         for x in p[0] - 12..=p[0] + 12 {
             for z in p[2] - 12..=p[2] + 12 {
@@ -1397,6 +1456,7 @@ impl super::Game<'_> {
                                 item.age = -32768;
                                 item.velocity = Vec3::new(0.0, 0.0, 0.0);
                             }
+                            PLATES.lock().unwrap_or_else(|e| e.into_inner()).insert((dim, at), id);
                         }
                     } else {
                         self.fill_block_slot(at, slot, stack);
@@ -1500,10 +1560,6 @@ impl super::Game<'_> {
         // The ground round the click, as Horizon has it: a bed's head, a banner or a door wants solid ground under its
         // other half too (the runtime knows only the mods' blocks and its own terrain).
         self.java1710_ground(runtime, link, pos);
-        // The block clicked stands in the runtime as solid ground when it is not one of the mods'.
-        if !is_mod && state != link.air {
-            let _ = runtime.call_with("set", &[x.clone(), y.clone(), z.clone(), Str("minecraft:stone".into()), I32(0)]);
-        }
         let (yaw, pitch) = self.player.as_ref().map_or((0.0, 0.0), |p| (p.yaw, p.pitch));
         let frac = |v: f64, base: i32| (v - f64::from(base)).clamp(0.0, 1.0);
         let count = held.count as i32;
@@ -1903,6 +1959,12 @@ impl super::Game<'_> {
     }
 }
 
+/// The native beds set where the runtime has a bed of theirs, as set.
+static NATIVE_BEDS: Mutex<Vec<([i32; 3], BlockStateId)>> = Mutex::new(Vec::new());
+
+/// The food lying on the mods' plates: (dimension, plate) to its item.
+static PLATES: std::sync::LazyLock<Mutex<HashMap<(i32, [i32; 3]), u32>>> = std::sync::LazyLock::new(Default::default);
+
 /// Whether a screen of the 1.7.10 client (LOTR's menu, map) is the one shown.
 static CLIENT_GUI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -2038,13 +2100,30 @@ fn stand_in(name: &str, width: f64, height: f64) -> &'static str {
 
 /// A vanilla block as 1.7.10 lays it (`block` is the name this game has it by): the way it faces, its half, its axis, by the metadata.
 fn vanilla_oriented(chunk: &mut dyn ChunkAccess, block: &str, plain: &str, meta: i64) -> Option<BlockStateId> {
+    let (name, props) = vanilla_props(block, plain, meta)?;
+    let props: Vec<(&str, &str)> = props.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    Some(chunk.state_with(&name, &props))
+}
+
+/// The same as a state's text (`minecraft:wall_torch[facing=east]`), for a block set in a level.
+fn vanilla_state_text(block: &str, plain: &str, meta: i64) -> Option<String> {
+    let (name, props) = vanilla_props(block, plain, meta)?;
+    let inner: Vec<String> = props.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    Some(if inner.is_empty() { name } else { format!("{name}[{}]", inner.join(",")) })
+}
+
+/// A vanilla block's state as 1.7.10 lays it by its metadata: the way it faces, its half, its axis, where it hangs.
+/// `block` is this game's name of it, `plain` 1.7.10's (without `minecraft:`).
+fn vanilla_props(block: &str, plain: &str, meta: i64) -> Option<(String, Vec<(&'static str, String)>)> {
+    let block = block.strip_prefix("minecraft:").unwrap_or(block);
     let side = |names: [&'static str; 4], at: i64| -> &'static str { names[(at & 3) as usize] };
     let by_five = |m: i64| -> Option<&'static str> { [None, None, Some("north"), Some("south"), Some("west"), Some("east")].get((m & 7) as usize).copied().flatten() };
-    let name = if block.contains(':') { block.to_string() } else { format!("minecraft:{block}") };
-    let bool_text = |b: bool| if b { "true" } else { "false" };
+    let name = format!("minecraft:{block}");
+    let b = |v: bool| if v { "true".to_string() } else { "false".to_string() };
+    let one = |n: String, k: &'static str, v: &str| Some((n, vec![(k, v.to_string())]));
     if block.ends_with("_stairs") {
         let facing = side(["east", "west", "south", "north"], meta);
-        return Some(chunk.state_with(&name, &[("facing", facing), ("half", if meta & 4 != 0 { "top" } else { "bottom" })]));
+        return Some((name, vec![("facing", facing.into()), ("half", if meta & 4 != 0 { "top" } else { "bottom" }.into())]));
     }
     if block.ends_with("_log") || block.ends_with("_wood") || block == "hay_block" {
         let axis = match meta & 12 {
@@ -2052,32 +2131,110 @@ fn vanilla_oriented(chunk: &mut dyn ChunkAccess, block: &str, plain: &str, meta:
             8 => "z",
             _ => "y",
         };
-        return Some(chunk.state_with(&name, &[("axis", axis)]));
+        return one(name, "axis", axis);
     }
-    if block.ends_with("_slab") && plain != "double_stone_slab" {
-        return Some(chunk.state_with(&name, &[("type", if meta & 8 != 0 { "top" } else { "bottom" })]));
+    if block.ends_with("_slab") && plain != "double_stone_slab" && plain != "double_wooden_slab" {
+        return one(name, "type", if meta & 8 != 0 { "top" } else { "bottom" });
     }
     if block.ends_with("_trapdoor") {
         let facing = side(["north", "south", "west", "east"], meta);
-        return Some(chunk.state_with(&name, &[("facing", facing), ("open", bool_text(meta & 4 != 0)), ("half", if meta & 8 != 0 { "top" } else { "bottom" })]));
+        return Some((name, vec![("facing", facing.into()), ("open", b(meta & 4 != 0)), ("half", if meta & 8 != 0 { "top" } else { "bottom" }.into())]));
     }
     if block.ends_with("_fence_gate") {
         let facing = side(["south", "west", "north", "east"], meta);
-        return Some(chunk.state_with(&name, &[("facing", facing), ("open", bool_text(meta & 4 != 0))]));
+        return Some((name, vec![("facing", facing.into()), ("open", b(meta & 4 != 0))]));
     }
     if matches!(block, "ladder" | "furnace" | "chest" | "trapped_chest" | "ender_chest" | "dispenser" | "dropper") {
-        let facing = by_five(meta)?;
-        return Some(chunk.state_with(&name, &[("facing", facing)]));
+        return one(name, "facing", by_five(meta)?);
     }
     if block == "carved_pumpkin" || block == "jack_o_lantern" {
-        let facing = side(["south", "west", "north", "east"], meta);
-        return Some(chunk.state_with(&name, &[("facing", facing)]));
+        return one(name, "facing", side(["south", "west", "north", "east"], meta));
     }
-    if block == "torch" && (1..=4).contains(&meta) {
-        let facing = ["east", "west", "south", "north"][(meta - 1) as usize];
-        return Some(chunk.state_with("minecraft:wall_torch", &[("facing", facing)]));
+    match plain {
+        // A torch on a wall: 1 to 4 lean east, west, south, north (away from the wall); 5 stands.
+        "torch" | "redstone_torch" | "unlit_redstone_torch" => {
+            let lit = plain != "unlit_redstone_torch";
+            let (standing, wall) = if plain == "torch" { ("minecraft:torch", "minecraft:wall_torch") } else { ("minecraft:redstone_torch", "minecraft:redstone_wall_torch") };
+            let mut props: Vec<(&'static str, String)> = Vec::new();
+            if plain != "torch" {
+                props.push(("lit", b(lit)));
+            }
+            if (1..=4).contains(&meta) {
+                props.push(("facing", ["east", "west", "south", "north"][(meta - 1) as usize].into()));
+                return Some((wall.into(), props));
+            }
+            return Some((standing.into(), props));
+        }
+        "wall_sign" => return one("minecraft:oak_wall_sign".into(), "facing", by_five(meta)?),
+        "standing_sign" => return one("minecraft:oak_sign".into(), "rotation", &(meta & 15).to_string()),
+        "stone_button" | "wooden_button" => {
+            let n = if plain == "stone_button" { "minecraft:stone_button" } else { "minecraft:oak_button" };
+            let (face, facing) = match meta & 7 {
+                1 => ("wall", "east"),
+                2 => ("wall", "west"),
+                3 => ("wall", "south"),
+                4 => ("wall", "north"),
+                5 => ("floor", "north"),
+                _ => ("ceiling", "north"),
+            };
+            return Some((n.into(), vec![("face", face.into()), ("facing", facing.into()), ("powered", b(meta & 8 != 0))]));
+        }
+        "lever" => {
+            let (face, facing) = match meta & 7 {
+                1 => ("wall", "east"),
+                2 => ("wall", "west"),
+                3 => ("wall", "south"),
+                4 => ("wall", "north"),
+                5 => ("floor", "north"),
+                6 => ("floor", "east"),
+                7 => ("ceiling", "north"),
+                _ => ("ceiling", "east"),
+            };
+            return Some(("minecraft:lever".into(), vec![("face", face.into()), ("facing", facing.into()), ("powered", b(meta & 8 != 0))]));
+        }
+        "vine" => {
+            return Some((
+                "minecraft:vine".into(),
+                vec![("south", b(meta & 1 != 0)), ("west", b(meta & 2 != 0)), ("north", b(meta & 4 != 0)), ("east", b(meta & 8 != 0)), ("up", b(meta == 0))],
+            ));
+        }
+        "rail" => {
+            let shape = ["north_south", "east_west", "ascending_east", "ascending_west", "ascending_north", "ascending_south", "south_east", "south_west", "north_west", "north_east"]
+                .get(meta as usize)
+                .copied()
+                .unwrap_or("north_south");
+            return one("minecraft:rail".into(), "shape", shape);
+        }
+        "golden_rail" | "detector_rail" | "activator_rail" => {
+            let n = if plain == "golden_rail" { "minecraft:powered_rail".to_string() } else { format!("minecraft:{plain}") };
+            let shape = ["north_south", "east_west", "ascending_east", "ascending_west", "ascending_north", "ascending_south"].get((meta & 7) as usize).copied().unwrap_or("north_south");
+            return Some((n, vec![("shape", shape.into()), ("powered", b(meta & 8 != 0))]));
+        }
+        "bed" => {
+            let facing = ["south", "west", "north", "east"][(meta & 3) as usize];
+            return Some(("minecraft:red_bed".into(), vec![("facing", facing.into()), ("part", if meta & 8 != 0 { "head" } else { "foot" }.into())]));
+        }
+        "hopper" => {
+            let facing = if meta & 7 == 0 { "down" } else { by_five(meta)? };
+            return one("minecraft:hopper".into(), "facing", facing);
+        }
+        "pumpkin" | "lit_pumpkin" => {
+            let n = if plain == "pumpkin" { "minecraft:carved_pumpkin" } else { "minecraft:jack_o_lantern" };
+            return one(n.into(), "facing", side(["south", "west", "north", "east"], meta));
+        }
+        "anvil" => return one("minecraft:anvil".into(), "facing", side(["east", "south", "west", "north"], meta)),
+        "quartz_block" if (3..=4).contains(&meta) => return one("minecraft:quartz_pillar".into(), "axis", if meta == 3 { "x" } else { "z" }),
+        _ => {}
     }
     None
+}
+
+/// A bed of a mod's (`name|meta`) as its native bed: the block and its state's properties.
+fn bed_of(key: &str) -> Option<(String, &'static str, &'static str)> {
+    let (name, meta) = key.rsplit_once('|')?;
+    let meta: i64 = meta.parse().ok()?;
+    let native = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.beds.get(name)?.clone();
+    Some((native, ["south", "west", "north", "east"][(meta & 3) as usize], if meta & 8 != 0 { "head" } else { "foot" }))
 }
 
 /// LOTR's copies of the vanilla doors (its structures use them): the wood and the metadata of one.
@@ -2089,6 +2246,8 @@ fn door_of(key: &str) -> Option<(String, i64)> {
         "lotr:tile.doorJungle" => "minecraft:jungle_door".to_string(),
         "lotr:tile.doorAcacia" => "minecraft:acacia_door".to_string(),
         "lotr:tile.doorDarkOak" => "minecraft:dark_oak_door".to_string(),
+        "minecraft:wooden_door" => "minecraft:oak_door".to_string(),
+        "minecraft:iron_door" => "minecraft:iron_door".to_string(),
         // A mod's own door: the native-style block the exporter made for it.
         _ => MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.doors.get(name)?.clone(),
     };
@@ -2279,6 +2438,11 @@ impl ModChunkGenerator for Dimension1710 {
         let states: Vec<Option<BlockStateId>> = palette
             .split(';')
             .map(|key| {
+                // A mod's bed: its native bed (slept in, broken as one).
+                if let Some((native, facing, part)) = bed_of(key) {
+                    blocks.push(native.clone());
+                    return Some(chunk.state_with(&native, &[("facing", facing), ("part", part)]));
+                }
                 // LOTR's copy of a vanilla door: the door of this game.
                 if let Some((wood, meta)) = door_of(key) {
                     blocks.push(wood.clone());

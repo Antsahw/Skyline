@@ -615,6 +615,40 @@ final class World1710 {
     }
 
     /** Puts `name` (registry name) with `meta` at the position, unless it is there; later, on the server thread. */
+    /** The ground Horizon has (stone standing in for it) where this world has none: what this world has is never replaced (its
+     *  plants stand on their own grass), and only what was put here is taken away again. */
+    private static final java.util.Set<String> GROUND_PUT = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    static void ground(int x, int y, int z, boolean solid, String as) throws Exception {
+        init();
+        later(() -> {
+            String k = key(x, y, z);
+            Object here = getBlock.invoke(world, x, y, z);
+            String name = String.valueOf(nameOf.invoke(blockRegistry, here));
+            if (solid) {
+                boolean open = "minecraft:air".equals(name);
+                if (!open) {
+                    Object material = Content1710.named(type("net.minecraft.block.Block"), "func_149688_o").invoke(here);
+                    open = Boolean.TRUE.equals(Content1710.named(type("net.minecraft.block.material.Material"), "func_76222_j").invoke(material))
+                        && !Boolean.TRUE.equals(Content1710.named(type("net.minecraft.block.material.Material"), "func_76224_d").invoke(material));
+                    // A plant of this world is not open ground (tall grass is replaceable, but a mod's plant stands there).
+                    if (open && !name.startsWith("minecraft:")) open = false;
+                }
+                if (open) {
+                    Object put = blockByName.invoke(null, as == null || as.isEmpty() ? "minecraft:stone" : as);
+                    if (put == null) put = blockByName.invoke(null, "minecraft:stone");
+                    setBlock.invoke(world, x, y, z, put, 0, 2);
+                    GROUND_PUT.add(k);
+                    LAST.put(k, at(x, y, z));
+                }
+            } else if (GROUND_PUT.remove(k) && !"minecraft:air".equals(name) && name.startsWith("minecraft:")) {
+                setBlock.invoke(world, x, y, z, blockByName.invoke(null, "minecraft:air"), 0, 2);
+                LAST.put(k, at(x, y, z));
+            }
+            return null;
+        });
+    }
+
     static void set(int x, int y, int z, String name, int meta) throws Exception {
         init();
         later(() -> {

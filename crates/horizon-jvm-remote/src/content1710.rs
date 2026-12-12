@@ -47,6 +47,8 @@ pub struct Built {
     pub tiled: Vec<String>,
     /// A door's registry name to its native-style block (any wood of a mod's own doors).
     pub doors: std::collections::BTreeMap<String, String>,
+    /// A bed's registry name to its native bed block.
+    pub beds: std::collections::BTreeMap<String, String>,
 }
 
 /// What a running game needs of a build to map blocks between Horizon's names and 1.7.10's.
@@ -71,6 +73,8 @@ pub struct Mapping {
     /// The registry names of blocks whose drops the runtime makes (no item of their own).
     pub tiled: std::collections::HashSet<String>,
     pub doors: std::collections::HashMap<String, String>,
+    /// A bed's registry name to its native bed block (`facing`, `part`).
+    pub beds: std::collections::HashMap<String, String>,
 }
 
 impl Mapping {
@@ -114,7 +118,8 @@ impl Mapping {
         let solids = v["solids"].as_array().map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_string)).collect()).unwrap_or_default();
         let tiled = v["tiled"].as_array().map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_string)).collect()).unwrap_or_default();
         let doors = v["doors"].as_object().map(|o| o.iter().filter_map(|(k, e)| e.as_str().map(|e| (k.clone(), e.to_string()))).collect()).unwrap_or_default();
-        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids, tiled, doors })
+        let beds = v["beds"].as_object().map(|o| o.iter().filter_map(|(k, e)| e.as_str().map(|e| (k.clone(), e.to_string()))).collect()).unwrap_or_default();
+        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids, tiled, doors, beds })
     }
 }
 
@@ -214,7 +219,7 @@ pub fn make(
                 }
             }
         }
-        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids, "tiled": built.tiled, "doors": built.doors});
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids, "tiled": built.tiled, "doors": built.doors, "beds": built.beds});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)
@@ -656,7 +661,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                             "south": {"uv": [0, 0, 16, 16], "texture": "#stem", "tintindex": 0}}})
                 };
                 json!({"parent": "minecraft:block/block", "textures": {"petal": textures["north"], "stem": stem, "particle": textures["north"]},
-                    "elements": [blade(45.0), blade(-45.0), petal(0.0, 4.0), petal(22.5, 4.04), petal(-22.5, 4.08)]})
+                    "elements": [blade(45.0), blade(-45.0), petal(0.0, 4.0), petal(60.0, 4.04), petal(120.0, 4.08)]})
             } else if let Some(g) = gate {
                 let open = g & 4 != 0;
                 json!({"parent": if open { "minecraft:block/template_fence_gate_open" } else { "minecraft:block/template_fence_gate" },
@@ -918,6 +923,36 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 built.doors.insert(id.to_string(), format!("{ns}:{native}"));
             }
             built.blocks += 1;
+        }
+        // A mod's bed: also a bed of this game's own (a head and a foot facing a way, one breaking with the other, slept in),
+        // which structures and the player's placing use. Each half is drawn as the mod's block of that metadata.
+        if render == 14 && block["class"].as_str().is_some_and(|c| c.ends_with("Bed")) {
+            let path_of = |k: i64| built.item_ids.get(&format!("{id}|{k}")).or_else(|| built.reverse.get(&format!("{id}|{k}"))).cloned();
+            let base = name.strip_suffix("_bed").unwrap_or(&name);
+            let native = format!("{base}_native_bed");
+            let mut states = serde_json::Map::new();
+            // 1.7.10's direction (0 south, 1 west, 2 north, 3 east) is the way from the foot to the head: this game's facing.
+            for (dir, facing) in ["south", "west", "north", "east"].iter().enumerate() {
+                for (part, bit) in [("foot", 0), ("head", 8)] {
+                    if let Some(model) = path_of(dir as i64 | bit) {
+                        let (mns, mpath) = model.split_once(':').unwrap_or(("minecraft", &model));
+                        states.insert(format!("facing={facing},part={part}"), json!({"model": format!("{mns}:block/{mpath}")}));
+                    }
+                }
+            }
+            if states.len() == 8 {
+                let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
+                m.write(&format!("assets/{ns}/blockstates/{native}.json"), &json!({"variants": states}));
+                let mut bed = json!({"template": "minecraft:red_bed", "item": false});
+                if let Some(h) = block["hardness"].as_f64() {
+                    bed["properties"] = json!({"hardness": h.max(0.0)});
+                }
+                m.write(&format!("data/{ns}/horizon/block/{native}.json"), &bed);
+                // Its drop is the mod's bed item (the head drops nothing, as a bed's head in 1.7.10).
+                pending_loot.push((ns.clone(), native.clone(), block["metas"].as_array().and_then(|l| l.first()).and_then(|m| m.get("drop")).cloned()));
+                m.names.insert(format!("block.{ns}.{native}"), title(&native));
+                built.beds.insert(id.to_string(), format!("{ns}:{native}"));
+            }
         }
     }
     for item in content["items"].as_array().into_iter().flatten() {
