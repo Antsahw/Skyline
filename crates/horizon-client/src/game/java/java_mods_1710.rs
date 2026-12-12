@@ -271,9 +271,19 @@ impl super::Game<'_> {
 
     fn tick_java1710_turn(&mut self) {
         use horizon_jvm_remote::wire::Value::I32;
-        let Ok(mut guard) = RUNTIME.try_lock() else {
-            // A chunk is being made: the next one waits for this turn (their mobs, their items) to have its go.
+        // A chunk is being made: the next one waits for this turn (their mobs, their items) to have its go.
+        let mut got = RUNTIME.try_lock().ok();
+        if got.is_none() {
             TURN_WANTS.store(true, std::sync::atomic::Ordering::SeqCst);
+            for _ in 0..4 {
+                std::thread::sleep(Duration::from_millis(2));
+                if let Ok(g) = RUNTIME.try_lock() {
+                    got = Some(g);
+                    break;
+                }
+            }
+        }
+        let Some(mut guard) = got else {
             return;
         };
         TURN_WANTS.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -522,7 +532,7 @@ impl super::Game<'_> {
             return None;
         }
         let runtime_id = PROXIES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, m)| **m as i32 == mob).map(|(k, _)| *k)?;
-        let mut guard = RUNTIME.try_lock().ok()?;
+        let mut guard = lock_interactive()?;
         let runtime = guard.as_mut()?;
         self.java1710_sync_in(runtime);
         let used = runtime.call_with("interact", &[I32(runtime_id)]).ok()? == "true";
@@ -778,7 +788,8 @@ impl super::Game<'_> {
             .collect();
         for (id, name, at) in made {
             self.remove_mob_now(id, true);
-            let _ = runtime.call_with("spawn", &[Str(name), F64(at[0]), F64(at[1]), F64(at[2])]);
+            let made = runtime.call_with("spawn", &[Str(name.clone()), F64(at[0]), F64(at[1]), F64(at[2])]);
+            note(&format!("summoned {name} at {at:?}: the runtime made {made:?}"));
         }
     }
 
@@ -1406,7 +1417,7 @@ impl super::Game<'_> {
         let held = self.with_hand(hand, |g| g.held().cloned())?;
         let (name, meta) = runtime_item(&held.item).filter(|(n, _)| !n.starts_with("minecraft:"))?;
         let count = held.count as i32;
-        let mut guard = RUNTIME.try_lock().ok()?;
+        let mut guard = lock_interactive()?;
         let runtime = guard.as_mut()?;
         let after = runtime.call_with("rightClick", &[Str(name.clone()), I32(meta), I32(count)]).ok()?;
         let mut used = false;
@@ -1445,7 +1456,7 @@ impl super::Game<'_> {
             return None;
         }
         let state = self.world.block(pos[0], pos[1], pos[2]);
-        let mut guard = RUNTIME.try_lock().ok()?;
+        let mut guard = lock_interactive()?;
         let runtime = guard.as_mut()?;
         let link_guard = LINK.lock().unwrap_or_else(|e| e.into_inner());
         let link = link_guard.as_ref()?;
@@ -1453,7 +1464,14 @@ impl super::Game<'_> {
         let is_mod = link.to_runtime.contains_key(&state);
         if is_mod {
             Self::java1710_put(runtime, link, pos, state);
-            if runtime.call_with("use", &[x.clone(), y.clone(), z.clone(), I32(face)]).ok().as_deref() == Some("true") {
+            let used = runtime.call_with("use", &[x.clone(), y.clone(), z.clone(), I32(face)]).ok();
+            {
+                static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                if SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 300 {
+                    note(&format!("use of their block {:?} at {pos:?}: {used:?}", link.to_runtime.get(&state)));
+                }
+            }
+            if used.as_deref() == Some("true") {
                 // A screen the click opened: the mods' container.
                 if let Ok(container) = runtime.call_with("container", &[])
                     && serde_json::from_str::<serde_json::Value>(&container)
@@ -1479,6 +1497,9 @@ impl super::Game<'_> {
         let hand = if off_hand { super::Hand::Off } else { super::Hand::Main };
         let held = self.with_hand(hand, |g| g.held().cloned())?;
         let (name, meta) = runtime_item(&held.item).filter(|(n, _)| !n.starts_with("minecraft:"))?;
+        // The ground round the click, as Horizon has it: a bed's head, a banner or a door wants solid ground under its
+        // other half too (the runtime knows only the mods' blocks and its own terrain).
+        self.java1710_ground(runtime, link, pos);
         // The block clicked stands in the runtime as solid ground when it is not one of the mods'.
         if !is_mod && state != link.air {
             let _ = runtime.call_with("set", &[x.clone(), y.clone(), z.clone(), Str("minecraft:stone".into()), I32(0)]);
@@ -1486,6 +1507,7 @@ impl super::Game<'_> {
         let (yaw, pitch) = self.player.as_ref().map_or((0.0, 0.0), |p| (p.yaw, p.pitch));
         let frac = |v: f64, base: i32| (v - f64::from(base)).clamp(0.0, 1.0);
         let count = held.count as i32;
+        let name_for_log = name.clone();
         let after = runtime
             .call_with(
                 "useItem",
@@ -1505,6 +1527,12 @@ impl super::Game<'_> {
                 ],
             )
             .ok()?;
+        {
+            static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            if SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 300 {
+                note(&format!("use of {} (their {name_for_log}) on {pos:?} face {face}: {after}", held.item));
+            }
+        }
         if after == "false" {
             return None;
         }
@@ -1660,13 +1688,19 @@ impl super::Game<'_> {
     /// clicks and keys go to it.
     fn java1710_open_gui(&mut self, class: &str) -> bool {
         use horizon_jvm_remote::wire::Value::Str;
-        let Ok(mut guard) = RUNTIME.try_lock() else {
+        let Some(mut guard) = lock_interactive() else {
             return false;
         };
         let Some(runtime) = guard.as_mut() else {
             return false;
         };
-        let _ = runtime.call("join");
+        match runtime.call("join") {
+            Ok(r) if r == "joined" => {}
+            other => {
+                note(&format!("the client of the mods could not join their world for a screen: {other:?}"));
+                return false;
+            }
+        }
         match runtime.call_with("gui", &[Str(class.into())]) {
             Ok(frame) => self.java1710_show_gui(&frame),
             Err(e) => {
@@ -1712,7 +1746,7 @@ impl super::Game<'_> {
         let at = |key: &str| input.get(key).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
         static DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let button = if input.get("button").and_then(serde_json::Value::as_i64) == Some(3) { 1 } else { 0 };
-        let Ok(mut guard) = RUNTIME.try_lock() else {
+        let Some(mut guard) = lock_interactive() else {
             return;
         };
         let Some(runtime) = guard.as_mut() else {
@@ -1991,7 +2025,8 @@ fn stand_in(name: &str, width: f64, height: f64) -> &'static str {
     } else if has(&["skeleton"]) {
         "minecraft:skeleton"
     } else if height >= 1.0 && width < 0.8 {
-        "minecraft:villager"
+        // Not a villager: its hurt makes the angry-villager particles.
+        "minecraft:wandering_trader"
     } else if width >= 1.2 {
         "minecraft:cow"
     } else if height < 0.7 {
@@ -2568,6 +2603,28 @@ pub(super) fn note(line: &str) {
 
 /// Set while a game turn found the runtime busy with terrain: the terrain's next call lets it go first.
 static TURN_WANTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The runtime for a click of the player's (a gate, a banner, a bed, a screen): the terrain threads hold it while they make
+/// chunks, so it waits its turn (they let it go first) instead of dropping the click.
+fn lock_interactive() -> Option<std::sync::MutexGuard<'static, Option<forge1710::Runtime1710>>> {
+    TURN_WANTS.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut got = None;
+    for _ in 0..1000 {
+        match RUNTIME.try_lock() {
+            Ok(g) => {
+                got = Some(g);
+                break;
+            }
+            Err(std::sync::TryLockError::Poisoned(e)) => {
+                got = Some(e.into_inner());
+                break;
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(2)),
+        }
+    }
+    TURN_WANTS.store(false, std::sync::atomic::Ordering::SeqCst);
+    got
+}
 
 /// The runtime for a terrain call (a chunk, a cell's biomes): after the game's turn that was waiting for it, which a long
 /// run of chunks would otherwise starve (their mobs and items are the turn's).

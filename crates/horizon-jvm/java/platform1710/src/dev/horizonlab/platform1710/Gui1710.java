@@ -116,14 +116,16 @@ final class Gui1710 {
         Method send = Content1710.named(network, "func_150725_a", packet, listener.arrayType());
         send.invoke(manager, handshake, java.lang.reflect.Array.newInstance(listener, 0));
         Object session = Content1710.named(mcClass, "func_110432_I").invoke(mc);
-        Object profile = Content1710.named(session.getClass(), "func_148256_e").invoke(session);
+        // Not the player's own name (the server refuses a second player of it: "That name is already taken").
+        Object profile = World1710.type("com.mojang.authlib.GameProfile").getConstructor(java.util.UUID.class, String.class)
+            .newInstance(java.util.UUID.nameUUIDFromBytes("horizon-viewer".getBytes()), "HorizonView");
         Class<?> start = World1710.type("net.minecraft.network.login.client.C00PacketLoginStart");
         send.invoke(manager, start.getDeclaredConstructor(profile.getClass().getSuperclass() == Object.class ? profile.getClass() : World1710.type("com.mojang.authlib.GameProfile")).newInstance(profile), java.lang.reflect.Array.newInstance(listener, 0));
         Content1710.field(mc, "field_71453_ak"); // the connection is the client's
         java.lang.reflect.Field mine = mcClass.getDeclaredField("field_71453_ak");
         mine.setAccessible(true);
         mine.set(mc, manager);
-        long until = System.currentTimeMillis() + 30_000;
+        long until = System.currentTimeMillis() + 10_000;
         java.lang.reflect.Field thePlayer = mcClass.getDeclaredField("field_71439_g");
         thePlayer.setAccessible(true);
         while (thePlayer.get(mc) == null && System.currentTimeMillis() < until) Thread.sleep(50);
