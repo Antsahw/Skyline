@@ -222,6 +222,9 @@ final class Content1710 {
             if (f != null) out.append(",\"full\":").append(f);
             Object r = call(renderType, b);
             if (r != null) out.append(",\"render\":").append(r);
+            String tint = tintOf(b);
+            if (tint != null) out.append(",\"tint\":").append(Runtime1710.quote(tint));
+            if (isPlant(b)) out.append(",\"plant\":true");
             out.append(",\"class\":").append(Runtime1710.quote(b.getClass().getName()));
             out.append(",\"metas\":[");
             // The metadata values with the same six faces are one block here: the first is listed, with the others.
@@ -402,6 +405,90 @@ final class Content1710 {
             out.append("[]");
         }
         return out.append("}").toString();
+    }
+
+
+    /** Whether the block is a plant (a bush's class: grass, flowers, saplings; the mods' own draw them with a renderer of theirs). */
+    private static boolean isPlant(Object b) {
+        try {
+            return type("net.minecraft.block.BlockBush").isInstance(b);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static Object[] tintProbes;
+
+    /**
+     * How the game colours a block by its biome, found as the game does: the block's `colorMultiplier` asked in two biomes
+     * of different colours. `grass` or `foliage` when it follows that colour, `#rrggbb` when it is one colour, else `null`
+     * (white: not tinted).
+     */
+    static String tintOf(Object b) {
+        try {
+            Class<?> access = type("net.minecraft.world.IBlockAccess");
+            Class<?> base = type("net.minecraft.world.biome.BiomeGenBase");
+            Method colour = named(type("net.minecraft.block.Block"), "func_149720_d", access, int.class, int.class, int.class);
+            Method grass = named(base, "func_150558_b", int.class, int.class, int.class);
+            Method foliage = named(base, "func_150571_c", int.class, int.class, int.class);
+            if (colour == null || grass == null || foliage == null) return null;
+            if (tintProbes == null) {
+                java.util.List<Object> picked = new java.util.ArrayList<>();
+                java.util.Set<Integer> colours = new java.util.HashSet<>();
+                for (java.lang.reflect.Field f : base.getDeclaredFields()) {
+                    if (f.getType() == base.arrayType() && java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        f.setAccessible(true);
+                        for (Object biome : (Object[]) f.get(null)) {
+                            if (biome == null || picked.size() >= 2) continue;
+                            if (colours.add((Integer) grass.invoke(biome, 0, 64, 0))) picked.add(biome);
+                        }
+                        break;
+                    }
+                }
+                tintProbes = picked.toArray();
+            }
+            int[] got = new int[tintProbes.length];
+            boolean grassLike = true, foliageLike = true, white = true;
+            for (int i = 0; i < tintProbes.length; i++) {
+                Object biome = tintProbes[i];
+                Object world = java.lang.reflect.Proxy.newProxyInstance(access.getClassLoader(), new Class<?>[] {access}, (proxy, method, args) -> {
+                    if (method.getName().equals("func_72807_a")) return biome;
+                    Class<?> back = method.getReturnType();
+                    if (back == boolean.class) return false;
+                    if (back == int.class) return 0;
+                    if (back == float.class) return 0f;
+                    if (back == double.class) return 0d;
+                    if (back == long.class) return 0L;
+                    return null;
+                });
+                got[i] = (Integer) colour.invoke(b, world, 0, 64, 0) & 0xffffff;
+                int g = (Integer) grass.invoke(biome, 0, 64, 0) & 0xffffff;
+                int f = (Integer) foliage.invoke(biome, 0, 64, 0) & 0xffffff;
+                if (got[i] != 0xffffff) white = false;
+                if (got[i] != g) grassLike = false;
+                if (got[i] != f) foliageLike = false;
+            }
+            if (white || got.length == 0) return null;
+            if (grassLike) return "grass";
+            if (foliageLike) return "foliage";
+            boolean constant = true;
+            for (int c : got) if (c != got[0]) constant = false;
+            if (constant) return String.format("#%06x", got[0]);
+            // Follows the biome some other way (a mod's own averaging): the nearer of the two.
+            long grassGap = 0, foliageGap = 0;
+            for (int i = 0; i < got.length; i++) {
+                int g = (Integer) grass.invoke(tintProbes[i], 0, 64, 0) & 0xffffff;
+                int f = (Integer) foliage.invoke(tintProbes[i], 0, 64, 0) & 0xffffff;
+                for (int sh = 0; sh < 24; sh += 8) {
+                    long dg = ((got[i] >> sh) & 255) - ((g >> sh) & 255), df = ((got[i] >> sh) & 255) - ((f >> sh) & 255);
+                    grassGap += dg * dg;
+                    foliageGap += df * df;
+                }
+            }
+            return grassGap <= foliageGap ? "grass" : "foliage";
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /** The biomes of the game: id, name, climate, the class, and the colours the game gives them. */

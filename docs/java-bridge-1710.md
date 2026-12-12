@@ -448,3 +448,15 @@ In single player the integrated server's game reads the models but the window's 
 ## Phase 47 - fixes from the real game
 - `drops` (items lying in the mods' world, sent to Horizon) skipped nothing: Horizon's own items shown to the mods (`items`) were taken as new drops, killed (so the mirror said the mods took them) and dropped again in Horizon, over and over (a thrown ring bouncing and multiplying). Horizon's own items are now left out.
 - Engine: the HUD's own-texture images (those too big for an atlas slot, e.g. LOTR's 1920x80 portal writing) were bound with 6 entries against the 7-entry layout (binding 6, the armor glint, added upstream), and wgpu aborted the game. Their groups now have binding 6.
+
+## Phase 48: terrain, plants, leaves, biome names, faster chunks
+
+Real-game findings, fixed in the bridge rather than per mod:
+
+- Blocks the runtime says are not opaque (`opaque` false: leaves, glass) are declared `occludes: false`, so their neighbours draw the faces next to them and the logs behind leaves show.
+- A plant (a `BlockBush` class) with a mod's own render id is drawn as a cross, not a cube. A block the biome colours (found by asking its `colorMultiplier` in two biomes: `grass`, `foliage` or one colour) gets `tintindex` faces and an entry for the mesher's tint sources (`tints` in `mapping.json`, `set_mod_tints`).
+- Biomes are named by what they are (`lotr:shire`, with a language entry), not `lotr:b3`.
+- Vanilla blocks 1.7.10 names differently (wool, terracotta, fences, slabs, saplings, tall plants...) and every same-named one go through the name rules; before, anything not in a short list became air (gaps in the ground).
+- Chunks are read from the chunk's own arrays (not 65k reflective calls), converted ahead for the chunks next to the one asked for (no tick of waiting per chunk), and the biomes of the cells around the one asked for are made together.
+
+Content format 30.

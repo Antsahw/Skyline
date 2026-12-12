@@ -341,6 +341,8 @@ final class World1710 {
         ITEMS.clear();
         GONE.clear();
         SENT_CHUNKS.clear();
+        PREFETCHED.clear();
+        BIOMES_AHEAD.clear();
         HEARD_WORLDS.clear();
     }
 
@@ -1606,24 +1608,44 @@ final class World1710 {
         });
     }
 
+    /** The biomes of the cells around those asked for, made together (the game asks for the next one next). */
+    private static final java.util.concurrent.ConcurrentHashMap<String, String> BIOMES_AHEAD = new java.util.concurrent.ConcurrentHashMap<>();
+
     static String biomes(int dim, int qx, int qz) throws Exception {
         init();
+        String key = dim + ":" + qx + "," + qz;
+        String ahead = BIOMES_AHEAD.get(key);
+        if (ahead != null) return ahead;
         return (String) onServer(() -> {
             Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
             Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
             Method at = Content1710.named(type("net.minecraft.world.World"), "func_72807_a", int.class, int.class);
-            StringBuilder out = new StringBuilder();
-            for (int i = 0; i < 4; i++) {
-                for (int j = 0; j < 4; j++) {
-                    Object biome = at.invoke(level, (qx + i) * 4 + 2, (qz + j) * 4 + 2);
-                    if (out.length() > 0) out.append(';');
-                    out.append(Content1710.field(biome, "field_76791_y")).append('|')
-                        .append(Content1710.field(biome, "field_76750_F")).append('|')
-                        .append(Content1710.field(biome, "field_76751_G")).append('|')
-                        .append(Content1710.field(biome, "field_76756_M"));
+            if (BIOMES_AHEAD.size() > 6000) BIOMES_AHEAD.clear();
+            String mine = null;
+            for (int cx = -2; cx <= 2; cx++) {
+                for (int cz = -2; cz <= 2; cz++) {
+                    int ox = qx + cx * 4, oz = qz + cz * 4;
+                    String k = dim + ":" + ox + "," + oz;
+                    String cell = BIOMES_AHEAD.get(k);
+                    if (cell == null) {
+                        StringBuilder out = new StringBuilder();
+                        for (int i = 0; i < 4; i++) {
+                            for (int j = 0; j < 4; j++) {
+                                Object biome = at.invoke(level, (ox + i) * 4 + 2, (oz + j) * 4 + 2);
+                                if (out.length() > 0) out.append(';');
+                                out.append(Content1710.field(biome, "field_76791_y")).append('|')
+                                    .append(Content1710.field(biome, "field_76750_F")).append('|')
+                                    .append(Content1710.field(biome, "field_76751_G")).append('|')
+                                    .append(Content1710.field(biome, "field_76756_M"));
+                            }
+                        }
+                        cell = out.toString();
+                        BIOMES_AHEAD.put(k, cell);
+                    }
+                    if (cx == 0 && cz == 0) mine = cell;
                 }
             }
-            return out.toString();
+            return mine;
         });
     }
 
@@ -1634,10 +1656,133 @@ final class World1710 {
      */
     static String chunk(int dim, int cx, int cz) throws Exception {
         init();
+        String key = dim + ":" + cx + "," + cz;
+        // Made ahead (with the one before it): handed over without a trip to the server thread, which a tick away.
+        String ahead = PREFETCHED.remove(key);
+        if (ahead != null) {
+            SENT_CHUNKS.add(key);
+            return ahead;
+        }
         return (String) onServer(() -> {
-            SENT_CHUNKS.add(dim + ":" + cx + "," + cz);
+            SENT_CHUNKS.add(key);
             Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
             Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
+            String mine = convertChunk(level, cx, cz);
+            // The time left of this call goes to the chunks next to it, as the game asks for them next.
+            long until = System.nanoTime() + 120_000_000L;
+            if (PREFETCHED.size() > 400) {
+                PREFETCHED.clear();
+            }
+            int[][] ring = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}, {1, 1}, {-1, 1}, {1, -1}, {-1, -1}};
+            for (int[] d : ring) {
+                if (System.nanoTime() > until) break;
+                String k = dim + ":" + (cx + d[0]) + "," + (cz + d[1]);
+                if (PREFETCHED.containsKey(k) || SENT_CHUNKS.contains(k)) continue;
+                try {
+                    PREFETCHED.put(k, convertChunk(level, cx + d[0], cz + d[1]));
+                } catch (Throwable t) {
+                    break;
+                }
+            }
+            return mine;
+        });
+    }
+
+    /** Chunks converted ahead of being asked for ("dim:x,z" to the text `chunk` answers), and the tick they were made in. */
+    private static final java.util.concurrent.ConcurrentHashMap<String, String> PREFETCHED = new java.util.concurrent.ConcurrentHashMap<>();
+    private static boolean fastChunks = true;
+    private static final java.util.Map<Integer, String> BLOCK_NAMES = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** One chunk's blocks, once its 3x3 are loaded: read from the chunk's own storage, else block by block. */
+    private static String convertChunk(Object level, int cx, int cz) throws Exception {
+        Class<?> w = type("net.minecraft.world.World");
+        Method chunkAt = Content1710.named(w, "func_72964_e", int.class, int.class);
+        Object chunk = chunkAt.invoke(level, cx, cz);
+        // The ring around it: a chunk is populated (trees, ores, the mods' structures) once its three
+        // south-east neighbours are loaded, and the population of the chunks to the north and west spills
+        // into this one, so all of the 3x3 are loaded (a structure is not cut at this chunk's edge).
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx != 0 || dz != 0) chunkAt.invoke(level, cx + dx, cz + dz);
+            }
+        }
+        if (fastChunks) {
+            try {
+                return fromStorage(chunk);
+            } catch (Throwable t) {
+                fastChunks = false;
+                System.err.println("[horizon] chunks are read block by block: " + t);
+            }
+        }
+        return convertSlow(level, cx, cz);
+    }
+
+    /** The chunk's columns from its sections' arrays: ids (LSB bytes and MSB nibbles) and metadata nibbles. */
+    private static String fromStorage(Object chunk) throws Exception {
+        Class<?> chunkClass = type("net.minecraft.world.chunk.Chunk");
+        Class<?> storage = type("net.minecraft.world.chunk.storage.ExtendedBlockStorage");
+        Class<?> nibble = type("net.minecraft.world.chunk.NibbleArray");
+        Object[] sections = (Object[]) Content1710.named(chunkClass, "func_76587_i").invoke(chunk);
+        Method lsbOf = Content1710.named(storage, "func_76658_g"), msbOf = Content1710.named(storage, "func_76660_i"), metaOf = Content1710.named(storage, "func_76669_j");
+        java.lang.reflect.Field dataField = nibble.getDeclaredField("field_76585_a");
+        dataField.setAccessible(true);
+        byte[][] lsb = new byte[16][], msb = new byte[16][], meta = new byte[16][];
+        for (int s = 0; s < 16 && s < sections.length; s++) {
+            if (sections[s] == null) continue;
+            lsb[s] = (byte[]) lsbOf.invoke(sections[s]);
+            Object m = msbOf.invoke(sections[s]);
+            msb[s] = m == null ? null : (byte[]) dataField.get(m);
+            meta[s] = (byte[]) dataField.get(metaOf.invoke(sections[s]));
+        }
+        Class<?> blockClass = type("net.minecraft.block.Block");
+        Method byId = Content1710.named(blockClass, "func_149729_e", int.class);
+        List<String> palette = new ArrayList<>();
+        int[] slot = new int[4096 * 16];
+        java.util.Arrays.fill(slot, -1);
+        StringBuilder columns = new StringBuilder(8192);
+        for (int x = 0; x < 16; x++) {
+            for (int z = 0; z < 16; z++) {
+                if (x + z > 0) columns.append('|');
+                int last = -1, run = 0;
+                boolean first = true;
+                for (int y = 0; y < 256; y++) {
+                    int s = y >> 4, i = ((y & 15) << 8) | (z << 4) | x;
+                    int id = 0, m = 0;
+                    if (lsb[s] != null) {
+                        id = lsb[s][i] & 255;
+                        if (msb[s] != null) id |= ((i & 1) == 0 ? msb[s][i >> 1] & 15 : (msb[s][i >> 1] >> 4) & 15) << 8;
+                        m = (i & 1) == 0 ? meta[s][i >> 1] & 15 : (meta[s][i >> 1] >> 4) & 15;
+                    }
+                    int k = (id << 4) | m;
+                    int at = slot[k];
+                    if (at < 0) {
+                        String name = BLOCK_NAMES.get(id);
+                        if (name == null) {
+                            Object block = byId.invoke(null, id);
+                            name = String.valueOf(nameOf.invoke(blockRegistry, block));
+                            BLOCK_NAMES.put(id, name);
+                        }
+                        at = palette.size();
+                        palette.add(name + "|" + m);
+                        slot[k] = at;
+                    }
+                    if (at == last) {
+                        run++;
+                    } else {
+                        if (run > 0) columns.append(first ? "" : ",").append(last).append(':').append(run);
+                        if (run > 0) first = false;
+                        last = at;
+                        run = 1;
+                    }
+                }
+                columns.append(first ? "" : ",").append(last).append(':').append(run);
+            }
+        }
+        return String.join(";", palette) + "#" + columns;
+    }
+
+    /** The same, a block at a time through the world (when the storage's names are not the game's). */
+    private static String convertSlow(Object level, int cx, int cz) throws Exception {
             Class<?> w = type("net.minecraft.world.World");
             Method chunkAt = Content1710.named(w, "func_72964_e", int.class, int.class);
             chunkAt.invoke(level, cx, cz);
@@ -1679,8 +1824,7 @@ final class World1710 {
                     columns.append(first ? "" : ",").append(last).append(':').append(run);
                 }
             }
-            return String.join(";", palette) + "#" + columns;
-        });
+        return String.join(";", palette) + "#" + columns;
     }
 
     /** The dimensions the mods register (not 0, -1, 1): "id,name;..." (LOTR's Middle-earth is 100). */

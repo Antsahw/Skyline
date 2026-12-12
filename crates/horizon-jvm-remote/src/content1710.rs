@@ -35,6 +35,8 @@ pub struct Built {
     pub item_ids: BTreeMap<String, String>,
     /// The runtime's biome id to the biome of the content that has its colours (`lotr:b40`).
     pub biomes: BTreeMap<i32, String>,
+    /// The blocks the biome colours: block id to the tint of each tint index (`grass`, `foliage`, `#rrggbb`).
+    pub tints: BTreeMap<String, Vec<String>>,
 }
 
 /// What a running game needs of a build to map blocks between Horizon's names and 1.7.10's.
@@ -48,6 +50,8 @@ pub struct Mapping {
     pub dimensions: Vec<(i32, String)>,
     /// The runtime's biome id to the content's biome.
     pub biomes: BTreeMap<i32, String>,
+    /// The blocks the biome colours (`grass`, `foliage` or `#rrggbb` for their tint index 0).
+    pub tints: BTreeMap<String, Vec<String>>,
 }
 
 impl Mapping {
@@ -76,12 +80,16 @@ impl Mapping {
             .as_object()
             .map(|o| o.iter().filter_map(|(k, e)| Some((k.parse().ok()?, e.as_str()?.to_string()))).collect())
             .unwrap_or_default();
-        Some(Mapping { forward, reverse, items, dimensions, biomes })
+        let tints = v["tints"]
+            .as_object()
+            .map(|o| o.iter().filter_map(|(k, e)| Some((k.clone(), e.as_array()?.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()))).collect())
+            .unwrap_or_default();
+        Some(Mapping { forward, reverse, items, dimensions, biomes, tints })
     }
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 29;
+const FORMAT: u32 = 30;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -176,7 +184,7 @@ pub fn make(
                 }
             }
         }
-        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes});
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)
@@ -373,7 +381,10 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         let cube = matches!(render, 0 | 31 | 62 | 72 | 76 | 77) && (full_block || render == 0);
         // Crops (6) are two crossing pairs of planes (`block/crop`), the rest of the plants a cross.
         let crop = render == 6;
-        let cross = render == 1 || crop;
+        // A plant (a bush's class) drawn by a renderer of the mod's own (a custom render id) is a cross as well.
+        let cross = render == 1 || crop || (block["plant"].as_bool().unwrap_or(false) && render >= 40);
+        let tint = block["tint"].as_str().map(str::to_string);
+        let opaque = block["opaque"].as_bool().unwrap_or(true);
         // Other render types (stairs, fences, panes, doors...) are drawn as the boxes they collide with,
         // when the runtime found any.
         let boxed = render != 4 && block["metas"].as_array().is_some_and(|m| m.iter().any(|e| e["boxes"].is_array()));
@@ -517,13 +528,35 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 if crop {
                     json!({"parent": "minecraft:block/crop", "textures": {"crop": textures["north"]}})
                 } else {
-                    json!({"parent": "minecraft:block/cross", "textures": {"cross": textures["north"]}})
+                    let parent = if tint.is_some() { "minecraft:block/tinted_cross" } else { "minecraft:block/cross" };
+                    json!({"parent": parent, "textures": {"cross": textures["north"]}})
                 }
+            } else if let Some(tint_all) = tint.as_ref().map(|_| uniform) {
+                // Coloured by the biome (leaves, grass): every face of a uniform block, only the top of one with
+                // its own sides (a grass block's sides are not).
+                let mut faces = serde_json::Map::new();
+                for k in ["down", "up", "north", "south", "west", "east"] {
+                    let mut face = json!({"texture": format!("#{k}"), "cullface": k});
+                    if tint_all || k == "up" {
+                        face["tintindex"] = json!(0);
+                    }
+                    faces.insert(k.into(), face);
+                }
+                json!({"parent": "minecraft:block/block", "textures": textures,
+                    "elements": [{"from": [0, 0, 0], "to": [16, 16, 16], "faces": faces}]})
             } else if uniform {
                 json!({"parent": "minecraft:block/cube_all", "textures": {"all": textures["down"]}})
             } else {
                 json!({"parent": "minecraft:block/cube", "textures": textures})
             };
+            if let Some(t) = &tint
+                && connect.is_none()
+                && partial.is_none()
+                && !torch
+                && (cross && !crop || cube)
+            {
+                built.tints.insert(format!("{ns}:{path}"), vec![t.clone()]);
+            }
             m.write(&format!("assets/{ns}/models/block/{path}.json"), &model);
             if let Some((kind, _)) = connect {
                 m.write(&format!("assets/{ns}/models/block/{path}_post.json"), &connect_model(kind, &textures, false));
@@ -603,6 +636,10 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             }
             if let Some(list) = &partial {
                 declaration["shapes"] = json!({"default": list});
+                declaration["properties"]["occludes"] = json!(false);
+            }
+            // Light passes it and the faces of what is next to it are drawn (leaves, glass, ice): not an occluder.
+            if !opaque && cube && !cross {
                 declaration["properties"]["occludes"] = json!(false);
             }
             m.write(&format!("data/{ns}/horizon/block/{path}.json"), &declaration);
@@ -887,6 +924,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
     }
     built.recipes = count;
     // The mods' biomes: each its own, with the colours the runtime gives it, in the namespace its class is in.
+    let mut used: std::collections::BTreeSet<String> = Default::default();
     for biome in content["biomes"].as_array().into_iter().flatten() {
         let (Some(id), Some(class)) = (biome["id"].as_i64(), biome["class"].as_str()) else { continue };
         let root = class.split('.').next().unwrap_or_default().to_lowercase();
@@ -903,8 +941,20 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             "has_precipitation": rain > 0.0,
             "temperature": temperature,
         });
-        m.write(&format!("data/{root}/worldgen/biome/b{id}.json"), &file);
-        built.biomes.insert(id as i32, format!("{root}:b{id}"));
+        // Named as the biome is (`Shire` is `shire`), with its own words as the language entry; the id only
+        // where the name is missing or another biome has it.
+        let shown = biome["name"].as_str().unwrap_or_default().trim();
+        let mut path: String = shown.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        path = path.trim_matches('_').to_string();
+        if path.is_empty() || !used.insert(format!("{root}:{path}")) {
+            path = format!("{}b{id}", if path.is_empty() { String::new() } else { format!("{path}_") });
+            used.insert(format!("{root}:{path}"));
+        }
+        if !shown.is_empty() {
+            m.names.insert(format!("biome.{root}.{path}"), shown.to_string());
+        }
+        m.write(&format!("data/{root}/worldgen/biome/{path}.json"), &file);
+        built.biomes.insert(id as i32, format!("{root}:{path}"));
     }
     // The mods' sounds: their `sounds.json` (the names get their namespace) and the files it names.
     for (ns, m) in mods.iter_mut() {

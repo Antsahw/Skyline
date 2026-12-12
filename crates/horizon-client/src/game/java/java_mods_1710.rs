@@ -123,6 +123,16 @@ fn make_content(_base: &Path) -> Vec<PathBuf> {
         Ok((folders, runtime)) => {
             log::info!("1.7.10 mods: {} content mod(s)", folders.len());
             *MAPPING.lock().unwrap_or_else(|e| e.into_inner()) = content1710::Mapping::read(&cache);
+            // The blocks the biome colours (leaves, grass, flowers), for the mesher.
+            if let Some(m) = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+                && !m.tints.is_empty()
+                && let Ok(json) = serde_json::to_string(&m.tints)
+            {
+                match horizon_client::mesher::set_mod_tints(&json) {
+                    Ok(n) => log::info!("1.7.10 mods: tints of {n} block(s)"),
+                    Err(e) => log::warn!("1.7.10 mods: their block tints were not read: {e}"),
+                }
+            }
             {
                 let m = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
                 match m.as_ref() {
@@ -769,7 +779,7 @@ impl super::Game<'_> {
             } else if let Some(s) = link.to_horizon.get(now) {
                 Some(*s)
             } else if name.starts_with("minecraft:") {
-                super::render_control::parse_state(registry, vanilla_block(name, meta.parse().unwrap_or(0))).ok()
+                super::render_control::parse_state(registry, &vanilla_block(name, meta.parse().unwrap_or(0))).ok()
             } else {
                 None
             };
@@ -1579,7 +1589,7 @@ fn stand_in(name: &str, width: f64, height: f64) -> &'static str {
 }
 
 /// 1.7.10's vanilla blocks under the names the game has them by (what the terrain is made of).
-fn vanilla_block(name: &str, meta: i64) -> &'static str {
+fn vanilla_known(name: &str, meta: i64) -> &'static str {
     match (name, meta) {
         ("minecraft:grass", _) => "grass_block",
         ("minecraft:dirt", 1) => "coarse_dirt",
@@ -1641,8 +1651,70 @@ fn vanilla_block(name: &str, meta: i64) -> &'static str {
             Some("packed_ice") => "packed_ice",
             Some("mycelium") => "mycelium",
             Some("netherrack") => "netherrack",
-            _ => "air",
+            _ => "",
         },
+    }
+}
+
+/// 1.7.10's vanilla block under the name Horizon has it by: the renamed ones by their metadata, the rest by the same name
+/// (a block neither has, or one without a state, is air).
+fn vanilla_block(name: &str, meta: i64) -> String {
+    let known = vanilla_known(name, meta);
+    if !known.is_empty() {
+        return known.to_string();
+    }
+    const COLOURS: [&str; 16] = [
+        "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black",
+    ];
+    const WOODS: [&str; 6] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak"];
+    let plain = name.strip_prefix("minecraft:").unwrap_or(name);
+    let colour = COLOURS[(meta & 15) as usize];
+    let wood = WOODS[(meta & 7).min(5) as usize];
+    match plain {
+        "wool" | "carpet" | "stained_glass" | "stained_glass_pane" => format!("{colour}_{}", if plain == "wool" { "wool" } else { plain }),
+        "stained_hardened_clay" => format!("{colour}_terracotta"),
+        "hardened_clay" => "terracotta".into(),
+        "fence" => "oak_fence".into(),
+        "fence_gate" => "oak_fence_gate".into(),
+        "web" => "cobweb".into(),
+        "waterlily" => "lily_pad".into(),
+        "brick_block" => "bricks".into(),
+        "stone_stairs" => "cobblestone_stairs".into(),
+        "melon_block" => "melon".into(),
+        "mob_spawner" => "spawner".into(),
+        "noteblock" => "note_block".into(),
+        "wooden_door" => "oak_door".into(),
+        "trapdoor" => "oak_trapdoor".into(),
+        "wooden_pressure_plate" => "oak_pressure_plate".into(),
+        "monster_egg" => "stone".into(),
+        "lit_pumpkin" => "jack_o_lantern".into(),
+        "lit_furnace" => "furnace".into(),
+        "sapling" => format!("{wood}_sapling"),
+        "double_wooden_slab" => format!("{wood}_planks"),
+        "wooden_slab" => format!("{wood}_slab"),
+        "double_stone_slab" => "stone".into(),
+        "stone_slab" => match meta & 7 {
+            1 => "sandstone_slab",
+            3 => "cobblestone_slab",
+            4 => "brick_slab",
+            5 => "stone_brick_slab",
+            6 => "nether_brick_slab",
+            7 => "quartz_slab",
+            _ => "smooth_stone_slab",
+        }
+        .into(),
+        // The upper half of a tall plant is the lower one's other half: left to it.
+        "double_plant" if meta & 8 != 0 => "air".into(),
+        "double_plant" => match meta & 7 {
+            0 => "sunflower",
+            1 => "lilac",
+            2 => "tall_grass",
+            3 => "large_fern",
+            4 => "rose_bush",
+            _ => "peony",
+        }
+        .into(),
+        other => other.into(),
     }
 }
 
@@ -1692,7 +1764,7 @@ impl ModChunkGenerator for Dimension1710 {
                 let meta: i64 = meta.parse().unwrap_or(0);
                 let block = match reverse.get(key) {
                     Some(modded) => modded.clone(),
-                    None if name.starts_with("minecraft:") => vanilla_block(name, meta).to_string(),
+                    None if name.starts_with("minecraft:") => vanilla_block(name, meta),
                     None => return None,
                 };
                 (block != "air").then(|| chunk.state(&block))
