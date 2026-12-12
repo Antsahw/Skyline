@@ -1778,6 +1778,74 @@ fn stand_in(name: &str, width: f64, height: f64) -> &'static str {
     }
 }
 
+/// A vanilla block as 1.7.10 lays it (`block` is the name this game has it by): the way it faces, its half, its axis, by the metadata.
+fn vanilla_oriented(chunk: &mut dyn ChunkAccess, block: &str, plain: &str, meta: i64) -> Option<BlockStateId> {
+    let side = |names: [&'static str; 4], at: i64| -> &'static str { names[(at & 3) as usize] };
+    let by_five = |m: i64| -> Option<&'static str> { [None, None, Some("north"), Some("south"), Some("west"), Some("east")].get((m & 7) as usize).copied().flatten() };
+    let name = if block.contains(':') { block.to_string() } else { format!("minecraft:{block}") };
+    let bool_text = |b: bool| if b { "true" } else { "false" };
+    if block.ends_with("_stairs") {
+        let facing = side(["east", "west", "south", "north"], meta);
+        return Some(chunk.state_with(&name, &[("facing", facing), ("half", if meta & 4 != 0 { "top" } else { "bottom" })]));
+    }
+    if block.ends_with("_log") || block.ends_with("_wood") || block == "hay_block" {
+        let axis = match meta & 12 {
+            4 => "x",
+            8 => "z",
+            _ => "y",
+        };
+        return Some(chunk.state_with(&name, &[("axis", axis)]));
+    }
+    if block.ends_with("_slab") && plain != "double_stone_slab" {
+        return Some(chunk.state_with(&name, &[("type", if meta & 8 != 0 { "top" } else { "bottom" })]));
+    }
+    if block.ends_with("_trapdoor") {
+        let facing = side(["north", "south", "west", "east"], meta);
+        return Some(chunk.state_with(&name, &[("facing", facing), ("open", bool_text(meta & 4 != 0)), ("half", if meta & 8 != 0 { "top" } else { "bottom" })]));
+    }
+    if block.ends_with("_fence_gate") {
+        let facing = side(["south", "west", "north", "east"], meta);
+        return Some(chunk.state_with(&name, &[("facing", facing), ("open", bool_text(meta & 4 != 0))]));
+    }
+    if matches!(block, "ladder" | "furnace" | "chest" | "trapped_chest" | "ender_chest" | "dispenser" | "dropper") {
+        let facing = by_five(meta)?;
+        return Some(chunk.state_with(&name, &[("facing", facing)]));
+    }
+    if block == "carved_pumpkin" || block == "jack_o_lantern" {
+        let facing = side(["south", "west", "north", "east"], meta);
+        return Some(chunk.state_with(&name, &[("facing", facing)]));
+    }
+    if block == "torch" && (1..=4).contains(&meta) {
+        let facing = ["east", "west", "south", "north"][(meta - 1) as usize];
+        return Some(chunk.state_with("minecraft:wall_torch", &[("facing", facing)]));
+    }
+    None
+}
+
+/// LOTR's copies of the vanilla doors (its structures use them): the wood and the metadata of one.
+fn door_of(key: &str) -> Option<(&'static str, i64)> {
+    let (name, meta) = key.rsplit_once('|')?;
+    let wood = match name {
+        "lotr:tile.doorSpruce" => "spruce",
+        "lotr:tile.doorBirch" => "birch",
+        "lotr:tile.doorJungle" => "jungle",
+        "lotr:tile.doorAcacia" => "acacia",
+        "lotr:tile.doorDarkOak" => "dark_oak",
+        _ => return None,
+    };
+    Some((wood, meta.parse().ok()?))
+}
+
+/// A door's block in this game, by its 1.7.10 metadata: the lower half has the way it faces and whether it is open, the
+/// upper the hinge (`lower` is the lower half's metadata, for the upper).
+fn door_block(chunk: &mut dyn ChunkAccess, wood: &str, meta: i64, lower: i64, hinge_right: bool) -> BlockStateId {
+    let facing = ["east", "south", "west", "north"][(lower & 3) as usize];
+    let open = if lower & 4 != 0 { "true" } else { "false" };
+    let half = if meta & 8 != 0 { "upper" } else { "lower" };
+    let hinge = if hinge_right { "right" } else { "left" };
+    chunk.state_with(&format!("minecraft:{wood}_door"), &[("facing", facing), ("half", half), ("open", open), ("hinge", hinge)])
+}
+
 /// 1.7.10's vanilla blocks under the names the game has them by (what the terrain is made of).
 fn vanilla_known(name: &str, meta: i64) -> &'static str {
     match (name, meta) {
@@ -1948,9 +2016,15 @@ impl ModChunkGenerator for Dimension1710 {
             .map(|key| reverse.get(key).cloned().unwrap_or_default())
             .collect();
         let mut blocks: Vec<String> = Vec::new();
+        let keys: Vec<&str> = palette.split(';').collect();
         let states: Vec<Option<BlockStateId>> = palette
             .split(';')
             .map(|key| {
+                // LOTR's copy of a vanilla door: the door of this game.
+                if let Some((wood, meta)) = door_of(key) {
+                    blocks.push(format!("minecraft:{wood}_door"));
+                    return Some(door_block(chunk, wood, meta, meta, false));
+                }
                 let (name, meta) = key.rsplit_once('|').unwrap_or((key, "0"));
                 let meta: i64 = meta.parse().unwrap_or(0);
                 let block = match reverse.get(key) {
@@ -1962,6 +2036,12 @@ impl ModChunkGenerator for Dimension1710 {
                     }
                 };
                 blocks.push(block.clone());
+                if block != "air"
+                    && name.starts_with("minecraft:")
+                    && let Some(state) = vanilla_oriented(chunk, &block, name.strip_prefix("minecraft:").unwrap_or(name), meta)
+                {
+                    return Some(state);
+                }
                 (block != "air").then(|| chunk.state(&block))
             })
             .collect();
@@ -1994,6 +2074,18 @@ impl ModChunkGenerator for Dimension1710 {
                     && ups.contains(&format!("{lower}_up"))
                 {
                     state = Some(chunk.state(&format!("{lower}_up")));
+                }
+                // A vanilla door's upper half: its hinge, and the lower half's, from the upper's metadata.
+                if let (Some((wood, meta)), Some(low)) = (keys.get(index).and_then(|k| door_of(k)), below)
+                    && meta & 8 != 0
+                    && let Some((lwood, lmeta)) = keys.get(low).and_then(|k| door_of(k))
+                    && lwood == wood
+                    && lmeta & 8 == 0
+                {
+                    let right = meta & 1 != 0;
+                    let lower = door_block(chunk, wood, lmeta, lmeta, right);
+                    chunk.set_block([pos.x * 16 + x, min_y + y - 1, pos.z * 16 + z], lower);
+                    state = Some(door_block(chunk, wood, meta, lmeta, right));
                 }
                 if let Some(state) = state {
                     for dy in 0..count {
