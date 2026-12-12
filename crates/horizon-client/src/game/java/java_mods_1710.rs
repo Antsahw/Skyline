@@ -268,8 +268,11 @@ impl super::Game<'_> {
     fn tick_java1710_turn(&mut self) {
         use horizon_jvm_remote::wire::Value::I32;
         let Ok(mut guard) = RUNTIME.try_lock() else {
+            // A chunk is being made: the next one waits for this turn (their mobs, their items) to have its go.
+            TURN_WANTS.store(true, std::sync::atomic::Ordering::SeqCst);
             return;
         };
+        TURN_WANTS.store(false, std::sync::atomic::Ordering::SeqCst);
         let Some(runtime) = guard.as_mut() else {
             return;
         };
@@ -1734,7 +1737,7 @@ impl ModChunkGenerator for Dimension1710 {
         let data = {
             let mut waited = 0;
             loop {
-                let mut guard = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+                let mut guard = lock_for_terrain();
                 if let Some(runtime) = guard.as_mut() {
                     break runtime.call_with("chunk", &[I32(self.dimension), I32(pos.x), I32(pos.z)]);
                 }
@@ -1904,7 +1907,7 @@ impl ModBiomeSource for Biomes1710 {
         }
         // Not asked yet: the runtime says the whole cell, and its code may still be starting (plains until it is up).
         let said = {
-            let mut guard = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+            let mut guard = lock_for_terrain();
             let Some(runtime) = guard.as_mut() else {
                 return 0;
             };
@@ -1957,4 +1960,19 @@ pub(super) fn note(line: &str) {
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "{line}");
     }
+}
+
+/// Set while a game turn found the runtime busy with terrain: the terrain's next call lets it go first.
+static TURN_WANTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The runtime for a terrain call (a chunk, a cell's biomes): after the game's turn that was waiting for it, which a long
+/// run of chunks would otherwise starve (their mobs and items are the turn's).
+fn lock_for_terrain() -> std::sync::MutexGuard<'static, Option<forge1710::Runtime1710>> {
+    for _ in 0..40 {
+        if !TURN_WANTS.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    RUNTIME.lock().unwrap_or_else(|e| e.into_inner())
 }

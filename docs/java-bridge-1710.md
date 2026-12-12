@@ -460,3 +460,7 @@ Real-game findings, fixed in the bridge rather than per mod:
 - Chunks are read from the chunk's own arrays (not 65k reflective calls), converted ahead for the chunks next to the one asked for (no tick of waiting per chunk), and the biomes of the cells around the one asked for are made together.
 
 Content format 30.
+
+## Phase 49: the game's turn goes before the terrain
+
+The runtime is one stream: a chunk call held it for the whole generation, and the game's turn (their mobs, items, spawning, portals) only tries it, so a long run of chunks (view distance 12) starved the turn and no mob was ever shown. The turn now says it is waiting, and the terrain's next call (a chunk, a cell's biomes) lets it go first. `bridge.log` in the 1.7.10 cache keeps the mob and spawn lines.
