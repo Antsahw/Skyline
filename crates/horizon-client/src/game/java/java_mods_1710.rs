@@ -850,6 +850,13 @@ impl super::Game<'_> {
             if let Some(want) = want
                 && self.world.block(x, y, z) != want
             {
+                if name.contains("ore") {
+                    static ORES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                    if ORES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 100 {
+                        let was = self.res.facts().get(self.world.block(x, y, z)).name.to_string();
+                        note(&format!("their code set {now} at {x},{y},{z} (Horizon had {was}), tick {}", self.world.game_time));
+                    }
+                }
                 // A thing their code took away (a plant that "could not stay"): said, for a log to tell why.
                 if want == link.air {
                     static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
