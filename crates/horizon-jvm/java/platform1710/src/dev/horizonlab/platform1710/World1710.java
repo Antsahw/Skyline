@@ -120,6 +120,7 @@ final class World1710 {
 
     // ---- What the mods' code changes in the worlds of their own dimensions (Middle-earth): Horizon's levels of them. ----
 
+    private static int diagged;
     private static final List<Object[]> OTHER_DIRTY = new ArrayList<>();
     /** The chunks of those worlds Horizon has (`chunk` gave them): later changes there are its to hear of. */
     private static final java.util.Set<String> SENT_CHUNKS = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -168,6 +169,17 @@ final class World1710 {
                 String k = d[1] + ":" + key(x, y, z);
                 if (!done.add(k)) continue;
                 Object block = getBlock.invoke(d[0], x, y, z);
+                if ("minecraft:air".equals(String.valueOf(nameOf.invoke(blockRegistry, block))) && diagged++ < 200) {
+                    // Said for a log: what a mod's code took away, and what was under it and how bright it was.
+                    try {
+                        Object under = getBlock.invoke(d[0], x, y - 1, z);
+                        Object light = Content1710.named(type("net.minecraft.world.World"), "func_72957_l", int.class, int.class, int.class).invoke(d[0], x, y, z);
+                        Object sky = Content1710.named(type("net.minecraft.world.World"), "func_72937_j", int.class, int.class, int.class).invoke(d[0], x, y, z);
+                        System.err.println("[bridge] block removed in dim " + d[1] + " at " + x + "," + y + "," + z + ": below " + nameOf.invoke(blockRegistry, under) + ", light " + light + ", sky " + sky);
+                    } catch (Throwable t) {
+                        // not said
+                    }
+                }
                 out.append(k).append('=').append(nameOf.invoke(blockRegistry, block)).append('|').append(getMeta.invoke(d[0], x, y, z)).append(';');
             }
             return out.toString();
@@ -1363,11 +1375,12 @@ final class World1710 {
         return (String) onServer(() -> {
             Class<?> w = type("net.minecraft.world.World");
             Class<?> entity = type("net.minecraft.entity.Entity");
-            Object e = Content1710.named(type("net.minecraft.entity.EntityList"), "func_75620_a", String.class, w).invoke(null, name, world);
+            Object level = player != null ? Content1710.field(player, "field_70170_p") : world;
+            Object e = Content1710.named(type("net.minecraft.entity.EntityList"), "func_75620_a", String.class, w).invoke(null, name, level);
             if (e == null) return "";
             Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class)
                     .invoke(e, x, y, z, 0f, 0f);
-            Content1710.named(w, "func_72838_d", entity).invoke(world, e);
+            Content1710.named(w, "func_72838_d", entity).invoke(level, e);
             return String.valueOf(Content1710.field(e, "field_145783_c"));
         });
     }

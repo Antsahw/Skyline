@@ -602,6 +602,13 @@ impl super::Game<'_> {
             if v.len() < 8 {
                 continue;
             }
+            // A vanilla creature (sheep, pig, zombie ...): Horizon's own, with its own looks and ways; the runtime's is let go.
+            if let Some(kind) = native_mob(f[1]) {
+                if self.spawn_mob_raw(kind, [v[0], v[1], v[2]], false).is_some() {
+                    let _ = runtime.call_with("despawn", &[I32(id)]);
+                }
+                continue;
+            }
             seen.push(id);
             self.java1710_ground(runtime, link, [v[0].floor() as i32, v[1].floor() as i32, v[2].floor() as i32]);
             let at = Vec3::new(v[0], v[1], v[2]);
@@ -618,7 +625,8 @@ impl super::Game<'_> {
                         m.no_ai = true;
                         m.silent = true;
                         m.health = FULL;
-                        m.invisible = !living;
+                        // Not shown until its own model is: no stand-in's look flashes (or stays) in it.
+                        m.invisible = true;
                     }
                     proxies.insert(id, mob);
                     mob
@@ -842,6 +850,14 @@ impl super::Game<'_> {
             if let Some(want) = want
                 && self.world.block(x, y, z) != want
             {
+                // A thing their code took away (a plant that "could not stay"): said, for a log to tell why.
+                if want == link.air {
+                    static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                    if SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 200 {
+                        let was = self.res.facts().get(self.world.block(x, y, z)).name.to_string();
+                        note(&format!("their code removed {was} at {x},{y},{z}"));
+                    }
+                }
                 let _ = self.world.set(x, y, z, want);
             }
         }
@@ -1615,6 +1631,34 @@ struct Dimension1710 {
 
 /// The Horizon mob that stands in for a runtime mob: by what it is called, else by its size (a person is a
 /// villager, a big beast a cow, a small one a chicken).
+/// Horizon's own mob for a vanilla creature of 1.7.10's entity list (its names have no dot; the mods' do).
+fn native_mob(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Pig" => "minecraft:pig",
+        "Sheep" => "minecraft:sheep",
+        "Cow" => "minecraft:cow",
+        "Chicken" => "minecraft:chicken",
+        "MushroomCow" => "minecraft:mooshroom",
+        "Wolf" => "minecraft:wolf",
+        "Ozelot" => "minecraft:ocelot",
+        "EntityHorse" => "minecraft:horse",
+        "Villager" => "minecraft:villager",
+        "Bat" => "minecraft:bat",
+        "Squid" => "minecraft:squid",
+        "Zombie" => "minecraft:zombie",
+        "Skeleton" => "minecraft:skeleton",
+        "Creeper" => "minecraft:creeper",
+        "Spider" => "minecraft:spider",
+        "CaveSpider" => "minecraft:cave_spider",
+        "Enderman" => "minecraft:enderman",
+        "Witch" => "minecraft:witch",
+        "Slime" => "minecraft:slime",
+        "Silverfish" => "minecraft:silverfish",
+        "PigZombie" => "minecraft:zombified_piglin",
+        _ => return None,
+    })
+}
+
 fn stand_in(name: &str, width: f64, height: f64) -> &'static str {
     let n = name.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| n.contains(w));

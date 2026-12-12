@@ -475,3 +475,9 @@ Each living entity the runtime's `EntityList` has under a mod's prefix (`lotr.Ho
 - Item colours come from the block's `getRenderColor`, else the item's `getColorFromItemStack`.
 - `MinecraftServer.run` sleep is replaced by a queue pump, so bridge requests no longer wait for a tick.
 - Chunks are prefetched and biomes cached to cut generation lag.
+
+## Phase 52 — spawn in the player's level, native vanilla mobs
+
+- `/summon` of a mod's mob now makes the runtime entity in the level the player is in (it was always dimension 0, so in Middle-earth it was never seen).
+- Vanilla creatures of the runtime (Sheep, Pig, Zombie ...) become Horizon's own mobs (real models, AI); the runtime's copy is despawned. Stand-ins of mods' mobs stay invisible until their model is worn, so no villager flashes.
+- Diagnostics: `bridge.log` "their code removed X at ..." and `[bridge] block removed in dim ...` (with the block below, light, sky) in the 1.7.10 log, to find why plants pop.
