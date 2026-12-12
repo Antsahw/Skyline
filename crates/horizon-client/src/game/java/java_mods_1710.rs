@@ -340,7 +340,10 @@ impl super::Game<'_> {
             }
         }
         // Their world generators, a chunk at a time near the player.
+        // (Not in the mods' own dimensions: their chunks come populated, ores and all, from the runtime's provider; this
+        // one's flat stone base put ores into whatever Horizon had there, lake beds and sea floors.)
         if self.world.game_time % 20 == 7
+            && matches!(self.java1710_dimension(), 0 | i32::MIN)
             && let Some(p) = self.player.as_ref()
         {
             let here = [(p.position.x.floor() as i32) >> 4, (p.position.z.floor() as i32) >> 4];
