@@ -2669,7 +2669,8 @@ impl ModChunkGenerator for Dimension1710 {
                             };
                             let solid = solids.contains(n)
                                 || ((n.starts_with("minecraft:") || !n.contains(':')) && ["planks", "log", "stone", "dirt", "sand", "grass_block", "cobble", "brick"].iter().any(|w| n.contains(w)));
-                            if n == name || join_kind(n, &joins).is_some_and(|(k, _)| k == kind) || (kind != "cable" && solid) {
+                            let gate = (kind == "fence" || kind == "wall") && n.contains("fence_gate");
+                            if n == name || gate || join_kind(n, &joins).is_some_and(|(k, _)| k == kind) || (kind != "cable" && solid) {
                                 props.push((side, joined));
                             }
                         }

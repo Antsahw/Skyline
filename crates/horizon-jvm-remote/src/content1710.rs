@@ -124,7 +124,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 37;
+const FORMAT: u32 = 38;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -484,6 +484,8 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
     let mut joins: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     // The mods' full cubes, which fences, panes and walls join too.
     let mut solids: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // The mods' fence gates (every look of each), which their fences join.
+    let mut gates: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for block in content["blocks"].as_array().into_iter().flatten() {
         let id = block["id"].as_str().unwrap_or_default();
         let (ns, name) = split(id);
@@ -633,6 +635,9 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             let torch = render == 2 && !cross && textures.contains_key("north");
             // A fence gate: vanilla's gate model in its planks, closed or open (metadata bit 4), turned by its facing.
             let gate = meta["gate"].as_i64();
+            if gate.is_some() {
+                gates.entry(ns.clone()).or_default().push(format!("{ns}:{path}"));
+            }
             // A clover (LOTR's renderer): a short stem with its petals spread flat around the top, tinted like grass.
             let clover = block["class"].as_str().is_some_and(|c| c.ends_with("BlockClover")) && render == 51;
             let stem = if clover {
@@ -1193,6 +1198,11 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         if kind != "cable" {
             blocks.extend(solids.get(&ns).into_iter().flatten().cloned());
             blocks.extend(["#minecraft:planks", "#minecraft:logs", "#minecraft:base_stone_overworld", "#minecraft:dirt", "#minecraft:sand"].map(String::from));
+        }
+        // A fence or a wall joins the fence gates (the mod's own, of a wood each, and vanilla's).
+        if kind == "fence" || kind == "wall" {
+            blocks.extend(gates.get(&ns).into_iter().flatten().cloned());
+            blocks.push("#minecraft:fence_gates".into());
         }
         m.write(&format!("data/{ns}/tags/block/{kind}_joins.json"), &json!({"values": blocks}));
     }
