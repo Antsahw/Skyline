@@ -421,6 +421,10 @@ impl super::Game<'_> {
                 }
             }
         }
+        // The loot their structures put in chests: the chests near the player, once, get what their code stored.
+        if self.world.game_time % 20 == 11 && !matches!(self.java1710_dimension(), 0 | i32::MIN) {
+            self.java1710_loot(runtime);
+        }
         // New mobs where their biomes spawn them.
         if self.world.game_time % 100 == 37 {
             self.java1710_spawn(runtime);
@@ -1330,6 +1334,45 @@ impl super::Game<'_> {
         }
         if placed > 0 {
             log::info!("1.7.10 mods: their generators put {placed} block(s) in chunk {cx},{cz}");
+        }
+    }
+
+    /// Chests near the player that their code filled (structure loot): copied into Horizon's, once each.
+    fn java1710_loot(&mut self, runtime: &mut forge1710::Runtime1710) {
+        use horizon_jvm_remote::wire::Value::I32;
+        static FILLED: std::sync::LazyLock<Mutex<std::collections::HashSet<(i32, [i32; 3])>>> = std::sync::LazyLock::new(Default::default);
+        let dim = self.java1710_dimension();
+        let Some(p) = self.player.as_ref().map(|p| [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32]) else {
+            return;
+        };
+        let mut found = Vec::new();
+        for x in p[0] - 12..=p[0] + 12 {
+            for z in p[2] - 12..=p[2] + 12 {
+                if !self.world.loaded(x, z) {
+                    continue;
+                }
+                for y in p[1] - 8..=p[1] + 8 {
+                    let name = self.res.facts().get(self.world.block(x, y, z)).name.clone();
+                    if matches!(&*name, "minecraft:chest" | "minecraft:trapped_chest" | "minecraft:barrel" | "minecraft:dispenser" | "minecraft:dropper")
+                        && !FILLED.lock().unwrap_or_else(|e| e.into_inner()).contains(&(dim, [x, y, z]))
+                    {
+                        found.push([x, y, z]);
+                    }
+                }
+            }
+        }
+        for at in found.into_iter().take(4) {
+            FILLED.lock().unwrap_or_else(|e| e.into_inner()).insert((dim, at));
+            let Ok(list) = runtime.call_with("contents", &[I32(dim), I32(at[0]), I32(at[1]), I32(at[2])]) else { continue };
+            for entry in list.split(';').filter(|e| !e.is_empty()) {
+                let f: Vec<&str> = entry.split(',').collect();
+                let [slot, name, meta, count] = f[..] else { continue };
+                if let (Ok(slot), Ok(meta), Ok(count)) = (slot.parse::<usize>(), meta.parse::<i64>(), count.parse::<i64>())
+                    && let Some(stack) = horizon_stack(name, meta, count)
+                {
+                    self.fill_block_slot(at, slot, stack);
+                }
+            }
         }
     }
 

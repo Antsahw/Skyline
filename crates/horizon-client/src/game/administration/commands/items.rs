@@ -509,6 +509,10 @@ impl Game<'_> {
         };
         (size > 0).then_some(size)
     }
+    /// A slot of the container at `p` filled from outside (a 1.7.10 mod's structure loot).
+    pub(in crate::game) fn fill_block_slot(&mut self, p: [i32; 3], i: usize, stack: ItemStack) -> bool {
+        self.block_slot_set(p, i, Some(stack))
+    }
     fn block_slot_set(&mut self, p: [i32; 3], i: usize, stack: Option<ItemStack>) -> bool {
         let key = (p[0], p[1], p[2]);
         let Some(size) = self.block_container_size(p).filter(|&size| i < size) else {

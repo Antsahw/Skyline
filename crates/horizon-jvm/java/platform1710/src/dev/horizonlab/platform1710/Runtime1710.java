@@ -126,6 +126,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.tileData(i(args, 0), i(args, 1), i(args, 2))};
             case "tiles":
                 return new Object[] {World1710.tiles()};
+            case "contents":
+                return new Object[] {World1710.contents(i(args, 0), i(args, 1), i(args, 2), i(args, 3))};
             case "setTileData":
                 return new Object[] {World1710.setTileData(i(args, 0), i(args, 1), i(args, 2), (String) args[3])};
             case "entities":

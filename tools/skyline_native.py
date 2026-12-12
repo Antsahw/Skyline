@@ -241,7 +241,7 @@ def main():
     profile = "release" if args.release else "fast"
     rebuild_platform_if_left_out(WORK / "stage", ROOT / "target" / profile)
     # The binary is horizon-game's; the Java bridge's features are horizon-client's.
-    cmd = ["cargo", "build", "--locked", "--profile", profile, "-p", "horizon-game",
+    cmd = ["cargo", "build", "--offline", "--profile", profile, "-p", "horizon-game",
            "--bin", "horizon-client", "--target-dir", ROOT / "target"]
     if args.features:
         cmd += ["--features", ",".join(f if "/" in f else f"horizon-client/{f}"

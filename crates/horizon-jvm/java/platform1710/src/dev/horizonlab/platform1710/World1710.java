@@ -943,6 +943,38 @@ final class World1710 {
         });
     }
 
+    /** What a chest or other inventory tile of dimension `dim` holds (the loot its structure's code put in): `slot,item,meta,count;...`. */
+    static String contents(int dim, int x, int y, int z) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+            Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
+            Object t = getTile.invoke(level, x, y, z);
+            Class<?> inventory = type("net.minecraft.inventory.IInventory");
+            if (t == null || !inventory.isInstance(t)) return "";
+            Class<?> stack = type("net.minecraft.item.ItemStack");
+            Class<?> item = type("net.minecraft.item.Item");
+            Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+            Method itemName = null;
+            for (Method m : items.getClass().getMethods()) {
+                if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) itemName = m;
+            }
+            int size = (Integer) Content1710.named(inventory, "func_70302_i_").invoke(t);
+            Method at = Content1710.named(inventory, "func_70301_a", int.class);
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < size; i++) {
+                Object st = at.invoke(t, i);
+                if (st == null) continue;
+                Object it = Content1710.call(Content1710.bySignature(stack, item), st);
+                if (it == null) continue;
+                out.append(i).append(',').append(itemName.invoke(items, it)).append(',')
+                        .append(Content1710.call(Content1710.named(stack, "func_77960_j"), st)).append(',')
+                        .append(Content1710.field(st, "field_77994_a")).append(';');
+            }
+            return out.toString();
+        });
+    }
+
     /** Gives the tile entity at a position the data `tileData` returned (after its block is set). */
     static String setTileData(int x, int y, int z, String hex) throws Exception {
         init();
