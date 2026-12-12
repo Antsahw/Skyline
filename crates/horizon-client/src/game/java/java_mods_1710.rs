@@ -656,6 +656,10 @@ impl super::Game<'_> {
                 }
             }
         }
+        // Said now and then, for a log to tell whether mobs exist in the runtime and are shown.
+        if self.world.game_time % 1200 == 0 {
+            println!("1.7.10 mods: {} entit(ies) in their world, {} shown, level {}", seen.len(), proxies.len(), self.dim.id());
+        }
         // Gone from the runtime: dead.
         WEARING.lock().unwrap_or_else(|e| e.into_inner()).retain(|mob, _| proxies.values().any(|p| p == mob));
         let gone: Vec<i32> = proxies.keys().copied().filter(|k| !seen.contains(k)).collect();
