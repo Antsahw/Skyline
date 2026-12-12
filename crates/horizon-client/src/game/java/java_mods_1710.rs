@@ -474,6 +474,14 @@ impl super::Game<'_> {
             if !self.world.loaded(x, z) {
                 continue;
             }
+            // A bed their code put (the player's placing): the native bed, which is slept in as this game's beds are.
+            if let Some(bed) = native_bed(self.pack.assets.registry, now) {
+                if self.world.block(x, y, z) != bed {
+                    let _ = self.world.set(x, y, z, bed);
+                    NATIVE_BEDS.lock().unwrap_or_else(|e| e.into_inner()).push(([x, y, z], bed));
+                }
+                continue;
+            }
             let want = if now.starts_with("minecraft:air|") {
                 Some(link.air)
             } else {
@@ -1536,6 +1544,25 @@ impl super::Game<'_> {
         let link = link_guard.as_ref()?;
         let [x, y, z] = ints(pos);
         let is_mod = link.to_runtime.contains_key(&state);
+        // A bed of theirs set before beds were native: made the native bed (both halves), which this game's own use then
+        // sleeps in.
+        if let Some((name, meta)) = link.to_runtime.get(&state).cloned()
+            && let Some(bed) = native_bed(self.pack.assets.registry, &format!("{name}|{meta}"))
+        {
+            let meta = meta as i64;
+            let step = [[0, 1], [-1, 0], [0, -1], [1, 0]][(meta & 3) as usize];
+            let sign = if meta & 8 != 0 { -1 } else { 1 };
+            let other = [pos[0] + step[0] * sign, pos[1], pos[2] + step[1] * sign];
+            let _ = self.world.set(pos[0], pos[1], pos[2], bed);
+            NATIVE_BEDS.lock().unwrap_or_else(|e| e.into_inner()).push((pos, bed));
+            if let Some(other_bed) = native_bed(self.pack.assets.registry, &format!("{name}|{}", (meta & 3) | (!meta & 8)))
+                && link.to_runtime.get(&self.world.block(other[0], other[1], other[2])).is_some_and(|(n, _)| *n == name)
+            {
+                let _ = self.world.set(other[0], other[1], other[2], other_bed);
+                NATIVE_BEDS.lock().unwrap_or_else(|e| e.into_inner()).push((other, other_bed));
+            }
+            return None;
+        }
         if is_mod {
             Self::java1710_put(runtime, link, pos, state);
             let used = runtime.call_with("use", &[x.clone(), y.clone(), z.clone(), I32(face)]).ok();
@@ -1556,12 +1583,6 @@ impl super::Game<'_> {
                     self.java1710_sync_in(runtime);
                     let container = runtime.call_with("container", &[]).unwrap_or(container);
                     self.java1710_show(&container);
-                }
-                // A bed of the mods' (the runtime's player went to sleep in it): the night passes, as when everyone sleeps.
-                let bed = link.to_runtime.get(&state).is_some_and(|(n, _)| n.to_lowercase().ends_with("bed"));
-                if bed && self.dark_outside() {
-                    let day = 24_000;
-                    self.world.day_time = (self.world.day_time / day + 1) * day;
                 }
                 return Some(true);
             }
@@ -2241,6 +2262,12 @@ fn vanilla_props(block: &str, plain: &str, meta: i64) -> Option<(String, Vec<(&'
         _ => {}
     }
     None
+}
+
+/// A bed of a mod's (`name|meta`) as the state of its native bed in this game's registry.
+fn native_bed(registry: &'static horizon_world::registry::BlockRegistry, key: &str) -> Option<BlockStateId> {
+    let (native, facing, part) = bed_of(key)?;
+    super::render_control::parse_state(registry, &format!("{native}[facing={facing},part={part}]")).ok()
 }
 
 /// What a block joins as (`fence`, `wall`, `pane`, `cable`): a mod's connecting block by the mapping, a vanilla one by its
