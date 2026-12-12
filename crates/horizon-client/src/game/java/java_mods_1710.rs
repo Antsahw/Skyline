@@ -44,6 +44,8 @@ static GENERATED: Mutex<Option<std::collections::HashSet<(i32, i32)>>> = Mutex::
 /// runtime again.
 static TILES: Mutex<Option<HashMap<[i32; 3], String>>> = Mutex::new(None);
 /// Positions where the runtime has a stone standing in for one of Horizon's solid blocks (so its mobs stand on the ground).
+/// The runtime's vanilla creatures already made Horizon's own (by their ids there).
+static NATIVE: std::sync::LazyLock<Mutex<std::collections::HashSet<i32>>> = std::sync::LazyLock::new(Default::default);
 static GROUND: std::sync::LazyLock<Mutex<std::collections::HashSet<[i32; 3]>>> = std::sync::LazyLock::new(Default::default);
 /// The runtime's mob id to the Horizon mob standing in for it.
 /// A mob's own model: its texture (the name it was stored under as an image) and its quads, `x, y, z, u, v, nx, ny, nz`
@@ -592,6 +594,7 @@ impl super::Game<'_> {
         };
         let mut proxies = PROXIES.lock().unwrap_or_else(|e| e.into_inner());
         let mut seen = Vec::new();
+        let mut natives = Vec::new();
         for entry in list.split(';').filter(|e| !e.is_empty()) {
             let f: Vec<&str> = entry.split(',').collect();
             if f.len() < 10 {
@@ -606,7 +609,11 @@ impl super::Game<'_> {
             }
             // A vanilla creature (sheep, pig, zombie ...): Horizon's own, with its own looks and ways; the runtime's is let go.
             if let Some(kind) = native_mob(f[1]) {
-                if self.spawn_mob_raw(kind, [v[0], v[1], v[2]], false).is_some() {
+                // Once: the runtime's copy may take a moment to go, and must not make another each time it is seen.
+                let mut done = NATIVE.lock().unwrap_or_else(|e| e.into_inner());
+                natives.push(id);
+                if !done.contains(&id) && self.spawn_mob_raw(kind, [v[0], v[1], v[2]], false).is_some() {
+                    done.insert(id);
                     let _ = runtime.call_with("despawn", &[I32(id)]);
                 }
                 continue;
@@ -673,6 +680,7 @@ impl super::Game<'_> {
                 }
             }
         }
+        NATIVE.lock().unwrap_or_else(|e| e.into_inner()).retain(|id| natives.contains(id));
         // Said now and then, for a log to tell whether mobs exist in the runtime and are shown.
         if self.world.game_time % 1200 == 0 {
             note(&format!("{} entit(ies) in their world, {} shown, level {}, tick {}", seen.len(), proxies.len(), self.dim.id(), self.world.game_time));
@@ -1653,7 +1661,7 @@ fn native_mob(name: &str) -> Option<&'static str> {
         "MushroomCow" => "minecraft:mooshroom",
         "Wolf" => "minecraft:wolf",
         "Ozelot" => "minecraft:ocelot",
-        "EntityHorse" => "minecraft:horse",
+        "EntityHorse" | "lotr.Horse" => "minecraft:horse",
         "Villager" => "minecraft:villager",
         "Bat" => "minecraft:bat",
         "Squid" => "minecraft:squid",

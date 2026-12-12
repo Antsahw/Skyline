@@ -169,7 +169,7 @@ final class World1710 {
                 String k = d[1] + ":" + key(x, y, z);
                 if (!done.add(k)) continue;
                 Object block = getBlock.invoke(d[0], x, y, z);
-                if ("minecraft:air".equals(String.valueOf(nameOf.invoke(blockRegistry, block))) && diagged++ < 200) {
+                if ("minecraft:air".equals(String.valueOf(nameOf.invoke(blockRegistry, block))) && y >= 55 && diagged < 300 && diagged++ >= 0) {
                     // Said for a log: what a mod's code took away, and what was under it and how bright it was.
                     try {
                         Object under = getBlock.invoke(d[0], x, y - 1, z);
@@ -1394,7 +1394,8 @@ final class World1710 {
     static String despawn(int id) throws Exception {
         init();
         return (String) onServer(() -> {
-            Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(world, id);
+            Object level = player != null ? Content1710.field(player, "field_70170_p") : world;
+            Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(level, id);
             if (e == null) return "false";
             java.lang.reflect.Field dead = null;
             for (Class<?> k = e.getClass(); k != null && dead == null; k = k.getSuperclass()) {
