@@ -1058,6 +1058,22 @@ final class World1710 {
      * Puts the runtime's player where Horizon's is (the mods' mobs go for it, and what is played near it reaches it) and
      * gives back the damage it took since (its health back to full).
      */
+    /** The spawn point of dimension `dim` as "x,y,z", y on the ground there. */
+    static String spawnPoint(int dim) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+            Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
+            Class<?> w = type("net.minecraft.world.World");
+            Object spawn = Content1710.named(w, "func_72861_E").invoke(level);
+            int x = ((Number) Content1710.field(spawn, "field_71574_a")).intValue();
+            int z = ((Number) Content1710.field(spawn, "field_71573_c")).intValue();
+            Content1710.named(w, "func_72964_e", int.class, int.class).invoke(level, x >> 4, z >> 4);
+            int y = ((Number) Content1710.named(w, "func_72825_h", int.class, int.class).invoke(level, x, z)).intValue();
+            return x + "," + (y + 1) + "," + z;
+        });
+    }
+
     static String player(double x, double y, double z, float yaw, float pitch) throws Exception {
         init();
         return (String) onServer(() -> {

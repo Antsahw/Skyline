@@ -129,6 +129,7 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
             }
         }
         println!("world: player {:?}, sounds {:?}", runtime.call_with("player", &[F64(10.0), F64(70.0), F64(10.0), F64(90.0), F64(0.0)]), runtime.call_with("sounds", &[]));
+        println!("world: spawnpoint {:?}", runtime.call_with("spawnpoint", &[horizon_jvm_remote::wire::Value::I32(0)]));
         let _ = runtime.call_with("sound", &[Str("lotr:orc.say".into()), F64(12.0), F64(70.0), F64(12.0)]);
         let _ = runtime.call_with("tick", &[I32(1)]);
         println!("world: played sound {:?}", runtime.call_with("sounds", &[]));

@@ -286,6 +286,7 @@ impl super::Game<'_> {
         // Their world's player where Horizon's is: their mobs go for it, and the sounds near it are heard.
         if self.world.game_time % 5 == 2 {
             self.java1710_player(runtime);
+            self.java1710_ring(runtime);
         }
         // What their code said to the player (a probe's reading, a trader's words): the game's chat.
         if self.world.game_time % 5 == 1
@@ -679,6 +680,46 @@ impl super::Game<'_> {
 
     /// The runtime's player takes Horizon's place and look; what its mobs did to it hurts Horizon's, and the sounds their code
     /// played near it (the mods' own) are played here.
+    /// The One Ring thrown into lava opens the way to Middle-earth (LOTR's portal entity does that in 1.7.10: the ring,
+    /// an item entity of Horizon's, is watched here): it is used up and the player goes to Middle-earth's spawn.
+    fn java1710_ring(&mut self, runtime: &mut forge1710::Runtime1710) {
+        use horizon_jvm_remote::wire::Value::I32;
+        if self.world.game_time % 5 != 3 || self.player.is_none() {
+            return;
+        }
+        let Some(level) = dimensions().into_iter().find(|(l, _)| l.ends_with("middle_earth")) else {
+            return;
+        };
+        if self.dim.id() == level.0 {
+            return;
+        }
+        let mut at = None;
+        for item in &self.dropped {
+            if !item.stack.item.starts_with("lotr:gold_ring") {
+                continue;
+            }
+            let p = [item.position.x.floor() as i32, item.position.y.floor() as i32, item.position.z.floor() as i32];
+            if !self.world.is_loaded_at(p[0], p[1], p[2]) {
+                continue;
+            }
+            let state = self.world.block(p[0], p[1], p[2]);
+            if matches!(self.res.facts().get(state).fluid, crate::blocks::Fluid::Lava) {
+                at = Some(item.id);
+                break;
+            }
+        }
+        let Some(id) = at else {
+            return;
+        };
+        self.dropped.retain(|i| i.id != id);
+        let spawn = runtime.call_with("spawnpoint", &[I32(level.1)]).ok().and_then(|t| {
+            let v: Vec<f64> = t.split(',').filter_map(|n| n.parse().ok()).collect();
+            (v.len() == 3).then_some([v[0], v[1], v[2]])
+        });
+        let [x, y, z] = spawn.unwrap_or([0.0, 100.0, 0.0]);
+        self.run_command_quietly(&format!("execute in {} run tp @s {} {} {}", level.0, x + 0.5, y, z + 0.5));
+    }
+
     fn java1710_player(&mut self, runtime: &mut forge1710::Runtime1710) {
         use horizon_jvm_remote::wire::Value::F64;
         let Some(([x, y, z], yaw, pitch)) = self.player.as_ref().map(|p| ([p.position.x, p.position.y, p.position.z], self.yaw, self.pitch)) else {

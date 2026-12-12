@@ -402,3 +402,7 @@ sound names with their namespace) and the `.ogg` files it names (LOTR 9 MB). `FO
 - Biomes of the game and of Middle-earth are reported with their grass/foliage/water/sky colours and written as `data/<mod>/worldgen/biome/b<id>.json`; the dimension's biome source uses them.
 - Each mod dimension gets a `worldgen/world_preset` (world type in create-world) selecting its level.
 - Open: One Ring in lava -> portal (needs runtime item entity + dimension travel).
+
+## Phase 38 - One Ring to Middle-earth
+- The One Ring (`lotr:gold_ring`) as an item entity in lava (Horizon's) is used up and the player is sent to Middle-earth's spawn (`spawnpoint` call, `execute in ... tp`). LOTR's own portal entity/animation is not used.
+- Middle-earth is a world type in create-world (a `worldgen/world_preset`).

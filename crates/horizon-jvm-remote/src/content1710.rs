@@ -154,7 +154,7 @@ pub fn make(
             let mod_ns = dir.file_name().and_then(|n| n.to_str()).unwrap_or("forge1710").to_string();
             for entry in &dimensions {
                 let (Some(id), Some(name)) = (entry[0].as_i64(), entry[1].as_str()) else { continue };
-                if (-1..=1).contains(&id) {
+                if (-1..=1).contains(&id) || name == "Utumno" {
                     continue;
                 }
                 let path = clean("forge1710", name);
