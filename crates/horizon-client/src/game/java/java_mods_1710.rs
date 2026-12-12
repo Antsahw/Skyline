@@ -119,6 +119,17 @@ fn make_content(_base: &Path) -> Vec<PathBuf> {
         Ok((folders, runtime)) => {
             log::info!("1.7.10 mods: {} content mod(s)", folders.len());
             *MAPPING.lock().unwrap_or_else(|e| e.into_inner()) = content1710::Mapping::read(&cache);
+            {
+                let m = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
+                match m.as_ref() {
+                    Some(m) => println!(
+                        "1.7.10 mods: levels {:?}; {} biome(s) with their own data",
+                        m.dimensions.iter().map(|(id, name)| format!("{id}={LEVEL_NAMESPACE}:{}", content1710::clean(LEVEL_NAMESPACE, name))).collect::<Vec<_>>(),
+                        m.biomes.len()
+                    ),
+                    None => println!("1.7.10 mods: no mapping was read from {}", cache.display()),
+                }
+            }
             match runtime {
                 Some(runtime) => *RUNTIME.lock().unwrap_or_else(|e| e.into_inner()) = Some(runtime),
                 // From the cache: their code runs beside the game's start.
