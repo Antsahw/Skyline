@@ -690,6 +690,10 @@ impl super::Game<'_> {
                         // As a mob is made invisible for good: its flag alone is recomputed from its effects at once.
                         m.add_effect_with("minecraft:invisibility", 1_000_000_000, 0, true, false);
                         m.invisible = true;
+                        // A stand-in is not the mob: it does not burn in the sun (an orc's look is a zombie's) nor take fire's damage.
+                        let kind = std::sync::Arc::make_mut(&mut m.kind);
+                        kind.flags.fire_immune = true;
+                        kind.flags.burns_in_day = false;
                     }
                     proxies.insert(id, mob);
                     mob
@@ -723,6 +727,7 @@ impl super::Game<'_> {
                 m.head_yaw = yaw;
                 m.head_pitch = v[4] as f32;
                 m.no_gravity = true;
+                m.fire_ticks = 0;
                 // The hitbox of the runtime's entity (a hobbit is not as tall as the villager standing in for it).
                 if living && v[6] > 0.05 && v[7] > 0.05 {
                     let (w, h) = (v[6] as f32, v[7] as f32);
@@ -1866,15 +1871,16 @@ fn vanilla_oriented(chunk: &mut dyn ChunkAccess, block: &str, plain: &str, meta:
 }
 
 /// LOTR's copies of the vanilla doors (its structures use them): the wood and the metadata of one.
-fn door_of(key: &str) -> Option<(&'static str, i64)> {
+fn door_of(key: &str) -> Option<(String, i64)> {
     let (name, meta) = key.rsplit_once('|')?;
     let wood = match name {
-        "lotr:tile.doorSpruce" => "spruce",
-        "lotr:tile.doorBirch" => "birch",
-        "lotr:tile.doorJungle" => "jungle",
-        "lotr:tile.doorAcacia" => "acacia",
-        "lotr:tile.doorDarkOak" => "dark_oak",
-        _ => return None,
+        "lotr:tile.doorSpruce" => "minecraft:spruce_door".to_string(),
+        "lotr:tile.doorBirch" => "minecraft:birch_door".to_string(),
+        "lotr:tile.doorJungle" => "minecraft:jungle_door".to_string(),
+        "lotr:tile.doorAcacia" => "minecraft:acacia_door".to_string(),
+        "lotr:tile.doorDarkOak" => "minecraft:dark_oak_door".to_string(),
+        // A mod's own door: the native-style block the exporter made for it.
+        _ => MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.doors.get(name)?.clone(),
     };
     Some((wood, meta.parse().ok()?))
 }
@@ -1886,7 +1892,7 @@ fn door_block(chunk: &mut dyn ChunkAccess, wood: &str, meta: i64, lower: i64, hi
     let open = if lower & 4 != 0 { "true" } else { "false" };
     let half = if meta & 8 != 0 { "upper" } else { "lower" };
     let hinge = if hinge_right { "right" } else { "left" };
-    chunk.state_with(&format!("minecraft:{wood}_door"), &[("facing", facing), ("half", half), ("open", open), ("hinge", hinge)])
+    chunk.state_with(wood, &[("facing", facing), ("half", half), ("open", open), ("hinge", hinge)])
 }
 
 /// 1.7.10's vanilla blocks under the names the game has them by (what the terrain is made of).
@@ -2065,8 +2071,8 @@ impl ModChunkGenerator for Dimension1710 {
             .map(|key| {
                 // LOTR's copy of a vanilla door: the door of this game.
                 if let Some((wood, meta)) = door_of(key) {
-                    blocks.push(format!("minecraft:{wood}_door"));
-                    return Some(door_block(chunk, wood, meta, meta, false));
+                    blocks.push(wood.clone());
+                    return Some(door_block(chunk, &wood, meta, meta, false));
                 }
                 let (name, meta) = key.rsplit_once('|').unwrap_or((key, "0"));
                 let meta: i64 = meta.parse().unwrap_or(0);
@@ -2126,9 +2132,9 @@ impl ModChunkGenerator for Dimension1710 {
                     && lmeta & 8 == 0
                 {
                     let right = meta & 1 != 0;
-                    let lower = door_block(chunk, wood, lmeta, lmeta, right);
+                    let lower = door_block(chunk, &wood, lmeta, lmeta, right);
                     chunk.set_block([pos.x * 16 + x, min_y + y - 1, pos.z * 16 + z], lower);
-                    state = Some(door_block(chunk, wood, meta, lmeta, right));
+                    state = Some(door_block(chunk, &wood, meta, lmeta, right));
                 }
                 if let Some(state) = state {
                     for dy in 0..count {

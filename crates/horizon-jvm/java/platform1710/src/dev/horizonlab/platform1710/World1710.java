@@ -1783,8 +1783,8 @@ final class World1710 {
         // The ring around it: a chunk is populated (trees, ores, the mods' structures) once its three
         // south-east neighbours are loaded, and the population of the chunks to the north and west spills
         // into this one, so all of the 3x3 are loaded (a structure is not cut at this chunk's edge).
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dz = -1; dz <= 1; dz++) {
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
                 if (dx != 0 || dz != 0) chunkAt.invoke(level, cx + dx, cz + dz);
             }
         }
@@ -1871,8 +1871,8 @@ final class World1710 {
             // The ring around it: a chunk is populated (trees, ores, the mods' structures) once its three
             // south-east neighbours are loaded, and the population of the chunks to the north and west spills
             // into this one, so all of the 3x3 are loaded (a structure is not cut at this chunk's edge).
-            for (int dx = -1; dx <= 1; dx++) {
-                for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
                     if (dx != 0 || dz != 0) chunkAt.invoke(level, cx + dx, cz + dz);
                 }
             }

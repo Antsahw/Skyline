@@ -45,6 +45,8 @@ pub struct Built {
     pub solids: Vec<String>,
     /// The registry names of blocks that have no item of their own and drop what their code makes of them (a mug's drink).
     pub tiled: Vec<String>,
+    /// A door's registry name to its native-style block (any wood of a mod's own doors).
+    pub doors: std::collections::BTreeMap<String, String>,
 }
 
 /// What a running game needs of a build to map blocks between Horizon's names and 1.7.10's.
@@ -68,6 +70,7 @@ pub struct Mapping {
     pub solids: std::collections::HashSet<String>,
     /// The registry names of blocks whose drops the runtime makes (no item of their own).
     pub tiled: std::collections::HashSet<String>,
+    pub doors: std::collections::HashMap<String, String>,
 }
 
 impl Mapping {
@@ -110,7 +113,8 @@ impl Mapping {
             .unwrap_or_default();
         let solids = v["solids"].as_array().map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_string)).collect()).unwrap_or_default();
         let tiled = v["tiled"].as_array().map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_string)).collect()).unwrap_or_default();
-        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids, tiled })
+        let doors = v["doors"].as_object().map(|o| o.iter().filter_map(|(k, e)| e.as_str().map(|e| (k.clone(), e.to_string()))).collect()).unwrap_or_default();
+        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids, tiled, doors })
     }
 }
 
@@ -210,7 +214,7 @@ pub fn make(
                 }
             }
         }
-        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids, "tiled": built.tiled});
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids, "tiled": built.tiled, "doors": built.doors});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)
@@ -622,7 +626,43 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 .all(|k| textures.get(*k) == textures.get("down"));
             // Torches (2): a post for the flame's column, standing or leaning from the wall (metadata 1..4).
             let torch = render == 2 && !cross && textures.contains_key("north");
-            let model = if torch {
+            // A fence gate: vanilla's gate model in its planks, closed or open (metadata bit 4), turned by its facing.
+            let gate = meta["gate"].as_i64();
+            // A clover (LOTR's renderer): a short stem with its petals spread flat around the top, tinted like grass.
+            let clover = block["class"].as_str().is_some_and(|c| c.ends_with("BlockClover")) && render == 51;
+            let stem = if clover {
+                let (tns, tpath) = icon(&format!("{}", faces.first().cloned().flatten().map(|f| format!("{}:{}", f.0, f.1)).unwrap_or_default().replace("petal", "stem")));
+                Some(m.texture(&mut jars, &tns, &tpath, "block", &mut built))
+            } else {
+                None
+            };
+            let model = if let Some(stem) = stem {
+                let petal = |from: [f64; 3], to: [f64; 3]| {
+                    json!({"from": from, "to": to, "faces": {
+                        "up": {"uv": [0, 0, 16, 16], "texture": "#petal", "tintindex": 0},
+                        "down": {"uv": [0, 0, 16, 16], "texture": "#petal", "tintindex": 0}}})
+                };
+                let blade = |from: [f64; 3], to: [f64; 3]| {
+                    json!({"from": from, "to": to, "faces": {
+                        "north": {"uv": [0, 0, 16, 16], "texture": "#stem", "tintindex": 0},
+                        "south": {"uv": [0, 0, 16, 16], "texture": "#stem", "tintindex": 0},
+                        "east": {"uv": [0, 0, 16, 16], "texture": "#stem", "tintindex": 0},
+                        "west": {"uv": [0, 0, 16, 16], "texture": "#stem", "tintindex": 0}}})
+                };
+                json!({"parent": "minecraft:block/block", "textures": {"petal": textures["north"], "stem": stem, "particle": textures["north"]},
+                    "elements": [
+                        blade([7.5, 0.0, 6.0], [8.5, 5.0, 10.0]),
+                        blade([6.0, 0.0, 7.5], [10.0, 5.0, 8.5]),
+                        petal([8.0, 5.0, 5.0], [13.0, 5.0, 11.0]),
+                        petal([3.0, 5.0, 5.0], [8.0, 5.0, 11.0]),
+                        petal([5.0, 5.2, 8.0], [11.0, 5.2, 13.0]),
+                        petal([5.0, 5.2, 3.0], [11.0, 5.2, 8.0]),
+                    ]})
+            } else if let Some(g) = gate {
+                let open = g & 4 != 0;
+                json!({"parent": if open { "minecraft:block/template_fence_gate_open" } else { "minecraft:block/template_fence_gate" },
+                    "textures": {"texture": textures["north"]}})
+            } else if torch {
                 torch_model(&textures["north"], meta_n)
             } else if let Some((kind, _)) = connect {
                 connect_model(kind, &textures, true)
@@ -642,9 +682,27 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                     }
                     faces.insert(k.into(), face);
                 }
+                // A plant lying on the ground (a clover) is its picture laid flat, seen from above and below: not a thick box.
+                let flat = lying && block["plant"].as_bool().unwrap_or(false);
                 let elements: Vec<Value> = list
                     .iter()
-                    .map(|b| json!({"from": [b[0]*16.0, b[1]*16.0, b[2]*16.0], "to": [b[3]*16.0, b[4]*16.0, b[5]*16.0], "faces": faces.clone()}))
+                    .map(|b| {
+                        if flat {
+                            let mut sides = serde_json::Map::new();
+                            for k in ["up", "down"] {
+                                if let Some(f) = faces.get(k) {
+                                    let mut f = f.clone();
+                                    if let Some(o) = f.as_object_mut() {
+                                        o.remove("cullface");
+                                    }
+                                    sides.insert(k.into(), f);
+                                }
+                            }
+                            json!({"from": [b[0]*16.0, b[4]*16.0, b[2]*16.0], "to": [b[3]*16.0, b[4]*16.0, b[5]*16.0], "faces": sides})
+                        } else {
+                            json!({"from": [b[0]*16.0, b[1]*16.0, b[2]*16.0], "to": [b[3]*16.0, b[4]*16.0, b[5]*16.0], "faces": faces.clone()})
+                        }
+                    })
                     .collect();
                 json!({"parent": "minecraft:block/block", "textures": textures, "elements": elements})
             } else if cross {
@@ -709,6 +767,9 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 let mut variant = json!({"model": format!("{ns}:block/{path}")});
                 if torch && turn != 0 {
                     variant["y"] = json!(turn);
+                }
+                if let Some(g) = gate {
+                    variant["y"] = json!([0, 90, 180, 270][(g & 3) as usize]);
                 }
                 m.write(&format!("assets/{ns}/blockstates/{path}.json"), &json!({"variants": {"": variant}}));
             }
@@ -812,6 +873,44 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             }
             if let Some(tab) = block["tab"].as_str().filter(|_| !(synthetic > 0 && i > 0) && up_of.is_none()) {
                 tabs.entry((ns.clone(), tab.to_string())).or_default().push(format!("{ns}:{path}"));
+            }
+            // A mod's own door (LOTR's, a wood each): also a door of this game's own kind (both halves, a hinge, opening as one),
+            // which the generated structures use; the player's placing still goes by the runtime's blocks above.
+            if up_of.is_none() && i == 0 && block["class"].as_str().is_some_and(|c| c.ends_with("Door")) && render == 73 {
+                let native = format!("{name}_native");
+                let lower = textures["north"].as_str().unwrap_or_default().to_string();
+                let upper = lower.replace("_lower", "_upper");
+                let mut states = serde_json::Map::new();
+                for (f, turn) in ["east", "south", "west", "north"].iter().zip([0, 90, 180, 270]) {
+                    for half in ["lower", "upper"] {
+                        for hinge in ["left", "right"] {
+                            for open in [false, true] {
+                                let shape = format!("door_{}_{hinge}{}", if half == "lower" { "bottom" } else { "top" }, if open { "_open" } else { "" });
+                                let y = (turn + if !open { 0 } else if hinge == "left" { 90 } else { 270 }) % 360;
+                                states.insert(format!("facing={f},half={half},hinge={hinge},open={open}"), json!({"model": format!("{ns}:block/{name}_{shape}"), "y": y}));
+                            }
+                        }
+                    }
+                }
+                m.write(&format!("assets/{ns}/blockstates/{native}.json"), &json!({"variants": states}));
+                for half in ["bottom", "top"] {
+                    for hinge in ["left", "right"] {
+                        for open in ["", "_open"] {
+                            let shape = format!("door_{half}_{hinge}{open}");
+                            m.write(&format!("assets/{ns}/models/block/{name}_{shape}.json"), &json!({"parent": format!("minecraft:block/{shape}"), "textures": {"top": upper, "bottom": lower}}));
+                        }
+                    }
+                }
+                let mut door = json!({"template": "minecraft:oak_door", "properties": declaration["properties"].clone()});
+                door["properties"]["occludes"] = json!(false);
+                door["item"] = json!(false);
+                m.write(&format!("data/{ns}/horizon/block/{native}.json"), &door);
+                pending_loot.push((ns.clone(), native.clone(), meta.get("drop").cloned()));
+                if block["tool"].as_str() == Some("axe") || block["sound"].as_str() == Some("wood") {
+                    mineable.entry((ns.clone(), "axe".to_string())).or_default().push(format!("{ns}:{native}"));
+                }
+                m.names.insert(format!("block.{ns}.{native}"), title(&native));
+                built.doors.insert(id.to_string(), format!("{ns}:{native}"));
             }
             built.blocks += 1;
         }
