@@ -43,6 +43,8 @@ pub struct Built {
     pub joins: BTreeMap<String, String>,
     /// The mods' full cubes, which the connecting blocks join.
     pub solids: Vec<String>,
+    /// The registry names of blocks that have no item of their own and drop what their code makes of them (a mug's drink).
+    pub tiled: Vec<String>,
 }
 
 /// What a running game needs of a build to map blocks between Horizon's names and 1.7.10's.
@@ -64,6 +66,8 @@ pub struct Mapping {
     pub joins: BTreeMap<String, String>,
     /// The mods' full cubes.
     pub solids: std::collections::HashSet<String>,
+    /// The registry names of blocks whose drops the runtime makes (no item of their own).
+    pub tiled: std::collections::HashSet<String>,
 }
 
 impl Mapping {
@@ -105,12 +109,13 @@ impl Mapping {
             .map(|o| o.iter().filter_map(|(k, e)| Some((k.clone(), e.as_str()?.to_string()))).collect())
             .unwrap_or_default();
         let solids = v["solids"].as_array().map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_string)).collect()).unwrap_or_default();
-        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids })
+        let tiled = v["tiled"].as_array().map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids, tiled })
     }
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 35;
+const FORMAT: u32 = 36;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -205,7 +210,7 @@ pub fn make(
                 }
             }
         }
-        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids});
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids, "tiled": built.tiled});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)
@@ -487,7 +492,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             let v: Vec<f64> = b.iter().filter_map(Value::as_f64).collect();
             v.len() == 6 && v[4] - v[1] <= 0.25 && v[3] - v[0] >= 0.8 && v[5] - v[2] >= 0.8
         });
-        let cross = render == 1 || crop || (block["plant"].as_bool().unwrap_or(false) && render >= 40 && !lying);
+        let cross = render == 1 || render == 61 || crop || (block["plant"].as_bool().unwrap_or(false) && render >= 40 && !lying);
         let tint = block["tint"].as_str().map(str::to_string);
         let opaque = block["opaque"].as_bool().unwrap_or(true);
         // Other render types (stairs, fences, panes, doors...) are drawn as the boxes they collide with,
@@ -628,6 +633,13 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                     if tint.is_some() {
                         face["tintindex"] = json!(0);
                     }
+                    // A bed's top is drawn turned by the way it lies (BlockBed's renderer): the head's end is its far
+                    // side, the foot's the near one.
+                    if render == 14 && k == "up" {
+                        let head = meta_n & 8 != 0;
+                        let turn = [180, 270, 0, 90][(meta_n & 3) as usize] + if head { 0 } else { 180 };
+                        face["rotation"] = json!(turn % 360);
+                    }
                     faces.insert(k.into(), face);
                 }
                 let elements: Vec<Value> = list
@@ -762,7 +774,12 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             }
             m.write(&format!("data/{ns}/horizon/block/{path}.json"), &declaration);
             // The loot table is written once the items are known (a drop is often an item of the mod's).
-            pending_loot.push((ns.clone(), path.clone(), meta.get("drop").cloned()));
+            // A block with no item that drops "itself" (a mug, a goblet): its drops are the runtime's, from its tile.
+            let own_drop = meta["drop"][0].as_str() == Some(id) && block["tab"].is_null() && up_of.is_none();
+            if own_drop {
+                built.tiled.push(id.to_string());
+            }
+            pending_loot.push((ns.clone(), path.clone(), if own_drop { Some(Value::Null) } else { meta.get("drop").cloned() }));
             // Mineable by: Forge's harvest tool, else by what the block sounds like.
             let tool = block["tool"].as_str().map(str::to_string).or_else(|| {
                 match block["sound"].as_str() {

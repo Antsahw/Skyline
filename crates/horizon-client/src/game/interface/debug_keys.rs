@@ -1041,7 +1041,12 @@ impl Game<'_> {
         let lerp = |a: f64, b: f64| a + f64::from(alpha) * (b - a);
         let lerpf = |a: f32, b: f32| a + alpha * (b - a);
         for m in self.mobs.iter() {
-            if m.removed || m.is_invisible() {
+            // (A stand-in of a 1.7.10 mod's mob is invisible, with the mob drawn in its place: its box is shown.)
+            #[cfg(feature = "java-mods-1710")]
+            let stand_in = crate::game::java_mods_1710::is_stand_in(m.id);
+            #[cfg(not(feature = "java-mods-1710"))]
+            let stand_in = false;
+            if m.removed || (m.is_invisible() && !stand_in) {
                 continue;
             }
             let pos = [

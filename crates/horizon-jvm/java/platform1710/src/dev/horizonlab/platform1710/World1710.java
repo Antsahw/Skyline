@@ -76,6 +76,11 @@ final class World1710 {
         return world;
     }
 
+    /** The level the player is in (Middle-earth's, say): where the mobs a click is meant for stand. */
+    static Object playerLevel() throws Exception {
+        return player != null ? Content1710.field(player, "field_70170_p") : world;
+    }
+
     static Object blockAt(int x, int y, int z) throws Exception {
         return getBlock.invoke(world, x, y, z);
     }
@@ -1421,7 +1426,7 @@ final class World1710 {
         init();
         return (String) onServer(() -> {
             Class<?> entity = type("net.minecraft.entity.Entity");
-            Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(world, id);
+            Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(playerLevel(), id);
             if (e == null) return "false";
             return String.valueOf(Content1710.named(type("net.minecraft.entity.player.EntityPlayer"), "func_70998_m", entity).invoke(player, e));
         });
@@ -1432,7 +1437,7 @@ final class World1710 {
         init();
         return (String) onServer(() -> {
             Class<?> entity = type("net.minecraft.entity.Entity");
-            Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(world, id);
+            Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(playerLevel(), id);
             if (e == null) return "";
             Content1710.named(type("net.minecraft.entity.player.EntityPlayer"), "func_71059_n", entity).invoke(player, e);
             Object h = Content1710.named(type("net.minecraft.entity.EntityLivingBase"), "func_110143_aJ").invoke(e);

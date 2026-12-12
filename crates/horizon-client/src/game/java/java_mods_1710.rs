@@ -298,6 +298,7 @@ impl super::Game<'_> {
         Self::java1710_tiles_load((!self.world_root.as_os_str().is_empty()).then(|| self.world_root.join("horizon_1710_tiles.txt")).as_deref());
         // What is not there any more.
         let mut kept = Vec::with_capacity(known.len());
+        let mut removed: Vec<[i32; 3]> = Vec::new();
         for (pos, state) in known.drain(..) {
             if self.world.block(pos[0], pos[1], pos[2]) == state {
                 kept.push((pos, state));
@@ -306,12 +307,44 @@ impl super::Game<'_> {
                     t.remove(&pos);
                 }
                 let [x, y, z] = ints(pos);
+                // A block with no item of its own (a mug): what its code makes of it (the drink in it), at its place.
+                let tiled = link.to_runtime.get(&state).is_some_and(|(n, _)| MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.tiled.contains(n)));
+                if tiled
+                    && let Ok(list) = runtime.call_with("breakBlock", &[x.clone(), y.clone(), z.clone()])
+                {
+                    for entry in list.split(';').filter(|e| !e.is_empty()) {
+                        let f: Vec<&str> = entry.split(',').collect();
+                        let [name, meta, count] = f[..] else { continue };
+                        if let (Ok(meta), Ok(count)) = (meta.parse::<i64>(), count.parse::<i64>())
+                            && let Some(stack) = horizon_stack(name, meta, count)
+                        {
+                            let _ = self.spawn_item_own(stack, [f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 0.3, f64::from(pos[2]) + 0.5], 10);
+                        }
+                    }
+                }
                 let _ = runtime.call_with("set", &[x, y, z, horizon_jvm_remote::wire::Value::Str("minecraft:air".into()), I32(0)]);
+                removed.push(pos);
             } else {
                 kept.push((pos, state));
             }
         }
         *known = kept;
+        // Their code may have taken a neighbour with it (the other half of a bed): that one goes in Horizon too.
+        for pos in removed {
+            for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] {
+                let q = [pos[0] + d[0], pos[1] + d[1], pos[2] + d[2]];
+                let here = self.world.block(q[0], q[1], q[2]);
+                if !known.iter().any(|(k, s)| *k == q && *s == here) {
+                    continue;
+                }
+                let [qx, qy, qz] = ints(q);
+                if runtime.call_with("get", &[qx, qy, qz]).is_ok_and(|g| g.starts_with("minecraft:air"))
+                    && self.world.set(q[0], q[1], q[2], link.air).is_ok()
+                {
+                    known.retain(|(k, _)| *k != q);
+                }
+            }
+        }
         // What is new, near the player.
         if self.world.game_time % 5 == 0
             && let Some(p) = self.player.as_ref()

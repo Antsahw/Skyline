@@ -214,7 +214,7 @@ final class Gui1710 {
         join();
         if (!screen().isEmpty()) close();
         asViewer(x, y, z + 1.5, () -> {
-            Object e = Content1710.named(World1710.type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(World1710.worldObject(), id);
+            Object e = Content1710.named(World1710.type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(World1710.playerLevel(), id);
             if (e != null) {
                 Content1710.named(World1710.type("net.minecraft.entity.player.EntityPlayer"), "func_70998_m", World1710.type("net.minecraft.entity.Entity")).invoke(viewer, e);
             }
