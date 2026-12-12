@@ -2852,6 +2852,8 @@ pub struct HudRenderer {
     pub zoom: f32,
     /// What `group` binds besides the atlas, for the images' own groups.
     glint_view: wgpu::TextureView,
+    /// The armor glint, binding 6 of the layout: each own image's group has it too.
+    glint_armor_view: wgpu::TextureView,
     glint_sampler: wgpu::Sampler,
     nearest_sampler: wgpu::Sampler,
     linear_sampler: wgpu::Sampler,
@@ -3147,6 +3149,7 @@ impl HudRenderer {
             pack_blit_groups: HashMap::new(),
             zoom: 1.0,
             glint_view: glint_view.clone(),
+            glint_armor_view: glint_armor_view.clone(),
             glint_sampler: glint_sampler.clone(),
             nearest_sampler: sampler,
             linear_sampler,
@@ -3313,6 +3316,10 @@ impl HudRenderer {
                             wgpu::BindGroupEntry {
                                 binding: 5,
                                 resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 6,
+                                resource: wgpu::BindingResource::TextureView(&self.glint_armor_view),
                             },
                         ],
                     })

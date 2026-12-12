@@ -444,3 +444,7 @@ Verified (forge1710): after a portal in one save, `openWorld("world_b")`, a burn
 
 ## Phase 46 - models' textures for the game that draws
 In single player the integrated server's game reads the models but the window's game draws them: the textures were stored only in the server's game, so nothing was drawn (the LOTR portal existed but was invisible). The textures now go to a process-wide list and every game stores those it lacks at the start of its tick (`java1710_store_images`).
+
+## Phase 47 - fixes from the real game
+- `drops` (items lying in the mods' world, sent to Horizon) skipped nothing: Horizon's own items shown to the mods (`items`) were taken as new drops, killed (so the mirror said the mods took them) and dropped again in Horizon, over and over (a thrown ring bouncing and multiplying). Horizon's own items are now left out.
+- Engine: the HUD's own-texture images (those too big for an atlas slot, e.g. LOTR's 1920x80 portal writing) were bound with 6 entries against the 7-entry layout (binding 6, the armor glint, added upstream), and wgpu aborted the game. Their groups now have binding 6.

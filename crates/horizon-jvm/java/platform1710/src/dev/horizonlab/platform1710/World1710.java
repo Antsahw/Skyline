@@ -1319,6 +1319,8 @@ final class World1710 {
             StringBuilder out = new StringBuilder();
             for (Object e : new ArrayList<>(all)) {
                 if (!entityItem.isInstance(e) || Boolean.TRUE.equals(Content1710.field(e, "field_70128_L"))) continue;
+                // Horizon's own items shown to the mods are Horizon's already.
+                if (ITEMS.containsValue(e)) continue;
                 Object s = stackOf.invoke(e);
                 if (s == null) continue;
                 Object it = Content1710.call(Content1710.bySignature(stack, item), s);
