@@ -54,6 +54,9 @@ struct MobModel {
     layers: Vec<(String, Vec<Vec<[f32; 8]>>)>,
 }
 
+/// The textures of the models read (`name`, `width`, `height`, `rgba` as base64), for each game to store as it draws.
+static IMAGES: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
+
 /// The models by what the mob is called (none: its renderer or texture could not be read), and which stand-in wears which.
 static MODELS: std::sync::LazyLock<Mutex<HashMap<String, Option<Arc<MobModel>>>>> = std::sync::LazyLock::new(Default::default);
 static WEARING: std::sync::LazyLock<Mutex<HashMap<u32, Arc<MobModel>>>> = std::sync::LazyLock::new(Default::default);
@@ -222,6 +225,21 @@ impl super::Game<'_> {
     /// Keeps the mods' world and Horizon's level together: what Horizon placed or broke of the
     /// mods' blocks near the player is told to the runtime, the runtime's ticks run, and what its
     /// code changed comes back as Horizon's blocks.
+    /// The models' textures this game does not have yet, stored for it to draw with (the window's game, which draws the
+    /// mods' models, is not the one that reads them in single player).
+    pub(in crate::game) fn java1710_store_images(&mut self) {
+        let wanting: Vec<serde_json::Value> = IMAGES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|i| i["name"].as_str().is_some_and(|n| self.java_sprite(n).is_none()))
+            .cloned()
+            .collect();
+        for image in wanting {
+            self.store_java_image(&image);
+        }
+    }
+
     pub(in crate::game) fn tick_java1710(&mut self) {
         if self.remote.is_some() {
             return;
@@ -1003,7 +1021,8 @@ impl super::Game<'_> {
                     else {
                         continue;
                     };
-                    self.store_java_image(&serde_json::json!({"name": sprite, "width": w, "height": h, "rgba": rgba}));
+                    // For every game of this process to draw with: in single player the window's game draws, not the server's.
+                    IMAGES.lock().unwrap_or_else(|e| e.into_inner()).push(serde_json::json!({"name": sprite, "width": w, "height": h, "rgba": rgba}));
                     STORED.lock().unwrap_or_else(|e| e.into_inner()).insert(sprite.clone());
                 }
                 layers.push((sprite, frames));

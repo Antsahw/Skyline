@@ -4553,6 +4553,9 @@ impl Game<'_> {
     }
     fn tick(&mut self) -> Result<()> {
         self.expire_client_cracks();
+        // The 1.7.10 mods' models' textures, for the game that draws them.
+        #[cfg(feature = "java-mods-1710")]
+        self.java1710_store_images();
         if self.agent.hold_server {
             return Ok(());
         }

@@ -441,3 +441,6 @@ Verified (forge1710): after a portal in one save, `openWorld("world_b")`, a burn
 ## Phase 45 - models with every part and texture their renderer draws
 - The capture also records what renderers draw straight through the `Tessellator` (its `draw()` is changed like `ModelRenderer.render`), and follows `TextureManager.bindTexture`: a model is one layer per texture (`texture|frames`, layers joined by \u001e). The client draws every layer with its own sprite; textures are read once.
 - Verified: LOTR's portal comes as its gold ring (`lotr:misc/portal.png`, model boxes) and its two bands of writing (`lotr:misc/portal_writing.png`, drawn by the tessellator).
+
+## Phase 46 - models' textures for the game that draws
+In single player the integrated server's game reads the models but the window's game draws them: the textures were stored only in the server's game, so nothing was drawn (the LOTR portal existed but was invisible). The textures now go to a process-wide list and every game stores those it lacks at the start of its tick (`java1710_store_images`).
