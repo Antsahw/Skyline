@@ -693,6 +693,34 @@ impl super::Game<'_> {
         }
     }
 
+    /// The runtime's dimension of the level Horizon's player is in: the mods' own level's, the overworld's (0), or the one
+    /// the level is generated from (a world made as the mods' world type has the mods' dimension as its overworld). `i32::MIN`
+    /// for a level the runtime has none for.
+    fn java1710_dimension(&self) -> i32 {
+        static SEEN: Mutex<Option<(PathBuf, String, i32)>> = Mutex::new(None);
+        let here = self.dim.id().to_string();
+        if let Some(d) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(root, level, _)| *root == self.world_root && *level == here).map(|(_, _, d)| *d) {
+            return d;
+        }
+        let ours = dimensions();
+        let from_generator = || -> Option<i32> {
+            let settings = horizon_client::save::world_gen_settings(&self.world_root)?;
+            let stem = horizon_client::scoreboard::tag_to_json(settings.get("dimensions")?.get(&here)?);
+            let generator = stem["generator"]["type"].as_str()?;
+            ours.iter().find(|(level, _)| level == generator).map(|(_, d)| *d)
+        };
+        let dim = ours
+            .iter()
+            .find(|(level, _)| *level == here)
+            .map(|(_, d)| *d)
+            .or_else(from_generator)
+            .unwrap_or(if here == "minecraft:overworld" { 0 } else { i32::MIN });
+        if !self.world_root.as_os_str().is_empty() {
+            *SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some((self.world_root.clone(), here, dim));
+        }
+        dim
+    }
+
     /// Natural spawning: now and then a mob their biome spawns (animals by day, monsters in the dark) a little way from the
     /// player, in the dimensions the mods add (Horizon's own overworld has its mobs), up to a few at a time.
     fn java1710_spawn(&mut self, runtime: &mut forge1710::Runtime1710) {
@@ -710,8 +738,7 @@ impl super::Game<'_> {
         let Some((px, py, pz)) = self.player.as_ref().map(|p| (p.position.x, p.position.y, p.position.z)) else {
             return;
         };
-        let level = self.dim.id().to_string();
-        let Some(dim) = dimensions().into_iter().find(|(l, _)| *l == level).map(|(_, d)| d) else {
+        let Some(dim) = Some(self.java1710_dimension()).filter(|d| *d != i32::MIN) else {
             return;
         };
         // Left far behind: let go.
@@ -778,8 +805,7 @@ impl super::Game<'_> {
     /// What the mods' code changed in their own dimensions' worlds (`changes`), in the level of that dimension when it is
     /// the one in place: there all the terrain is theirs, so every change is.
     fn java1710_changes(&mut self, runtime: &mut forge1710::Runtime1710, link: &Link) {
-        let here = self.dim.id().to_string();
-        let Some(dim) = dimensions().into_iter().find(|(l, _)| *l == here).map(|(_, d)| d) else {
+        let Some(dim) = Some(self.java1710_dimension()).filter(|d| *d != i32::MIN) else {
             return;
         };
         let Ok(changed) = runtime.call("changes") else {
@@ -941,8 +967,7 @@ impl super::Game<'_> {
             self.mobs.iter().any(|m| proxies.values().any(|id| *id == m.id) && (m.position.x - x).abs() < 24.0 && (m.position.z - z).abs() < 24.0)
         };
         // The level Horizon's player is in, as the runtime's dimension (none for a level the runtime has not).
-        let here = self.dim.id().to_string();
-        let dim = if here == "minecraft:overworld" { 0 } else { dimensions().into_iter().find(|(l, _)| *l == here).map_or(i32::MIN, |(_, d)| d) };
+        let dim = self.java1710_dimension();
         if let Ok(answer) = runtime.call_with("player", &[F64(x), F64(y), F64(z), F64(f64::from(yaw)), F64(f64::from(pitch)), I32(dim)]) {
             let f: Vec<&str> = answer.split('|').collect();
             if let Some(Ok(damage)) = f.first().map(|d| d.parse::<f32>())
@@ -955,7 +980,13 @@ impl super::Game<'_> {
             if f.len() >= 6 && f[5] == "1"
                 && let (Ok(to), Ok(tx), Ok(ty), Ok(tz)) = (f[1].parse::<i32>(), f[2].parse::<f64>(), f[3].parse::<f64>(), f[4].parse::<f64>())
             {
-                let level = if to == 0 { Some("minecraft:overworld".to_string()) } else { dimensions().into_iter().find(|(_, d)| *d == to).map(|(l, _)| l) };
+                let level = if to == self.java1710_dimension() {
+                    Some(self.dim.id().to_string())
+                } else if to == 0 {
+                    Some("minecraft:overworld".to_string())
+                } else {
+                    dimensions().into_iter().find(|(_, d)| *d == to).map(|(l, _)| l)
+                };
                 match level {
                     Some(level) => {
                         let to = super::Dim::from_id(&level);

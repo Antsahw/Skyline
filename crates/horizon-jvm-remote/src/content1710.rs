@@ -97,7 +97,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 31;
+const FORMAT: u32 = 32;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -390,7 +390,12 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         // Crops (6) are two crossing pairs of planes (`block/crop`), the rest of the plants a cross.
         let crop = render == 6;
         // A plant (a bush's class) drawn by a renderer of the mod's own (a custom render id) is a cross as well.
-        let cross = render == 1 || crop || (block["plant"].as_bool().unwrap_or(false) && render >= 40);
+        // A plant that lies on the ground (a clover: a box that is wide and a few pixels high) is drawn as that box.
+        let lying = block["metas"].as_array().and_then(|m| m.first()).and_then(|m| m["boxes"].as_array()).and_then(|b| b.first()).and_then(Value::as_array).is_some_and(|b| {
+            let v: Vec<f64> = b.iter().filter_map(Value::as_f64).collect();
+            v.len() == 6 && v[4] - v[1] <= 0.25 && v[3] - v[0] >= 0.8 && v[5] - v[2] >= 0.8
+        });
+        let cross = render == 1 || crop || (block["plant"].as_bool().unwrap_or(false) && render >= 40 && !lying);
         let tint = block["tint"].as_str().map(str::to_string);
         let opaque = block["opaque"].as_bool().unwrap_or(true);
         // Other render types (stairs, fences, panes, doors...) are drawn as the boxes they collide with,
@@ -525,11 +530,15 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             } else if let Some(list) = &partial {
                 let mut faces = serde_json::Map::new();
                 for k in ["down", "up", "north", "south", "west", "east"] {
-                    faces.insert(k.into(), json!({"texture": format!("#{k}")}));
+                    let mut face = json!({"texture": format!("#{k}")});
+                    if tint.is_some() {
+                        face["tintindex"] = json!(0);
+                    }
+                    faces.insert(k.into(), face);
                 }
                 let elements: Vec<Value> = list
                     .iter()
-                    .map(|b| json!({"from": [b[0]*16.0, b[1]*16.0, b[2]*16.0], "to": [b[3]*16.0, b[4]*16.0, b[5]*16.0], "faces": faces}))
+                    .map(|b| json!({"from": [b[0]*16.0, b[1]*16.0, b[2]*16.0], "to": [b[3]*16.0, b[4]*16.0, b[5]*16.0], "faces": faces.clone()}))
                     .collect();
                 json!({"parent": "minecraft:block/block", "textures": textures, "elements": elements})
             } else if cross {
@@ -559,9 +568,8 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             };
             if let Some(t) = &tint
                 && connect.is_none()
-                && partial.is_none()
                 && !torch
-                && (cross && !crop || cube)
+                && (cross && !crop || cube || partial.is_some())
             {
                 built.tints.insert(format!("{ns}:{path}"), vec![t.clone()]);
             }
@@ -597,10 +605,12 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 }
                 m.write(&format!("assets/{ns}/blockstates/{path}.json"), &json!({"variants": {"": variant}}));
             }
-            m.write(
-                &format!("assets/{ns}/items/{path}.json"),
-                &json!({"model": {"type": "minecraft:model", "model": format!("{ns}:{}/{path}", if cross || torch { "item" } else { "block" })}}),
-            );
+            let mut item_model = json!({"type": "minecraft:model", "model": format!("{ns}:{}/{path}", if cross || torch { "item" } else { "block" })});
+            // A block the game colours has its item coloured (by the block's `getRenderColor`).
+            if let Some(colour) = block["itemColor"].as_i64().filter(|_| tint.is_some() && connect.is_none() && partial.is_none() && !torch) {
+                item_model["tints"] = json!([{"type": "minecraft:constant", "value": colour & 0xffffff}]);
+            }
+            m.write(&format!("assets/{ns}/items/{path}.json"), &json!({"model": item_model}));
             if cross || torch {
                 m.write(
                     &format!("assets/{ns}/models/item/{path}.json"),

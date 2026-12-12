@@ -514,6 +514,23 @@ final class World1710 {
         }
     }
 
+    /** The server thread's wait between two ticks, spent on what is asked of it (the queue), for `ms` at most. */
+    static void pump(long ms) {
+        long until = System.nanoTime() + ms * 1_000_000L;
+        do {
+            FutureTask<Object> task = QUEUE.poll();
+            if (task != null) {
+                task.run();
+                continue;
+            }
+            try {
+                Thread.sleep(1);
+            } catch (InterruptedException e) {
+                return;
+            }
+        } while (System.nanoTime() < until);
+    }
+
     /** Runs `job` on the server thread, not waited for. */
     static void later(Callable<Object> job) {
         QUEUE.add(new FutureTask<>(job));

@@ -28,6 +28,7 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
         try {
             if ("net.minecraft.client.model.ModelRenderer".equals(transformedName)) return modelRenderer(bytes);
             if ("net.minecraft.world.Teleporter".equals(transformedName)) return teleporter(bytes);
+            if ("net.minecraft.server.MinecraftServer".equals(transformedName)) return server(bytes);
             if ("net.minecraft.client.renderer.Tessellator".equals(transformedName)) return tessellator(bytes);
             if ("net.minecraft.client.renderer.texture.TextureManager".equals(transformedName)) return textureManager(bytes);
         } catch (Throwable t) {
@@ -89,6 +90,26 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             head.add(new VarInsnNode(Opcodes.ALOAD, 1));
             head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "bound", "(Ljava/lang/Object;)V", false));
             m.instructions.insert(head);
+        }
+        return write(node);
+    }
+
+    /**
+     * `MinecraftServer.run`: the wait between two ticks is spent doing what the game asked of the server thread
+     * ({@link Hooks1710#sleep}), so a request is answered when it is made, not a tick later.
+     */
+    private static byte[] server(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (!m.name.equals("run") || !m.desc.equals("()V")) continue;
+            for (org.objectweb.asm.tree.AbstractInsnNode insn : m.instructions.toArray()) {
+                if (insn instanceof MethodInsnNode call && call.getOpcode() == Opcodes.INVOKESTATIC
+                        && call.owner.equals("java/lang/Thread") && call.name.equals("sleep") && call.desc.equals("(J)V")) {
+                    call.owner = HOOKS;
+                    call.name = "sleep";
+                }
+            }
         }
         return write(node);
     }

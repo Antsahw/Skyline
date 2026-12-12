@@ -468,3 +468,10 @@ The runtime is one stream: a chunk call held it for the whole generation, and th
 ## Phase 50: the mods' mobs by name (`/summon`)
 
 Each living entity the runtime's `EntityList` has under a mod's prefix (`lotr.Hobbit`) is an entity type of the content (`lotr:hobbit`, a villager's look, its language name from the mod's own), so `/summon`, eggs and the command completion know it (format 31, `entities` in `mapping.json`). A mob of such a type made here is taken out and the runtime's entity of that name is made where it stood; the usual mirror then shows it.
+
+## Phase 51 — dimension mapping, item colours, server pump
+
+- The overworld level is generated from the preset's runtime dimension (Middle-earth, 100), not 0: spawn, block changes, player and portals use `java1710_dimension()`. Fixes vanilla mobs/mod plants living in the wrong world (mobs inside the model, popping plants, `/summon` landing elsewhere).
+- Item colours come from the block's `getRenderColor`, else the item's `getColorFromItemStack`.
+- `MinecraftServer.run` sleep is replaced by a queue pump, so bridge requests no longer wait for a tick.
+- Chunks are prefetched and biomes cached to cut generation lag.

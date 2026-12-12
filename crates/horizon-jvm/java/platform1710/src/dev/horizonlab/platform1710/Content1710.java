@@ -225,6 +225,17 @@ final class Content1710 {
             String tint = tintOf(b);
             if (tint != null) out.append(",\"tint\":").append(Runtime1710.quote(tint));
             if (isPlant(b)) out.append(",\"plant\":true");
+            // The colour of its item (grass in the hand is green as it is on the ground): the block's, else its item's.
+            Object itemColour = call(named(block, "func_149741_a", int.class), b, 0);
+            if (!(itemColour instanceof Integer c0) || (c0 & 0xffffff) == 0xffffff) {
+                itemColour = null;
+                try {
+                    if (asItem != null) itemColour = named(item, "func_82790_a", stack, int.class).invoke(asItem, newStack.newInstance(asItem, 1, 0), 0);
+                } catch (Throwable t) {
+                    // no colour of its own
+                }
+            }
+            if (itemColour instanceof Integer c && (c & 0xffffff) != 0xffffff) out.append(",\"itemColor\":").append(c & 0xffffff);
             out.append(",\"class\":").append(Runtime1710.quote(b.getClass().getName()));
             out.append(",\"metas\":[");
             // The metadata values with the same six faces are one block here: the first is listed, with the others.

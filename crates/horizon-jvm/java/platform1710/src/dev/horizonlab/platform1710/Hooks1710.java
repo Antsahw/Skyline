@@ -32,6 +32,11 @@ public final class Hooks1710 {
         throw new NoSuchMethodException("GL11.glGetFloat");
     }
 
+    /** `MinecraftServer.run`'s `Thread.sleep` between ticks (see {@link Transformer1710}): the queue is served meanwhile. */
+    public static void sleep(long ms) {
+        World1710.pump(ms);
+    }
+
     public static boolean quiet() {
         return quietTeleport;
     }
