@@ -129,7 +129,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 46;
+const FORMAT: u32 = 47;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -1481,7 +1481,18 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         let lang = m.lang(&mut jars, &ns).clone();
         let shown = lang.get(&format!("entity.{name}.name")).cloned().unwrap_or_else(|| title(&path));
         m.names.insert(format!("entity.{ns}.{path}"), shown);
-        m.write(&format!("data/{ns}/horizon/entity_type/{path}.json"), &json!({"template": "minecraft:villager"}));
+        // The mob's own type here (`/summon lotr:hobbit`, its egg, and the type its runtime mob is shown as): a zombie's
+        // copy, a mob with no screen of its own (a villager's or a trader's would open their trades on a click) and no
+        // brain while shown (the runtime moves it); its look, size and what a click does are the runtime's.
+        m.write(&format!("data/{ns}/horizon/entity_type/{path}.json"), &json!({"template": "minecraft:zombie"}));
+        // Its spawn egg (what picking it gives, and what spawns it): the egg's use makes the type, which the runtime then
+        // makes as its own mob.
+        m.write(&format!("data/{ns}/horizon/item/{path}_spawn_egg.json"), &json!({"template": "minecraft:zombie_spawn_egg"}));
+        m.write(
+            &format!("assets/{ns}/items/{path}_spawn_egg.json"),
+            &json!({"model": {"type": "minecraft:model", "model": "minecraft:item/villager_spawn_egg"}}),
+        );
+        m.names.insert(format!("item.{ns}.{path}_spawn_egg"), format!("{} Spawn Egg", lang.get(&format!("entity.{name}.name")).cloned().unwrap_or_else(|| title(&path))));
         built.entities.insert(id, name.to_string());
     }
     // The mods' sounds: their `sounds.json` (the names get their namespace) and the files it names.

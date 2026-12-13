@@ -784,8 +784,18 @@ impl super::Game<'_> {
                     mob
                 }
                 None => {
+                    // A mob of theirs is shown as its own type (`lotr:hobbit`: its name, its egg, no villager's screen),
+                    // a vanilla look-alike only when it has none.
+                    let own = living
+                        .then(|| {
+                            MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| {
+                                m.entities.iter().find(|(_, n)| n.as_str() == f[1]).map(|(id, _)| id.clone())
+                            })
+                        })
+                        .flatten();
                     let kind = if living { stand_in(f[1], v[6], v[7]) } else { "minecraft:bat" };
-                    let Some(mob) = self.spawn_mob_raw(kind, [v[0], v[1], v[2]], true) else {
+                    let spawned = own.as_deref().and_then(|own| self.spawn_mob_raw(own, [v[0], v[1], v[2]], true));
+                    let Some(mob) = spawned.or_else(|| self.spawn_mob_raw(kind, [v[0], v[1], v[2]], true)) else {
                         continue;
                     };
                     if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob) {
@@ -837,6 +847,14 @@ impl super::Game<'_> {
                 // A thing (a portal, a banner) is not knocked back nor flashes red when hit: its runtime says what a hit does.
                 if !living {
                     m.hurt_time = 0;
+                } else {
+                    // Hurt in their world (an orc's blow to a hobbit): it flashes red here as it does there.
+                    static HEALTH: std::sync::LazyLock<Mutex<HashMap<i32, f64>>> = std::sync::LazyLock::new(Default::default);
+                    let mut health = HEALTH.lock().unwrap_or_else(|e| e.into_inner());
+                    if health.get(&id).is_some_and(|was| v[5] < *was - 0.01) && m.hurt_time == 0 {
+                        m.hurt_time = 10;
+                    }
+                    health.insert(id, v[5]);
                 }
                 // The hitbox of the runtime's entity (a hobbit is not as tall as the villager standing in for it; a banner is
                 // a block wide and three high, not a bat).
@@ -905,9 +923,12 @@ impl super::Game<'_> {
         if names.is_empty() {
             return;
         }
+        // (A mob shown for one of the runtime's is of that type too: not made again.)
+        let shown: std::collections::HashSet<u32> = PROXIES.lock().unwrap_or_else(|e| e.into_inner()).values().copied().collect();
         let made: Vec<(u32, String, [f64; 3])> = self
             .mobs
             .iter()
+            .filter(|m| !shown.contains(&m.id))
             .filter_map(|m| names.get(&m.kind.id).map(|name| (m.id, name.clone(), [m.position.x, m.position.y, m.position.z])))
             .collect();
         for (id, name, at) in made {
@@ -2080,7 +2101,7 @@ impl super::Game<'_> {
         ];
         CLIENT_GUI.store(true, std::sync::atomic::Ordering::Relaxed);
         let frame = json!({"window": super::java_screen::CLIENT_WINDOW, "ops": ops});
-        self.remote_java_screen(frame.to_string().as_bytes());
+        self.java1710_frame_out(frame.to_string().as_bytes());
         true
     }
 
@@ -2138,7 +2159,7 @@ impl super::Game<'_> {
         if !open {
             CLIENT_GUI.store(false, std::sync::atomic::Ordering::Relaxed);
             drop(guard);
-            self.remote_java_screen(serde_json::json!({"window": super::java_screen::CLIENT_WINDOW, "close": true}).to_string().as_bytes());
+            self.java1710_frame_out(serde_json::json!({"window": super::java_screen::CLIENT_WINDOW, "close": true}).to_string().as_bytes());
             return;
         }
         drop(guard);
@@ -2200,7 +2221,7 @@ impl super::Game<'_> {
         }
         *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Open { slots, left, top });
         let frame = json!({"window": super::java_screen::CLIENT_WINDOW, "ops": ops});
-        self.remote_java_screen(frame.to_string().as_bytes());
+        self.java1710_frame_out(frame.to_string().as_bytes());
     }
 
     /// Input to the open 1.7.10 container screen (`send_java_screen_input` while it is shown):
@@ -3160,4 +3181,25 @@ fn lock_for_terrain() -> std::sync::MutexGuard<'static, Option<forge1710::Runtim
         std::thread::sleep(Duration::from_millis(5));
     }
     RUNTIME.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl super::Game<'_> {
+    /// A frame of a 1.7.10 screen to the player it is for: the window's own game draws it, or, when this game acts for a
+    /// player's game (`lan_acting`: the window's player is a connection of the game's own server too), it goes to that
+    /// game on the screens' channel, as the other bridges' do.
+    fn java1710_frame_out(&mut self, data: &[u8]) {
+        if let Some(conn) = self.lan_acting
+            && let Some(host) = self.lan.as_mut()
+        {
+            host.hub.send_to(
+                conn,
+                &horizon_protocol::packets::play::Clientbound::CustomPayload(horizon_protocol::packets::configuration::CustomPayload {
+                    channel: super::java_screen::CHANNEL.into(),
+                    data: data.to_vec(),
+                }),
+            );
+            return;
+        }
+        self.remote_java_screen(data);
+    }
 }

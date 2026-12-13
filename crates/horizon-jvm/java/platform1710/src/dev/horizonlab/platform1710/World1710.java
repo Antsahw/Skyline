@@ -782,7 +782,11 @@ final class World1710 {
             if (ph.get(player) == null) throw new IllegalStateException("player setup: " + playerError + " handler null for " + player.getClass() + " " + System.identityHashCode(player));
             Method activated = Content1710.named(block.getClass(), "func_149727_a", w, int.class, int.class, int.class,
                     entityPlayer, int.class, float.class, float.class, float.class);
-            return String.valueOf(activated.invoke(block, here(), x, y, z, player, side, 0.5f, 0.5f, 0.5f));
+            Object result = activated.invoke(block, here(), x, y, z, player, side, 0.5f, 0.5f, 0.5f);
+            if (System.getenv("HORIZON_1710_DEBUG_USE") != null) {
+                System.err.println("[horizon] use " + block.getClass().getName() + " -> " + result + ", open " + Content1710.field(player, "field_71070_bA") + ", window " + Content1710.field(player, "field_71139_cq") + ", player at " + Content1710.field(player, "field_70165_t") + "," + Content1710.field(player, "field_70163_u") + "," + Content1710.field(player, "field_70161_v") + " dim " + Content1710.field(player, "field_71093_bK"));
+            }
+            return String.valueOf(result);
         });
     }
 
@@ -916,6 +920,9 @@ final class World1710 {
         init();
         return (String) onServer(() -> {
             Object c = container();
+            if (System.getenv("HORIZON_1710_DEBUG_USE") != null) {
+                System.err.println("[horizon] container " + c + ", open " + Content1710.field(player, "field_71070_bA") + ", player at " + Content1710.field(player, "field_70165_t") + "," + Content1710.field(player, "field_70163_u") + "," + Content1710.field(player, "field_70161_v"));
+            }
             if (c == null) return "null";
             List<?> slots = (List<?>) Content1710.field(c, "field_75151_b");
             Class<?> slotType = type("net.minecraft.inventory.Slot");
@@ -1365,6 +1372,15 @@ final class World1710 {
                     Hooks1710.capturing = false;
                     Hooks1710.layers = null;
                     org.lwjgl.opengl.GL11.glPopMatrix();
+                    // A renderer that failed halfway left the Tessellator drawing: finished here, or the client's next
+                    // frame fails on it ("Already tesselating!") and the runtime stops.
+                    try {
+                        Class<?> tess = type("net.minecraft.client.renderer.Tessellator");
+                        Object t = tess.getField("field_78398_a").get(null);
+                        if (Boolean.TRUE.equals(Content1710.field(t, "field_78415_z"))) Content1710.named(tess, "func_78381_a").invoke(t);
+                    } catch (Throwable ignored) {
+                        // as it is
+                    }
                 }
                 one.values().removeIf(b -> b.length() == 0);
                 if (!one.isEmpty()) any = true;
@@ -1405,7 +1421,7 @@ final class World1710 {
             Class<?> render = type("net.minecraft.client.renderer.entity.Render");
             Method find = Content1710.bySignature(managerType, render, entity);
             Object target = null;
-            for (Object e : new ArrayList<>((List<?>) Content1710.field(world, "field_72996_f"))) {
+            for (Object e : new ArrayList<>((List<?>) Content1710.field(here(), "field_72996_f"))) {
                 if (((Number) Content1710.field(e, "field_145783_c")).intValue() == id) target = e;
             }
             if (target == null || find == null) return "";
@@ -1575,7 +1591,7 @@ final class World1710 {
             Method stackOf = Content1710.bySignature(entityItem, stack);
             java.lang.reflect.Field dead = type("net.minecraft.entity.Entity").getDeclaredField("field_70128_L");
             dead.setAccessible(true);
-            List<?> all = (List<?>) Content1710.field(world, "field_72996_f");
+            List<?> all = (List<?>) Content1710.field(here(), "field_72996_f");
             StringBuilder out = new StringBuilder();
             for (Object e : new ArrayList<>(all)) {
                 if (!entityItem.isInstance(e) || Boolean.TRUE.equals(Content1710.field(e, "field_70128_L"))) continue;
@@ -1622,11 +1638,17 @@ final class World1710 {
      */
     static String quads(String name, int meta) throws Exception {
         init();
-        return (String) onServer(() -> {
-            Object block = blockByName.invoke(null, name);
-            if (block == null) return "";
+        Object block = onServer(() -> {
+            Object b = blockByName.invoke(null, name);
+            if (b != null) setBlock.invoke(world, 7, 120, 7, b, meta, 2);
+            return b;
+        });
+        if (block == null) return "";
+        // Drawn on the client's thread: the Tessellator is the client's, and the server's thread drawing with it while the
+        // client draws its frame stops the client ("Already tesselating!").
+        Gui1710.register();
+        String drawn = (String) Gui1710.onRender(() -> {
             int x = 7, y = 120, z = 7;
-            setBlock.invoke(world, x, y, z, block, meta, 2);
             Class<?> rbClass = type("net.minecraft.client.renderer.RenderBlocks");
             Object rb = rbClass.getConstructor(type("net.minecraft.world.IBlockAccess")).newInstance(world);
             Class<?> tessClass = type("net.minecraft.client.renderer.Tessellator");
@@ -1663,7 +1685,11 @@ final class World1710 {
                 if (v == index || v == index / 8) f.setInt(t, 0);
             }
             if (drawing != null) drawing.setBoolean(t, false);
-            setBlock.invoke(world, x, y, z, Content1710.named(type("net.minecraft.init.Blocks"), "field_150350_a") == null ? block : type("net.minecraft.init.Blocks").getField("field_150350_a").get(null), 0, 2);
+            return out.toString();
+        });
+        return (String) onServer(() -> {
+            StringBuilder out = new StringBuilder(drawn == null ? "" : drawn);
+            setBlock.invoke(world, 7, 120, 7, type("net.minecraft.init.Blocks").getField("field_150350_a").get(null), 0, 2);
             Class<?> icon = type("net.minecraft.util.IIcon");
             for (Class<?> k = block.getClass(); k != null && k != Object.class; k = k.getSuperclass()) {
                 for (java.lang.reflect.Field f : k.getDeclaredFields()) {
@@ -1845,7 +1871,7 @@ final class World1710 {
         init();
         return (String) onServer(() -> {
             Content1710.named(type("net.minecraft.world.World"), "func_72908_a", double.class, double.class, double.class, String.class, float.class, float.class)
-                    .invoke(world, x, y, z, name, 1f, 1f);
+                    .invoke(here(), x, y, z, name, 1f, 1f);
             return "true";
         });
     }
