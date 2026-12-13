@@ -849,6 +849,18 @@ impl super::Game<'_> {
         let mut guard = lock_interactive()?;
         let runtime = guard.as_mut()?;
         self.java1710_sync_in(runtime);
+        // Their client's player clicks it, holding the player's items: the screen the mob's code opens (a trader's, a
+        // quest giver's) is streamed; a click that opened none (a mount, a feed) left the items as they are now.
+        self.java1710_gui_size(runtime);
+        let own = runtime.call_with("guiEntity", &[I32(runtime_id)]).unwrap_or_default();
+        if own == "-" {
+            self.java1710_sync_out(runtime);
+            return Some(true);
+        }
+        if own.split(',').next().is_some_and(|w| w.parse::<i32>().is_ok()) && self.java1710_show_gui(&own) {
+            BLOCK_GUI.store(true, std::sync::atomic::Ordering::Relaxed);
+            return Some(true);
+        }
         let used = runtime.call_with("interact", &[I32(runtime_id)]).ok()? == "true";
         let mut opened = false;
         if let Ok(container) = runtime.call_with("container", &[])

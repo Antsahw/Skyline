@@ -455,6 +455,53 @@ final class Gui1710 {
         }
     }
 
+    /** The player's right click on their mob `id` (a trader, a quest giver, a mount): the client's player, holding the
+     *  player's items, clicks it, and the screen its code opens (LOTR's trades, quests, hiring) is streamed as a block's.
+     *  "-" when the click did something but opened no screen (the items are the player's again, as the click left them),
+     *  "" when it couldn't be clicked. */
+    static String openEntity(int id) throws Exception {
+        Hooks1710.joining = true;
+        try {
+            return openEntityNow(id);
+        } finally {
+            Hooks1710.joining = false;
+        }
+    }
+
+    private static String openEntityNow(int id) throws Exception {
+        join();
+        if (viewer == null) return "";
+        if (!screen().isEmpty()) close();
+        World1710.follow(viewer);
+        Thread.sleep(800);
+        Object owner = World1710.playerObject();
+        Object clicked = World1710.onServer(() -> {
+            Object level = Content1710.field(viewer, "field_70170_p");
+            Object e = Content1710.named(World1710.type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(level, id);
+            if (e == null) return null;
+            lendInventory(owner, viewer);
+            Object saved = World1710.takePlayer(viewer);
+            try {
+                return Content1710.named(World1710.type("net.minecraft.entity.player.EntityPlayer"), "func_70998_m", World1710.type("net.minecraft.entity.Entity"))
+                        .invoke(viewer, e);
+            } finally {
+                World1710.takePlayer(saved);
+            }
+        });
+        if (clicked == null) return "";
+        String opened = awaitScreen(Boolean.TRUE.equals(clicked) ? 2500 : 600);
+        System.err.println("[horizon] gui entity " + id + ": clicked " + clicked + ", client screen '" + opened + "'");
+        if (opened.isEmpty()) {
+            World1710.onServer(() -> {
+                lendInventory(viewer, owner);
+                return null;
+            });
+            return Boolean.TRUE.equals(clicked) ? "-" : "";
+        }
+        blockScreen = true;
+        return capture();
+    }
+
     private static String openBlockNow(int x, int y, int z, int side) throws Exception {
         join();
         if (viewer == null) return "";
@@ -534,19 +581,6 @@ final class Gui1710 {
         return screen + " | server container " + open.getClass().getName() + " window " + Content1710.field(open, "field_75152_c");
     }
 
-    /** The client's player uses entity `id`; the screen that opens, or "". */
-    static String useEntity(int id, double x, double y, double z) throws Exception {
-        join();
-        if (!screen().isEmpty()) close();
-        asViewer(x, y, z + 1.5, () -> {
-            Object e = Content1710.named(World1710.type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(World1710.playerLevel(), id);
-            if (e != null) {
-                Content1710.named(World1710.type("net.minecraft.entity.player.EntityPlayer"), "func_70998_m", World1710.type("net.minecraft.entity.Entity")).invoke(viewer, e);
-            }
-            return null;
-        });
-        return awaitScreen(3000);
-    }
 
     /** The screen is closed (the player's container with it). */
     static String close() throws Exception {
