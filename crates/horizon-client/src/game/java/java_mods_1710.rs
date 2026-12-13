@@ -974,6 +974,7 @@ impl super::Game<'_> {
         let mut proxies = PROXIES.lock().unwrap_or_else(|e| e.into_inner());
         let mut seen = Vec::new();
         let mut natives = Vec::new();
+        let mut dying: Vec<u32> = Vec::new();
         for entry in list.split(';').filter(|e| !e.is_empty()) {
             let f: Vec<&str> = entry.split(',').collect();
             if f.len() < 10 {
@@ -1045,7 +1046,10 @@ impl super::Game<'_> {
                     if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob) {
                         m.no_ai = true;
                         m.silent = true;
-                        m.health = FULL;
+                        // Horizon's damage never reaches it (a hit is the runtime's: `java1710_hit`); its health is the
+                        // runtime's mob's, shown as it is.
+                        m.invulnerable_flag = true;
+                        m.health = if living { (v[5] as f32).max(0.5) } else { FULL };
                         // Not shown until its own model is: no stand-in's look flashes (or stays) in it.
                         // As a mob is made invisible for good: its flag alone is recomputed from its effects at once.
                         m.add_effect_with("minecraft:invisibility", 1_000_000_000, 0, true, false);
@@ -1092,13 +1096,21 @@ impl super::Game<'_> {
                 if !living {
                     m.hurt_time = 0;
                 } else {
-                    // Hurt in their world (an orc's blow to a hobbit): it flashes red here as it does there.
+                    // Hurt in their world (an orc's blow to a hobbit, the player's hit): it flashes red here as it does there.
                     static HEALTH: std::sync::LazyLock<Mutex<HashMap<i32, f64>>> = std::sync::LazyLock::new(Default::default);
                     let mut health = HEALTH.lock().unwrap_or_else(|e| e.into_inner());
                     if health.get(&id).is_some_and(|was| v[5] < *was - 0.01) && m.hurt_time == 0 {
                         m.hurt_time = 10;
                     }
                     health.insert(id, v[5]);
+                    // Its health is the runtime's mob's (a health bar shows it); dead there, it dies here: the fall of a
+                    // death, with nothing of Horizon's dropped (its drops are the runtime's, `World1710.FELL`).
+                    if v[5] > 0.0 {
+                        m.health = v[5] as f32;
+                        m.death_time = 0;
+                    } else {
+                        dying.push(mine);
+                    }
                 }
                 // The hitbox of the runtime's entity (a hobbit is not as tall as the villager standing in for it; a banner is
                 // a block wide and three high, not a bat).
@@ -1106,7 +1118,7 @@ impl super::Game<'_> {
                     let (w, h) = (v[6] as f32, v[7] as f32);
                     m.size_answer = Some(crate::pose::SizeAnswer { pose: m.pose(), vanilla: m.vanilla_dims(), size: Some([w, h, h * 0.9]) });
                 }
-                if m.health < FULL - 0.01 {
+                if !living && m.health < FULL - 0.01 {
                     hurt = true;
                     m.health = FULL;
                 }
@@ -1119,6 +1131,14 @@ impl super::Game<'_> {
                         proxies.remove(&id);
                     }
                 }
+            }
+        }
+        for mob in dying {
+            // Not killed here (no loot, no experience: `mob_died` is the runtime's), dying as one: twenty ticks down.
+            self.died.insert(mob);
+            if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob) {
+                m.health = 0.0;
+                m.death_time = (m.death_time + 1).min(19);
             }
         }
         NATIVE.lock().unwrap_or_else(|e| e.into_inner()).retain(|id| natives.contains(id));
@@ -1140,8 +1160,30 @@ impl super::Game<'_> {
     /// the runtime's entity is hit, which says what a hit does (a banner drops as its item). True when it was one.
     pub(in crate::game) fn java1710_hit(&mut self, mob: u32) -> bool {
         use horizon_jvm_remote::wire::Value::I32;
-        let Some(id) = THINGS.lock().unwrap_or_else(|e| e.into_inner()).get(&mob).copied() else {
-            return false;
+        let thing = THINGS.lock().unwrap_or_else(|e| e.into_inner()).get(&mob).copied();
+        let Some(id) = thing else {
+            // One of their mobs: the runtime's player hits the runtime's mob (its weapon, its damage, its knockback);
+            // the flash, the health and the death come back with the mob's next state.
+            let Some(id) = PROXIES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, m)| **m == mob).map(|(id, _)| *id) else {
+                return false;
+            };
+            let Some(mut guard) = lock_interactive() else {
+                return true;
+            };
+            let Some(runtime) = guard.as_mut() else {
+                return true;
+            };
+            let left = runtime.call_with("attack", &[I32(id)]).ok().and_then(|h| h.parse::<f32>().ok());
+            drop(guard);
+            if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob) {
+                if left.is_some_and(|h| h < m.health - 0.01) && m.hurt_time == 0 {
+                    m.hurt_time = 10;
+                }
+                if let Some(h) = left.filter(|h| *h > 0.0) {
+                    m.health = h;
+                }
+            }
+            return true;
         };
         let Some(mut guard) = lock_interactive() else {
             return true;
@@ -1625,10 +1667,19 @@ impl super::Game<'_> {
             let [name, sx, sy, sz, volume, pitch] = f[..] else {
                 continue;
             };
-            // The mods' own sounds only: the vanilla ones are Horizon's to play (a stand-in makes them itself).
-            if !name.contains(':') || name.starts_with("minecraft:") {
-                continue;
-            }
+            // The mods' own sounds, and the vanilla ones their mobs make (a hobbit's hurt is the game's): under their
+            // name now. The player's and the vanilla mobs' are Horizon's to play (its own player, its own mobs).
+            let name = match name {
+                "game.neutral.hurt" | "game.hostile.hurt" => "minecraft:entity.generic.hurt",
+                "game.neutral.die" | "game.hostile.die" => "minecraft:entity.generic.death",
+                "game.neutral.hurt.fall.small" | "game.hostile.hurt.fall.small" => "minecraft:entity.generic.small_fall",
+                "game.neutral.hurt.fall.big" | "game.hostile.hurt.fall.big" => "minecraft:entity.generic.big_fall",
+                "game.neutral.swim" | "game.hostile.swim" => "minecraft:entity.generic.swim",
+                "random.bow" => "minecraft:entity.arrow.shoot",
+                "random.bowhit" => "minecraft:entity.arrow.hit",
+                own if own.contains(':') && !own.starts_with("minecraft:") => own,
+                _ => continue,
+            };
             let (Ok(sx), Ok(sy), Ok(sz), Ok(volume), Ok(pitch)) = (sx.parse::<f64>(), sy.parse::<f64>(), sz.parse::<f64>(), volume.parse::<f32>(), pitch.parse::<f32>()) else {
                 continue;
             };
