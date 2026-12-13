@@ -469,11 +469,17 @@ impl super::Game<'_> {
         // makes it, into the dimension too.
         // The open screen of their client as it changes (dragged, animated), at the window's size.
         if CLIENT_GUI.load(std::sync::atomic::Ordering::Relaxed) {
-            self.java1710_gui_size(runtime);
-            if let Ok(frame) = runtime.call_with("guiLatest", &[])
-                && !frame.is_empty()
-            {
-                self.java1710_show_gui(&frame);
+            if runtime.call("guiScreen").is_ok_and(|s| s.is_empty()) {
+                // Closed there: the window's goes too (a frame shown after would open it again, never to close).
+                self.java1710_gui_closed(runtime);
+                self.java1710_frame_out(serde_json::json!({"window": super::java_screen::CLIENT_WINDOW, "close": true}).to_string().as_bytes());
+            } else {
+                self.java1710_gui_size(runtime);
+                if let Ok(frame) = runtime.call_with("guiLatest", &[])
+                    && !frame.is_empty()
+                {
+                    self.java1710_show_gui(&frame);
+                }
             }
         }
         let went = if self.world.game_time % 10 == 4 { runtime.call_with("travel", &[]).unwrap_or_default() } else { String::new() };
@@ -2217,13 +2223,23 @@ impl super::Game<'_> {
         }
         let open = runtime.call("guiScreen").map(|s| !s.is_empty()).unwrap_or(true);
         if !open {
-            CLIENT_GUI.store(false, std::sync::atomic::Ordering::Relaxed);
+            self.java1710_gui_closed(runtime);
             drop(guard);
             self.java1710_frame_out(serde_json::json!({"window": super::java_screen::CLIENT_WINDOW, "close": true}).to_string().as_bytes());
             return;
         }
         drop(guard);
         self.java1710_show_gui(&frame);
+    }
+
+    /// Their client's screen is gone (closed by Escape there, or by their code): so is the window's, and a block's
+    /// screen gives the player's items back.
+    fn java1710_gui_closed(&mut self, runtime: &mut forge1710::Runtime1710) {
+        CLIENT_GUI.store(false, std::sync::atomic::Ordering::Relaxed);
+        let _ = runtime.call("guiClose");
+        if BLOCK_GUI.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.java1710_sync_out(runtime);
+        }
     }
 
     /// Shows the container the runtime said (`{"class","window","slots":[[x,y,stack|null]],"cursor"}`)

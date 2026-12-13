@@ -1639,6 +1639,13 @@ final class World1710 {
      * The items lying in the runtime's world (a killed mob's drops, what a machine threw out), `name,meta,count,x,y,z`
      * each, joined by `;`: they are taken out of the runtime, to be dropped in Horizon's world.
      */
+    /** When the player last did something in their world (`Runtime1710`). */
+    static volatile long actedAt;
+    /** The items fallen in their world that are Horizon's to drop: a dead mob's, and what fell just after the player did
+     *  something. Not what their world lets fall by itself (a flower off a block Horizon put down without its ground yet,
+     *  a structure's leftovers): those stay there. */
+    static final java.util.Set<Object> FELL = java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+
     static String drops() throws Exception {
         init();
         return (String) onServer(() -> {
@@ -1659,6 +1666,7 @@ final class World1710 {
                 if (!entityItem.isInstance(e) || Boolean.TRUE.equals(Content1710.field(e, "field_70128_L"))) continue;
                 // Horizon's own items shown to the mods are Horizon's already.
                 if (ITEMS.containsValue(e)) continue;
+                if (!FELL.contains(e)) continue;
                 Object s = stackOf.invoke(e);
                 if (s == null) continue;
                 Object it = Content1710.call(Content1710.bySignature(stack, item), s);

@@ -22,6 +22,13 @@ final class Runtime1710 implements RemoteRuntime {
 
     @Override
     public Object[] call(Peer peer, String method, Object[] args) throws Exception {
+        // What the player does in their world: the items it lets fall (a broken block's, one thrown from a screen) are
+        // Horizon's to drop.
+        switch (method) {
+            case "use", "useItem", "rightClick", "click", "interact", "attack", "break", "guiMouse", "guiKey", "guiClose" ->
+                World1710.actedAt = System.currentTimeMillis();
+            default -> { }
+        }
         switch (method) {
             case "ping":
                 return new Object[] {"pong"};

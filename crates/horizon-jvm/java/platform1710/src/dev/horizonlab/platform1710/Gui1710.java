@@ -105,6 +105,24 @@ final class Gui1710 {
         public void pickup(net.minecraftforge.event.entity.player.EntityItemPickupEvent event) {
             event.setCanceled(true);
         }
+
+        /** A dead mob's drops are Horizon's (`World1710.drops`). */
+        @SubscribeEvent
+        public void died(net.minecraftforge.event.entity.living.LivingDropsEvent event) {
+            if (event.drops != null) World1710.FELL.addAll(event.drops);
+        }
+
+        /** An item fallen just after the player did something (a block it broke, one thrown from a screen). */
+        @SubscribeEvent
+        public void fell(net.minecraftforge.event.entity.EntityJoinWorldEvent event) {
+            if (System.currentTimeMillis() - World1710.actedAt >= 1500) return;
+            try {
+                Object e = event.entity;
+                if (World1710.type("net.minecraft.entity.item.EntityItem").isInstance(e)) World1710.FELL.add(e);
+            } catch (Throwable t) {
+                // as it is
+            }
+        }
     }
 
     static synchronized void register() throws Exception {
