@@ -1627,6 +1627,17 @@ impl super::Game<'_> {
                 }
                 for y in p[1] - 8..=p[1] + 8 {
                     let name = self.res.facts().get(self.world.block(x, y, z)).name.clone();
+                    // A block of the game's with a block entity (a furnace, a bed, a barrel) the chunk from their world
+                    // came without: made, as when placed.
+                    if horizon_client::block_entity_types::type_for(&name).is_some()
+                        && self.world.block_entities.get(&(x, y, z)).is_none()
+                    {
+                        let state = self.world.block(x, y, z);
+                        if let Some(entity) = self.new_block_entity_for_state(state) {
+                            self.world.block_entities.insert((x, y, z), entity);
+                            self.world.modified.insert((x >> 4, z >> 4));
+                        }
+                    }
                     // A plate (a ceramic or wooden one) shows the food it holds.
                     let plate = name.starts_with("lotr:") && name.contains("plate") && !name.contains("pressure") && !name.contains("armour");
                     // A chest of the mod's (each people's: a container here, a barrel's copy).
@@ -1643,6 +1654,16 @@ impl super::Game<'_> {
         }
         for at in found.into_iter().take(4) {
             FILLED.lock().unwrap_or_else(|e| e.into_inner()).insert((dim, at));
+            // The chunk made from their world has the chest's block but not its block entity (nothing to open, nothing
+            // to fill): made now, as a placed chest's is.
+            let key = (at[0], at[1], at[2]);
+            if self.world.block_entities.get(&key).is_none() {
+                let state = self.world.block(at[0], at[1], at[2]);
+                if let Some(entity) = self.new_block_entity_for_state(state) {
+                    self.world.block_entities.insert(key, entity);
+                    self.world.modified.insert((at[0] >> 4, at[2] >> 4));
+                }
+            }
             let Ok(list) = runtime.call_with("contents", &[I32(dim), I32(at[0]), I32(at[1]), I32(at[2])]) else { continue };
             if let Some(lines) = list.strip_prefix("sign:") {
                 let quoted: Vec<String> = lines
@@ -1777,7 +1798,10 @@ impl super::Game<'_> {
         // One click asks with the main hand and then the other: what the main hand's use did (a gate opened, a pie
         // bitten) is not done again by the other.
         static USED_AT: Mutex<Option<([i32; 3], i64)>> = Mutex::new(None);
-        if is_mod && off_hand && *USED_AT.lock().unwrap_or_else(|e| e.into_inner()) == Some((pos, self.world.game_time)) {
+        if is_mod
+            && off_hand
+            && USED_AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|(at, t)| at == pos && (self.world.game_time - t).abs() <= 2)
+        {
             return Some(true);
         }
         if is_mod {

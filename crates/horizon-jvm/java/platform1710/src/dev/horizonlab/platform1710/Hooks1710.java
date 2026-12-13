@@ -69,6 +69,11 @@ public final class Hooks1710 {
         return dim != sight;
     }
 
+    /** A chat line the server gave a player: the runtime's own player's are Horizon's player's to read. */
+    public static void said(Object player, Object component) {
+        World1710.said(player, component);
+    }
+
     public static boolean capturing() {
         return capturing;
     }

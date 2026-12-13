@@ -2981,7 +2981,7 @@ impl Game<'_> {
         self.world.block_entities.set_stateful_entities(states);
     }
     /// Create a block entity from an actual state using the level's creation hook.
-    pub(super) fn new_block_entity_for_state(
+    pub(in crate::game) fn new_block_entity_for_state(
         &mut self,
         state: BlockStateId,
     ) -> Option<BlockEntity> {

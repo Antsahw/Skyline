@@ -1898,9 +1898,37 @@ final class World1710 {
         }
     }
 
+    /** A chat line for the runtime's player (`EntityPlayerMP.addChatMessage`). */
+    static void said(Object to, Object component) {
+        if (to == null || to != player || component == null) return;
+        try {
+            Object text = Content1710.named(component.getClass(), "func_150260_c").invoke(component);
+            if (text == null || String.valueOf(text).isEmpty()) return;
+            synchronized (chatLog) {
+                if (chatLog.length() > 0) chatLog.append('\n');
+                chatLog.append(String.valueOf(text).replaceAll("\u00a7.", ""));
+            }
+            saidDirectly = true;
+        } catch (Throwable t) {
+            // not said
+        }
+    }
+
+    private static volatile boolean saidDirectly;
+
     static String chat() throws Exception {
         init();
-        drain();
+        // The packets go on being read (their sounds); their chat lines are already here when the hook has them.
+        if (saidDirectly) {
+            synchronized (chatLog) {
+                String keep = chatLog.toString();
+                drain();
+                chatLog.setLength(0);
+                chatLog.append(keep);
+            }
+        } else {
+            drain();
+        }
         String lines = chatLog.toString();
         chatLog.setLength(0);
         return lines;

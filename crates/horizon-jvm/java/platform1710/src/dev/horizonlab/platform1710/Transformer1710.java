@@ -33,6 +33,7 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             if ("net.minecraft.client.renderer.culling.Frustrum".equals(transformedName)) return frustum(bytes);
             if ("net.minecraft.client.audio.SoundManager".equals(transformedName)) return silent(bytes);
             if ("net.minecraft.world.WorldServer".equals(transformedName)) return worldServer(bytes);
+            if ("net.minecraft.entity.player.EntityPlayerMP".equals(transformedName)) return playerChat(bytes);
             if ("net.minecraft.client.renderer.texture.TextureManager".equals(transformedName)) return textureManager(bytes);
         } catch (Throwable t) {
             System.err.println("[horizon1710] " + transformedName + " left as it is: " + t);
@@ -78,6 +79,22 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             head.add(new InsnNode(Opcodes.ICONST_0));
             head.add(new InsnNode(Opcodes.IRETURN));
             head.add(go);
+            m.instructions.insert(head);
+        }
+        return write(node);
+    }
+
+    /** `EntityPlayerMP.addChatMessage`: what the mods' code tells the player ({@link Hooks1710#said}), whatever becomes of
+     *  the packet on its way (the player's connection goes nowhere). */
+    private static byte[] playerChat(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (!m.name.equals("func_145747_a") || !m.desc.equals("(Lnet/minecraft/util/IChatComponent;)V")) continue;
+            InsnList head = new InsnList();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "said", "(Ljava/lang/Object;Ljava/lang/Object;)V", false));
             m.instructions.insert(head);
         }
         return write(node);
