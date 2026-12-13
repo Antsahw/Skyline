@@ -220,6 +220,53 @@ fn ints(args: [i32; 3]) -> [horizon_jvm_remote::wire::Value; 3] {
 
 impl super::Game<'_> {
     /// Tells the runtime's world of a block of the mods' that is at `pos` now.
+    /// The runtime's item frame or painting (`hanging`'s answer) made as Horizon's own; whether it was.
+    fn java1710_native_hanging(&mut self, text: &str) -> bool {
+        let f: Vec<&str> = text.split('|').collect();
+        let (Some(kind), Some(Ok(x)), Some(Ok(y)), Some(Ok(z)), Some(Ok(dir))) =
+            (f.first(), f.get(1).map(|v| v.parse::<i32>()), f.get(2).map(|v| v.parse::<i32>()), f.get(3).map(|v| v.parse::<i32>()), f.get(4).map(|v| v.parse::<i32>()))
+        else {
+            return false;
+        };
+        // 1.7.10's direction (0 south, 1 west, 2 north, 3 east) and the wall block; this game's block is the one before the wall.
+        let dir = dir.rem_euclid(4) as usize;
+        let step = [[0, 1], [-1, 0], [0, -1], [1, 0]][dir];
+        let (bx, by, bz) = (x + step[0], y, z + step[1]);
+        let (cx, cy, cz) = (f64::from(bx) + 0.5, f64::from(by) + 0.5, f64::from(bz) + 0.5);
+        let snbt = match *kind {
+            "frame" => {
+                let facing = [3, 4, 2, 5][dir];
+                let item = match (f.get(5), f.get(6).and_then(|m| m.parse::<i64>().ok()), f.get(7).and_then(|c| c.parse::<i64>().ok())) {
+                    (Some(name), Some(meta), Some(count)) if !name.is_empty() && count > 0 => horizon_stack(name, meta, count)
+                        .map(|stack| format!(",Item:{{id:\"{}\",count:{}}}", stack.item, stack.count))
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
+                let rotation = f.get(8).and_then(|r| r.parse::<i32>().ok()).unwrap_or(0);
+                format!(
+                    "{{id:\"minecraft:item_frame\",Pos:[{cx}d,{cy}d,{cz}d],Facing:{facing}b,block_pos:[I;{bx},{by},{bz}],ItemRotation:{}b{item}}}",
+                    (rotation * 2).rem_euclid(8)
+                )
+            }
+            "painting" => {
+                let title = f.get(5).copied().unwrap_or("Kebab");
+                let mut motive = String::new();
+                for (i, c) in title.chars().enumerate() {
+                    if c.is_ascii_uppercase() && i > 0 {
+                        motive.push('_');
+                    }
+                    motive.push(c.to_ascii_lowercase());
+                }
+                format!("{{id:\"minecraft:painting\",Pos:[{cx}d,{cy}d,{cz}d],facing:{dir}b,block_pos:[I;{bx},{by},{bz}],variant:\"minecraft:{motive}\"}}")
+            }
+            _ => return false,
+        };
+        let Ok((tag, _)) = horizon_core::nbt::parse_snbt(&snbt) else {
+            return false;
+        };
+        self.spawn_entity_from_nbt(tag).is_some()
+    }
+
     /// A reed at `pos` over water: its block that draws the stalk on down into the water; else `state` as it is.
     fn java1710_over_water(&self, pos: [i32; 3], state: BlockStateId) -> BlockStateId {
         let facts = self.res.facts();
@@ -691,6 +738,21 @@ impl super::Game<'_> {
             };
             let v: Vec<f64> = f[2..].iter().filter_map(|n| n.parse().ok()).collect();
             if v.len() < 8 {
+                continue;
+            }
+            // An item frame or a painting (a structure's): Horizon's own, with what it shows; the runtime's is let go.
+            if matches!(f[1], "ItemFrame" | "Painting") {
+                let mut done = NATIVE.lock().unwrap_or_else(|e| e.into_inner());
+                natives.push(id);
+                if !done.contains(&id) {
+                    done.insert(id);
+                    drop(done);
+                    if let Ok(text) = runtime.call_with("hanging", &[I32(id)])
+                        && self.java1710_native_hanging(&text)
+                    {
+                        let _ = runtime.call_with("despawn", &[I32(id)]);
+                    }
+                }
                 continue;
             }
             // A vanilla creature (sheep, pig, zombie ...): Horizon's own, with its own looks and ways; the runtime's is let go.
@@ -2092,6 +2154,8 @@ fn native_mob(name: &str) -> Option<&'static str> {
         "Wolf" => "minecraft:wolf",
         "Ozelot" => "minecraft:ocelot",
         "EntityHorse" | "lotr.Horse" => "minecraft:horse",
+        "lotr.Horse.Donkey" => "minecraft:donkey",
+        "lotr.Horse.Mule" => "minecraft:mule",
         "EntityHorse.Donkey" => "minecraft:donkey",
         "EntityHorse.Mule" => "minecraft:mule",
         "EntityHorse.Zombie" => "minecraft:zombie_horse",
@@ -2109,6 +2173,17 @@ fn native_mob(name: &str) -> Option<&'static str> {
         "Slime" => "minecraft:slime",
         "Silverfish" => "minecraft:silverfish",
         "PigZombie" => "minecraft:zombified_piglin",
+        "Ghast" => "minecraft:ghast",
+        "Blaze" => "minecraft:blaze",
+        "LavaSlime" => "minecraft:magma_cube",
+        "SnowMan" => "minecraft:snow_golem",
+        "VillagerGolem" => "minecraft:iron_golem",
+        "WitherBoss" => "minecraft:wither",
+        "Giant" => "minecraft:giant",
+        // LOTR's animals that this game has.
+        "lotr.Camel" => "minecraft:camel",
+        "lotr.Rabbit" => "minecraft:rabbit",
+        "lotr.Fish" => "minecraft:cod",
         _ => return None,
     })
 }

@@ -1107,8 +1107,9 @@ final class World1710 {
                 if (Boolean.TRUE.equals(Content1710.field(e, "field_70128_L"))) continue;
                 Object name = nameOf == null ? null : nameOf.invoke(null, e);
                 if (name == null) continue;
-                // A vanilla horse's kind (donkey, mule, undead): Horizon has a mob for each.
-                if ("EntityHorse".equals(String.valueOf(name))) {
+                // A horse's kind (donkey, mule, undead; a mod's horse too, LOTR's): Horizon has a mob for each.
+                if (type("net.minecraft.entity.passive.EntityHorse").isInstance(e)) {
+                    if (!"EntityHorse".equals(String.valueOf(name))) name = "EntityHorse";
                     try {
                         Object kind = Content1710.named(e.getClass(), "func_110265_bP").invoke(e);
                         name = switch (kind instanceof Integer k ? k : 0) { case 1 -> "EntityHorse.Donkey"; case 2 -> "EntityHorse.Mule"; case 3 -> "EntityHorse.Zombie"; case 4 -> "EntityHorse.Skeleton"; default -> name; };
@@ -1575,6 +1576,38 @@ final class World1710 {
     }
 
     /** Takes entity `id` out of the runtime's world (a mob left far behind). */
+    /**
+     * An item frame or a painting (`id`): "frame|x|y|z|direction|item|meta|count|rotation" or "painting|x|y|z|direction|motive",
+     * its block and the way it hangs (0 south, 1 west, 2 north, 3 east); "" for anything else.
+     */
+    static String hanging(int id) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object level = player != null ? Content1710.field(player, "field_70170_p") : world;
+            Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(level, id);
+            if (e == null) return "";
+            String at = Content1710.field(e, "field_146063_b") + "|" + Content1710.field(e, "field_146064_c") + "|" + Content1710.field(e, "field_146062_d") + "|"
+                + Content1710.field(e, "field_82332_a");
+            if (type("net.minecraft.entity.item.EntityItemFrame").isInstance(e)) {
+                Object stack = Content1710.named(e.getClass(), "func_82335_i").invoke(e);
+                String item = "", meta = "0", count = "0";
+                if (stack != null) {
+                    Object it = Content1710.named(type("net.minecraft.item.ItemStack"), "func_77973_b").invoke(stack);
+                    Object registry = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+                    item = String.valueOf(Content1710.named(registry.getClass(), "func_148750_c", Object.class).invoke(registry, it));
+                    meta = String.valueOf(Content1710.named(type("net.minecraft.item.ItemStack"), "func_77960_j").invoke(stack));
+                    count = String.valueOf(Content1710.field(stack, "field_77994_a"));
+                }
+                return "frame|" + at + "|" + item + "|" + meta + "|" + count + "|" + Content1710.named(e.getClass(), "func_82333_j").invoke(e);
+            }
+            if (type("net.minecraft.entity.item.EntityPainting").isInstance(e)) {
+                Object art = Content1710.field(e, "field_70522_e");
+                return "painting|" + at + "|" + (art == null ? "" : Content1710.field(art, "field_75702_A"));
+            }
+            return "";
+        });
+    }
+
     static String despawn(int id) throws Exception {
         init();
         return (String) onServer(() -> {
