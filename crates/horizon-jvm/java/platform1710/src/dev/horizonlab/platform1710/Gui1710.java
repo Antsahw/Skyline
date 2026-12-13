@@ -55,6 +55,8 @@ final class Gui1710 {
         public void render(TickEvent.RenderTickEvent event) {
             if (event.phase == TickEvent.Phase.START) {
                 keepConnection();
+                // Drawn at the size asked for, whatever the hidden window's own (it may never be made that big).
+                own();
                 // Nothing behind the screen (the client draws no world): the frame starts see-through each time.
                 clear(0f);
                 for (Runnable task; (task = TASKS.poll()) != null; ) {
@@ -86,11 +88,35 @@ final class Gui1710 {
                 }
                 if (asked) frames++;
             }
+            if (event.phase == TickEvent.Phase.END && fbo != 0) {
+                try {
+                    org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, 0);
+                } catch (Throwable t) {
+                    // as it is
+                }
+            }
+        }
+    }
+
+    /** Their world's players are Horizon's stand-ins: none picks up what lies there (Horizon's player takes it up in
+     *  Horizon's world, from the drops it is told of), or it went into the inventory lent to a screen as items never had. */
+    public static final class NoPickup {
+        @SubscribeEvent
+        public void pickup(net.minecraftforge.event.entity.player.EntityItemPickupEvent event) {
+            event.setCanceled(true);
         }
     }
 
     static synchronized void register() throws Exception {
         if (registered) return;
+        try {
+            Object forgeBus = World1710.type("net.minecraftforge.common.MinecraftForge").getField("EVENT_BUS").get(null);
+            for (Method m : forgeBus.getClass().getMethods()) {
+                if (m.getName().equals("register") && m.getParameterTypes().length == 1) m.invoke(forgeBus, new NoPickup());
+            }
+        } catch (Throwable t) {
+            System.err.println("[horizon] no pickup: " + t);
+        }
         Class<?> common = World1710.type("cpw.mods.fml.common.FMLCommonHandler");
         Object handler = common.getMethod("instance").invoke(null);
         Object bus = handler.getClass().getMethod("bus").invoke(handler);
@@ -106,6 +132,48 @@ final class Gui1710 {
         java.util.concurrent.FutureTask<Object> task = new java.util.concurrent.FutureTask<>(job);
         TASKS.add(task);
         return task.get(3, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    /** The frame's own target: the client's size (`size`), drawn into each frame and read from. */
+    private static int fbo, fboColour, fboDepth, fboW, fboH;
+
+    private static void own() {
+        try {
+            Object mc = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+            int w = ((Number) Content1710.field(mc, "field_71443_c")).intValue();
+            int h = ((Number) Content1710.field(mc, "field_71440_d")).intValue();
+            if (fbo == 0 || w != fboW || h != fboH) {
+                if (fbo != 0) {
+                    org.lwjgl.opengl.GL30.glDeleteFramebuffers(fbo);
+                    org.lwjgl.opengl.GL11.glDeleteTextures(fboColour);
+                    org.lwjgl.opengl.GL30.glDeleteRenderbuffers(fboDepth);
+                }
+                fbo = org.lwjgl.opengl.GL30.glGenFramebuffers();
+                fboColour = org.lwjgl.opengl.GL11.glGenTextures();
+                org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, fboColour);
+                org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_NEAREST);
+                org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, org.lwjgl.opengl.GL11.GL_TEXTURE_MAG_FILTER, org.lwjgl.opengl.GL11.GL_NEAREST);
+                org.lwjgl.opengl.GL11.glTexImage2D(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL11.GL_RGBA8, w, h, 0,
+                        org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+                org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0);
+                fboDepth = org.lwjgl.opengl.GL30.glGenRenderbuffers();
+                org.lwjgl.opengl.GL30.glBindRenderbuffer(org.lwjgl.opengl.GL30.GL_RENDERBUFFER, fboDepth);
+                org.lwjgl.opengl.GL30.glRenderbufferStorage(org.lwjgl.opengl.GL30.GL_RENDERBUFFER, org.lwjgl.opengl.GL30.GL_DEPTH24_STENCIL8, w, h);
+                org.lwjgl.opengl.GL30.glBindRenderbuffer(org.lwjgl.opengl.GL30.GL_RENDERBUFFER, 0);
+                org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, fbo);
+                org.lwjgl.opengl.GL30.glFramebufferTexture2D(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0,
+                        org.lwjgl.opengl.GL11.GL_TEXTURE_2D, fboColour, 0);
+                org.lwjgl.opengl.GL30.glFramebufferRenderbuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, org.lwjgl.opengl.GL30.GL_DEPTH_STENCIL_ATTACHMENT,
+                        org.lwjgl.opengl.GL30.GL_RENDERBUFFER, fboDepth);
+                fboW = w;
+                fboH = h;
+            }
+            org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, fbo);
+            org.lwjgl.opengl.GL11.glViewport(0, 0, w, h);
+        } catch (Throwable t) {
+            System.err.println("[horizon] gui target: " + t);
+            fbo = 0;
+        }
     }
 
     private static void clear(float white) {
@@ -149,8 +217,7 @@ final class Gui1710 {
                 Object timer = Content1710.field(game, "field_71428_T");
                 float partial = timer == null ? 0f : ((Number) Content1710.field(timer, "field_74281_c")).floatValue();
                 clear(1f);
-                Object renderer = Content1710.field(game, "field_71460_t");
-                Content1710.named(renderer.getClass(), "func_78478_c").invoke(renderer);
+                Hooks1710.overlay();
                 Content1710.named(World1710.type("net.minecraft.client.gui.GuiScreen"), "func_73863_a", int.class, int.class, float.class)
                         .invoke(screen, mx, my, partial);
                 white = pixels(w, h);

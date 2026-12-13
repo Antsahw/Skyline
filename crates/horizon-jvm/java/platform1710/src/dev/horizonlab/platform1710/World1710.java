@@ -493,6 +493,12 @@ final class World1710 {
 
     static synchronized void init() throws Exception {
         if (server != null) return;
+        // Its hooks from the start (no stand-in picks up items lying in their world).
+        try {
+            Gui1710.register();
+        } catch (Throwable t) {
+            System.err.println("[horizon] hooks: " + t);
+        }
         Class<?> minecraft = type("net.minecraft.client.Minecraft");
         Class<?> integrated = type("net.minecraft.server.integrated.IntegratedServer");
         Class<?> settings = type("net.minecraft.world.WorldSettings");

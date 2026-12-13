@@ -167,7 +167,42 @@ pub fn prepare(game_dir: &Path, install_mods: &Path, jars: &[PathBuf]) -> Result
         let to = mods.join(jar.file_name().ok_or("a jar without a name")?);
         std::fs::copy(&jar, &to).map_err(|e| io(&to, e))?;
     }
+    use_packs(game_dir, jars);
     Ok(())
+}
+
+/// The 1.7.10 resource packs beside the mods' folder (`resourcepacks-java-1.7.10/`, as the exporter takes them): the
+/// game's own too (linked into its `resourcepacks/`, on in its options), so its screens draw their textures.
+fn use_packs(game_dir: &Path, jars: &[PathBuf]) {
+    let Some(from) = jars.first().and_then(|j| j.parent()).and_then(Path::parent).map(|g| g.join("resourcepacks-java-1.7.10")) else {
+        return;
+    };
+    let packs_dir = game_dir.join("resourcepacks");
+    let _ = std::fs::create_dir_all(&packs_dir);
+    let mut names: Vec<String> = std::fs::read_dir(&from)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir() || e.path().extension().is_some_and(|x| x == "zip"))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    for name in &names {
+        let to = packs_dir.join(name);
+        if std::fs::symlink_metadata(&to).is_err() {
+            #[cfg(unix)]
+            let _ = std::os::unix::fs::symlink(from.join(name), &to);
+            #[cfg(not(unix))]
+            let _ = std::fs::copy(from.join(name), &to);
+        }
+    }
+    // The first listed is on top (the game's list is lowest first).
+    let list = names.iter().rev().map(|n| format!("\"{}\"", n.replace('"', "\\\""))).collect::<Vec<_>>().join(",");
+    let options = game_dir.join("options.txt");
+    let old = std::fs::read_to_string(&options).unwrap_or_default();
+    let mut lines: Vec<String> = old.lines().filter(|l| !l.starts_with("resourcePacks:")).map(str::to_string).collect();
+    lines.push(format!("resourcePacks:[{list}]"));
+    let _ = std::fs::write(&options, lines.join("\n") + "\n");
 }
 
 /// The 1.7.10 runtime: the child and its calls.
