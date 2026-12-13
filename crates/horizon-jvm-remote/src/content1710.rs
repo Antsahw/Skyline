@@ -129,7 +129,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 41;
+const FORMAT: u32 = 42;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -216,6 +216,18 @@ pub fn make(
                     let _ = std::fs::create_dir_all(parent);
                 }
                 let _ = std::fs::write(&at, preset.to_string());
+                // In the create screen's world types (the `normal` tag its button cycles through, as superflat and amplified are).
+                let tag = dir.join("data/minecraft/tags/worldgen/world_preset/normal.json");
+                let mut values: Vec<Value> = std::fs::read_to_string(&tag)
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                    .and_then(|v| v["values"].as_array().cloned())
+                    .unwrap_or_default();
+                values.push(json!(format!("{mod_ns}:{path}")));
+                if let Some(parent) = tag.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(&tag, json!({"replace": false, "values": values}).to_string());
                 // The button's label.
                 let lang = dir.join(format!("assets/{mod_ns}/lang/en_us.json"));
                 if let Some(mut names) = std::fs::read_to_string(&lang).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
