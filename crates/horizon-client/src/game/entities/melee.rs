@@ -243,6 +243,12 @@ impl Game<'_> {
     /// `Player.attack` on a mob: the damage, knockback, sweep, particles and
     /// sounds.
     pub(super) fn attack_mob(&mut self, index: usize) {
+        // A thing of the 1.7.10 mods' (a banner) standing in as a mob: their code takes the hit.
+        #[cfg(feature = "java-mods-1710")]
+        if self.java1710_hit(self.mobs[index].id) {
+            self.attack_ticks = 0;
+            return;
+        }
         let attack = self.attack_of(self.player.as_ref().map_or(0, |p| p.entity_id));
         let target_kind = self.mobs[index].kind.id.clone();
         let target_kind = format!("minecraft:{}", target_kind.trim_start_matches("minecraft:"));

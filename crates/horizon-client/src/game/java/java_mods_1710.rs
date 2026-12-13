@@ -66,6 +66,8 @@ static MODELS: std::sync::LazyLock<Mutex<HashMap<String, Option<Arc<MobModel>>>>
 static WEARING: std::sync::LazyLock<Mutex<HashMap<u32, Arc<MobModel>>>> = std::sync::LazyLock::new(Default::default);
 
 static PROXIES: std::sync::LazyLock<Mutex<HashMap<i32, u32>>> = std::sync::LazyLock::new(Default::default);
+/** The stand-ins of things that are not living (a banner, a portal): Horizon's mob id to the runtime's entity id. */
+static THINGS: std::sync::LazyLock<Mutex<HashMap<u32, i32>>> = std::sync::LazyLock::new(Default::default);
 /// The mods' blocks the runtime's world has been told of, by position.
 static KNOWN: Mutex<Vec<([i32; 3], BlockStateId)>> = Mutex::new(Vec::new());
 
@@ -775,7 +777,12 @@ impl super::Game<'_> {
             // Not a living thing (a portal, a projectile): drawn by its model only, and nothing to bump into.
             let living = f.get(10).is_none_or(|l| *l != "0");
             let mine = match proxies.get(&id).copied() {
-                Some(mob) => mob,
+                Some(mob) => {
+                    if !living {
+                        THINGS.lock().unwrap_or_else(|e| e.into_inner()).insert(mob, id);
+                    }
+                    mob
+                }
                 None => {
                     let kind = if living { stand_in(f[1], v[6], v[7]) } else { "minecraft:bat" };
                     let Some(mob) = self.spawn_mob_raw(kind, [v[0], v[1], v[2]], true) else {
@@ -865,6 +872,29 @@ impl super::Game<'_> {
                 self.remove_mob_now(mob, true);
             }
         }
+    }
+
+    /// The player hits the stand-in of a thing of theirs (a banner, a portal): not a mob here (no red flash, no knockback),
+    /// the runtime's entity is hit, which says what a hit does (a banner drops as its item). True when it was one.
+    pub(in crate::game) fn java1710_hit(&mut self, mob: u32) -> bool {
+        use horizon_jvm_remote::wire::Value::I32;
+        let Some(id) = THINGS.lock().unwrap_or_else(|e| e.into_inner()).get(&mob).copied() else {
+            return false;
+        };
+        let Some(mut guard) = lock_interactive() else {
+            return true;
+        };
+        let Some(runtime) = guard.as_mut() else {
+            return true;
+        };
+        let alive = runtime.call_with("attack", &[I32(id)]).ok().and_then(|h| h.parse::<f32>().ok()).is_some_and(|h| h > 0.0);
+        drop(guard);
+        if !alive {
+            THINGS.lock().unwrap_or_else(|e| e.into_inner()).remove(&mob);
+            PROXIES.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, m| *m != mob);
+            self.remove_mob_now(mob, true);
+        }
+        true
     }
 
     /// A mod's mob made here (summoned, from an egg): its entity type is a stand-in, and the runtime's entity is the mob, made
@@ -1601,7 +1631,9 @@ impl super::Game<'_> {
                     let plate = name.starts_with("lotr:") && name.contains("plate") && !name.contains("pressure") && !name.contains("armour");
                     // A chest of the mod's (each people's: a container here, a barrel's copy).
                     let chest = name.starts_with("lotr:") && name.contains("chest") && !name.contains("chestnut");
-                    if (plate || chest || matches!(&*name, "minecraft:chest" | "minecraft:trapped_chest" | "minecraft:barrel" | "minecraft:dispenser" | "minecraft:dropper"))
+                    // A sign their structure wrote on (its text is the runtime's tile's).
+                    let sign = name.starts_with("minecraft:") && name.ends_with("_sign");
+                    if (plate || chest || sign || matches!(&*name, "minecraft:chest" | "minecraft:trapped_chest" | "minecraft:barrel" | "minecraft:dispenser" | "minecraft:dropper"))
                         && !FILLED.lock().unwrap_or_else(|e| e.into_inner()).contains(&(dim, [x, y, z]))
                     {
                         found.push([x, y, z]);
@@ -1612,6 +1644,28 @@ impl super::Game<'_> {
         for at in found.into_iter().take(4) {
             FILLED.lock().unwrap_or_else(|e| e.into_inner()).insert((dim, at));
             let Ok(list) = runtime.call_with("contents", &[I32(dim), I32(at[0]), I32(at[1]), I32(at[2])]) else { continue };
+            if let Some(lines) = list.strip_prefix("sign:") {
+                let quoted: Vec<String> = lines
+                    .split('\u{1f}')
+                    .chain(std::iter::repeat(""))
+                    .take(4)
+                    .map(|l| format!("\"{}\"", l.replace('\\', "\\\\").replace('"', "\\\"")))
+                    .collect();
+                if lines.split('\u{1f}').any(|l| !l.is_empty()) {
+                    let snbt = format!("{{front_text:{{messages:[{}]}},back_text:{{messages:[\"\",\"\",\"\",\"\"]}}}}", quoted.join(","));
+                    if let Ok((tag, _)) = horizon_core::nbt::parse_snbt(&snbt) {
+                        self.load_block_entity_tag(at, tag);
+                    }
+                }
+                continue;
+            }
+            {
+                static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                if SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 40 {
+                    let here = self.res.facts().get(self.world.block(at[0], at[1], at[2])).name.to_string();
+                    note(&format!("loot of {here} at {at:?} in dimension {dim}: {} stack(s)", list.split(';').filter(|e| !e.is_empty()).count()));
+                }
+            }
             for entry in list.split(';').filter(|e| !e.is_empty()) {
                 let f: Vec<&str> = entry.split(',').collect();
                 let [slot, name, meta, count] = f[..] else { continue };

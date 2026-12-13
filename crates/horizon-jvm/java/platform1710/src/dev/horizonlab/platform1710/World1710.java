@@ -1091,6 +1091,15 @@ final class World1710 {
             Object t = getTile.invoke(level, x, y, z);
             Class<?> inventory = type("net.minecraft.inventory.IInventory");
             if (t == null) return "";
+            // A sign: its four lines ("sign:" then the lines between unit separators).
+            if (type("net.minecraft.tileentity.TileEntitySign").isInstance(t)) {
+                Object lines = Content1710.field(t, "field_145915_a");
+                StringBuilder text = new StringBuilder("sign:");
+                if (lines instanceof String[] l) {
+                    for (int i = 0; i < l.length; i++) text.append(i == 0 ? "" : "\u001f").append(l[i] == null ? "" : l[i]);
+                }
+                return text.toString();
+            }
             Class<?> stack = type("net.minecraft.item.ItemStack");
             Class<?> item = type("net.minecraft.item.Item");
             Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);

@@ -31,6 +31,7 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             if ("net.minecraft.server.MinecraftServer".equals(transformedName)) return server(bytes);
             if ("net.minecraft.client.renderer.Tessellator".equals(transformedName)) return tessellator(bytes);
             if ("net.minecraft.client.renderer.culling.Frustrum".equals(transformedName)) return frustum(bytes);
+            if ("net.minecraft.client.audio.SoundManager".equals(transformedName)) return silent(bytes);
             if ("net.minecraft.client.renderer.texture.TextureManager".equals(transformedName)) return textureManager(bytes);
         } catch (Throwable t) {
             System.err.println("[horizon1710] " + transformedName + " left as it is: " + t);
@@ -76,6 +77,20 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             head.add(new InsnNode(Opcodes.ICONST_0));
             head.add(new InsnNode(Opcodes.IRETURN));
             head.add(go);
+            m.instructions.insert(head);
+        }
+        return write(node);
+    }
+
+    /** `SoundManager.playSound` and `playDelayedSound`: the hidden client plays nothing (Horizon plays what the mods' code
+     *  did, heard from the server's worlds); its own world's sounds (a slime hitting its player) are no one's to hear. */
+    private static byte[] silent(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (!(m.name.equals("func_148611_c") || m.name.equals("func_148599_a")) || !m.desc.endsWith(")V")) continue;
+            InsnList head = new InsnList();
+            head.add(new InsnNode(Opcodes.RETURN));
             m.instructions.insert(head);
         }
         return write(node);

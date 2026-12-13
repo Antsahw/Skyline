@@ -174,6 +174,12 @@ final class Gui1710 {
             return Content1710.named(list.getClass(), "func_152612_a", String.class).invoke(list, name);
         });
         if (viewer == null) return "no server player";
+        // It only looks: nothing hurts it (it stands at the world's spawn, where a mob would kill it).
+        World1710.onServer(() -> {
+            Object caps = Content1710.field(viewer, "field_71075_bZ");
+            if (caps != null) Content1710.setField(caps, "field_75102_a", true);
+            return null;
+        });
         // The menu the client was on gives way to the game.
         TASKS.add(() -> {
             try {
@@ -287,6 +293,11 @@ final class Gui1710 {
             try {
                 Class<?> game = World1710.type("net.minecraft.client.Minecraft");
                 Object mc = Content1710.named(game, "func_71410_x").invoke(null);
+                // No world on the client (it is making the next one): a screen drawing it (LOTR's map) would crash it.
+                if (!name.isEmpty() && (Content1710.field(mc, "field_71441_e") == null || Content1710.field(mc, "field_71439_g") == null)) {
+                    frame = "error:no world on the client";
+                    return;
+                }
                 Object screen = name.isEmpty() ? null : World1710.type(name).getDeclaredConstructor().newInstance();
                 Content1710.named(game, "func_147108_a", World1710.type("net.minecraft.client.gui.GuiScreen")).invoke(mc, screen);
             } catch (Throwable t) {

@@ -112,6 +112,24 @@ final class Content1710 {
                     if (amount instanceof Double d && Double.isFinite(d)) g.append(",\"attack\":").append(d);
                 }
             }
+            // A mod's own melee timing (LOTR's weapons: ticks between blows, and reach): the cooldown the item has here.
+            if (!armor.isInstance(it)) {
+                try {
+                    Class<?> stats = type("lotr.common.item.LOTRWeaponStats");
+                    Class<?> stackType = type("net.minecraft.item.ItemStack");
+                    Object one = stackType.getConstructor(type("net.minecraft.item.Item"), int.class, int.class).newInstance(it, 1, 0);
+                    if (Boolean.TRUE.equals(stats.getMethod("isMeleeWeapon", stackType).invoke(null, one))) {
+                        Object ticks = stats.getMethod("getAttackTimePlayer", stackType).invoke(null, one);
+                        if (ticks instanceof Integer t && t > 0) g.append(",\"cooldown\":").append(t);
+                        Object reach = stats.getMethod("getMeleeReachFactor", stackType).invoke(null, one);
+                        if (reach instanceof Float r && Float.isFinite(r)) g.append(",\"reach\":").append(r);
+                    }
+                } catch (ClassNotFoundException e) {
+                    // no such mod
+                } catch (Throwable t) {
+                    // its timing unknown
+                }
+            }
             Class<?> tool = type("net.minecraft.item.ItemTool");
             if (tool.isInstance(it)) {
                 Object speed = field(it, "field_77864_a");

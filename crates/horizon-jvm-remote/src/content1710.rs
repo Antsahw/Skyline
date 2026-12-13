@@ -129,7 +129,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 43;
+const FORMAT: u32 = 46;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -139,6 +139,7 @@ pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
     "1.7.10".hash(&mut hasher);
     let mut all = jars.to_vec();
     all.sort();
+    all.extend(resource_packs(jars));
     all.push(platform.to_path_buf());
     for jar in &all {
         jar.file_name().hash(&mut hasher);
@@ -294,6 +295,23 @@ fn clean_ns(ns: &str) -> String {
     n
 }
 
+/// 1.7.10 resource packs (zips or folders) in `resourcepacks-java-1.7.10/` beside the mods' folder: their files take the
+/// jars' place (a pack's textures for the mods' blocks and items), the packs in name order, the first winning.
+fn resource_packs(jars: &[PathBuf]) -> Vec<PathBuf> {
+    let Some(dir) = jars.first().and_then(|j| j.parent()).and_then(Path::parent).map(|g| g.join("resourcepacks-java-1.7.10")) else {
+        return Vec::new();
+    };
+    let mut packs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir() || p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")))
+        .collect();
+    packs.sort();
+    packs
+}
+
 /// The jars' files by path.
 struct Jars {
     files: BTreeMap<String, (usize, String)>,
@@ -304,7 +322,24 @@ impl Jars {
     fn open(paths: &[PathBuf]) -> Self {
         let mut files = BTreeMap::new();
         let mut archives = Vec::new();
-        for path in paths {
+        // The resource packs first: what they have is read instead of the jars' (a folder's files by their own path).
+        let packs = resource_packs(paths);
+        for pack in packs.iter().filter(|p| p.is_dir()) {
+            let mut stack = vec![pack.clone()];
+            while let Some(dir) = stack.pop() {
+                for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        stack.push(path);
+                    } else if let Ok(rel) = path.strip_prefix(pack) {
+                        let name = rel.to_string_lossy().replace('\\', "/");
+                        files.entry(name.to_lowercase()).or_insert((usize::MAX, path.to_string_lossy().into_owned()));
+                    }
+                }
+            }
+        }
+        let zips: Vec<PathBuf> = packs.into_iter().filter(|p| !p.is_dir()).chain(paths.iter().cloned()).collect();
+        for path in &zips {
             let Ok(file) = std::fs::File::open(path) else { continue };
             let Ok(zip) = zip::ZipArchive::new(file) else { continue };
             let at = archives.len();
@@ -318,6 +353,9 @@ impl Jars {
 
     fn read(&mut self, name: &str) -> Option<Vec<u8>> {
         let (at, real) = self.files.get(&name.to_lowercase())?.clone();
+        if at == usize::MAX {
+            return std::fs::read(real).ok();
+        }
         let mut bytes = Vec::new();
         self.archives[at].by_name(&real).ok()?.read_to_end(&mut bytes).ok()?;
         Some(bytes)
@@ -788,6 +826,58 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 built.tints.insert(format!("{ns}:{path}"), vec![t.clone()]);
             }
             m.write(&format!("assets/{ns}/models/block/{path}.json"), &model);
+            // A chest of the mod's (LOTR's stone, basket, mallorn... chests) is drawn by its own chest renderer from a
+            // 64x64 chest texture (`item/chest/<name>.png`): the chest's shape with that texture, as 1.7.10's chest model
+            // lays it out (lid 14x5x14 at 0,0; base 14x10x14 at 0,19; latch 2x4x1 at 0,0).
+            if block["class"].as_str().is_some_and(|c| c.ends_with("Chest")) && !cross {
+                let raw = id.rsplit(':').next().unwrap_or(id).trim_start_matches("tile.");
+                let stem = raw.trim_start_matches("spawnerChest").trim_start_matches("chest");
+                let mut name = stem.to_string();
+                if let Some(first) = name.get(0..1) {
+                    name = first.to_lowercase() + &name[1..];
+                }
+                let texture = if name.is_empty() {
+                    Some("minecraft:entity/chest/normal".to_string())
+                } else {
+                    jars.read(&format!("assets/{ns}/item/chest/{name}.png")).map(|png| {
+                        let to = format!("{ns}:block/chest_{}", name.to_lowercase());
+                        m.files.insert(format!("assets/{ns}/textures/block/chest_{}.png", name.to_lowercase()), png);
+                        to
+                    })
+                };
+                if let Some(texture) = texture {
+                    // Pixels of the 64x64 texture as the model's 0..16 (and upside down: the model is drawn flipped).
+                    let uv = |u0: f64, v0: f64, u1: f64, v1: f64| json!([u0 / 4.0, v1 / 4.0, u1 / 4.0, v0 / 4.0]);
+                    let up = |u0: f64, v0: f64, u1: f64, v1: f64| json!([u0 / 4.0, v0 / 4.0, u1 / 4.0, v1 / 4.0]);
+                    let face = |uv: Value| json!({"texture": "#chest", "uv": uv});
+                    let chest = json!({
+                        "parent": "minecraft:block/block",
+                        "textures": {"chest": texture, "particle": texture},
+                        "elements": [
+                            {"from": [1, 0, 1], "to": [15, 10, 15], "faces": {
+                                "down": face(up(28.0, 19.0, 42.0, 33.0)),
+                                "north": face(uv(14.0, 33.0, 28.0, 43.0)),
+                                "south": face(uv(42.0, 33.0, 56.0, 43.0)),
+                                "west": face(uv(0.0, 33.0, 14.0, 43.0)),
+                                "east": face(uv(28.0, 33.0, 42.0, 43.0))}},
+                            {"from": [1, 9, 1], "to": [15, 14, 15], "faces": {
+                                "up": face(up(14.0, 0.0, 28.0, 14.0)),
+                                "down": face(up(28.0, 0.0, 42.0, 14.0)),
+                                "north": face(uv(14.0, 14.0, 28.0, 19.0)),
+                                "south": face(uv(42.0, 14.0, 56.0, 19.0)),
+                                "west": face(uv(0.0, 14.0, 14.0, 19.0)),
+                                "east": face(uv(28.0, 14.0, 42.0, 19.0))}},
+                            {"from": [7, 7, 0], "to": [9, 11, 1], "faces": {
+                                "north": face(uv(1.0, 1.0, 3.0, 5.0)),
+                                "up": face(up(1.0, 0.0, 3.0, 1.0)),
+                                "down": face(up(3.0, 0.0, 5.0, 1.0)),
+                                "west": face(uv(0.0, 1.0, 1.0, 5.0)),
+                                "east": face(uv(3.0, 1.0, 4.0, 5.0))}}
+                        ]
+                    });
+                    m.write(&format!("assets/{ns}/models/block/{path}.json"), &chest);
+                }
+            }
             if let Some((kind, _)) = connect {
                 m.write(&format!("assets/{ns}/models/block/{path}_post.json"), &connect_model(kind, &textures, false));
                 m.write(&format!("assets/{ns}/models/block/{path}_side.json"), &connect_side(kind, &textures));
@@ -1135,6 +1225,21 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 }
                 if let Some(attack) = gear["attack"].as_f64().filter(|_| slot.is_none()) {
                     attributes.push(json!({"type": "minecraft:attack_damage", "id": "minecraft:base_attack_damage", "amount": attack, "operation": "add_value", "slot": "mainhand"}));
+                }
+                if slot.is_none() {
+                    // The blows a second: the mod's own timing (LOTR's ticks between blows), else the game's for the kind (a
+                    // sword 1.6, an axe 0.9, a pickaxe 1.2, a shovel and a hoe 1.0); the player's base is 4.
+                    let per_second = gear["cooldown"].as_f64().filter(|t| *t > 0.0).map(|t| 20.0 / t).unwrap_or(match kind {
+                        "sword" => 1.6,
+                        "axe" => 0.9,
+                        "pickaxe" => 1.2,
+                        _ => 1.0,
+                    });
+                    attributes.push(json!({"type": "minecraft:attack_speed", "id": "minecraft:base_attack_speed", "amount": per_second - 4.0, "operation": "add_value", "slot": "mainhand"}));
+                    // Its reach (a spear's longer, a dagger's shorter): of the player's 3 blocks.
+                    if let Some(reach) = gear["reach"].as_f64().filter(|r| (*r - 1.0).abs() > 0.01) {
+                        attributes.push(json!({"type": "minecraft:entity_interaction_range", "id": "minecraft:base_entity_interaction_range", "amount": 3.0 * (reach - 1.0), "operation": "add_value", "slot": "mainhand"}));
+                    }
                 }
                 if !attributes.is_empty() {
                     components.insert("minecraft:attribute_modifiers".into(), json!(attributes));
