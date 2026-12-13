@@ -115,9 +115,12 @@ final class Gui1710 {
             if (a == 0 || a == 255) continue;
             int r = rows[i] & 0xFF, g = rows[i + 1] & 0xFF, b = rows[i + 2] & 0xFF;
             if (r + g + b < 24) continue;
-            rows[i] = (byte) Math.min(255, r * 255 / a);
-            rows[i + 1] = (byte) Math.min(255, g * 255 / a);
-            rows[i + 2] = (byte) Math.min(255, b * 255 / a);
+            // Blended over the empty background, the colour is the pixel's times its alpha, and the alpha is kept
+            // squared (src_alpha blending of the alpha too): the colour is had back by the alpha's square root.
+            double k = Math.sqrt(a / 255.0);
+            rows[i] = (byte) Math.min(255, (int) (r / k));
+            rows[i + 1] = (byte) Math.min(255, (int) (g / k));
+            rows[i + 2] = (byte) Math.min(255, (int) (b / k));
             rows[i + 3] = (byte) 255;
         }
         // The window's gui scale (a click's place in the screen's own units), and the pixels as they are.
@@ -337,6 +340,38 @@ final class Gui1710 {
         return capture();
     }
 
+    private static volatile String sized = "";
+
+    /**
+     * The client's window as big as Horizon's (pixels) and its gui scale Horizon's: a screen of the mods' is laid out and
+     * drawn as it would be in that window, at its sharpness.
+     */
+    static String size(int w, int h, int scale) throws Exception {
+        String want = w + "x" + h + "@" + scale;
+        if (want.equals(sized) || w < 64 || h < 64) return sized;
+        register();
+        onRender(() -> {
+            // lwjgl3ify's own (the game's `org.lwjgl.opengl.Display` calls are made to these).
+            Class<?> display, mode;
+            try {
+                display = Class.forName("org.lwjglx.opengl.Display");
+                mode = Class.forName("org.lwjglx.opengl.DisplayMode");
+            } catch (ClassNotFoundException e) {
+                display = Class.forName("org.lwjgl.opengl.Display");
+                mode = Class.forName("org.lwjgl.opengl.DisplayMode");
+            }
+            display.getMethod("setDisplayMode", mode).invoke(null, mode.getConstructor(int.class, int.class).newInstance(w, h));
+            Class<?> game = World1710.type("net.minecraft.client.Minecraft");
+            Object mc = Content1710.named(game, "func_71410_x").invoke(null);
+            Object settings = Content1710.field(mc, "field_71474_y");
+            Content1710.setField(settings, "field_74335_Z", Math.max(1, Math.min(scale, 4)));
+            Content1710.named(game, "func_71370_a", int.class, int.class).invoke(mc, w, h);
+            return null;
+        });
+        sized = want;
+        return sized;
+    }
+
     /** The client's player uses block (x, y, z); the screen that opens, or "". */
     static String useBlock(int x, int y, int z, int side) throws Exception {
         join();
@@ -457,7 +492,8 @@ final class Gui1710 {
                 int gx = (int) (fx * w / scale), gy = (int) (fy * h / scale);
                 // What the screen reads as the mouse (its hover): the window's cursor, from the bottom left.
                 try {
-                    org.lwjgl.input.Mouse.setCursorPosition((int) (fx * w), (int) (h - fy * h));
+                    // (The window here counts from the top: the held item and the hover follow the click's place.)
+                    org.lwjgl.input.Mouse.setCursorPosition((int) (fx * w), (int) (fy * h));
                 } catch (Throwable t) {
                     // the window keeps its own
                 }

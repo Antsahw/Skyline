@@ -1889,6 +1889,7 @@ impl super::Game<'_> {
                     // The block's own screen, as the mod draws it (LOTR's barrel, its ovens and tables), from the mods'
                     // client; the container drawn here as plain slots only when that client has no screen for it.
                     let _ = runtime.call_with("closeContainer", &[]);
+                    self.java1710_gui_size(runtime);
                     let own = runtime.call_with("guiBlock", &[x.clone(), y.clone(), z.clone(), I32(face)]).unwrap_or_default();
                     if own.split(',').next().is_some_and(|w| w.parse::<i32>().is_ok()) && self.java1710_show_gui(&own) {
                         BLOCK_GUI.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2106,6 +2107,7 @@ impl super::Game<'_> {
                 return false;
             }
         }
+        self.java1710_gui_size(runtime);
         match runtime.call_with("gui", &[Str(class.into())]) {
             Ok(frame) => self.java1710_show_gui(&frame),
             Err(e) => {
@@ -3235,6 +3237,14 @@ fn lock_for_terrain() -> std::sync::MutexGuard<'static, Option<forge1710::Runtim
 }
 
 impl super::Game<'_> {
+    /// The mods' client's window as this one (its pixels and gui scale): their screens laid out and as sharp as here.
+    fn java1710_gui_size(&self, runtime: &mut forge1710::Runtime1710) {
+        use horizon_jvm_remote::wire::Value::I32;
+        let (w, h) = self.renderer.as_ref().map_or((1280, 720), |r| (r.config.width as i32, r.config.height as i32));
+        let scale = self.gui_scale().unwrap_or(2) as i32;
+        let _ = runtime.call_with("guiSize", &[I32(w), I32(h), I32(scale)]);
+    }
+
     /// A frame of a 1.7.10 screen to the player it is for: the window's own game draws it, or, when this game acts for a
     /// player's game (`lan_acting`: the window's player is a connection of the game's own server too), it goes to that
     /// game on the screens' channel, as the other bridges' do.
