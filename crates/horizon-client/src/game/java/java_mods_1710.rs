@@ -827,6 +827,10 @@ impl super::Game<'_> {
                 m.head_pitch = v[4] as f32;
                 m.no_gravity = true;
                 m.fire_ticks = 0;
+                // A thing (a portal, a banner) is not knocked back nor flashes red when hit: its runtime says what a hit does.
+                if !living {
+                    m.hurt_time = 0;
+                }
                 // The hitbox of the runtime's entity (a hobbit is not as tall as the villager standing in for it; a banner is
                 // a block wide and three high, not a bat).
                 if v[6] > 0.05 && v[7] > 0.05 {
@@ -1521,7 +1525,9 @@ impl super::Game<'_> {
                     let name = self.res.facts().get(self.world.block(x, y, z)).name.clone();
                     // A plate (a ceramic or wooden one) shows the food it holds.
                     let plate = name.starts_with("lotr:") && name.contains("plate") && !name.contains("pressure") && !name.contains("armour");
-                    if (plate || matches!(&*name, "minecraft:chest" | "minecraft:trapped_chest" | "minecraft:barrel" | "minecraft:dispenser" | "minecraft:dropper"))
+                    // A chest of the mod's (each people's: a container here, a barrel's copy).
+                    let chest = name.starts_with("lotr:") && name.contains("chest") && !name.contains("chestnut");
+                    if (plate || chest || matches!(&*name, "minecraft:chest" | "minecraft:trapped_chest" | "minecraft:barrel" | "minecraft:dispenser" | "minecraft:dropper"))
                         && !FILLED.lock().unwrap_or_else(|e| e.into_inner()).contains(&(dim, [x, y, z]))
                     {
                         found.push([x, y, z]);
@@ -1642,7 +1648,23 @@ impl super::Game<'_> {
         }
         if is_mod {
             Self::java1710_put(runtime, link, pos, state);
+            // The runtime's player is as hungry as Horizon's (a pie, a cake of theirs is eaten only by one who is hungry).
+            let fed = self.player.as_ref().map(|p| (p.health.food.food, p.health.food.saturation));
+            if let Some((food, saturation)) = fed {
+                let _ = runtime.call_with("food", &[I32(food), F64(f64::from(saturation))]);
+            }
             let used = runtime.call_with("use", &[x.clone(), y.clone(), z.clone(), I32(face)]).ok();
+            // What it ate: Horizon's player's hunger as the runtime's is now.
+            if fed.is_some()
+                && let Ok(now) = runtime.call_with("food", &[I32(-1), F64(0.0)])
+                && let Some((food, saturation)) = now.split_once('|')
+                && let (Ok(food), Ok(saturation)) = (food.parse::<i32>(), saturation.parse::<f32>())
+                && let Some(p) = self.player.as_mut()
+                && (food, saturation) != fed.unwrap_or_default()
+            {
+                p.health.food.food = food;
+                p.health.food.saturation = saturation;
+            }
             {
                 static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
                 if SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 300 {
@@ -2342,6 +2364,13 @@ fn vanilla_props(block: &str, plain: &str, meta: i64) -> Option<(String, Vec<(&'
             return one(n.into(), "facing", side(["south", "west", "north", "east"], meta));
         }
         "anvil" => return one("minecraft:anvil".into(), "facing", side(["east", "south", "west", "north"], meta)),
+        // A tripwire hook: the way it faces (away from its wall), whether a wire is attached and pulled.
+        "tripwire_hook" => {
+            return Some((
+                "minecraft:tripwire_hook".into(),
+                vec![("facing", side(["south", "west", "north", "east"], meta).into()), ("attached", b(meta & 4 != 0)), ("powered", b(meta & 8 != 0))],
+            ));
+        }
         "quartz_block" if (3..=4).contains(&meta) => return one("minecraft:quartz_pillar".into(), "axis", if meta == 3 { "x" } else { "z" }),
         _ => {}
     }
@@ -2647,6 +2676,13 @@ impl ModChunkGenerator for Dimension1710 {
                 {
                     state = Some(chunk.state(&format!("{lower}_up")));
                 }
+                // A vanilla tall plant's upper half: the lower half's plant, as its upper half (1.7.10 keeps the kind below).
+                if keys.get(index).is_some_and(|k| k.starts_with("minecraft:double_plant|"))
+                    && let Some(lower) = below.and_then(|b| blocks.get(b))
+                    && ["sunflower", "lilac", "tall_grass", "large_fern", "rose_bush", "peony"].contains(&lower.trim_start_matches("minecraft:"))
+                {
+                    state = Some(chunk.state_with(lower, &[("half", "upper")]));
+                }
                 // A vanilla door's upper half: its hinge, and the lower half's, from the upper's metadata.
                 if let (Some((wood, meta)), Some(low)) = (keys.get(index).and_then(|k| door_of(k)), below)
                     && meta & 8 != 0
@@ -2763,6 +2799,12 @@ impl ModChunkGenerator for Dimension1710 {
                             if n == name || gate || join_kind(n, &joins).is_some_and(|(k, _)| k == kind) || (kind != "cable" && solid) {
                                 props.push((side, joined));
                             }
+                        }
+                        // A vanilla wall has its post where it does not run straight through (two opposite sides only).
+                        if vanilla && kind == "wall" {
+                            let has = |side: &str| props.iter().any(|(s, _)| *s == side);
+                            let straight = props.len() == 2 && ((has("north") && has("south")) || (has("east") && has("west")));
+                            props.push(("up", if straight { "false" } else { "true" }));
                         }
                         if !props.is_empty() {
                             let state = chunk.state_with(name, &props);

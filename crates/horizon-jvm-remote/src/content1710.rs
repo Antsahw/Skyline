@@ -129,7 +129,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 40;
+const FORMAT: u32 = 41;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -540,14 +540,18 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         }
         // A door's upper half (metadata 8 and up) was sampled as its lower half (the upper icon is picked with the world
         // around it): one upper block per lower one, with the upper icon and the lower's shape, named after it with `_up`.
+        // (A tall plant's the same: its upper half, `_top` over `_bottom`.)
         let lower_icons = |m: &Value| {
             let faces = m["faces"].as_array().cloned().unwrap_or_default();
-            !faces.is_empty() && faces.iter().all(|f| f.as_str().is_some_and(|f| f.ends_with("_lower")))
+            !faces.is_empty() && faces.iter().all(|f| f.as_str().is_some_and(|f| f.ends_with("_lower") || f.ends_with("_bottom")))
         };
         if metas.len() >= 2 && metas.iter().all(lower_icons) && metas[0]["meta"].as_i64() == Some(0) {
             let upper_of = |m: &Value, k: i64| {
                 let mut up = m.clone();
-                up["faces"] = json!(m["faces"].as_array().into_iter().flatten().map(|f| json!(f.as_str().unwrap_or_default().replace("_lower", "_upper"))).collect::<Vec<_>>());
+                up["faces"] = json!(m["faces"].as_array().into_iter().flatten().map(|f| {
+                    let f = f.as_str().unwrap_or_default();
+                    json!(if f.ends_with("_bottom") { format!("{}_top", f.trim_end_matches("_bottom")) } else { f.replace("_lower", "_upper") })
+                }).collect::<Vec<_>>());
                 up["up_of"] = json!(k);
                 up["meta"] = json!(8);
                 up["also"] = json!([]);
@@ -555,10 +559,14 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 up
             };
             let lowers = metas.clone();
-            let own: Vec<i64> = lowers[0]["also"].as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
+            // Every upper metadata (8 and up), whichever look it was sampled as, is the upper block's.
+            let uppers: Vec<i64> = lowers.iter().flat_map(|m| m["also"].as_array().cloned().unwrap_or_default()).filter_map(|v| v.as_i64()).filter(|n| *n >= 8).collect();
+            for m in metas.iter_mut() {
+                let own: Vec<i64> = m["also"].as_array().into_iter().flatten().filter_map(Value::as_i64).filter(|n| *n < 8).collect();
+                m["also"] = json!(own);
+            }
             let mut first_up = upper_of(&lowers[0], 0);
-            first_up["also"] = json!(own.iter().copied().filter(|n| *n >= 8).collect::<Vec<_>>());
-            metas[0]["also"] = json!(own.iter().copied().filter(|n| *n < 8).collect::<Vec<_>>());
+            first_up["also"] = json!(uppers);
             metas.push(first_up);
             for m in lowers.iter().skip(1) {
                 let k = m["meta"].as_i64().unwrap_or(0);
@@ -654,7 +662,11 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             } else {
                 None
             };
-            let model = if let Some(stem) = stem {
+            // A mod's gate (LOTR's) that is open is not drawn: it slides away.
+            let hidden = meta["pass"].as_bool().unwrap_or(false) && block["class"].as_str().is_some_and(|c| c.ends_with("BlockGate"));
+            let model = if hidden {
+                json!({"parent": "minecraft:block/block", "textures": {"particle": textures["north"]}, "elements": []})
+            } else if let Some(stem) = stem {
                 // What LOTR's own renderer draws (read from its tessellator): the stem as two crossed planes half a block
                 // high, and three petals (half a block square, flat, at a quarter of the height) turned 0 and +-120 degrees (a leaf in each third).
                 let petal = |angle: f64, y: f64| {
@@ -847,7 +859,21 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             }
             // A plant or a torch is the iron chain's copy (no shape to bump into, and no survival rule of this game's: whether
             // it stays is the runtime's to say, which breaks it in its own world when it cannot stay, as on a mod's ground).
-            let mut declaration = json!({"template": if cross || torch { "minecraft:iron_chain" } else { "minecraft:stone" }, "properties": properties});
+            // (A plant is a carpet's copy: it stays while there is something under it, as the runtime's do on their ground; a
+            // torch the chain's, which has no rule at all, as it hangs on a wall.)
+            let chest = block["class"].as_str().is_some_and(|c| c.ends_with("Chest")) && !cross;
+            let template = if torch {
+                "minecraft:iron_chain"
+            } else if cross {
+                "minecraft:white_carpet"
+            } else if chest {
+                // A chest of the mod's (LOTR's of each wood and people): a container of this game's (a barrel's 27 slots),
+                // drawn as the mod's chest.
+                "minecraft:barrel"
+            } else {
+                "minecraft:stone"
+            };
+            let mut declaration = json!({"template": template, "properties": properties});
             if (cross || torch) && partial.is_none() {
                 let outline = meta["boxes"].as_array().and_then(|b| b.first()).cloned().unwrap_or_else(|| json!([0.1, 0.0, 0.1, 0.9, 0.8, 0.9]));
                 declaration["shapes"] = json!({"default": [outline]});

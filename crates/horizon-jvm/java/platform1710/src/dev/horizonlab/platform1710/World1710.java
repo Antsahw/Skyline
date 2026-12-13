@@ -1607,6 +1607,21 @@ final class World1710 {
         });
     }
 
+    /** The runtime's player's hunger set (a level of 0 and up) and read: "level|saturation". */
+    static String food(int level, double saturation) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            if (player == null) return "";
+            Object stats = Content1710.named(type("net.minecraft.entity.player.EntityPlayer"), "func_71024_bL").invoke(player);
+            if (stats == null) return "";
+            if (level >= 0) {
+                setField(stats, "field_75127_a", level);
+                setField(stats, "field_75125_b", (float) saturation);
+            }
+            return Content1710.field(stats, "field_75127_a") + "|" + Content1710.field(stats, "field_75125_b");
+        });
+    }
+
     static String despawn(int id) throws Exception {
         init();
         return (String) onServer(() -> {
