@@ -20,6 +20,14 @@ final class Gui1710 {
     private static volatile String frame = "";
     private static volatile boolean want;
     private static volatile int frames;
+    /** A frame asked for without waiting (`latest`): made after the next frame drawn, kept until taken. */
+    private static volatile boolean polled;
+    private static volatile String ready = "";
+    /** The last frame's pixels as sent (none sent again unchanged), whether sent small (while dragged), and when the
+     *  mouse last dragged (frames go small then: a quarter of the bytes, kept up with). */
+    private static int shownHash;
+    private static boolean shownSmall;
+    private static volatile long draggedAt;
     private static boolean registered;
 
     /**
@@ -65,14 +73,18 @@ final class Gui1710 {
                     }
                 }
             }
-            if (event.phase == TickEvent.Phase.END && want) {
+            if (event.phase == TickEvent.Phase.END && (want || polled)) {
+                boolean asked = want;
                 want = false;
+                polled = false;
                 try {
-                    frame = read();
+                    String f = read(!asked);
+                    if (asked) frame = f;
+                    else if (f != null) ready = f;
                 } catch (Throwable t) {
-                    frame = "error:" + t;
+                    if (asked) frame = "error:" + t;
                 }
-                frames++;
+                if (asked) frames++;
             }
         }
     }
@@ -117,7 +129,7 @@ final class Gui1710 {
     }
 
     /** `w,h,scale,base64(RGBA, top row first)` of the window's last frame. */
-    private static String read() throws Exception {
+    private static String read(boolean onlyChanged) throws Exception {
         Class<?> mcType = World1710.type("net.minecraft.client.Minecraft");
         Object game = Content1710.named(mcType, "func_71410_x").invoke(null);
         int w = ((Number) Content1710.field(game, "field_71443_c")).intValue();
@@ -161,6 +173,20 @@ final class Gui1710 {
         Class<?> resolution = World1710.type("net.minecraft.client.gui.ScaledResolution");
         Object sr = resolution.getConstructor(mcType, int.class, int.class).newInstance(game, w, h);
         int scale = ((Number) Content1710.named(resolution, "func_78325_e").invoke(sr)).intValue();
+        int hash = java.util.Arrays.hashCode(rows);
+        boolean small = scale > 1 && System.currentTimeMillis() - draggedAt < 400;
+        if (onlyChanged && hash == shownHash && (small || !shownSmall)) return null;
+        shownHash = hash;
+        shownSmall = small;
+        if (small) {
+            // A pixel of each gui pixel (the screen's own unit): what it draws keeps its shape, at a quarter of the size.
+            int sw = w / scale, sh = h / scale;
+            byte[] less = new byte[sw * sh * 4];
+            for (int y = 0; y < sh; y++) {
+                for (int x = 0; x < sw; x++) System.arraycopy(rows, ((y * scale) * w + x * scale) * 4, less, (y * sw + x) * 4, 4);
+            }
+            return sw + "," + sh + ",1," + Base64.getEncoder().encodeToString(less);
+        }
         return w + "," + h + "," + scale + "," + Base64.getEncoder().encodeToString(rows);
     }
 
@@ -559,7 +585,22 @@ final class Gui1710 {
                 System.err.println("[horizon] gui mouse: " + t);
             }
         });
+        // Moving (dragging LOTR's map) is not waited for: its frames come as they are made (`latest`).
+        if (kind.equals("move") || kind.equals("drag")) {
+            if (kind.equals("drag")) draggedAt = System.currentTimeMillis();
+            polled = true;
+            return "";
+        }
         return capture();
+    }
+
+    /** The newest frame made since the last asked for ("" for none, or none changed); the next one is asked for. */
+    static String latest() throws Exception {
+        register();
+        String f = ready;
+        ready = "";
+        polled = true;
+        return f;
     }
 
     /** A key typed on the open screen (`keyTyped(char, LWJGL key code)`); the frame after it. */

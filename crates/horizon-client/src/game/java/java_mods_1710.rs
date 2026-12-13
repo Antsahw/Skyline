@@ -467,6 +467,15 @@ impl super::Game<'_> {
         }
         // A journey their code took the player on from one of its screens (LOTR's map's fast travel): Horizon's player
         // makes it, into the dimension too.
+        // The open screen of their client as it changes (dragged, animated), at the window's size.
+        if CLIENT_GUI.load(std::sync::atomic::Ordering::Relaxed) {
+            self.java1710_gui_size(runtime);
+            if let Ok(frame) = runtime.call_with("guiLatest", &[])
+                && !frame.is_empty()
+            {
+                self.java1710_show_gui(&frame);
+            }
+        }
         let went = if self.world.game_time % 10 == 4 { runtime.call_with("travel", &[]).unwrap_or_default() } else { String::new() };
         let parts: Vec<&str> = went.split('|').collect();
         if let [d, x, y, z] = parts[..]
@@ -2198,6 +2207,10 @@ impl super::Game<'_> {
         let Ok(frame) = answer else {
             return;
         };
+        // A move is not waited for: its frame comes with the next turn's (`guiFrame`).
+        if frame.is_empty() {
+            return;
+        }
         let open = runtime.call("guiScreen").map(|s| !s.is_empty()).unwrap_or(true);
         if !open {
             CLIENT_GUI.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -2273,6 +2286,7 @@ impl super::Game<'_> {
     /// a click on a slot is the runtime's `click`; closing releases the container.
     pub(in crate::game) fn java1710_screen_input(&mut self, input: &serde_json::Value) {
         use horizon_jvm_remote::wire::Value::I32;
+        self.java1710_note_window();
         if CLIENT_GUI.load(std::sync::atomic::Ordering::Relaxed) {
             self.java1710_gui_input(input);
             return;
@@ -2334,6 +2348,8 @@ static PLATES: std::sync::LazyLock<Mutex<HashMap<(i32, [i32; 3]), (u32, horizon_
 
 /// Whether a screen of the 1.7.10 client (LOTR's menu, map) is the one shown.
 static CLIENT_GUI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The window's size and gui scale (`java1710_note_window`).
+static WINDOW: std::sync::Mutex<Option<(i32, i32, i32)>> = std::sync::Mutex::new(None);
 
 /// LWJGL's key codes of the letters a to z.
 const LETTERS: [i32; 26] = [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44];
@@ -3238,11 +3254,20 @@ fn lock_for_terrain() -> std::sync::MutexGuard<'static, Option<forge1710::Runtim
 
 impl super::Game<'_> {
     /// The mods' client's window as this one (its pixels and gui scale): their screens laid out and as sharp as here.
+    /// (The game acting for the window's player has no window of its own: the window's game says its size here.)
     fn java1710_gui_size(&self, runtime: &mut forge1710::Runtime1710) {
         use horizon_jvm_remote::wire::Value::I32;
-        let (w, h) = self.renderer.as_ref().map_or((1280, 720), |r| (r.config.width as i32, r.config.height as i32));
-        let scale = self.gui_scale().unwrap_or(2) as i32;
+        self.java1710_note_window();
+        let (w, h, scale) = WINDOW.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or((1280, 720, 2));
         let _ = runtime.call_with("guiSize", &[I32(w), I32(h), I32(scale)]);
+    }
+
+    /// This game's window (its pixels and gui scale), when it has one: the size the mods' client draws its screens at.
+    pub(in crate::game) fn java1710_note_window(&self) {
+        if let Some(r) = self.renderer.as_ref() {
+            let scale = self.gui_scale().unwrap_or(2) as i32;
+            *WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = Some((r.config.width as i32, r.config.height as i32, scale));
+        }
     }
 
     /// A frame of a 1.7.10 screen to the player it is for: the window's own game draws it, or, when this game acts for a

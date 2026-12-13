@@ -556,6 +556,8 @@ impl Game<'_> {
 
     /// A frame of the open window's mod screen ([`CHANNEL`]).
     pub(super) fn remote_java_screen(&mut self, data: &[u8]) {
+        #[cfg(feature = "java-mods-1710")]
+        self.java1710_note_window();
         let Ok(frame) = serde_json::from_slice::<Value>(data) else {
             return;
         };
