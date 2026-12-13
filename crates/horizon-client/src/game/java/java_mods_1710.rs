@@ -2153,9 +2153,7 @@ fn native_mob(name: &str) -> Option<&'static str> {
         "MushroomCow" => "minecraft:mooshroom",
         "Wolf" => "minecraft:wolf",
         "Ozelot" => "minecraft:ocelot",
-        "EntityHorse" | "lotr.Horse" => "minecraft:horse",
-        "lotr.Horse.Donkey" => "minecraft:donkey",
-        "lotr.Horse.Mule" => "minecraft:mule",
+        "EntityHorse" => "minecraft:horse",
         "EntityHorse.Donkey" => "minecraft:donkey",
         "EntityHorse.Mule" => "minecraft:mule",
         "EntityHorse.Zombie" => "minecraft:zombie_horse",
@@ -2180,8 +2178,6 @@ fn native_mob(name: &str) -> Option<&'static str> {
         "VillagerGolem" => "minecraft:iron_golem",
         "WitherBoss" => "minecraft:wither",
         "Giant" => "minecraft:giant",
-        // LOTR's animals that this game has.
-        "lotr.Rabbit" => "minecraft:rabbit",
         _ => return None,
     })
 }

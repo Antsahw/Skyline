@@ -1107,9 +1107,8 @@ final class World1710 {
                 if (Boolean.TRUE.equals(Content1710.field(e, "field_70128_L"))) continue;
                 Object name = nameOf == null ? null : nameOf.invoke(null, e);
                 if (name == null) continue;
-                // A horse's kind (donkey, mule, undead; a mod's horse too, LOTR's): Horizon has a mob for each.
-                if (type("net.minecraft.entity.passive.EntityHorse").isInstance(e)) {
-                    if (!"EntityHorse".equals(String.valueOf(name))) name = "EntityHorse";
+                // A vanilla horse's kind (donkey, mule, undead): Horizon has a mob for each (a mod's own horse stays the mod's).
+                if ("EntityHorse".equals(String.valueOf(name))) {
                     try {
                         Object kind = Content1710.named(e.getClass(), "func_110265_bP").invoke(e);
                         name = switch (kind instanceof Integer k ? k : 0) { case 1 -> "EntityHorse.Donkey"; case 2 -> "EntityHorse.Mule"; case 3 -> "EntityHorse.Zombie"; case 4 -> "EntityHorse.Skeleton"; default -> name; };
