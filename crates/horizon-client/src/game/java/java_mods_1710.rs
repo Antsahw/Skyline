@@ -220,6 +220,18 @@ fn ints(args: [i32; 3]) -> [horizon_jvm_remote::wire::Value; 3] {
 
 impl super::Game<'_> {
     /// Tells the runtime's world of a block of the mods' that is at `pos` now.
+    /// A reed at `pos` over water: its block that draws the stalk on down into the water; else `state` as it is.
+    fn java1710_over_water(&self, pos: [i32; 3], state: BlockStateId) -> BlockStateId {
+        let facts = self.res.facts();
+        let below = facts.get(self.world.block(pos[0], pos[1] - 1, pos[2])).name.to_string();
+        if below != "minecraft:water" {
+            return state;
+        }
+        let name = facts.get(state).name.to_string();
+        let water = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.waters.get(&name).cloned());
+        water.and_then(|w| super::render_control::parse_state(self.pack.assets.registry, &w).ok()).unwrap_or(state)
+    }
+
     fn java1710_put(runtime: &mut forge1710::Runtime1710, link: &Link, pos: [i32; 3], state: BlockStateId) {
         use horizon_jvm_remote::wire::Value::{I32, Str};
         let Some((name, meta)) = link.to_runtime.get(&state) else {
@@ -496,6 +508,7 @@ impl super::Game<'_> {
             } else {
                 want
             };
+            let want = self.java1710_over_water([x, y, z], want);
             let here = self.world.block(x, y, z);
             // Horizon's own blocks stay: only the mods' blocks and air are the runtime's to change.
             if here != want && (want == link.air && link.to_runtime.contains_key(&here) || link.to_runtime.contains_key(&want)) {
@@ -972,6 +985,7 @@ impl super::Game<'_> {
             } else {
                 None
             };
+            let want = want.map(|w| self.java1710_over_water([x, y, z], w));
             if let Some(want) = want
                 && self.world.block(x, y, z) != want
             {
@@ -2533,10 +2547,12 @@ impl ModChunkGenerator for Dimension1710 {
             })
             .collect();
         // What the connecting blocks join: their own kind and solid blocks (as their tag says).
+
         let (joins, solids) = {
             let m = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
             m.as_ref().map(|m| (m.joins.clone(), m.solids.clone())).unwrap_or_default()
         };
+        let waters = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.waters.clone()).unwrap_or_default();
         let any_joins = blocks.iter().any(|b| join_kind(b, &joins).is_some());
         let height = chunk.height().max(0) as usize;
         let mut grid: Vec<u16> = if any_joins { vec![0; 16 * 16 * height] } else { Vec::new() };
@@ -2574,8 +2590,12 @@ impl ModChunkGenerator for Dimension1710 {
                     chunk.set_block([pos.x * 16 + x, min_y + y - 1, pos.z * 16 + z], lower);
                     state = Some(door_block(chunk, &wood, meta, lmeta, right));
                 }
+                // A reed over water: its block that draws the stalk on down into the water.
+                let over_water = below.and_then(|b| blocks.get(b)).is_some_and(|b| b == "water" || b == "minecraft:water")
+                    && blocks.get(index).and_then(|n| waters.get(n)).is_some();
                 if let Some(state) = state {
                     for dy in 0..count {
+                        let state = if dy == 0 && over_water { blocks.get(index).and_then(|n| waters.get(n)).map(|w| chunk.state(w)).unwrap_or(state) } else { state };
                         chunk.set_block([pos.x * 16 + x, min_y + y + dy, pos.z * 16 + z], state);
                         if any_joins && ((y + dy) as usize) < height {
                             grid[cell(x, y + dy, z)] = index as u16 + 1;

@@ -49,6 +49,8 @@ pub struct Built {
     pub doors: std::collections::BTreeMap<String, String>,
     /// A bed's registry name to its native bed block.
     pub beds: std::collections::BTreeMap<String, String>,
+    /// A block that is drawn on down into the water under it (a reed) to its block for over water.
+    pub waters: std::collections::BTreeMap<String, String>,
 }
 
 /// What a running game needs of a build to map blocks between Horizon's names and 1.7.10's.
@@ -75,6 +77,8 @@ pub struct Mapping {
     pub doors: std::collections::HashMap<String, String>,
     /// A bed's registry name to its native bed block (`facing`, `part`).
     pub beds: std::collections::HashMap<String, String>,
+    /// A reed's block to its block for over water (its stalk drawn on down into the water).
+    pub waters: std::collections::HashMap<String, String>,
 }
 
 impl Mapping {
@@ -119,12 +123,13 @@ impl Mapping {
         let tiled = v["tiled"].as_array().map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_string)).collect()).unwrap_or_default();
         let doors = v["doors"].as_object().map(|o| o.iter().filter_map(|(k, e)| e.as_str().map(|e| (k.clone(), e.to_string()))).collect()).unwrap_or_default();
         let beds = v["beds"].as_object().map(|o| o.iter().filter_map(|(k, e)| e.as_str().map(|e| (k.clone(), e.to_string()))).collect()).unwrap_or_default();
-        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids, tiled, doors, beds })
+        let waters = v["waters"].as_object().map(|o| o.iter().filter_map(|(k, e)| e.as_str().map(|e| (k.clone(), e.to_string()))).collect()).unwrap_or_default();
+        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids, tiled, doors, beds, waters })
     }
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 39;
+const FORMAT: u32 = 40;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -219,7 +224,7 @@ pub fn make(
                 }
             }
         }
-        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids, "tiled": built.tiled, "doors": built.doors, "beds": built.beds});
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids, "tiled": built.tiled, "doors": built.doors, "beds": built.beds, "waters": built.waters});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)
@@ -840,7 +845,15 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             if let Some(l) = block["light"].as_i64().filter(|&l| l > 0) {
                 properties.insert("light".into(), json!(l.min(15)));
             }
-            let mut declaration = json!({"template": if cross || torch { "minecraft:poppy" } else { "minecraft:stone" }, "properties": properties});
+            // A plant or a torch is the iron chain's copy (no shape to bump into, and no survival rule of this game's: whether
+            // it stays is the runtime's to say, which breaks it in its own world when it cannot stay, as on a mod's ground).
+            let mut declaration = json!({"template": if cross || torch { "minecraft:iron_chain" } else { "minecraft:stone" }, "properties": properties});
+            if (cross || torch) && partial.is_none() {
+                let outline = meta["boxes"].as_array().and_then(|b| b.first()).cloned().unwrap_or_else(|| json!([0.1, 0.0, 0.1, 0.9, 0.8, 0.9]));
+                declaration["shapes"] = json!({"default": [outline]});
+                declaration["collision_shapes"] = json!({"default": []});
+                declaration["properties"]["occludes"] = json!(false);
+            }
             if let Some((kind, thickness)) = connect {
                 declaration["template"] = json!("minecraft:chorus_plant");
                 declaration["connects_to"] = json!(format!("#{ns}:{kind}_joins"));
@@ -861,6 +874,40 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 declaration["properties"]["occludes"] = json!(false);
             }
             m.write(&format!("data/{ns}/horizon/block/{path}.json"), &declaration);
+            // A reed over water (LOTR's renderer draws its stalk on down into the water it stands in): a block of its own,
+            // the reed with that lower stalk, which a reed over water is.
+            if cross && !crop && up_of.is_none() && block["class"].as_str().is_some_and(|c| c.contains("BlockReed")) {
+                let lower_icon = faces.first().cloned().flatten().map(|f| format!("{}:{}", f.0, f.1)).unwrap_or_default().replace("_mid", "_lower");
+                let (lns, lpath) = icon(&lower_icon);
+                let lower = m.texture(&mut jars, &lns, &lpath, "block", &mut built);
+                let water = format!("{path}_water");
+                let tinted = tint.is_some();
+                let plane = |y0: f64, y1: f64, tex: &str, first: bool| {
+                    let face = |t: &str| if tinted { json!({"uv": [0, 0, 16, 16], "texture": t, "tintindex": 0}) } else { json!({"uv": [0, 0, 16, 16], "texture": t}) };
+                    let rotation = json!({"origin": [8.0, (y0 + y1) / 2.0, 8.0], "axis": "y", "angle": 45, "rescale": true});
+                    if first {
+                        json!({"from": [0.8, y0, 8.0], "to": [15.2, y1, 8.0], "rotation": rotation, "shade": false, "faces": {"north": face(tex), "south": face(tex)}})
+                    } else {
+                        json!({"from": [8.0, y0, 0.8], "to": [8.0, y1, 15.2], "rotation": rotation, "shade": false, "faces": {"west": face(tex), "east": face(tex)}})
+                    }
+                };
+                m.write(
+                    &format!("assets/{ns}/models/block/{water}.json"),
+                    &json!({"textures": {"cross": textures["north"], "lower": lower, "particle": textures["north"]},
+                        "elements": [plane(0.0, 16.0, "#cross", true), plane(0.0, 16.0, "#cross", false), plane(-16.0, 0.0, "#lower", true), plane(-16.0, 0.0, "#lower", false)]}),
+                );
+                m.write(&format!("assets/{ns}/blockstates/{water}.json"), &json!({"variants": {"": {"model": format!("{ns}:block/{water}")}}}));
+                let mut also = declaration.clone();
+                also["item"] = json!(false);
+                m.write(&format!("data/{ns}/horizon/block/{water}.json"), &also);
+                pending_loot.push((ns.clone(), water.clone(), meta.get("drop").cloned()));
+                m.names.insert(format!("block.{ns}.{water}"), title(&path));
+                if let Some(t) = &tint {
+                    built.tints.insert(format!("{ns}:{water}"), vec![t.clone()]);
+                }
+                built.forward.insert(format!("{ns}:{water}"), (id.to_string(), meta_n));
+                built.waters.insert(format!("{ns}:{path}"), format!("{ns}:{water}"));
+            }
             // The loot table is written once the items are known (a drop is often an item of the mod's).
             // A block with no item that drops "itself" (a mug, a goblet): its drops are the runtime's, from its tile.
             let own_drop = meta["drop"][0].as_str() == Some(id) && block["tab"].is_null() && up_of.is_none();
