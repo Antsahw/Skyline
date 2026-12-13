@@ -865,6 +865,9 @@ impl Game<'_> {
         let size = (batch.width as i32, batch.height as i32);
         let scale = batch.scale;
         let mouse = (self.cursor.0 as i32, self.cursor.1 as i32);
+        // The mods' 1.7.10 client draws its screens at this window's size and scale.
+        #[cfg(feature = "java-mods-1710")]
+        Game::java1710_window_seen(size, scale);
         let screen = self.java.screen.as_mut().expect("checked");
         let now = std::time::Instant::now();
         let (send_size, send_mouse) = (

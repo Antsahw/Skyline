@@ -2137,10 +2137,11 @@ impl super::Game<'_> {
         if rgba.is_empty() {
             return false;
         }
-        let (gw, gh) = {
+        // Over the whole window that shows it (its GUI size; this game, acting for that window, may have none).
+        let (gw, gh) = WINDOW_GUI.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_else(|| {
             let (gw, gh) = self.gui_size();
             (gw as i32, gh as i32)
-        };
+        });
         let ops = vec![
             json!({"op": "image", "name": "horizon:dynamic/forge1710_screen", "width": w.parse::<i64>().unwrap_or(0), "height": h.parse::<i64>().unwrap_or(0), "rgba": rgba}),
             json!({"op": "blit", "texture": "horizon:dynamic/forge1710_screen", "x0": 0, "y0": 0, "x1": gw, "y1": gh}),
@@ -2155,10 +2156,13 @@ impl super::Game<'_> {
     fn java1710_gui_input(&mut self, input: &serde_json::Value) {
         use horizon_jvm_remote::wire::Value::{F64, I32, Str};
         let kind = input.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default();
-        let (gw, gh) = {
-            let (gw, gh) = self.gui_size();
-            (f64::from(gw as i32), f64::from(gh as i32))
-        };
+        let (gw, gh) = WINDOW_GUI.lock().unwrap_or_else(|e| e.into_inner()).map_or_else(
+            || {
+                let (gw, gh) = self.gui_size();
+                (f64::from(gw as i32), f64::from(gh as i32))
+            },
+            |(w, h)| (f64::from(w), f64::from(h)),
+        );
         let at = |key: &str| input.get(key).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
         static DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let button = if input.get("button").and_then(serde_json::Value::as_i64) == Some(3) { 1 } else { 0 };
@@ -2348,8 +2352,11 @@ static PLATES: std::sync::LazyLock<Mutex<HashMap<(i32, [i32; 3]), (u32, horizon_
 
 /// Whether a screen of the 1.7.10 client (LOTR's menu, map) is the one shown.
 static CLIENT_GUI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// The window's size and gui scale (`java1710_note_window`).
+/// The window's size and gui scale (`java1710_note_window`), and its GUI's (in GUI units, as its input comes).
 static WINDOW: std::sync::Mutex<Option<(i32, i32, i32)>> = std::sync::Mutex::new(None);
+static WINDOW_GUI: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
+/// Said by the window drawing the screen itself (`java1710_window_seen`): that one holds.
+static WINDOW_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// LWJGL's key codes of the letters a to z.
 const LETTERS: [i32; 26] = [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44];
@@ -3262,8 +3269,19 @@ impl super::Game<'_> {
         let _ = runtime.call_with("guiSize", &[I32(w), I32(h), I32(scale)]);
     }
 
+    /// The window drawing the mods' screen: its GUI size (GUI units) and scale, as it draws.
+    pub(in crate::game) fn java1710_window_seen(size: (i32, i32), scale: f32) {
+        let k = scale.round().max(1.0) as i32;
+        *WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = Some((size.0 * k, size.1 * k, k));
+        *WINDOW_GUI.lock().unwrap_or_else(|e| e.into_inner()) = Some(size);
+        WINDOW_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// This game's window (its pixels and gui scale), when it has one: the size the mods' client draws its screens at.
     pub(in crate::game) fn java1710_note_window(&self) {
+        if WINDOW_SEEN.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
         if let Some(r) = self.renderer.as_ref() {
             let scale = self.gui_scale().unwrap_or(2) as i32;
             *WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = Some((r.config.width as i32, r.config.height as i32, scale));
