@@ -56,6 +56,7 @@ final class World1710 {
                 for (FutureTask<Object> task; (task = QUEUE.poll()) != null; ) task.run();
             } else if (world != null) {
                 tickPlayer();
+                sight();
                 try {
                     gather();
                 } catch (Throwable t) {
@@ -131,6 +132,29 @@ final class World1710 {
     private static final java.util.Set<String> SENT_CHUNKS = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final java.util.Set<Object> HEARD_WORLDS = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
+    /**
+     * Within the player's sight in its dimension: Horizon has those chunks (from its own save too, which the runtime
+     * never sent: a gate opened, a pie eaten, a plant broken there is Horizon's to hear of).
+     */
+    private static volatile int sightDim = Integer.MIN_VALUE, sightX, sightZ;
+
+    private static boolean nearPlayer(int dim, int x, int z) {
+        return dim == sightDim && Math.abs((x >> 4) - sightX) <= 12 && Math.abs((z >> 4) - sightZ) <= 12;
+    }
+
+    /** Where the player is (each tick), for `nearPlayer`. */
+    private static void sight() {
+        Object p = player;
+        if (p == null) return;
+        try {
+            sightX = (int) Math.floor(((Number) Content1710.field(p, "field_70165_t")).doubleValue()) >> 4;
+            sightZ = (int) Math.floor(((Number) Content1710.field(p, "field_70161_v")).doubleValue()) >> 4;
+            sightDim = ((Number) Content1710.field(p, "field_71093_bK")).intValue();
+        } catch (Throwable t) {
+            // as it was
+        }
+    }
+
     private static void listenToAllWorlds() {
         try {
             Object[] all = (Object[]) type("net.minecraftforge.common.DimensionManager").getMethod("getWorlds").invoke(null);
@@ -144,7 +168,8 @@ final class World1710 {
                     boolean ints = types.length == 3;
                     for (Class<?> t : types) ints &= t == int.class;
                     if (ints && method.getName().startsWith("func_1475") && args != null
-                            && SENT_CHUNKS.contains(dim + ":" + (((Integer) args[0]) >> 4) + "," + (((Integer) args[2]) >> 4))) {
+                            && (SENT_CHUNKS.contains(dim + ":" + (((Integer) args[0]) >> 4) + "," + (((Integer) args[2]) >> 4))
+                                || nearPlayer(dim, (Integer) args[0], (Integer) args[2]))) {
                         synchronized (OTHER_DIRTY) {
                             if (OTHER_DIRTY.size() < 65536) OTHER_DIRTY.add(new Object[] {level, dim, args[0], args[1], args[2]});
                         }
@@ -294,6 +319,36 @@ final class World1710 {
         }
     }
 
+    /** The screens' player (`viewer`) put where the runtime's player is: its dimension and place (a map shows Middle-earth there). */
+    static void follow(Object viewer) throws Exception {
+        if (viewer == null || player == null) return;
+        onServer(() -> {
+            // It only looks: nothing there hurts it (a zombie by the place would kill it).
+            Object caps = Content1710.field(viewer, "field_71075_bZ");
+            if (caps != null) Content1710.setField(caps, "field_75102_a", true);
+            int dim = ((Number) Content1710.field(player, "field_71093_bK")).intValue();
+            int now = ((Number) Content1710.field(viewer, "field_71093_bK")).intValue();
+            if (dim != now) {
+                Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+                Object list = Content1710.named(serverClass, "func_71203_ab").invoke(server);
+                Hooks1710.quietTeleport = true;
+                try {
+                    Content1710.named(list.getClass(), "func_72356_a", viewer.getClass(), int.class).invoke(list, viewer, dim);
+                } finally {
+                    Hooks1710.quietTeleport = false;
+                }
+            }
+            double x = ((Number) Content1710.field(player, "field_70165_t")).doubleValue();
+            double y = ((Number) Content1710.field(player, "field_70163_u")).doubleValue();
+            double z = ((Number) Content1710.field(player, "field_70161_v")).doubleValue();
+            Object net = Content1710.field(viewer, "field_71135_a");
+            if (net != null) {
+                Content1710.named(net.getClass(), "func_147364_a", double.class, double.class, double.class, float.class, float.class).invoke(net, x, y, z, 0f, 0f);
+            }
+            return null;
+        });
+    }
+
     static Object serverObject() {
         return server;
     }
@@ -311,7 +366,12 @@ final class World1710 {
     static synchronized String openWorld(String name) throws Exception {
         if (!name.matches("[A-Za-z0-9_.-]{1,64}")) throw new IllegalArgumentException("not a save name: " + name);
         if (server != null && name.equals(worldName)) return "same";
-        if (server != null) stopServer();
+        if (server != null) {
+            // The client the screens were shown in leaves the old world first: it would draw a world the stopping
+            // server takes away under it ("Already tesselating!").
+            Gui1710.leave();
+            stopServer();
+        }
         worldName = name;
         init();
         return "opened " + name;
@@ -442,6 +502,13 @@ final class World1710 {
         world = Content1710.named(minecraftServer, "func_71218_a", int.class).invoke(server, 0);
         Class<?> block = type("net.minecraft.block.Block");
         Class<?> w = type("net.minecraft.world.World");
+        // The runtime's own overworld is a flat stand-in under Horizon's: no mob of its own spawns there (slimes of a flat
+        // world heard and hitting the player in a Horizon world that is not the mods'). Horizon spawns what it wants.
+        try {
+            Content1710.named(w, "func_72891_a", boolean.class, boolean.class).invoke(world, false, false);
+        } catch (Throwable t) {
+            System.err.println("[horizon] overworld spawning stays: " + t);
+        }
         getBlock = Content1710.named(w, "func_147439_a", int.class, int.class, int.class);
         getMeta = Content1710.named(w, "func_72805_g", int.class, int.class, int.class);
         setBlock = Content1710.named(w, "func_147465_d", int.class, int.class, int.class, block, int.class, int.class);
@@ -579,6 +646,21 @@ final class World1710 {
         });
     }
 
+    /** The world the player is in (Middle-earth when there): where its clicks, placing and breaking happen. */
+    static Object here() {
+        Object p = player;
+        if (p != null) {
+            Object level = Content1710.field(p, "field_70170_p");
+            if (level != null) return level;
+        }
+        return world;
+    }
+
+    private static String atIn(Object level, int x, int y, int z) throws Exception {
+        Object block = getBlock.invoke(level, x, y, z);
+        return nameOf.invoke(blockRegistry, block) + "|" + getMeta.invoke(level, x, y, z);
+    }
+
     private static String at(int x, int y, int z) throws Exception {
         Object block = getBlock.invoke(world, x, y, z);
         return nameOf.invoke(blockRegistry, block) + "|" + getMeta.invoke(world, x, y, z);
@@ -623,7 +705,7 @@ final class World1710 {
         init();
         later(() -> {
             String k = key(x, y, z);
-            Object here = getBlock.invoke(world, x, y, z);
+            Object here = getBlock.invoke(here(), x, y, z);
             String name = String.valueOf(nameOf.invoke(blockRegistry, here));
             if (solid) {
                 boolean open = "minecraft:air".equals(name);
@@ -637,12 +719,12 @@ final class World1710 {
                 if (open) {
                     Object put = blockByName.invoke(null, as == null || as.isEmpty() ? "minecraft:stone" : as);
                     if (put == null) put = blockByName.invoke(null, "minecraft:stone");
-                    setBlock.invoke(world, x, y, z, put, 0, 2);
+                    setBlock.invoke(here(), x, y, z, put, 0, 2);
                     GROUND_PUT.add(k);
                     LAST.put(k, at(x, y, z));
                 }
             } else if (GROUND_PUT.remove(k) && !"minecraft:air".equals(name) && name.startsWith("minecraft:")) {
-                setBlock.invoke(world, x, y, z, blockByName.invoke(null, "minecraft:air"), 0, 2);
+                setBlock.invoke(here(), x, y, z, blockByName.invoke(null, "minecraft:air"), 0, 2);
                 LAST.put(k, at(x, y, z));
             }
             return null;
@@ -655,22 +737,23 @@ final class World1710 {
             Object block = blockByName.invoke(null, name);
             if (block == null) return null;
             String want = name + "|" + meta;
-            if (!at(x, y, z).equals(want)) setBlock.invoke(world, x, y, z, block, meta, 3);
-            LAST.put(key(x, y, z), at(x, y, z));
+            Object lvl = here();
+            if (!atIn(lvl, x, y, z).equals(want)) setBlock.invoke(lvl, x, y, z, block, meta, 3);
+            if (lvl == world) LAST.put(key(x, y, z), at(x, y, z));
             return null;
         });
     }
 
     static String get(int x, int y, int z) throws Exception {
         init();
-        return (String) onServer(() -> at(x, y, z));
+        return (String) onServer(() -> atIn(here(), x, y, z));
     }
 
     /** The tile entity's class at the position, or "". */
     static String tile(int x, int y, int z) throws Exception {
         init();
         return (String) onServer(() -> {
-            Object t = getTile.invoke(world, x, y, z);
+            Object t = getTile.invoke(here(), x, y, z);
             return t == null ? "" : t.getClass().getName();
         });
     }
@@ -679,7 +762,7 @@ final class World1710 {
     static String use(int x, int y, int z, int side) throws Exception {
         init();
         return (String) onServer(() -> {
-            Object block = getBlock.invoke(world, x, y, z);
+            Object block = getBlock.invoke(here(), x, y, z);
             Class<?> w = type("net.minecraft.world.World");
             Class<?> entityPlayer = type("net.minecraft.entity.player.EntityPlayer");
             Field ph = player.getClass().getDeclaredField("field_71135_a");
@@ -687,7 +770,7 @@ final class World1710 {
             if (ph.get(player) == null) throw new IllegalStateException("player setup: " + playerError + " handler null for " + player.getClass() + " " + System.identityHashCode(player));
             Method activated = Content1710.named(block.getClass(), "func_149727_a", w, int.class, int.class, int.class,
                     entityPlayer, int.class, float.class, float.class, float.class);
-            return String.valueOf(activated.invoke(block, world, x, y, z, player, side, 0.5f, 0.5f, 0.5f));
+            return String.valueOf(activated.invoke(block, here(), x, y, z, player, side, 0.5f, 0.5f, 0.5f));
         });
     }
 
@@ -732,7 +815,7 @@ final class World1710 {
                 }
             }
             Method use = Content1710.named(stack, "func_77943_a", entityPlayer, w, int.class, int.class, int.class, int.class, float.class, float.class, float.class);
-            Object done = use.invoke(held, player, world, x, y, z, side, hx, hy, hz);
+            Object done = use.invoke(held, player, here(), x, y, z, side, hx, hy, hz);
             return Boolean.TRUE.equals(done) ? String.valueOf(Content1710.field(held, "field_77994_a")) : "false";
         });
     }
@@ -764,12 +847,12 @@ final class World1710 {
     static String breakBlock(int x, int y, int z) throws Exception {
         init();
         return (String) onServer(() -> {
-            Object block = getBlock.invoke(world, x, y, z);
-            int meta = (Integer) getMeta.invoke(world, x, y, z);
+            Object block = getBlock.invoke(here(), x, y, z);
+            int meta = (Integer) getMeta.invoke(here(), x, y, z);
             Class<?> w = type("net.minecraft.world.World");
             StringBuilder out = new StringBuilder();
             Method drops = Content1710.named(block.getClass(), "getDrops", w, int.class, int.class, int.class, int.class, int.class);
-            List<?> list = drops == null ? List.of() : (List<?>) drops.invoke(block, world, x, y, z, meta, 0);
+            List<?> list = drops == null ? List.of() : (List<?>) drops.invoke(block, here(), x, y, z, meta, 0);
             Class<?> stack = type("net.minecraft.item.ItemStack");
             Class<?> item = type("net.minecraft.item.Item");
             Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
@@ -784,7 +867,7 @@ final class World1710 {
                         .append(Content1710.field(s, "field_77994_a")).append(';');
             }
             Object air = blockByName.invoke(null, "minecraft:air");
-            setBlock.invoke(world, x, y, z, air, 0, 3);
+            setBlock.invoke(here(), x, y, z, air, 0, 3);
             return out.toString();
         });
     }
@@ -948,7 +1031,7 @@ final class World1710 {
             Field current = inventory.getClass().getDeclaredField("field_70461_c");
             current.setAccessible(true);
             current.set(inventory, 0);
-            Object after = Content1710.named(itemType, "func_77659_a", stack, w, entityPlayer).invoke(it, held, world, player);
+            Object after = Content1710.named(itemType, "func_77659_a", stack, w, entityPlayer).invoke(it, held, here(), player);
             Content1710.named(inventory.getClass(), "func_70299_a", int.class, stack).invoke(inventory, 0, null);
             if (after == null || (Integer) Content1710.field(after, "field_77994_a") <= 0) return "";
             Object back = Content1710.call(Content1710.bySignature(stack, itemType), after);
@@ -975,7 +1058,7 @@ final class World1710 {
     static String tileData(int x, int y, int z) throws Exception {
         init();
         return (String) onServer(() -> {
-            Object t = getTile.invoke(world, x, y, z);
+            Object t = getTile.invoke(here(), x, y, z);
             return t == null ? "" : tileHex(t);
         });
     }
@@ -1050,7 +1133,7 @@ final class World1710 {
     static String setTileData(int x, int y, int z, String hex) throws Exception {
         init();
         return (String) onServer(() -> {
-            Object t = getTile.invoke(world, x, y, z);
+            Object t = getTile.invoke(here(), x, y, z);
             if (t == null) return "false";
             byte[] bytes = new byte[hex.length() / 2];
             for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
@@ -1503,6 +1586,8 @@ final class World1710 {
             Object level = player != null ? Content1710.field(player, "field_70170_p") : world;
             Object e = Content1710.named(type("net.minecraft.entity.EntityList"), "func_75620_a", String.class, w).invoke(null, name, level);
             if (e == null) return "";
+            // A hanging thing (a painting, a frame) made from its name has no wall nor picture: tracking one crashes the server.
+            if (type("net.minecraft.entity.EntityHanging").isInstance(e)) return "";
             Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class)
                     .invoke(e, x, y, z, 0f, 0f);
             Content1710.named(w, "func_72838_d", entity).invoke(level, e);
@@ -1986,14 +2071,22 @@ final class World1710 {
     private static String convertChunk(Object level, int cx, int cz) throws Exception {
         Class<?> w = type("net.minecraft.world.World");
         Method chunkAt = Content1710.named(w, "func_72964_e", int.class, int.class);
-        Object chunk = chunkAt.invoke(level, cx, cz);
-        // The ring around it: a chunk is populated (trees, ores, the mods' structures) once its three
-        // south-east neighbours are loaded, and the population of the chunks to the north and west spills
-        // into this one, so all of the 3x3 are loaded (a structure is not cut at this chunk's edge).
-        for (int dx = -2; dx <= 2; dx++) {
-            for (int dz = -2; dz <= 2; dz++) {
-                if (dx != 0 || dz != 0) chunkAt.invoke(level, cx + dx, cz + dz);
+        // Made and decorated without drops (Forge's `restoringBlockSnapshots`, as when it puts blocks back): a goblet or a
+        // plant a structure sets before what holds it breaks as it is set, and drops its item at the new place.
+        boolean quiet = Content1710.setField(level, "restoringBlockSnapshots", true);
+        Object chunk;
+        try {
+            chunk = chunkAt.invoke(level, cx, cz);
+            // The ring around it: a chunk is populated (trees, ores, the mods' structures) once its three
+            // south-east neighbours are loaded, and the population of the chunks to the north and west spills
+            // into this one, so all of the 3x3 are loaded (a structure is not cut at this chunk's edge).
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    if (dx != 0 || dz != 0) chunkAt.invoke(level, cx + dx, cz + dz);
+                }
             }
+        } finally {
+            if (quiet) Content1710.setField(level, "restoringBlockSnapshots", false);
         }
         if (fastChunks) {
             try {

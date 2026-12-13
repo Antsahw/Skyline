@@ -129,7 +129,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 42;
+const FORMAT: u32 = 43;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -792,18 +792,19 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 m.write(&format!("assets/{ns}/models/block/{path}_post.json"), &connect_model(kind, &textures, false));
                 m.write(&format!("assets/{ns}/models/block/{path}_side.json"), &connect_side(kind, &textures));
                 let (post, side) = (format!("{ns}:block/{path}_post"), format!("{ns}:block/{path}_side"));
-                m.write(
-                    &format!("assets/{ns}/blockstates/{path}.json"),
-                    &json!({"multipart": [
-                        {"apply": {"model": post}},
-                        {"when": {"north": "true"}, "apply": {"model": side, "uvlock": true}},
-                        {"when": {"east": "true"}, "apply": {"model": side, "y": 90, "uvlock": true}},
-                        {"when": {"south": "true"}, "apply": {"model": side, "y": 180, "uvlock": true}},
-                        {"when": {"west": "true"}, "apply": {"model": side, "y": 270, "uvlock": true}},
-                        {"when": {"up": "true"}, "apply": {"model": side, "x": 270, "uvlock": true}},
-                        {"when": {"down": "true"}, "apply": {"model": side, "x": 90, "uvlock": true}},
-                    ]}),
-                );
+                let mut parts = vec![
+                    json!({"apply": {"model": post}}),
+                    json!({"when": {"north": "true"}, "apply": {"model": side, "uvlock": true}}),
+                    json!({"when": {"east": "true"}, "apply": {"model": side, "y": 90, "uvlock": true}}),
+                    json!({"when": {"south": "true"}, "apply": {"model": side, "y": 180, "uvlock": true}}),
+                    json!({"when": {"west": "true"}, "apply": {"model": side, "y": 270, "uvlock": true}}),
+                ];
+                // Only a cable goes on up and down: a fence, wall or pane has no arm into the floor or the ceiling.
+                if !matches!(kind, "fence" | "wall" | "pane") {
+                    parts.push(json!({"when": {"up": "true"}, "apply": {"model": side, "x": 270, "uvlock": true}}));
+                    parts.push(json!({"when": {"down": "true"}, "apply": {"model": side, "x": 90, "uvlock": true}}));
+                }
+                m.write(&format!("assets/{ns}/blockstates/{path}.json"), &json!({"multipart": parts}));
                 joins.entry((ns.clone(), kind.to_string())).or_default().push(format!("{ns}:{path}"));
                 built.joins.insert(format!("{ns}:{path}"), kind.to_string());
             } else {

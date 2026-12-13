@@ -1017,8 +1017,39 @@ impl super::Game<'_> {
         let Ok(changed) = runtime.call("changes") else {
             return;
         };
+        // Changes where Horizon's chunk was not there yet (the runtime made and decorated its chunk first, and a
+        // plant there that could not stay broke): kept, and made once the chunk is.
+        static PENDING: Mutex<Option<std::collections::HashMap<(i32, i32, i32, i32), String>>> = Mutex::new(None);
+        let mut entries: Vec<String> = Vec::new();
+        {
+            let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+            let pending = pending.get_or_insert_with(Default::default);
+            pending.retain(|&(d, x, y, z), now| {
+                if d == dim && self.world.loaded(x, z) {
+                    entries.push(format!("{d}:{x},{y},{z}={now}"));
+                    false
+                } else {
+                    true
+                }
+            });
+            for entry in changed.split(';').filter(|e| !e.is_empty()) {
+                let parsed = entry.split_once('=').and_then(|(at, now)| {
+                    let (d, at) = at.split_once(':')?;
+                    let p: Vec<i32> = at.split(',').filter_map(|n| n.parse().ok()).collect();
+                    Some((d.parse::<i32>().ok()?, *p.first()?, *p.get(1)?, *p.get(2)?, now))
+                });
+                match parsed {
+                    Some((d, x, y, z, now)) if d == dim && !self.world.loaded(x, z) => {
+                        if pending.len() < 200_000 {
+                            pending.insert((d, x, y, z), now.to_string());
+                        }
+                    }
+                    _ => entries.push(entry.to_string()),
+                }
+            }
+        }
         let registry = self.pack.assets.registry;
-        for entry in changed.split(';').filter(|e| !e.is_empty()) {
+        for entry in entries.iter().map(String::as_str) {
             let Some((at, now)) = entry.split_once('=') else {
                 continue;
             };
@@ -1033,6 +1064,46 @@ impl super::Game<'_> {
                 continue;
             };
             if !self.world.loaded(x, z) {
+                continue;
+            }
+            // A door of theirs (as its structure put it): Horizon's door, both halves together as one (a half set on its
+            // own is no door to the other, which breaks and drops). One Horizon already has is its own to open and close.
+            if let Some((wood, meta)) = door_of(now) {
+                let lower_y = if meta & 8 != 0 { y - 1 } else { y };
+                let facts = self.res.facts();
+                let has = |b: BlockStateId| facts.get(b).name.to_string() == wood;
+                if has(self.world.block(x, lower_y, z)) && has(self.world.block(x, lower_y + 1, z)) {
+                    continue;
+                }
+                let get = |rt: &mut forge1710::Runtime1710, yy: i32| {
+                    use horizon_jvm_remote::wire::Value::I32;
+                    rt.call_with("get", &[I32(x), I32(yy), I32(z)]).ok().and_then(|g| door_of(&g))
+                };
+                let (Some((lw, lmeta)), Some((uw, umeta))) = (get(runtime, lower_y), get(runtime, lower_y + 1)) else {
+                    continue;
+                };
+                if lw != wood || uw != wood || lmeta & 8 != 0 || umeta & 8 == 0 {
+                    continue;
+                }
+                let text = |half: &str| {
+                    format!(
+                        "{wood}[facing={},half={half},open={},hinge={}]",
+                        ["east", "south", "west", "north"][(lmeta & 3) as usize],
+                        lmeta & 4 != 0,
+                        if umeta & 1 != 0 { "right" } else { "left" }
+                    )
+                };
+                let (Ok(lower), Ok(upper)) = (
+                    super::render_control::parse_state(registry, &text("lower")),
+                    super::render_control::parse_state(registry, &text("upper")),
+                ) else {
+                    continue;
+                };
+                self.with_level(|b, level, ticks| {
+                    // UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE: the halves are set as they are, neither breaking the other.
+                    b.set_block(level, ticks, horizon_core::position::BlockPos::new(x, lower_y, z), lower, 18);
+                    b.set_block(level, ticks, horizon_core::position::BlockPos::new(x, lower_y + 1, z), upper, 18);
+                });
                 continue;
             }
             let (name, meta) = now.rsplit_once('|').unwrap_or((now, "0"));
@@ -1064,9 +1135,12 @@ impl super::Game<'_> {
                 }
                 // A thing their code took away (a plant that "could not stay"): said, for a log to tell why.
                 if want == link.air {
-                    static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-                    if SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 200 {
-                        let was = self.res.facts().get(self.world.block(x, y, z)).name.to_string();
+                    static SAID: Mutex<Option<std::collections::HashMap<String, u32>>> = Mutex::new(None);
+                    let was = self.res.facts().get(self.world.block(x, y, z)).name.to_string();
+                    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+                    let n = said.get_or_insert_with(Default::default).entry(was.clone()).or_insert(0);
+                    *n += 1;
+                    if *n <= 10 {
                         note(&format!("their code removed {was} at {x},{y},{z}"));
                     }
                 }
@@ -1646,6 +1720,12 @@ impl super::Game<'_> {
             }
             return None;
         }
+        // One click asks with the main hand and then the other: what the main hand's use did (a gate opened, a pie
+        // bitten) is not done again by the other.
+        static USED_AT: Mutex<Option<([i32; 3], i64)>> = Mutex::new(None);
+        if is_mod && off_hand && *USED_AT.lock().unwrap_or_else(|e| e.into_inner()) == Some((pos, self.world.game_time)) {
+            return Some(true);
+        }
         if is_mod {
             Self::java1710_put(runtime, link, pos, state);
             // The runtime's player is as hungry as Horizon's (a pie, a cake of theirs is eaten only by one who is hungry).
@@ -1672,6 +1752,7 @@ impl super::Game<'_> {
                 }
             }
             if used.as_deref() == Some("true") {
+                *USED_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some((pos, self.world.game_time));
                 // A screen the click opened: the mods' container.
                 if let Ok(container) = runtime.call_with("container", &[])
                     && serde_json::from_str::<serde_json::Value>(&container)
@@ -1885,7 +1966,7 @@ impl super::Game<'_> {
             return false;
         };
         match runtime.call("join") {
-            Ok(r) if r == "joined" => {}
+            Ok(r) if r.starts_with("joined") => {}
             other => {
                 note(&format!("the client of the mods could not join their world for a screen: {other:?}"));
                 return false;

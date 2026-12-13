@@ -15,6 +15,8 @@ final class Gui1710 {
     private Gui1710() {}
 
     private static final ConcurrentLinkedQueue<Runnable> TASKS = new ConcurrentLinkedQueue<>();
+    /** Work for after a frame (the world let go of: the frame that started with it still draws it). */
+    private static final ConcurrentLinkedQueue<Runnable> AFTER = new ConcurrentLinkedQueue<>();
     private static volatile String frame = "";
     private static volatile boolean want;
     private static volatile int frames;
@@ -32,7 +34,16 @@ final class Gui1710 {
                         System.err.println("[horizon] gui task failed: " + t);
                     }
                 }
-            } else if (want) {
+            } else {
+                for (Runnable task; (task = AFTER.poll()) != null; ) {
+                    try {
+                        task.run();
+                    } catch (Throwable t) {
+                        System.err.println("[horizon] gui task failed: " + t);
+                    }
+                }
+            }
+            if (event.phase == TickEvent.Phase.END && want) {
                 want = false;
                 try {
                     frame = read();
@@ -86,6 +97,32 @@ final class Gui1710 {
     /** The player the screens belong to: the client's own, joined to the runtime's server like in a game of one. */
     static volatile Object viewer;
 
+    /** The client leaves the runtime's server (before it stops): no world of it is drawn any more; `join` comes back. */
+    static synchronized void leave() {
+        if (viewer == null) return;
+        viewer = null;
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        AFTER.add(() -> {
+            try {
+                Class<?> mcClass = World1710.type("net.minecraft.client.Minecraft");
+                Object mc = Content1710.named(mcClass, "func_71410_x").invoke(null);
+                Content1710.named(mcClass, "func_147108_a", World1710.type("net.minecraft.client.gui.GuiScreen")).invoke(mc, (Object) null);
+                Content1710.named(mcClass, "func_71403_a", World1710.type("net.minecraft.client.multiplayer.WorldClient")).invoke(mc, (Object) null);
+                // Without a player no mouse turns it (the frame's look would).
+                Content1710.setField(mc, "field_71415_G", false);
+            } catch (Throwable t) {
+                System.err.println("[horizon] gui leave: " + t);
+            } finally {
+                done.countDown();
+            }
+        });
+        try {
+            done.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /** Joins the client to the integrated server over its local endpoint; the server-side player is `viewer`. */
     static synchronized String join() throws Exception {
         register();
@@ -130,7 +167,8 @@ final class Gui1710 {
         thePlayer.setAccessible(true);
         while (thePlayer.get(mc) == null && System.currentTimeMillis() < until) Thread.sleep(50);
         if (thePlayer.get(mc) == null) return "no player";
-        String name = String.valueOf(Content1710.call(Content1710.named(World1710.type("net.minecraft.entity.player.EntityPlayer"), "func_70005_c_"), thePlayer.get(mc)));
+        // The server's player of this client is the one it logged in as (not the name its own entity shows).
+        String name = "HorizonView";
         viewer = World1710.onServer(() -> {
             Object list = Content1710.named(serverClass, "func_71203_ab").invoke(server);
             return Content1710.named(list.getClass(), "func_152612_a", String.class).invoke(list, name);
@@ -240,6 +278,11 @@ final class Gui1710 {
     /** Opens the screen of class `name` (a no-argument one) on the client and returns its frame. */
     static String open(String name) throws Exception {
         register();
+        try {
+            World1710.follow(viewer);
+        } catch (Throwable t) {
+            System.err.println("[horizon] gui follow: " + t);
+        }
         TASKS.add(() -> {
             try {
                 Class<?> game = World1710.type("net.minecraft.client.Minecraft");

@@ -988,7 +988,17 @@ fn mod_terrain(
     }
     let (overrides, _) =
         worldgen_overrides_of(world_root, resources, biomes, enabled_features, additional);
-    let stem = runtime_stem.cloned().or_else(|| {
+    // A world made with a mod's world type (LOTR's Middle-earth as the overworld) keeps its stem naming the mod's
+    // generator: that one is the level's, whatever a pack says of the dimension.
+    let saved_mod_stem = || {
+        horizon_client::save::world_gen_settings(world_root)
+            .and_then(|s| s.get("dimensions")?.get(dim.id()).cloned())
+            .map(|stem| horizon_client::scoreboard::tag_to_json(&stem))
+            .filter(|stem: &serde_json::Value| {
+                stem["generator"]["type"].as_str().is_some_and(|id| generators.contains_key(id))
+            })
+    };
+    let stem = runtime_stem.cloned().or_else(saved_mod_stem).or_else(|| {
         overrides
             .entries(DIMENSIONS)
             .find(|(level, _)| *level == dim.id())

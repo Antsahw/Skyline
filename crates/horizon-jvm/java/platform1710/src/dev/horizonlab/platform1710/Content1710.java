@@ -54,6 +54,20 @@ final class Content1710 {
         }
     }
 
+    static boolean setField(Object on, String name, Object value) {
+        for (Class<?> k = on.getClass(); k != null; k = k.getSuperclass()) {
+            try {
+                java.lang.reflect.Field f = k.getDeclaredField(name);
+                f.setAccessible(true);
+                f.set(on, value);
+                return true;
+            } catch (Throwable t) {
+                // the superclass
+            }
+        }
+        return false;
+    }
+
     static Object field(Object on, String name) {
         for (Class<?> k = on.getClass(); k != null; k = k.getSuperclass()) {
             try {
