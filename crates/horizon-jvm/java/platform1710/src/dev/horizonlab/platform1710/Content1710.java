@@ -461,6 +461,12 @@ final class Content1710 {
         } catch (Throwable t) {
             out.append("[]");
         }
+        out.append(",\"bodies\":");
+        try {
+            out.append(bodies());
+        } catch (Throwable t) {
+            out.append("{}");
+        }
         out.append(",\"recipes\":");
         try {
             out.append(recipes(item, stack));
@@ -570,6 +576,55 @@ final class Content1710 {
             out.append(Runtime1710.quote(name));
         }
         return out.append(']').toString();
+    }
+
+    /** Each of the mods' living entities' own body, as one made (without a world) has it: hitbox width and height,
+     *  eye height, max health, armour, spawn category and fire immunity. One that can't be made without a world is
+     *  left out (its type keeps its template's). */
+    private static String bodies() throws Exception {
+        Class<?> list = type("net.minecraft.entity.EntityList");
+        Class<?> living = type("net.minecraft.entity.EntityLivingBase");
+        Class<?> world = type("net.minecraft.world.World");
+        Class<?> entity = type("net.minecraft.entity.Entity");
+        Class<?> mob = type("net.minecraft.entity.monster.IMob");
+        Class<?> animal = type("net.minecraft.entity.passive.EntityAnimal");
+        Class<?> water = type("net.minecraft.entity.passive.EntityWaterMob");
+        Class<?> ambient = type("net.minecraft.entity.passive.EntityAmbientCreature");
+        java.lang.reflect.Field f = list.getDeclaredField("field_75625_b");
+        f.setAccessible(true);
+        java.util.Map<?, ?> map = (java.util.Map<?, ?>) f.get(null);
+        java.lang.reflect.Field width = entity.getDeclaredField("field_70130_N");
+        java.lang.reflect.Field height = entity.getDeclaredField("field_70131_O");
+        width.setAccessible(true);
+        height.setAccessible(true);
+        Method eyes = named(entity, "func_70047_e");
+        Method fire = named(entity, "func_70045_F");
+        Method health = named(living, "func_110138_aP");
+        Method armour = named(living, "func_70658_aO");
+        StringBuilder out = new StringBuilder("{");
+        for (java.util.Map.Entry<?, ?> e : map.entrySet()) {
+            String name = String.valueOf(e.getKey());
+            if (name.indexOf('.') < 0 || !(e.getValue() instanceof Class<?> c)) continue;
+            if (!living.isAssignableFrom(c) || java.lang.reflect.Modifier.isAbstract(c.getModifiers())) continue;
+            try {
+                Object one = c.getConstructor(world).newInstance((Object) null);
+                float w = width.getFloat(one), h = height.getFloat(one);
+                float eye = ((Number) eyes.invoke(one)).floatValue();
+                if (!(w > 0 && h > 0 && w <= 64 && h <= 64)) continue;
+                eye = Math.max(0.05f, Math.min(eye, h));
+                String category = mob.isAssignableFrom(c) ? "monster"
+                        : water.isAssignableFrom(c) ? "water_creature"
+                        : ambient.isAssignableFrom(c) ? "ambient"
+                        : animal.isAssignableFrom(c) ? "creature" : "creature";
+                if (out.length() > 1) out.append(',');
+                out.append(Runtime1710.quote(name)).append(":[").append(w).append(',').append(h).append(',').append(eye).append(',')
+                        .append(((Number) health.invoke(one)).floatValue()).append(',').append(((Number) armour.invoke(one)).intValue())
+                        .append(',').append(Runtime1710.quote(category)).append(',').append(Boolean.TRUE.equals(fire.invoke(one))).append(']');
+            } catch (Throwable t) {
+                // not without a world: its template's body
+            }
+        }
+        return out.append('}').toString();
     }
 
     /** The biomes of the game: id, name, climate, the class, and the colours the game gives them. */

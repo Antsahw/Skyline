@@ -33,6 +33,23 @@ pub(super) fn mod_entity_row(
         let raw = to_raw_value(&t.passenger_attachments).map_err(fail)?;
         fields.insert("passenger_attachments".into(), raw);
     }
+    // Its own body (a bridged mob's size, read from its own game): the row's, so the
+    // hitbox, eyes, spawn caps and fire are the mob's, not its template's.
+    for (key, value) in [
+        ("width", t.width),
+        ("height", t.height),
+        ("eye_height", t.eye_height),
+    ] {
+        if let Some(value) = value {
+            fields.insert(key.into(), to_raw_value(&value).map_err(fail)?);
+        }
+    }
+    if let Some(category) = &t.category {
+        fields.insert("category".into(), to_raw_value(category).map_err(fail)?);
+    }
+    if let Some(fire_immune) = t.fire_immune {
+        fields.insert("fire_immune".into(), to_raw_value(&fire_immune).map_err(fail)?);
+    }
     for (key, value) in [
         ("shadow_radius", t.shadow_radius),
         ("shadow_strength", t.shadow_strength),

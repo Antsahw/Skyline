@@ -851,7 +851,7 @@ pub const LIVING_TEMPLATES: [&str; 6] = [
 
 pub mod entity_sounds;
 mod entity_type;
-pub use entity_type::EntityType;
+pub use entity_type::{EntityType, MOB_CATEGORIES};
 
 /// A block entity type declared in code, with the blocks it supports.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1522,6 +1522,7 @@ impl Content {
                         return Err(format!("{name}: passenger attachments are finite numbers"));
                     }
                 }
+                file.validate_body(&name)?;
                 self.entity_types.push(EntityType { id: kind, ..file });
                 continue;
             }

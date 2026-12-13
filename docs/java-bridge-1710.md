@@ -498,3 +498,42 @@ Each living entity the runtime's `EntityList` has under a mod's prefix (`lotr.Ho
 - Beds: using a bed at night moves the time to the next morning.
 - Screens of the mods' own client (LOTR's menu `L`, map `M`): the hidden client draws the screen (`Gui1710.open`), the frame is shown as a dynamic image over the whole GUI; mouse, keys and Escape go back to it (`guiMouse`, `guiKey`, `guiClose`).
 - `/locate biome`: the biome cells are asked in 17x17 blocks per trip to the server thread and each biome's text is read once.
+
+## Phase 55 — the mods' own screens, streamed (2026-12-13)
+
+- Block screens (LOTR barrel, oven, chests) and key screens (map `M`, menu `L`) are the hidden client's real screens. `Gui1710.openBlock` makes the viewer ("HorizonView", a server player of the hidden client) use the block with the player's inventory lent to it (`lendInventory`); closing gives it back, and `sync_out` writes it to Horizon.
+- Frames: the hidden client draws no world and no HUD (`Transformer1710.skip` on `EntityRenderer.renderWorld` and `GuiIngame.renderGameOverlay`; `Hooks1710.overlay` sets the 2D view instead). It draws into its own framebuffer at the window's size (`Gui1710.own`), cleared see-through. A second pass over white gives each pixel's alpha and true colour, whatever the screen's blending.
+- Size: the window that draws the screen says its GUI size and scale (`java1710_window_seen` from `draw_java_screen`). The game acting for the window has no renderer, so its own `gui_size()` is wrong. Frames, the blit and mouse input all use the window's size.
+- Frames are polled each turn (`guiLatest`): moves are not waited for, frames are a quarter size while dragging, and unchanged frames are not resent. Frames and closes from the game's turn go to the player's LAN connection (`SCREEN_CONN`). A screen closed in the hidden client (Escape) closes the window's.
+- Items: stand-ins pick nothing up (`EntityItemPickupEvent` cancelled). Only a dead mob's drops (`LivingDropsEvent`) and items fallen within 1.5 s of a player action go to Horizon (`World1710.FELL`). A slot the runtime can't take is emptied there.
+- Packs: `resourcepacks-java-1.7.10/` is linked into the hidden client's `resourcepacks/` and turned on. Under it is `horizon-vanilla`: Horizon's own vanilla textures under their 1.7.10 names (`vanilla_pack`, rename tables `OLD_ITEMS`/`OLD_BLOCKS`, clock and compass strips).
+
+## Plan: the mods' mobs as proper Horizon mobs (started 2026-12-13)
+
+Today a mod's mob is a Horizon stand-in copied from a zombie: no AI, invisible, wearing the model the runtime draws, with position and health copied from the runtime. Hitbox, health bar, category and egg are the zombie's. The runtime stays the authority for AI, pathing, combat, drops and screens; Horizon gets the real body and events.
+
+1. **Own body in Horizon's content format (done, `horizon-mod-package` + `mod_content/entity_sounds.rs`).** A living `horizon/entity_type` may set `width`, `height`, `eye_height`, `category` and `fire_immune`. These are written into its `entity-types.json` row in place of the template's, so the hitbox, eyes, spawn caps and fire are the mob's own. The format is generic, not bridge-specific.
+2. **The exporter reads each mob's body (done, FORMAT 48).** `Content1710.bodies()` makes one of each mod mob without a world and reads its width, height, eye height, max health, armour, category (IMob → monster, water mob, ambient, else creature) and fire immunity. `content1710.rs` writes these into the type, with `minecraft:max_health` and `minecraft:armor`. A mob that can't be made without a world keeps the zombie's body.
+3. **Events instead of guesses (next).**
+   - The runtime reports hurt (source, amount), death, sounds (name, volume, pitch) and size changes (babies, mounts) per entity.
+   - Horizon plays the hurt flash and knockback, the death animation, the drops (already `FELL`) and the sounds at the stand-in.
+   - The stand-in has no gravity of its own and isn't saved (the runtime's save keeps the mob).
+4. **Interaction.** A hit goes to the runtime's `attack` (exists). A right click goes to the runtime's interact, whose screens come through Phase 55's streaming. Damage the runtime's mobs deal to the runtime player is dealt to Horizon's player.
+5. **Spawning.** Natural spawning stays the runtime's (LOTR's biome rules). Eggs and `/summon` make the runtime's mob. Eggs get the mob's own colours (LOTR's egg info).
+
+## Working on this bridge (handoff)
+
+- **Repo:** Anthony's PC, `~/Documents/code/rs/bkp/horizon-old-fb-1201/horizon-java-bridge`, branch `multiversion`. Never push to upstream (iaxivers').
+- **Commits:**
+  - Author: `git -c user.name=Anthony -c user.email=anthony24681013@gmail.com commit`.
+  - Add files by explicit path: the tree holds unrelated untracked files.
+  - Deleting isn't allowed in the connected folder. Before and after a commit, move `.git/HEAD.lock` and `.git/index.lock` aside as `stale-*`, and tell him to `rm .git/stale-*`.
+  - Other sessions may edit the same files: stage the file again and diff it before committing over it.
+- **Build:** `python3 -I tools/java_bridge/fetch1710.py --no-assets && tools/java_bridge/build1710.sh && python3 tools/skyline_native.py`. He tests in the real game himself.
+- **Cloud harness:** `crates/horizon-jvm-remote/tests/forge1710.rs` with `HORIZON_1710_MODS`, under `xvfb-run`. The cloud disk is small: a full client build doesn't fit; `cargo check -p horizon-jvm-remote` does, and its output should be deleted after.
+- **Pitfalls found:**
+  - The player's window is a LAN guest of the game that runs the turn. Anything sent from the turn must go to the player's connection (`lan_acting`, else `SCREEN_CONN`). The acting game has no renderer, so never use its `gui_size()` or renderer config for the player's window.
+  - Worlds of the runtime idle when Horizon's lease (`tick`/`player` calls) is stale or no player is near. `Hooks1710.joining` overrides that during joins and opens.
+  - `World1710.here()` is the player's runtime world; `World1710.world` is dim 0.
+  - The runtime player and the viewer are stand-ins. Anything their world gives them (pickups, drops) must not reach Horizon unless the player caused it.
+  - Rule: mobs that 1.7.10 itself has become native Horizon mobs; mobs a mod adds stay the mod's.

@@ -129,7 +129,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 47;
+const FORMAT: u32 = 48;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -1484,7 +1484,33 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         // The mob's own type here (`/summon lotr:hobbit`, its egg, and the type its runtime mob is shown as): a zombie's
         // copy, a mob with no screen of its own (a villager's or a trader's would open their trades on a click) and no
         // brain while shown (the runtime moves it); its look, size and what a click does are the runtime's.
-        m.write(&format!("data/{ns}/horizon/entity_type/{path}.json"), &json!({"template": "minecraft:zombie"}));
+        let mut declaration = json!({"template": "minecraft:zombie"});
+        // Its own body, as their game makes one: hitbox, eyes, health, armour, spawn category and fire.
+        if let Some(body) = content["bodies"].get(name).and_then(Value::as_array)
+            && let [w, h, eye, health, armour, category, fire] = body.as_slice()
+            && let (Some(w), Some(h), Some(eye)) = (w.as_f64(), h.as_f64(), eye.as_f64())
+        {
+            declaration["width"] = json!(w);
+            declaration["height"] = json!(h);
+            declaration["eye_height"] = json!(eye.min(h));
+            if let Some(category) = category.as_str() {
+                declaration["category"] = json!(category);
+            }
+            if let Some(fire) = fire.as_bool() {
+                declaration["fire_immune"] = json!(fire);
+            }
+            let mut attributes = serde_json::Map::new();
+            if let Some(health) = health.as_f64().filter(|v| v.is_finite() && *v > 0.0) {
+                attributes.insert("minecraft:max_health".into(), json!(health));
+            }
+            if let Some(armour) = armour.as_f64().filter(|v| v.is_finite() && *v >= 0.0) {
+                attributes.insert("minecraft:armor".into(), json!(armour));
+            }
+            if !attributes.is_empty() {
+                declaration["attributes"] = Value::Object(attributes);
+            }
+        }
+        m.write(&format!("data/{ns}/horizon/entity_type/{path}.json"), &declaration);
         // Its spawn egg (what picking it gives, and what spawns it): the egg's use makes the type, which the runtime then
         // makes as its own mob.
         m.write(&format!("data/{ns}/horizon/item/{path}_spawn_egg.json"), &json!({"template": "minecraft:zombie_spawn_egg"}));

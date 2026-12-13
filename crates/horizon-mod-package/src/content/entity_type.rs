@@ -32,6 +32,22 @@ pub struct EntityType {
     /// when the content root builds.
     #[serde(default)]
     pub attributes: BTreeMap<String, f64>,
+    /// a living type's own hitbox width and height and eye height, in blocks
+    /// (a bridged mob's, read from its own game): each omitted one is its
+    /// template's.
+    #[serde(default)]
+    pub width: Option<f32>,
+    #[serde(default)]
+    pub height: Option<f32>,
+    #[serde(default)]
+    pub eye_height: Option<f32>,
+    /// a living type's own spawn category ([`MOB_CATEGORIES`]), its
+    /// template's when omitted.
+    #[serde(default)]
+    pub category: Option<String>,
+    /// a living type's own fire immunity, its template's when omitted.
+    #[serde(default)]
+    pub fire_immune: Option<bool>,
     /// passenger attachment points (`passenger_attachments`).
     #[serde(default, deserialize_with = "deserialize_passenger_attachments")]
     pub passenger_attachments: Vec<[f32; 3]>,
@@ -83,7 +99,57 @@ fn deserialize_passenger_attachments<'de, D: serde::Deserializer<'de>>(
     }
 }
 
+/// the spawn categories a living type may have (`MobCategory`).
+pub const MOB_CATEGORIES: [&str; 8] = [
+    "monster",
+    "creature",
+    "ambient",
+    "axolotls",
+    "underground_water_creature",
+    "water_creature",
+    "water_ambient",
+    "misc",
+];
+
 impl EntityType {
+    /// whether the type sets its own size, category or fire immunity.
+    pub fn has_own_body(&self) -> bool {
+        self.width.is_some()
+            || self.height.is_some()
+            || self.eye_height.is_some()
+            || self.category.is_some()
+            || self.fire_immune.is_some()
+    }
+
+    /// a living type's own size and category, checked: sizes finite and above
+    /// 0 (up to 64 blocks), the eyes within its height, a known category.
+    pub(super) fn validate_body(&self, name: &str) -> Result<(), String> {
+        for (key, value) in [
+            ("width", self.width),
+            ("height", self.height),
+            ("eye_height", self.eye_height),
+        ] {
+            if let Some(v) = value
+                && !(v.is_finite() && v > 0.0 && v <= 64.0)
+            {
+                return Err(format!("{name}: {key} is above 0 and at most 64"));
+            }
+        }
+        if let (Some(eyes), Some(height)) = (self.eye_height, self.height)
+            && eyes > height
+        {
+            return Err(format!("{name}: eye_height is within the height"));
+        }
+        if let Some(category) = &self.category
+            && !MOB_CATEGORIES.contains(&category.as_str())
+        {
+            return Err(format!(
+                "{name}: category {category:?} is not one of {MOB_CATEGORIES:?}"
+            ));
+        }
+        Ok(())
+    }
+
     /// whether the type copies a living mob ([`LIVING_TEMPLATES`]).
     pub fn is_living(&self) -> bool {
         LIVING_TEMPLATES.contains(&self.template.as_str())
@@ -95,6 +161,12 @@ impl EntityType {
         if self.shadow_radius.is_some() || self.shadow_strength.is_some() {
             return Err(format!(
                 "{name}: only a living type has renderer shadow overrides"
+            ));
+        }
+        if self.has_own_body() {
+            return Err(format!(
+                "{name}: only a living type has its own size, category or fire immunity (its template is {})",
+                self.template
             ));
         }
         if !self.passenger_attachments.is_empty() {

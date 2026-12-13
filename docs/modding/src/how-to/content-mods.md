@@ -633,7 +633,11 @@ are entity type predicates, random chance, and their boolean combinations.
 
 A living type may set optional `shadow_radius` and `shadow_strength` next to `template`:
 `{ "template": "minecraft:zombie", "shadow_radius": 0.2, "shadow_strength": 0.6 }`.
-Each omitted value inherits the template renderer's value. Values must be finite and nonnegative;
+Each omitted value inherits the template renderer's value. A living type may also set its own body: `width`, `height` and `eye_height` (blocks, above 0, at most 64,
+the eyes within the height), `category` (one of `monster`, `creature`, `ambient`, `axolotls`,
+`underground_water_creature`, `water_creature`, `water_ambient`, `misc`) and `fire_immune`, e.g.
+`{ "template": "minecraft:zombie", "width": 0.45, "height": 1.2, "eye_height": 1.0, "category": "creature" }`;
+each omitted one is the template's (a bridged mod's mob gets the values its own game gives it). Values must be finite and nonnegative;
 admission errors name the file. Radius 0 disables its shadow. Radius follows `minecraft:scale`,
 baby age scaling and the template's extra baby factors; cube sizes, pufferfish and dragon retain
 their renderer rules. The usual visibility, 32-block radius cap and distance fade still apply.
