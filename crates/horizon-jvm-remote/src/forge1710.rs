@@ -173,6 +173,9 @@ pub fn prepare(game_dir: &Path, install_mods: &Path, jars: &[PathBuf]) -> Result
 
 /// The 1.7.10 resource packs beside the mods' folder (`resourcepacks-java-1.7.10/`, as the exporter takes them): the
 /// game's own too (linked into its `resourcepacks/`, on in its options), so its screens draw their textures.
+/// The pack of the game's own vanilla textures under their 1.7.10 names, in the game's `resourcepacks/`.
+pub const VANILLA_PACK: &str = "horizon-vanilla";
+
 fn use_packs(game_dir: &Path, jars: &[PathBuf]) {
     let Some(from) = jars.first().and_then(|j| j.parent()).and_then(Path::parent).map(|g| g.join("resourcepacks-java-1.7.10")) else {
         return;
@@ -196,8 +199,14 @@ fn use_packs(game_dir: &Path, jars: &[PathBuf]) {
             let _ = std::fs::copy(from.join(name), &to);
         }
     }
-    // The first listed is on top (the game's list is lowest first).
-    let list = names.iter().rev().map(|n| format!("\"{}\"", n.replace('"', "\\\""))).collect::<Vec<_>>().join(",");
+    // The game's own textures (Horizon's: `VANILLA_PACK`, made by the client) lowest, the player's packs over them; the
+    // game's list is lowest first, and the first of the folder's on top.
+    let mut order: Vec<String> = Vec::new();
+    if packs_dir.join(VANILLA_PACK).is_dir() {
+        order.push(VANILLA_PACK.to_string());
+    }
+    order.extend(names.iter().rev().cloned());
+    let list = order.iter().map(|n| format!("\"{}\"", n.replace('"', "\\\""))).collect::<Vec<_>>().join(",");
     let options = game_dir.join("options.txt");
     let old = std::fs::read_to_string(&options).unwrap_or_default();
     let mut lines: Vec<String> = old.lines().filter(|l| !l.starts_with("resourcePacks:")).map(str::to_string).collect();

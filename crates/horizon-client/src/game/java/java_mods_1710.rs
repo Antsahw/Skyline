@@ -86,6 +86,206 @@ fn jars(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Old (1.7.10) names of vanilla textures whose files are named otherwise now: `items/` then `blocks/`.
+const OLD_ITEMS: &[(&str, &str)] = &[
+    ("apple_golden", "golden_apple"), ("beef_cooked", "cooked_beef"), ("beef_raw", "beef"), ("boat", "oak_boat"),
+    ("book_enchanted", "enchanted_book"), ("book_normal", "book"), ("book_writable", "writable_book"),
+    ("book_written", "written_book"), ("bow_standby", "bow"), ("bucket_empty", "bucket"), ("bucket_lava", "lava_bucket"),
+    ("bucket_milk", "milk_bucket"), ("bucket_water", "water_bucket"), ("carrot_golden", "golden_carrot"),
+    ("chicken_cooked", "cooked_chicken"), ("chicken_raw", "chicken"), ("door_iron", "iron_door"), ("door_wood", "oak_door"),
+    ("dye_powder_black", "ink_sac"), ("dye_powder_blue", "lapis_lazuli"), ("dye_powder_brown", "cocoa_beans"),
+    ("dye_powder_cyan", "cyan_dye"), ("dye_powder_gray", "gray_dye"), ("dye_powder_green", "green_dye"),
+    ("dye_powder_light_blue", "light_blue_dye"), ("dye_powder_lime", "lime_dye"), ("dye_powder_magenta", "magenta_dye"),
+    ("dye_powder_orange", "orange_dye"), ("dye_powder_pink", "pink_dye"), ("dye_powder_purple", "purple_dye"),
+    ("dye_powder_red", "red_dye"), ("dye_powder_silver", "light_gray_dye"), ("dye_powder_white", "bone_meal"),
+    ("dye_powder_yellow", "yellow_dye"), ("fireball", "fire_charge"), ("fireworks", "firework_rocket"),
+    ("fireworks_charge", "firework_star"), ("fish_clownfish_raw", "tropical_fish"), ("fish_cod_cooked", "cooked_cod"),
+    ("fish_cod_raw", "cod"), ("fish_pufferfish_raw", "pufferfish"), ("fish_salmon_cooked", "cooked_salmon"),
+    ("fish_salmon_raw", "salmon"), ("fishing_rod_uncast", "fishing_rod"), ("gold_axe", "golden_axe"),
+    ("gold_hoe", "golden_hoe"), ("gold_pickaxe", "golden_pickaxe"), ("gold_shovel", "golden_shovel"),
+    ("gold_sword", "golden_sword"), ("gold_helmet", "golden_helmet"), ("gold_chestplate", "golden_chestplate"),
+    ("gold_leggings", "golden_leggings"), ("gold_boots", "golden_boots"), ("gold_horse_armor", "golden_horse_armor"),
+    ("wood_axe", "wooden_axe"), ("wood_hoe", "wooden_hoe"), ("wood_pickaxe", "wooden_pickaxe"),
+    ("wood_shovel", "wooden_shovel"), ("wood_sword", "wooden_sword"), ("map_empty", "map"), ("map_filled", "filled_map"),
+    ("melon", "melon_slice"), ("melon_speckled", "glistering_melon_slice"), ("minecart_normal", "minecart"),
+    ("minecart_chest", "chest_minecart"), ("minecart_furnace", "furnace_minecart"), ("minecart_hopper", "hopper_minecart"),
+    ("minecart_tnt", "tnt_minecart"), ("minecart_command_block", "command_block_minecart"), ("netherbrick", "nether_brick"),
+    ("porkchop_cooked", "cooked_porkchop"), ("porkchop_raw", "porkchop"), ("potato_baked", "baked_potato"),
+    ("potato_poisonous", "poisonous_potato"), ("potion_bottle_drinkable", "potion"), ("potion_bottle_empty", "glass_bottle"),
+    ("potion_bottle_splash", "splash_potion"), ("redstone_dust", "redstone"), ("reeds", "sugar_cane"),
+    ("seeds_melon", "melon_seeds"), ("seeds_pumpkin", "pumpkin_seeds"), ("seeds_wheat", "wheat_seeds"), ("sign", "oak_sign"),
+    ("slimeball", "slime_ball"), ("spider_eye_fermented", "fermented_spider_eye"), ("record_13", "music_disc_13"),
+    ("record_cat", "music_disc_cat"), ("record_blocks", "music_disc_blocks"), ("record_chirp", "music_disc_chirp"),
+    ("record_far", "music_disc_far"), ("record_mall", "music_disc_mall"), ("record_mellohi", "music_disc_mellohi"),
+    ("record_stal", "music_disc_stal"), ("record_strad", "music_disc_strad"), ("record_ward", "music_disc_ward"),
+    ("record_11", "music_disc_11"), ("record_wait", "music_disc_wait"),
+];
+const OLD_BLOCKS: &[(&str, &str)] = &[
+    ("brick", "bricks"), ("nether_brick", "nether_bricks"), ("stonebrick", "stone_bricks"),
+    ("stonebrick_mossy", "mossy_stone_bricks"), ("stonebrick_cracked", "cracked_stone_bricks"),
+    ("stonebrick_carved", "chiseled_stone_bricks"), ("cobblestone_mossy", "mossy_cobblestone"), ("sandstone_normal", "sandstone"),
+    ("sandstone_carved", "chiseled_sandstone"), ("sandstone_smooth", "cut_sandstone"), ("grass_top", "grass_block_top"),
+    ("grass_side", "grass_block_side"), ("grass_side_overlay", "grass_block_side_overlay"), ("grass_side_snowed", "grass_block_snow"),
+    ("hardened_clay", "terracotta"), ("furnace_front_off", "furnace_front"), ("flower_rose", "poppy"),
+    ("flower_dandelion", "dandelion"), ("flower_blue_orchid", "blue_orchid"), ("flower_allium", "allium"),
+    ("flower_houstonia", "azure_bluet"), ("flower_tulip_red", "red_tulip"), ("flower_tulip_orange", "orange_tulip"),
+    ("flower_tulip_white", "white_tulip"), ("flower_tulip_pink", "pink_tulip"), ("flower_oxeye_daisy", "oxeye_daisy"),
+    ("mushroom_red", "red_mushroom"), ("mushroom_brown", "brown_mushroom"), ("tallgrass", "short_grass"),
+    ("deadbush", "dead_bush"), ("reeds", "sugar_cane"), ("pumpkin_face_off", "carved_pumpkin"),
+    ("pumpkin_face_on", "jack_o_lantern"), ("torch_on", "torch"), ("redstone_torch_on", "redstone_torch"),
+    ("redstone_torch_off", "redstone_torch_off"), ("rail_normal", "rail"), ("trapdoor", "oak_trapdoor"),
+    ("door_wood_upper", "oak_door_top"), ("door_wood_lower", "oak_door_bottom"), ("door_iron_upper", "iron_door_top"),
+    ("door_iron_lower", "iron_door_bottom"), ("waterlily", "lily_pad"), ("web", "cobweb"), ("mob_spawner", "spawner"),
+    ("noteblock", "note_block"), ("anvil_top_damaged_0", "anvil_top"), ("anvil_base", "anvil"),
+    ("stone_slab_side", "smooth_stone_slab_side"), ("stone_slab_top", "smooth_stone"), ("quartz_ore", "nether_quartz_ore"),
+    ("mycelium_side", "mycelium_side"), ("hay_block_side", "hay_block_side"), ("lapis_block", "lapis_block"),
+    ("melon_side", "melon_side"), ("cactus_side", "cactus_side"), ("planks_big_oak", "dark_oak_planks"),
+    ("log_big_oak", "dark_oak_log"), ("log_big_oak_top", "dark_oak_log_top"), ("leaves_big_oak", "dark_oak_leaves"),
+    ("leaves_big_oak_opaque", "dark_oak_leaves"), ("sapling_roofed_oak", "dark_oak_sapling"), ("wool_colored_silver", "light_gray_wool"),
+    ("hardened_clay_stained_silver", "light_gray_terracotta"), ("glass_silver", "light_gray_stained_glass"),
+];
+
+/// A PNG's size and RGBA pixels.
+fn rgba_of(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+    let mut decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).ok()?));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    buf.truncate(info.buffer_size());
+    if info.bit_depth != png::BitDepth::Eight {
+        return None;
+    }
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => buf,
+        png::ColorType::Rgb => buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => buf.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        _ => return None,
+    };
+    Some((info.width, info.height, rgba))
+}
+
+/// `resourcepacks/horizon-vanilla/` in their game's folder: the game's own vanilla textures under their 1.7.10 names
+/// (each as it is named now, and the renamed ones by [`OLD_ITEMS`]/[`OLD_BLOCKS`] and the wood/colour patterns; the
+/// clock's and compass's frames as the one strip each their game animates). Only square textures (or animated ones,
+/// with their `.mcmeta`), which their game takes.
+fn vanilla_pack(base: &Path, game_dir: &Path) {
+    let Some(textures) = [base.join("assets/minecraft/textures"), base.join("minecraft/textures"), base.join("textures")]
+        .into_iter()
+        .find(|p| p.join("item").is_dir())
+    else {
+        log::info!("1.7.10 mods: no vanilla textures under {} for their game", base.display());
+        return;
+    };
+    let pack = game_dir.join("resourcepacks").join(forge1710::VANILLA_PACK);
+    let out = pack.join("assets/minecraft/textures");
+    let _ = std::fs::remove_dir_all(&pack);
+    if std::fs::create_dir_all(out.join("items")).is_err() || std::fs::create_dir_all(out.join("blocks")).is_err() {
+        return;
+    }
+    let _ = std::fs::write(pack.join("pack.mcmeta"), "{\"pack\":{\"pack_format\":1,\"description\":\"Horizon's textures\"}}\n");
+    // A PNG's size from its header.
+    let size = |bytes: &[u8]| -> Option<(u32, u32)> {
+        let w = u32::from_be_bytes(bytes.get(16..20)?.try_into().ok()?);
+        let h = u32::from_be_bytes(bytes.get(20..24)?.try_into().ok()?);
+        Some((w, h))
+    };
+    let mut copied = 0usize;
+    let mut copy = |from_dir: &str, new: &str, to_dir: &str, old: &str| {
+        let from = textures.join(from_dir).join(format!("{new}.png"));
+        let Ok(bytes) = std::fs::read(&from) else { return };
+        let meta = std::fs::read(from.with_extension("png.mcmeta")).ok();
+        let Some((w, h)) = size(&bytes) else { return };
+        if w != h && meta.is_none() {
+            return;
+        }
+        let to = out.join(to_dir).join(format!("{old}.png"));
+        if std::fs::write(&to, &bytes).is_ok() {
+            copied += 1;
+            if let Some(meta) = meta {
+                let _ = std::fs::write(to.with_extension("png.mcmeta"), meta);
+            }
+        }
+    };
+    let names = |dir: &str| -> Vec<String> {
+        std::fs::read_dir(textures.join(dir))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok()?.strip_suffix(".png").map(str::to_string))
+            .collect()
+    };
+    for name in names("item") {
+        copy("item", &name, "items", &name);
+    }
+    for name in names("block") {
+        copy("block", &name, "blocks", &name);
+    }
+    for (old, new) in OLD_ITEMS {
+        copy("item", new, "items", old);
+    }
+    for (old, new) in OLD_BLOCKS {
+        copy("block", new, "blocks", old);
+    }
+    // Wood and colour names, by pattern.
+    for wood in ["oak", "spruce", "birch", "jungle", "acacia"] {
+        for (old, new) in [
+            (format!("planks_{wood}"), format!("{wood}_planks")),
+            (format!("log_{wood}"), format!("{wood}_log")),
+            (format!("log_{wood}_top"), format!("{wood}_log_top")),
+            (format!("leaves_{wood}"), format!("{wood}_leaves")),
+            (format!("leaves_{wood}_opaque"), format!("{wood}_leaves")),
+            (format!("sapling_{wood}"), format!("{wood}_sapling")),
+        ] {
+            copy("block", &new, "blocks", &old);
+        }
+    }
+    for colour in [
+        "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "cyan", "purple", "blue", "brown", "green",
+        "red", "black",
+    ] {
+        copy("block", &format!("{colour}_wool"), "blocks", &format!("wool_colored_{colour}"));
+        copy("block", &format!("{colour}_terracotta"), "blocks", &format!("hardened_clay_stained_{colour}"));
+        copy("block", &format!("{colour}_stained_glass"), "blocks", &format!("glass_{colour}"));
+    }
+    // The clock and the compass: their frames, one strip.
+    for (name, frames) in [("clock", 64u32), ("compass", 32)] {
+        let mut strip: Vec<u8> = Vec::new();
+        let mut side = 0;
+        for i in 0..frames {
+            let Some((w, h, rgba)) = rgba_of(&textures.join("item").join(format!("{name}_{i:02}.png"))) else {
+                strip.clear();
+                break;
+            };
+            if w != h || (side != 0 && w != side) {
+                strip.clear();
+                break;
+            }
+            side = w;
+            strip.extend_from_slice(&rgba);
+        }
+        if side == 0 || strip.is_empty() {
+            continue;
+        }
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, side, side * frames);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let Ok(mut writer) = encoder.write_header() else { continue };
+            if writer.write_image_data(&strip).is_err() {
+                continue;
+            }
+        }
+        let to = out.join("items").join(format!("{name}.png"));
+        if std::fs::write(&to, &png).is_ok() {
+            let _ = std::fs::write(to.with_extension("png.mcmeta"), "{\"animation\":{}}\n");
+        }
+    }
+    log::info!("1.7.10 mods: {copied} of the game's own textures for their game");
+}
+
 /// The content mods made from the jars in `mods-java-1.7.10/`: read back from the cache when the
 /// jars are the ones they were made from, else made now with a Forge 1.7.10 that is stopped after.
 /// Empty when there are no jars or the 1.7.10 install is missing.
@@ -113,6 +313,9 @@ fn make_content(_base: &Path) -> Vec<PathBuf> {
         return Vec::new();
     }
     let home = super::mods::horizon_cache().join("java-1710");
+    // Their game draws Horizon's own textures for the vanilla items and blocks (its screens show them as Horizon does),
+    // under the player's 1.7.10 resource packs.
+    vanilla_pack(_base, &home.join("game"));
     let config = move || forge1710::Forge1710 {
         java: forge1710::find_java(),
         install: forge1710::default_install(),
