@@ -147,12 +147,52 @@ final class World1710 {
         return sightDim;
     }
 
+    /** Where the screens' player was last put (x, y, z, dim), and a journey its own code took it on since ("dim|x|y|z"). */
+    private static volatile double[] viewerPlaced;
+    private static volatile String travel = "";
+
+    /** The screens' player was put at its place: what moves it from there now is its own code (LOTR's fast travel). */
+    static void viewerPlaced(Object viewer) {
+        try {
+            viewerPlaced = new double[] {((Number) Content1710.field(viewer, "field_70165_t")).doubleValue(), ((Number) Content1710.field(viewer, "field_70163_u")).doubleValue(),
+                ((Number) Content1710.field(viewer, "field_70161_v")).doubleValue(), ((Number) Content1710.field(viewer, "field_71093_bK")).intValue()};
+        } catch (Throwable t) {
+            viewerPlaced = null;
+        }
+    }
+
+    /** A journey of the screens' player's (a map's fast travel, a waypoint): Horizon's player is to make it. */
+    private static void watchViewer() {
+        Object v = Gui1710.viewer;
+        double[] at = viewerPlaced;
+        if (v == null || at == null) return;
+        try {
+            double x = ((Number) Content1710.field(v, "field_70165_t")).doubleValue();
+            double y = ((Number) Content1710.field(v, "field_70163_u")).doubleValue();
+            double z = ((Number) Content1710.field(v, "field_70161_v")).doubleValue();
+            int dim = ((Number) Content1710.field(v, "field_71093_bK")).intValue();
+            if (dim != (int) at[3] || Math.abs(x - at[0]) + Math.abs(z - at[2]) > 32) {
+                travel = dim + "|" + x + "|" + y + "|" + z;
+                viewerPlaced(v);
+            }
+        } catch (Throwable t) {
+            // as it was
+        }
+    }
+
+    static String travel() {
+        String t = travel;
+        travel = "";
+        return t;
+    }
+
     private static boolean nearPlayer(int dim, int x, int z) {
         return dim == sightDim && Math.abs((x >> 4) - sightX) <= 12 && Math.abs((z >> 4) - sightZ) <= 12;
     }
 
     /** Where the player is (each tick), for `nearPlayer`. */
     private static void sight() {
+        watchViewer();
         Object p = player;
         if (p == null) return;
         try {
@@ -372,6 +412,7 @@ final class World1710 {
             if (net != null && (dim != now || Math.abs(vx - x) + Math.abs(vy - y) + Math.abs(vz - z) > 1.0)) {
                 Content1710.named(net.getClass(), "func_147364_a", double.class, double.class, double.class, float.class, float.class).invoke(net, x, y, z, 0f, 0f);
             }
+            viewerPlaced = new double[] {x, y, z, dim};
             return null;
         });
     }

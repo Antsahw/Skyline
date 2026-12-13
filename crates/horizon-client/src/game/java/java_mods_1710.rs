@@ -332,6 +332,10 @@ impl super::Game<'_> {
 
     fn tick_java1710_turn(&mut self) {
         use horizon_jvm_remote::wire::Value::I32;
+        let travel = TRAVEL.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(command) = travel {
+            self.run_command_quietly(&command);
+        }
         // A chunk is being made: the next one waits for this turn (their mobs, their items) to have its go.
         let mut got = RUNTIME.try_lock().ok();
         if got.is_none() {
@@ -460,6 +464,28 @@ impl super::Game<'_> {
         // Their world's player where Horizon's is: their mobs go for it, and the sounds near it are heard.
         if self.world.game_time % 5 == 2 {
             self.java1710_player(runtime);
+        }
+        // A journey their code took the player on from one of its screens (LOTR's map's fast travel): Horizon's player
+        // makes it, into the dimension too.
+        let went = if self.world.game_time % 10 == 4 { runtime.call_with("travel", &[]).unwrap_or_default() } else { String::new() };
+        let parts: Vec<&str> = went.split('|').collect();
+        if let [d, x, y, z] = parts[..]
+            && let (Ok(d), Ok(x), Ok(y), Ok(z)) = (d.parse::<i32>(), x.parse::<f64>(), y.parse::<f64>(), z.parse::<f64>())
+        {
+            let command = if d == self.java1710_dimension() {
+                format!("tp @s {x} {y} {z}")
+            } else if let Some((level, _)) = dimensions().into_iter().find(|(_, id)| *id == d) {
+                format!("execute in {level} run tp @s {x} {y} {z}")
+            } else if d == 0 {
+                format!("execute in minecraft:overworld run tp @s {x} {y} {z}")
+            } else {
+                String::new()
+            };
+            if !command.is_empty() {
+                note(&format!("their fast travel took the player to {went}: {command}"));
+                // Made at the next turn's start, without the runtime held (the new place's chunks come from it).
+                *TRAVEL.lock().unwrap_or_else(|e| e.into_inner()) = Some(command);
+            }
         }
         // What their code said to the player (a probe's reading, a trader's words): the game's chat.
         if self.world.game_time % 5 == 1
@@ -2291,6 +2317,9 @@ impl super::Game<'_> {
         }
     }
 }
+
+/// A journey their code took the player on (a fast travel), as the command that makes it here.
+static TRAVEL: Mutex<Option<String>> = Mutex::new(None);
 
 /// A block's own screen is open (the player's items lent to the mods' client until it closes).
 static BLOCK_GUI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
