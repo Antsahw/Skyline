@@ -1860,6 +1860,15 @@ impl super::Game<'_> {
                     // The player's own items go into the runtime's player first: the container's
                     // player slots show them.
                     self.java1710_sync_in(runtime);
+                    // The block's own screen, as the mod draws it (LOTR's barrel, its ovens and tables), from the mods'
+                    // client; the container drawn here as plain slots only when that client has no screen for it.
+                    let _ = runtime.call_with("closeContainer", &[]);
+                    let own = runtime.call_with("guiBlock", &[x.clone(), y.clone(), z.clone(), I32(face)]).unwrap_or_default();
+                    if own.split(',').next().is_some_and(|w| w.parse::<i32>().is_ok()) && self.java1710_show_gui(&own) {
+                        BLOCK_GUI.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return Some(true);
+                    }
+                    let _ = runtime.call_with("use", &[x.clone(), y.clone(), z.clone(), I32(face)]);
                     let container = runtime.call_with("container", &[]).unwrap_or(container);
                     self.java1710_show(&container);
                 }
@@ -2126,6 +2135,12 @@ impl super::Game<'_> {
             "close" => {
                 CLIENT_GUI.store(false, std::sync::atomic::Ordering::Relaxed);
                 let _ = runtime.call("guiClose");
+                // A block's screen lent the player's items to the mods' client: they come back.
+                if BLOCK_GUI.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    self.java1710_sync_out(runtime);
+                }
+                drop(guard);
+                self.java1710_frame_out(serde_json::json!({"window": super::java_screen::CLIENT_WINDOW, "close": true}).to_string().as_bytes());
                 return;
             }
             "press" | "release" | "move" => {
@@ -2189,10 +2204,12 @@ impl super::Game<'_> {
         };
         let bottom = list.iter().filter_map(|s| s.get(1)?.as_i64()).max().unwrap_or(0) as i32;
         let height = bottom + 16 + 8;
-        let (left, top) = ((gw - PANEL_W) / 2, (gh - height) / 2);
+        // As wide as its slots (a mod's screen can be wider than a chest's).
+        let width = (list.iter().filter_map(|s| s.get(0)?.as_i64()).max().unwrap_or(0) as i32 + 16 + 8).max(PANEL_W);
+        let (left, top) = ((gw - width) / 2, (gh - height) / 2);
         let mut ops = vec![
-            json!({"op": "fill", "x0": left - 1, "y0": top - 1, "x1": left + PANEL_W + 1, "y1": top + height + 1, "color": 0xFF000000u32 as i64}),
-            json!({"op": "fill", "x0": left, "y0": top, "x1": left + PANEL_W, "y1": top + height, "color": 0xFFC6C6C6u32 as i64}),
+            json!({"op": "fill", "x0": left - 1, "y0": top - 1, "x1": left + width + 1, "y1": top + height + 1, "color": 0xFF000000u32 as i64}),
+            json!({"op": "fill", "x0": left, "y0": top, "x1": left + width, "y1": top + height, "color": 0xFFC6C6C6u32 as i64}),
         ];
         let mut slots = Vec::new();
         let mut items = Vec::new();
@@ -2244,6 +2261,8 @@ impl super::Game<'_> {
                 self.java1710_sync_out(runtime);
                 *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 let _ = runtime.call_with("closeContainer", &[]);
+                drop(guard);
+                self.java1710_frame_out(serde_json::json!({"window": super::java_screen::CLIENT_WINDOW, "close": true}).to_string().as_bytes());
             }
             "press" => {
                 let at = |key: &str| input.get(key).and_then(serde_json::Value::as_i64).unwrap_or(-1000) as i32;
@@ -2272,6 +2291,9 @@ impl super::Game<'_> {
         }
     }
 }
+
+/// A block's own screen is open (the player's items lent to the mods' client until it closes).
+static BLOCK_GUI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The native beds set where the runtime has a bed of theirs, as set.
 static NATIVE_BEDS: Mutex<Vec<([i32; 3], BlockStateId)>> = Mutex::new(Vec::new());

@@ -78,6 +78,11 @@ final class World1710 {
     }
 
     /** The level the player is in (Middle-earth's, say): where the mobs a click is meant for stand. */
+    /** The runtime's player (Horizon's player's stand-in). */
+    static Object playerObject() {
+        return player;
+    }
+
     static Object playerLevel() throws Exception {
         return player != null ? Content1710.field(player, "field_70170_p") : world;
     }
@@ -337,7 +342,13 @@ final class World1710 {
         onServer(() -> {
             // It only looks: nothing there hurts it (a zombie by the place would kill it).
             Object caps = Content1710.field(viewer, "field_71075_bZ");
-            if (caps != null) Content1710.setField(caps, "field_75102_a", true);
+            if (caps != null) {
+                Content1710.setField(caps, "field_75102_a", true);
+                // It stays where it is put (it would fall from the block it uses and the screen close as it went).
+                Content1710.setField(caps, "field_75101_c", true);
+                Content1710.setField(caps, "field_75100_b", true);
+                Content1710.named(type("net.minecraft.entity.player.EntityPlayer"), "func_71016_p").invoke(viewer);
+            }
             int dim = ((Number) Content1710.field(player, "field_71093_bK")).intValue();
             int now = ((Number) Content1710.field(viewer, "field_71093_bK")).intValue();
             if (dim != now) {
@@ -354,7 +365,11 @@ final class World1710 {
             double y = ((Number) Content1710.field(player, "field_70163_u")).doubleValue();
             double z = ((Number) Content1710.field(player, "field_70161_v")).doubleValue();
             Object net = Content1710.field(viewer, "field_71135_a");
-            if (net != null) {
+            double vx = ((Number) Content1710.field(viewer, "field_70165_t")).doubleValue();
+            double vy = ((Number) Content1710.field(viewer, "field_70163_u")).doubleValue();
+            double vz = ((Number) Content1710.field(viewer, "field_70161_v")).doubleValue();
+            // Moved only when it is not there already (a teleport waits for the client to say it arrived).
+            if (net != null && (dim != now || Math.abs(vx - x) + Math.abs(vy - y) + Math.abs(vz - z) > 1.0)) {
                 Content1710.named(net.getClass(), "func_147364_a", double.class, double.class, double.class, float.class, float.class).invoke(net, x, y, z, 0f, 0f);
             }
             return null;

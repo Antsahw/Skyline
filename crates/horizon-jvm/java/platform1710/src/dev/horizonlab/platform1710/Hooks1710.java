@@ -74,6 +74,20 @@ public final class Hooks1710 {
         World1710.said(player, component);
     }
 
+    public static void putStacks(Object container, Object[] stacks) {
+        try {
+            java.util.List<?> slots = (java.util.List<?>) Content1710.field(container, "field_75151_b");
+            java.lang.reflect.Method put = null;
+            for (int i = 0; i < Math.min(stacks.length, slots.size()); i++) {
+                Object slot = slots.get(i);
+                if (put == null) put = Content1710.named(slot.getClass(), "func_75215_d", World1710.type("net.minecraft.item.ItemStack"));
+                put.invoke(slot, stacks[i]);
+            }
+        } catch (Throwable t) {
+            System.err.println("[horizon] window items not put: " + t);
+        }
+    }
+
     public static boolean capturing() {
         return capturing;
     }

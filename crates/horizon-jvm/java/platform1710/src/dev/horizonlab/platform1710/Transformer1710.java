@@ -34,6 +34,7 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             if ("net.minecraft.client.audio.SoundManager".equals(transformedName)) return silent(bytes);
             if ("net.minecraft.world.WorldServer".equals(transformedName)) return worldServer(bytes);
             if ("net.minecraft.entity.player.EntityPlayerMP".equals(transformedName)) return playerChat(bytes);
+            if ("net.minecraft.inventory.Container".equals(transformedName)) return container(bytes);
             if ("net.minecraft.client.renderer.texture.TextureManager".equals(transformedName)) return textureManager(bytes);
         } catch (Throwable t) {
             System.err.println("[horizon1710] " + transformedName + " left as it is: " + t);
@@ -79,6 +80,23 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             head.add(new InsnNode(Opcodes.ICONST_0));
             head.add(new InsnNode(Opcodes.IRETURN));
             head.add(go);
+            m.instructions.insert(head);
+        }
+        return write(node);
+    }
+
+    /** `Container.putStacksInSlots`: a window's items for a window of fewer slots (a packet of the screen just closed, for
+     *  the one now open) fill what fits ({@link Hooks1710#putStacks}), not crash the client. */
+    private static byte[] container(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (!m.name.equals("func_75131_a") || !m.desc.equals("([Lnet/minecraft/item/ItemStack;)V")) continue;
+            InsnList head = new InsnList();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "putStacks", "(Ljava/lang/Object;[Ljava/lang/Object;)V", false));
+            head.add(new InsnNode(Opcodes.RETURN));
             m.instructions.insert(head);
         }
         return write(node);

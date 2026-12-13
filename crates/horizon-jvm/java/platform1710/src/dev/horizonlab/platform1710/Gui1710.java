@@ -22,11 +22,31 @@ final class Gui1710 {
     private static volatile int frames;
     private static boolean registered;
 
+    /**
+     * The client reads what the server sends only through `Minecraft.myNetworkManager` (its tick processes that one's
+     * packets): when it is gone (a world let go of) while the client's player is still connected, it is that player's
+     * connection again, or no window the server opens (a chest's) would ever reach its screen.
+     */
+    private static void keepConnection() {
+        try {
+            Class<?> game = World1710.type("net.minecraft.client.Minecraft");
+            Object mc = Content1710.named(game, "func_71410_x").invoke(null);
+            if (Content1710.field(mc, "field_71453_ak") != null) return;
+            Object me = Content1710.field(mc, "field_71439_g");
+            Object queue = me == null ? null : Content1710.field(me, "field_71174_a");
+            Object nm = queue == null ? null : Content1710.field(queue, "field_147302_e");
+            if (nm != null) Content1710.setField(mc, "field_71453_ak", nm);
+        } catch (Throwable t) {
+            // as it is
+        }
+    }
+
     /** The render thread's hook: queued work before a frame, the frame read after it. */
     public static final class Frames {
         @SubscribeEvent
         public void render(TickEvent.RenderTickEvent event) {
             if (event.phase == TickEvent.Phase.START) {
+                keepConnection();
                 for (Runnable task; (task = TASKS.poll()) != null; ) {
                     try {
                         task.run();
@@ -87,6 +107,19 @@ final class Gui1710 {
             pixels.position((h - 1 - y) * w * 4);
             pixels.get(rows, y * w * 4, w * 4);
         }
+        // Drawn over nothing (the client has no world drawn behind its screen): what a screen drew half see-through (LOTR's
+        // map) has its colour darkened by the empty background and its alpha below one. Such a pixel is its own colour,
+        // whole; only a dark veil (a screen's dimmed background) stays see-through, over Horizon's world.
+        for (int i = 0; i < rows.length; i += 4) {
+            int a = rows[i + 3] & 0xFF;
+            if (a == 0 || a == 255) continue;
+            int r = rows[i] & 0xFF, g = rows[i + 1] & 0xFF, b = rows[i + 2] & 0xFF;
+            if (r + g + b < 24) continue;
+            rows[i] = (byte) Math.min(255, r * 255 / a);
+            rows[i + 1] = (byte) Math.min(255, g * 255 / a);
+            rows[i + 2] = (byte) Math.min(255, b * 255 / a);
+            rows[i + 3] = (byte) 255;
+        }
         // The window's gui scale (a click's place in the screen's own units), and the pixels as they are.
         Class<?> resolution = World1710.type("net.minecraft.client.gui.ScaledResolution");
         Object sr = resolution.getConstructor(World1710.type("net.minecraft.client.Minecraft"), int.class, int.class).newInstance(game, w, h);
@@ -108,8 +141,11 @@ final class Gui1710 {
                 Object mc = Content1710.named(mcClass, "func_71410_x").invoke(null);
                 Content1710.named(mcClass, "func_147108_a", World1710.type("net.minecraft.client.gui.GuiScreen")).invoke(mc, (Object) null);
                 Content1710.named(mcClass, "func_71403_a", World1710.type("net.minecraft.client.multiplayer.WorldClient")).invoke(mc, (Object) null);
-                // Without a player no mouse turns it (the frame's look would).
+                // Without a player no mouse turns it (the frame's look would), and a menu is up: the game's tick reads the
+                // player's input only with no screen open.
                 Content1710.setField(mc, "field_71415_G", false);
+                Object menu = World1710.type("net.minecraft.client.gui.GuiMainMenu").getDeclaredConstructor().newInstance();
+                Content1710.named(mcClass, "func_147108_a", World1710.type("net.minecraft.client.gui.GuiScreen")).invoke(mc, menu);
             } catch (Throwable t) {
                 System.err.println("[horizon] gui leave: " + t);
             } finally {
@@ -244,6 +280,63 @@ final class Gui1710 {
         });
     }
 
+    /** A block's screen is open on the client for Horizon's player (its inventory lent to the client's player). */
+    private static volatile boolean blockScreen;
+
+    /** The items of one player's inventory (its 36 slots) put into the other's, as copies. */
+    private static void lendInventory(Object from, Object to) throws Exception {
+        Object a = Content1710.field(Content1710.field(from, "field_71071_by"), "field_70462_a");
+        Object b = Content1710.field(Content1710.field(to, "field_71071_by"), "field_70462_a");
+        if (!(a instanceof Object[] src) || !(b instanceof Object[] dst)) return;
+        Method copy = Content1710.named(World1710.type("net.minecraft.item.ItemStack"), "func_77946_l");
+        for (int i = 0; i < Math.min(src.length, dst.length); i++) dst[i] = src[i] == null ? null : copy.invoke(src[i]);
+    }
+
+    /**
+     * The block's own screen (LOTR's barrel, oven, crafting tables: the mod's GUI as it draws it), opened by the client's
+     * player for Horizon's: it stands where Horizon's player is, in its world, with its inventory, and uses the block. The
+     * first frame, or "" when no screen opened.
+     */
+    static String openBlock(int x, int y, int z, int side) throws Exception {
+        // The worlds run while the screen opens (the client's player is let in, and told of the window, on their ticks).
+        Hooks1710.joining = true;
+        try {
+            return openBlockNow(x, y, z, side);
+        } finally {
+            Hooks1710.joining = false;
+        }
+    }
+
+    private static String openBlockNow(int x, int y, int z, int side) throws Exception {
+        join();
+        if (viewer == null) return "";
+        if (!screen().isEmpty()) close();
+        World1710.follow(viewer);
+        // The client gets the chunk (and the block's tile entity) where its player now stands before the screen opens.
+        Thread.sleep(800);
+        Object owner = World1710.playerObject();
+        World1710.onServer(() -> {
+            lendInventory(owner, viewer);
+            Object level = Content1710.field(viewer, "field_70170_p");
+            Class<?> w = World1710.type("net.minecraft.world.World");
+            Object block = Content1710.named(w, "func_147439_a", int.class, int.class, int.class).invoke(level, x, y, z);
+            Class<?> entityPlayer = World1710.type("net.minecraft.entity.player.EntityPlayer");
+            Object saved = World1710.takePlayer(viewer);
+            try {
+                Content1710.named(block.getClass(), "func_149727_a", w, int.class, int.class, int.class, entityPlayer, int.class, float.class, float.class, float.class)
+                        .invoke(block, level, x, y, z, viewer, side, 0.5f, 0.5f, 0.5f);
+            } finally {
+                World1710.takePlayer(saved);
+            }
+            return null;
+        });
+        String opened = awaitScreen(5000);
+        System.err.println("[horizon] gui block " + x + "," + y + "," + z + ": client screen '" + opened + "', server " + World1710.onServer(() -> Content1710.field(viewer, "field_71070_bA")) + " at " + World1710.onServer(() -> Content1710.field(viewer, "field_70165_t") + "," + Content1710.field(viewer, "field_70163_u") + "," + Content1710.field(viewer, "field_70161_v") + " dim " + Content1710.field(viewer, "field_71093_bK")));
+        if (opened.isEmpty()) return "";
+        blockScreen = true;
+        return capture();
+    }
+
     /** The client's player uses block (x, y, z); the screen that opens, or "". */
     static String useBlock(int x, int y, int z, int side) throws Exception {
         join();
@@ -278,14 +371,45 @@ final class Gui1710 {
     /** The screen is closed (the player's container with it). */
     static String close() throws Exception {
         register();
-        TASKS.add(() -> {
-            try {
-                Class<?> game = World1710.type("net.minecraft.client.Minecraft");
-                Object mc = Content1710.named(game, "func_71410_x").invoke(null);
+        if (blockScreen) {
+            blockScreen = false;
+            // Only the client's screen goes; the server's window stays until the next one opens over it (a close told
+            // back and forth here lost the client every window after). The inventory goes back to Horizon's player.
+            Object owner = World1710.playerObject();
+            String done = closeScreenOnly();
+            World1710.onServer(() -> {
+                lendInventory(viewer, owner);
+                return null;
+            });
+            return done;
+        }
+        return closeNow();
+    }
+
+    private static String closeScreenOnly() throws Exception {
+        onRender(() -> {
+            Class<?> game = World1710.type("net.minecraft.client.Minecraft");
+            Object mc = Content1710.named(game, "func_71410_x").invoke(null);
+            Content1710.named(game, "func_147108_a", World1710.type("net.minecraft.client.gui.GuiScreen")).invoke(mc, (Object) null);
+            return null;
+        });
+        return "";
+    }
+
+    private static String closeNow() throws Exception {
+        // Done before the next screen is opened (a close left queued would shut that one as the client got to it).
+        // The client's player closes it as the Esc key does (`closeScreen`): the server hears it from the client, so no
+        // close comes back from the server later to shut the next screen.
+        onRender(() -> {
+            Class<?> game = World1710.type("net.minecraft.client.Minecraft");
+            Object mc = Content1710.named(game, "func_71410_x").invoke(null);
+            Object me = Content1710.field(mc, "field_71439_g");
+            if (me != null) {
+                Content1710.named(World1710.type("net.minecraft.entity.player.EntityPlayer"), "func_71053_j").invoke(me);
+            } else {
                 Content1710.named(game, "func_147108_a", World1710.type("net.minecraft.client.gui.GuiScreen")).invoke(mc, (Object) null);
-            } catch (Throwable t) {
-                System.err.println("[horizon] gui close: " + t);
             }
+            return null;
         });
         return "";
     }
