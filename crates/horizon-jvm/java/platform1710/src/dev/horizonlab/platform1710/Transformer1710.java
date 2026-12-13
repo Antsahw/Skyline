@@ -32,6 +32,7 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             if ("net.minecraft.client.renderer.Tessellator".equals(transformedName)) return tessellator(bytes);
             if ("net.minecraft.client.renderer.culling.Frustrum".equals(transformedName)) return frustum(bytes);
             if ("net.minecraft.client.audio.SoundManager".equals(transformedName)) return silent(bytes);
+            if ("net.minecraft.world.WorldServer".equals(transformedName)) return worldServer(bytes);
             if ("net.minecraft.client.renderer.texture.TextureManager".equals(transformedName)) return textureManager(bytes);
         } catch (Throwable t) {
             System.err.println("[horizon1710] " + transformedName + " left as it is: " + t);
@@ -76,6 +77,25 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             head.add(new JumpInsnNode(Opcodes.IFEQ, go));
             head.add(new InsnNode(Opcodes.ICONST_0));
             head.add(new InsnNode(Opcodes.IRETURN));
+            head.add(go);
+            m.instructions.insert(head);
+        }
+        return write(node);
+    }
+
+    /** `WorldServer.tick` and `updateEntities`: a world Horizon is not in (or none while its game does not tick) stands
+     *  still ({@link Hooks1710#idle}). */
+    private static byte[] worldServer(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (!(m.name.equals("func_72835_b") || m.name.equals("func_72939_s")) || !m.desc.equals("()V")) continue;
+            InsnList head = new InsnList();
+            LabelNode go = new LabelNode();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "idle", "(Ljava/lang/Object;)Z", false));
+            head.add(new JumpInsnNode(Opcodes.IFEQ, go));
+            head.add(new InsnNode(Opcodes.RETURN));
             head.add(go);
             m.instructions.insert(head);
         }

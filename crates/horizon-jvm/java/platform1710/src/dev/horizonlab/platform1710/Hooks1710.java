@@ -38,6 +38,37 @@ public final class Hooks1710 {
     }
 
     /** Whether a model is being read now (the frustum lets everything through then). */
+    /** When Horizon last ticked the runtime (its game's tick or the player's place): 0 before it ever did. */
+    static volatile long horizonTick;
+    private static final java.util.Map<Object, Integer> DIMS = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    /**
+     * A world of the server that does not run this tick (`WorldServer.tick` and `updateEntities` return at once): every
+     * world while Horizon's game is not ticking (paused, a menu, loading), and every world but the one the player is in
+     * (Middle-earth's while there: the overworld's mobs neither move nor hurt anyone, as Horizon has no one there).
+     */
+    /** The screens' client is joining: every world runs (its login and first chunks wait on them). */
+    static volatile boolean joining;
+
+    public static boolean idle(Object world) {
+        if (joining) return false;
+        long last = horizonTick;
+        if (last == 0) return false;
+        if (System.nanoTime() - last > 1_500_000_000L) return true;
+        int sight = World1710.sightDim();
+        if (sight == Integer.MIN_VALUE) return false;
+        Integer dim = DIMS.get(world);
+        if (dim == null) {
+            try {
+                dim = ((Number) Content1710.field(Content1710.field(world, "field_73011_w"), "field_76574_g")).intValue();
+            } catch (Throwable t) {
+                return false;
+            }
+            DIMS.put(world, dim);
+        }
+        return dim != sight;
+    }
+
     public static boolean capturing() {
         return capturing;
     }

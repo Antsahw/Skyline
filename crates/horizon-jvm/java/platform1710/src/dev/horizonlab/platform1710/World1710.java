@@ -138,6 +138,10 @@ final class World1710 {
      */
     private static volatile int sightDim = Integer.MIN_VALUE, sightX, sightZ;
 
+    static int sightDim() {
+        return sightDim;
+    }
+
     private static boolean nearPlayer(int dim, int x, int z) {
         return dim == sightDim && Math.abs((x >> 4) - sightX) <= 12 && Math.abs((z >> 4) - sightZ) <= 12;
     }
@@ -150,6 +154,14 @@ final class World1710 {
             sightX = (int) Math.floor(((Number) Content1710.field(p, "field_70165_t")).doubleValue()) >> 4;
             sightZ = (int) Math.floor(((Number) Content1710.field(p, "field_70161_v")).doubleValue()) >> 4;
             sightDim = ((Number) Content1710.field(p, "field_71093_bK")).intValue();
+            // The runtime's own overworld is a flat stand-in: a monster of its own there (a flat world's slime) is no one's.
+            if (sightDim == 0 && world != null && serverTicks % 20 == 0) {
+                Class<?> monster = type("net.minecraft.entity.monster.IMob");
+                Method dead = Content1710.named(type("net.minecraft.entity.Entity"), "func_70106_y");
+                for (Object e : new ArrayList<>((List<?>) Content1710.field(world, "field_72996_f"))) {
+                    if (monster.isInstance(e) && e.getClass().getName().startsWith("net.minecraft.")) dead.invoke(e);
+                }
+            }
         } catch (Throwable t) {
             // as it was
         }

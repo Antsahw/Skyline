@@ -127,6 +127,15 @@ final class Gui1710 {
     static synchronized String join() throws Exception {
         register();
         if (viewer != null) return "joined";
+        Hooks1710.joining = true;
+        try {
+            return joinNow();
+        } finally {
+            Hooks1710.joining = false;
+        }
+    }
+
+    private static String joinNow() throws Exception {
         Class<?> mcClass = World1710.type("net.minecraft.client.Minecraft");
         Object mc = Content1710.named(mcClass, "func_71410_x").invoke(null);
         Object server = World1710.serverObject();
