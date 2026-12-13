@@ -2045,8 +2045,10 @@ impl super::Game<'_> {
                 None => runtime.call_with("setSlot", &[I32(slot as i32), Str(String::new()), I32(0), I32(0)]),
             };
             if call.as_deref() == Ok("false") {
-                // The runtime has no such item: it stays Horizon's.
+                // The runtime has no such item: it stays Horizon's, and the runtime's slot is emptied (what it held
+                // before would show, and come back as the player's).
                 synced[slot] = false;
+                let _ = runtime.call_with("setSlot", &[I32(slot as i32), Str(String::new()), I32(0), I32(0)]);
             }
         }
         *SYNCED.lock().unwrap_or_else(|e| e.into_inner()) = synced;
@@ -2368,6 +2370,8 @@ static PLATES: std::sync::LazyLock<Mutex<HashMap<(i32, [i32; 3]), (u32, horizon_
 
 /// Whether a screen of the 1.7.10 client (LOTR's menu, map) is the one shown.
 static CLIENT_GUI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The connection whose player has the mods' screen open (`java1710_frame_out`).
+static SCREEN_CONN: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
 /// The window's size and gui scale (`java1710_note_window`), and its GUI's (in GUI units, as its input comes).
 static WINDOW: std::sync::Mutex<Option<(i32, i32, i32)>> = std::sync::Mutex::new(None);
 static WINDOW_GUI: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
@@ -3308,7 +3312,13 @@ impl super::Game<'_> {
     /// player's game (`lan_acting`: the window's player is a connection of the game's own server too), it goes to that
     /// game on the screens' channel, as the other bridges' do.
     fn java1710_frame_out(&mut self, data: &[u8]) {
-        if let Some(conn) = self.lan_acting
+        // The connection the screen is shown on: the one this game acts for now, else the one it was opened for (a
+        // frame sent from the game's own turn, as it changes, or as it closes).
+        if let Some(conn) = self.lan_acting {
+            *SCREEN_CONN.lock().unwrap_or_else(|e| e.into_inner()) = Some(conn);
+        }
+        let conn = self.lan_acting.or_else(|| self.lan.as_ref().and(*SCREEN_CONN.lock().unwrap_or_else(|e| e.into_inner())));
+        if let Some(conn) = conn
             && let Some(host) = self.lan.as_mut()
         {
             host.hub.send_to(
