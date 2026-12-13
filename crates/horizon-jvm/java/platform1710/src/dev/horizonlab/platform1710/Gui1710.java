@@ -47,6 +47,8 @@ final class Gui1710 {
         public void render(TickEvent.RenderTickEvent event) {
             if (event.phase == TickEvent.Phase.START) {
                 keepConnection();
+                // Nothing behind the screen (the client draws no world): the frame starts see-through each time.
+                clear(0f);
                 for (Runnable task; (task = TASKS.poll()) != null; ) {
                     try {
                         task.run();
@@ -94,38 +96,70 @@ final class Gui1710 {
         return task.get(3, java.util.concurrent.TimeUnit.SECONDS);
     }
 
-    /** `w,h,base64(zlib(RGBA, top row first))` of the window's last frame. */
-    private static String read() throws Exception {
-        Object game = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
-        int w = ((Number) Content1710.field(game, "field_71443_c")).intValue();
-        int h = ((Number) Content1710.field(game, "field_71440_d")).intValue();
+    private static void clear(float white) {
+        try {
+            org.lwjgl.opengl.GL11.glClearColor(white, white, white, 0f);
+            org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT | org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT);
+        } catch (Throwable t) {
+            // as it is
+        }
+    }
+
+    private static byte[] pixels(int w, int h) {
         ByteBuffer pixels = org.lwjgl.BufferUtils.createByteBuffer(w * h * 4);
-        org.lwjgl.opengl.GL11.glReadBuffer(org.lwjgl.opengl.GL11.GL_BACK);
         org.lwjgl.opengl.GL11.glReadPixels(0, 0, w, h, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, pixels);
         byte[] rows = new byte[w * h * 4];
         for (int y = 0; y < h; y++) {
             pixels.position((h - 1 - y) * w * 4);
             pixels.get(rows, y * w * 4, w * 4);
         }
-        // Drawn over nothing (the client has no world drawn behind its screen): what a screen drew half see-through (LOTR's
-        // map) has its colour darkened by the empty background and its alpha below one. Such a pixel is its own colour,
-        // whole; only a dark veil (a screen's dimmed background) stays see-through, over Horizon's world.
-        for (int i = 0; i < rows.length; i += 4) {
-            int a = rows[i + 3] & 0xFF;
-            if (a == 0 || a == 255) continue;
-            int r = rows[i] & 0xFF, g = rows[i + 1] & 0xFF, b = rows[i + 2] & 0xFF;
-            if (r + g + b < 24) continue;
-            // Blended over the empty background, the colour is the pixel's times its alpha, and the alpha is kept
-            // squared (src_alpha blending of the alpha too): the colour is had back by the alpha's square root.
-            double k = Math.sqrt(a / 255.0);
-            rows[i] = (byte) Math.min(255, (int) (r / k));
-            rows[i + 1] = (byte) Math.min(255, (int) (g / k));
-            rows[i + 2] = (byte) Math.min(255, (int) (b / k));
-            rows[i + 3] = (byte) 255;
+        return rows;
+    }
+
+    /** `w,h,scale,base64(RGBA, top row first)` of the window's last frame. */
+    private static String read() throws Exception {
+        Class<?> mcType = World1710.type("net.minecraft.client.Minecraft");
+        Object game = Content1710.named(mcType, "func_71410_x").invoke(null);
+        int w = ((Number) Content1710.field(game, "field_71443_c")).intValue();
+        int h = ((Number) Content1710.field(game, "field_71440_d")).intValue();
+        byte[] rows = pixels(w, h);
+        // The same screen drawn again over white: how much of the background shows through a pixel is its alpha, and
+        // its colour over black, made whole by that, its own colour (however the screen blended its layers).
+        Object screen = Content1710.field(game, "field_71462_r");
+        byte[] white = null;
+        if (screen != null && System.getenv("HORIZON_1710_RAW_FRAME") == null) {
+            try {
+                Class<?> resolution = World1710.type("net.minecraft.client.gui.ScaledResolution");
+                Object sr = resolution.getConstructor(mcType, int.class, int.class).newInstance(game, w, h);
+                int sw = ((Number) Content1710.named(resolution, "func_78326_a").invoke(sr)).intValue();
+                int sh = ((Number) Content1710.named(resolution, "func_78328_b").invoke(sr)).intValue();
+                int mx = org.lwjgl.input.Mouse.getX() * sw / w, my = sh - org.lwjgl.input.Mouse.getY() * sh / h - 1;
+                Object timer = Content1710.field(game, "field_71428_T");
+                float partial = timer == null ? 0f : ((Number) Content1710.field(timer, "field_74281_c")).floatValue();
+                clear(1f);
+                Object renderer = Content1710.field(game, "field_71460_t");
+                Content1710.named(renderer.getClass(), "func_78478_c").invoke(renderer);
+                Content1710.named(World1710.type("net.minecraft.client.gui.GuiScreen"), "func_73863_a", int.class, int.class, float.class)
+                        .invoke(screen, mx, my, partial);
+                white = pixels(w, h);
+            } catch (Throwable t) {
+                white = null;
+            }
+        }
+        for (int i = 0; white != null && i < rows.length; i += 4) {
+            int through = 0;
+            for (int c = 0; c < 3; c++) through += Math.max(0, (white[i + c] & 0xFF) - (rows[i + c] & 0xFF));
+            int a = 255 - through / 3;
+            if (a <= 0) {
+                rows[i] = rows[i + 1] = rows[i + 2] = rows[i + 3] = 0;
+                continue;
+            }
+            for (int c = 0; c < 3; c++) rows[i + c] = (byte) Math.min(255, (rows[i + c] & 0xFF) * 255 / a);
+            rows[i + 3] = (byte) a;
         }
         // The window's gui scale (a click's place in the screen's own units), and the pixels as they are.
         Class<?> resolution = World1710.type("net.minecraft.client.gui.ScaledResolution");
-        Object sr = resolution.getConstructor(World1710.type("net.minecraft.client.Minecraft"), int.class, int.class).newInstance(game, w, h);
+        Object sr = resolution.getConstructor(mcType, int.class, int.class).newInstance(game, w, h);
         int scale = ((Number) Content1710.named(resolution, "func_78325_e").invoke(sr)).intValue();
         return w + "," + h + "," + scale + "," + Base64.getEncoder().encodeToString(rows);
     }
@@ -497,7 +531,24 @@ final class Gui1710 {
                 } catch (Throwable t) {
                     // the window keeps its own
                 }
+                // A hidden window's cursor moves only when the system says so (never): the place the screen reads
+                // (`Mouse.getX/getY`, from the bottom: a screen dragged by it, LOTR's map) is set as well.
+                try {
+                    Class<?> mouse = Class.forName("org.lwjglx.input.Mouse");
+                    for (String[] f : new String[][] {{"x", "latestX"}, {"y", "latestY"}}) {
+                        int v = f[0].equals("x") ? (int) (fx * w) : h - 1 - (int) (fy * h);
+                        for (String name : f) {
+                            java.lang.reflect.Field field = mouse.getDeclaredField(name);
+                            field.setAccessible(true);
+                            field.setInt(null, v);
+                        }
+                    }
+                } catch (Throwable t) {
+                    // another window's kind
+                }
                 Class<?> gs = World1710.type("net.minecraft.client.gui.GuiScreen");
+                if (kind.equals("press")) Hooks1710.buttons |= 1 << button;
+                if (kind.equals("release")) Hooks1710.buttons &= ~(1 << button);
                 switch (kind) {
                     case "press" -> Content1710.named(gs, "func_73864_a", int.class, int.class, int.class).invoke(screen, gx, gy, button);
                     case "release" -> Content1710.named(gs, "func_146286_b", int.class, int.class, int.class).invoke(screen, gx, gy, button);

@@ -35,6 +35,13 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             if ("net.minecraft.world.WorldServer".equals(transformedName)) return worldServer(bytes);
             if ("net.minecraft.entity.player.EntityPlayerMP".equals(transformedName)) return playerChat(bytes);
             if ("net.minecraft.inventory.Container".equals(transformedName)) return container(bytes);
+            if ("net.minecraft.client.renderer.EntityRenderer".equals(transformedName)) return skip(bytes, "func_78471_a", "(FJ)V", null);
+            if ("net.minecraft.client.gui.GuiIngame".equals(transformedName)
+                    || "net.minecraftforge.client.GuiIngameForge".equals(transformedName)) return skip(bytes, "func_73830_a", "(FZII)V", "overlay");
+            if (transformedName != null && !transformedName.startsWith("org.lwjgl") && !transformedName.startsWith("dev.horizonlab")
+                    && new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1).contains("isButtonDown")) {
+                return mouseButtons(bytes);
+            }
             if ("net.minecraft.client.renderer.texture.TextureManager".equals(transformedName)) return textureManager(bytes);
         } catch (Throwable t) {
             System.err.println("[horizon1710] " + transformedName + " left as it is: " + t);
@@ -80,6 +87,40 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             head.add(new InsnNode(Opcodes.ICONST_0));
             head.add(new InsnNode(Opcodes.IRETURN));
             head.add(go);
+            m.instructions.insert(head);
+        }
+        return write(node);
+    }
+
+    /** `Mouse.isButtonDown` asked by a screen (LOTR's map, dragged): the button Horizon's player holds on the screen
+     *  ({@link Hooks1710#mouseDown}), the window here having no mouse of its own. */
+    private static byte[] mouseButtons(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        boolean changed = false;
+        for (MethodNode m : node.methods) {
+            for (org.objectweb.asm.tree.AbstractInsnNode insn : m.instructions.toArray()) {
+                if (insn instanceof MethodInsnNode call && call.getOpcode() == Opcodes.INVOKESTATIC && call.name.equals("isButtonDown")
+                        && call.desc.equals("(I)Z") && (call.owner.equals("org/lwjgl/input/Mouse") || call.owner.equals("org/lwjglx/input/Mouse"))) {
+                    call.owner = HOOKS;
+                    call.name = "mouseDown";
+                    changed = true;
+                }
+            }
+        }
+        return changed ? write(node) : bytes;
+    }
+
+    /** A method that returns at once: the hidden client draws no world (`EntityRenderer.renderWorld`) and no HUD
+     *  (`GuiIngame.renderGameOverlay`): its frames are the mods' screens alone, over Horizon's own world. */
+    private static byte[] skip(byte[] bytes, String name, String desc, String instead) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (!m.name.equals(name) || !m.desc.equals(desc)) continue;
+            InsnList head = new InsnList();
+            if (instead != null) head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, instead, "()V", false));
+            head.add(new InsnNode(Opcodes.RETURN));
             m.instructions.insert(head);
         }
         return write(node);

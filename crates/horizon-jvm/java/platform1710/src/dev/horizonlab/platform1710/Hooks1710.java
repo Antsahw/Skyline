@@ -88,6 +88,24 @@ public final class Hooks1710 {
         }
     }
 
+    /** In place of the HUD (not drawn by the hidden client): the screen's 2D view it would have set up. */
+    public static void overlay() {
+        try {
+            Object mc = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+            Object renderer = Content1710.field(mc, "field_71460_t");
+            Content1710.named(renderer.getClass(), "func_78478_c").invoke(renderer);
+        } catch (Throwable t) {
+            // as it is
+        }
+    }
+
+    /** The mouse buttons Horizon's player holds on a mods' screen (bit per button). */
+    static volatile int buttons;
+
+    public static boolean mouseDown(int button) {
+        return button >= 0 && button < 8 && (buttons & (1 << button)) != 0;
+    }
+
     public static boolean capturing() {
         return capturing;
     }
