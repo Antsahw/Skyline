@@ -2181,7 +2181,6 @@ fn native_mob(name: &str) -> Option<&'static str> {
         "WitherBoss" => "minecraft:wither",
         "Giant" => "minecraft:giant",
         // LOTR's animals that this game has.
-        "lotr.Camel" => "minecraft:camel",
         "lotr.Rabbit" => "minecraft:rabbit",
         _ => return None,
     })
