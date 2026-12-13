@@ -514,12 +514,15 @@ Today a mod's mob is a Horizon stand-in copied from a zombie: no AI, invisible, 
 
 1. **Own body in Horizon's content format (done, `horizon-mod-package` + `mod_content/entity_sounds.rs`).** A living `horizon/entity_type` may set `width`, `height`, `eye_height`, `category` and `fire_immune`. These are written into its `entity-types.json` row in place of the template's, so the hitbox, eyes, spawn caps and fire are the mob's own. The format is generic, not bridge-specific.
 2. **The exporter reads each mob's body (done, FORMAT 48).** `Content1710.bodies()` makes one of each mod mob without a world and reads its width, height, eye height, max health, armour, category (IMob → monster, water mob, ambient, else creature) and fire immunity. `content1710.rs` writes these into the type, with `minecraft:max_health` and `minecraft:armor`. A mob that can't be made without a world keeps the zombie's body.
-3. **Events instead of guesses (next).**
-   - The runtime reports hurt (source, amount), death, sounds (name, volume, pitch) and size changes (babies, mounts) per entity.
-   - Horizon plays the hurt flash and knockback, the death animation, the drops (already `FELL`) and the sounds at the stand-in.
-   - The stand-in has no gravity of its own and isn't saved (the runtime's save keeps the mob).
-4. **Interaction.** A hit goes to the runtime's `attack` (exists). A right click goes to the runtime's interact, whose screens come through Phase 55's streaming. Damage the runtime's mobs deal to the runtime player is dealt to Horizon's player.
-5. **Spawning.** Natural spawning stays the runtime's (LOTR's biome rules). Eggs and `/summon` make the runtime's mob. Eggs get the mob's own colours (LOTR's egg info).
+3. **Health, death, hits and sounds from the runtime (done, client side not compiled).**
+   - The stand-in is invulnerable to Horizon's damage. A player's melee hit goes straight to the runtime (`java1710_hit` → `attack`), with the runtime player's weapon.
+   - Its health is the runtime mob's (health bars show it). It flashes red when the runtime's health drops.
+   - At 0 health it falls as a dying mob does, with nothing of Horizon's dropped: it is put in `died`, so `mob_died` never runs for it. The runtime's drops come via `FELL`.
+   - Its size is the runtime's every update (`size_answer`). It has no gravity of its own.
+   - The vanilla sounds the mods' mobs make (`game.neutral.hurt`, `random.bow` …) play under their names now; the mods' own sounds already did.
+   - Left: projectiles and other Horizon damage don't reach the mods' mobs yet.
+4. **Right click (done).** `guiEntity`: the viewer (the hidden client's player) clicks the mob, holding the lent inventory. A screen it opens (trades, quests, hiring) streams as a block's. A click without a screen returns the items as the click left them (`-`, then `sync_out`). Without the viewer it falls back to the runtime player's `interact`. Damage dealt to the runtime player already reaches Horizon's player (Phase 36).
+5. **Spawning (next).** Natural spawning stays the runtime's (LOTR's biome rules). Eggs and `/summon` make the runtime's mob. Eggs get the mob's own colours (LOTR's egg info).
 
 ## Working on this bridge (handoff)
 
