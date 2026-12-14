@@ -1057,6 +1057,7 @@ impl super::Game<'_> {
         let mut dying: Vec<u32> = Vec::new();
         let mut hurts: Vec<(i32, f32, bool, bool)> = Vec::new();
         let mut names: Vec<(i32, String)> = Vec::new();
+        let mut leads: Vec<(i32, String)> = Vec::new();
         for entry in list.split(';').filter(|e| !e.is_empty()) {
             let f: Vec<&str> = entry.split(',').collect();
             if f.len() < 10 {
@@ -1223,6 +1224,20 @@ impl super::Game<'_> {
                         dying.push(mine);
                     }
                     SHOWN_HEALTH.lock().unwrap_or_else(|e| e.into_inner()).insert(mine, m.health.max(0.0));
+                    // Its lead here (the player's, or a fence's knot) is its lead there: their mob follows it there.
+                    static LEASHED: std::sync::LazyLock<Mutex<HashMap<u32, String>>> = std::sync::LazyLock::new(Default::default);
+                    let lead = match m.extra.leash {
+                        Some(horizon_client::mobs::leash::Holder::Player) => "p".to_string(),
+                        Some(horizon_client::mobs::leash::Holder::Knot([x, y, z])) => format!("k,{x},{y},{z}"),
+                        _ => String::new(),
+                    };
+                    {
+                        let mut leashed = LEASHED.lock().unwrap_or_else(|e| e.into_inner());
+                        if leashed.get(&mine).map_or(!lead.is_empty(), |was| *was != lead) {
+                            leashed.insert(mine, lead.clone());
+                            leads.push((id, lead));
+                        }
+                    }
                     // A name given it here (a name tag) is its name there too (kept, shown as their game shows names).
                     static NAMED: std::sync::LazyLock<Mutex<HashMap<u32, String>>> = std::sync::LazyLock::new(Default::default);
                     if let Some(name) = m.custom_name.clone() {
@@ -1253,6 +1268,9 @@ impl super::Game<'_> {
                     }
                 }
             }
+        }
+        for (id, lead) in leads {
+            let _ = runtime.call_with("leash", &[I32(id), horizon_jvm_remote::wire::Value::Str(lead)]);
         }
         for (id, name) in names {
             let _ = runtime.call_with("name", &[I32(id), horizon_jvm_remote::wire::Value::Str(name)]);

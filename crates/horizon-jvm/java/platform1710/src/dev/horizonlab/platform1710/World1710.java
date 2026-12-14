@@ -1851,6 +1851,42 @@ final class World1710 {
         });
     }
 
+    /** Entity `id`'s lead: "p" the player holds it, "k,x,y,z" a fence's knot there, "" none (let go, nothing dropped). */
+    static String leash(int id, String lead) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(playerLevel(), id);
+            Class<?> living = type("net.minecraft.entity.EntityLiving");
+            if (e == null || !living.isInstance(e)) return "";
+            Class<?> entity = type("net.minecraft.entity.Entity");
+            Object holder = null;
+            if (lead.equals("p")) {
+                holder = player;
+            } else if (lead.startsWith("k,")) {
+                String[] p = lead.split(",");
+                int x = Integer.parseInt(p[1]), y = Integer.parseInt(p[2]), z = Integer.parseInt(p[3]);
+                Class<?> knot = type("net.minecraft.entity.EntityLeashKnot");
+                Object level = playerLevel();
+                holder = Content1710.named(knot, "func_110130_b", type("net.minecraft.world.World"), int.class, int.class, int.class).invoke(null, level, x, y, z);
+                if (holder == null) {
+                    holder = Content1710.named(knot, "func_110129_a", type("net.minecraft.world.World"), int.class, int.class, int.class).invoke(null, level, x, y, z);
+                }
+            }
+            if (holder != null) {
+                Content1710.named(living, "func_110162_b", entity, boolean.class).invoke(e, holder, true);
+            } else {
+                // `clearLeashed(sendPacket, dropLead)`: the lead is Horizon's item, none drops there.
+                for (Method m : living.getDeclaredMethods()) {
+                    if (m.getName().equals("func_110160_a") && m.getParameterTypes().length == 2 && m.getParameterTypes()[0] == boolean.class) {
+                        m.setAccessible(true);
+                        m.invoke(e, true, false);
+                    }
+                }
+            }
+            return "true";
+        });
+    }
+
     /** Entity `id`'s name (a name tag's): set, and it stays (not despawned, as a named mob). */
     static String name(int id, String name) throws Exception {
         init();
