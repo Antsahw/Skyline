@@ -1299,6 +1299,13 @@ final class World1710 {
                     out.append(',').append(String.format(java.util.Locale.ROOT, "%.2f", v == null ? 0.6 : ((Number) v).doubleValue()));
                 }
                 out.append(',').append(living.isInstance(e) ? 1 : 0);
+                // Its body's and head's turn (`renderYawOffset`, `rotationYawHead`: the body turns slowly after the head).
+                if (living.isInstance(e)) {
+                    for (String f : new String[] {"field_70761_aq", "field_70759_as"}) {
+                        Object v = Content1710.field(e, f);
+                        out.append(',').append(String.format(java.util.Locale.ROOT, "%.2f", v == null ? 0.0 : ((Number) v).doubleValue()));
+                    }
+                }
                 out.append(';');
             }
             return out.toString();

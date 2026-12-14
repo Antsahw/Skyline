@@ -43,11 +43,9 @@ static GENERATED: Mutex<Option<std::collections::HashSet<(i32, i32)>>> = Mutex::
 /// kept in the world folder's `horizon_1710_tiles.txt` and given back when the block is put in the
 /// runtime again.
 static TILES: Mutex<Option<HashMap<[i32; 3], String>>> = Mutex::new(None);
-/// Positions where the runtime has a stone standing in for one of Horizon's solid blocks (so its mobs stand on the ground).
 /// The runtime's vanilla creatures already made Horizon's own (by their ids there).
 static NATIVE: std::sync::LazyLock<Mutex<std::collections::HashSet<i32>>> = std::sync::LazyLock::new(Default::default);
-/// Where the runtime put each of their mobs (by stand-in id): the stand-in is there by the next tick.
-static MOB_TARGET: std::sync::LazyLock<Mutex<HashMap<u32, horizon_core::geometry::Vec3>>> = std::sync::LazyLock::new(Default::default);
+/// Positions where the runtime has a stone standing in for one of Horizon's solid blocks (so its mobs stand on the ground).
 static GROUND: std::sync::LazyLock<Mutex<std::collections::HashSet<[i32; 3]>>> = std::sync::LazyLock::new(Default::default);
 /// The runtime's mob id to the Horizon mob standing in for it.
 /// A mob's own model: its texture (the name it was stored under as an image) and its quads, `x, y, z, u, v, nx, ny, nz`
@@ -802,18 +800,11 @@ impl super::Game<'_> {
         if self.world.game_time % 100 == 37 {
             self.java1710_spawn(runtime);
         }
-        // Their mobs.
+        // Their mobs: where they are every tick (as a mob of Horizon's moves, the players' games smoothing it between).
         if self.world.game_time % 2 == 0 {
             self.java1710_summoned(runtime);
-            self.java1710_mobs(runtime, link);
-        } else {
-            for (id, at) in std::mem::take(&mut *MOB_TARGET.lock().unwrap_or_else(|e| e.into_inner())) {
-                if let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) {
-                    m.previous = m.position;
-                    m.position = at;
-                }
-            }
         }
+        self.java1710_mobs(runtime, link);
         // In a level of their own dimensions (Middle-earth), what their code changed there since Horizon had the chunk.
         if self.world.game_time % 5 == 4 {
             self.java1710_changes(runtime, link);
@@ -1165,20 +1156,15 @@ impl super::Game<'_> {
             }
             let mut hurt = false;
             if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mine) {
-                // The runtime's answer comes every second tick: half the way now, the rest on the tick between (smooth walking).
+                // Where the runtime's mob is this tick.
                 m.previous = m.position;
-                let far = (m.position.x - at.x).abs() + (m.position.z - at.z).abs() > 4.0;
-                if far || m.previous == at {
-                    m.position = at;
-                } else {
-                    m.position = Vec3::new((m.position.x + at.x) / 2.0, (m.position.y + at.y) / 2.0, (m.position.z + at.z) / 2.0);
-                    MOB_TARGET.lock().unwrap_or_else(|e| e.into_inner()).insert(mine, at);
-                }
+                m.position = at;
                 m.velocity = Vec3::new(0.0, 0.0, 0.0);
+                // Its look: the head where it looks, the body following as theirs does (`renderYawOffset`).
                 let yaw = v[3] as f32;
                 m.yaw = yaw;
-                m.body_yaw = yaw;
-                m.head_yaw = yaw;
+                m.body_yaw = v.get(9).map_or(yaw, |b| *b as f32);
+                m.head_yaw = v.get(10).map_or(yaw, |h| *h as f32);
                 m.head_pitch = v[4] as f32;
                 m.no_gravity = true;
                 m.fire_ticks = 0;
