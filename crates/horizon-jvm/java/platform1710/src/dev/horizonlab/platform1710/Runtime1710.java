@@ -168,6 +168,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.spawn((String) args[0], d(args, 1), d(args, 2), d(args, 3))};
             case "interact":
                 return new Object[] {World1710.interact(i(args, 0))};
+            case "ghosts":
+                return new Object[] {World1710.ghosts(String.valueOf(args[0]))};
             case "leash":
                 return new Object[] {World1710.leash(i(args, 0), String.valueOf(args[1]))};
             case "name":

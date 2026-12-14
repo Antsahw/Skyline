@@ -117,6 +117,19 @@ final class Gui1710 {
             event.setCanceled(true);
         }
 
+        /** A ghost of Horizon's mobs (`World1710.ghosts`) attacked by one of theirs: Horizon's mob takes it. */
+        @SubscribeEvent
+        public void attacked(net.minecraftforge.event.entity.living.LivingAttackEvent event) {
+            try {
+                Object source = event.source;
+                Object attacker = Content1710.named(World1710.type("net.minecraft.util.DamageSource"), "func_76346_g").invoke(source);
+                if (World1710.ghostAttacked(event.entityLiving, attacker, event.ammount)) event.setCanceled(true);
+                else if (World1710.GHOST_SET.contains(event.entityLiving)) event.setCanceled(true);
+            } catch (Throwable t) {
+                // as it was
+            }
+        }
+
         /** A dead mob's drops are Horizon's (`World1710.drops`). */
         @SubscribeEvent
         public void died(net.minecraftforge.event.entity.living.LivingDropsEvent event) {

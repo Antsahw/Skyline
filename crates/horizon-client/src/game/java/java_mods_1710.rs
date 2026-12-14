@@ -1767,6 +1767,9 @@ impl super::Game<'_> {
         };
         // The level Horizon's player is in, as the runtime's dimension (none for a level the runtime has not).
         let dim = self.java1710_dimension();
+        if dim != i32::MIN && self.world.game_time % 4 == 0 {
+            self.java1710_ghosts(runtime, [x, y, z]);
+        }
         if let Ok(answer) = runtime.call_with("player", &[F64(x), F64(y), F64(z), F64(f64::from(yaw)), F64(f64::from(pitch)), I32(dim)]) {
             let f: Vec<&str> = answer.split('|').collect();
             if let Some(Ok(damage)) = f.first().map(|d| d.parse::<f32>())
@@ -2648,6 +2651,43 @@ impl super::Game<'_> {
         self.java1710_show_gui(&frame);
     }
 
+    /// Horizon's own mobs near the player as ghosts in their world (`World1710.ghosts`): their mobs see them and
+    /// attack them; what they did comes back as hits on Horizon's mobs.
+    fn java1710_ghosts(&mut self, runtime: &mut forge1710::Runtime1710, at: [f64; 3]) {
+        use horizon_jvm_remote::wire::Value::Str;
+        use std::fmt::Write;
+        let proxies: std::collections::HashSet<u32> = PROXIES.lock().unwrap_or_else(|e| e.into_inner()).values().copied().collect();
+        let mut spec = String::new();
+        for m in &self.mobs {
+            if m.removed || !m.alive() || proxies.contains(&m.id) || (m.position.x - at[0]).abs() > 48.0 || (m.position.z - at[2]).abs() > 48.0 {
+                continue;
+            }
+            let Some(name) = runtime_vanilla_name(&m.kind.id) else {
+                continue;
+            };
+            let _ = write!(spec, "{},{},{:.3},{:.3},{:.3},{:.1},{:.1};", m.id, name, m.position.x, m.position.y, m.position.z, m.yaw, m.health);
+        }
+        let Ok(hurts) = runtime.call_with("ghosts", &[Str(spec)]) else {
+            return;
+        };
+        for entry in hurts.split(';').filter(|e| !e.is_empty()) {
+            let f: Vec<&str> = entry.split(',').collect();
+            let [id, amount, x, y, z] = f[..] else {
+                continue;
+            };
+            let (Ok(id), Ok(amount), Ok(x), Ok(y), Ok(z)) = (id.parse::<u32>(), amount.parse::<f32>(), x.parse::<f64>(), y.parse::<f64>(), z.parse::<f64>()) else {
+                continue;
+            };
+            let damage = horizon_client::mobs::Damage {
+                kind: horizon_client::mobs::DamageKind::MobAttack,
+                attacker: None,
+                from: Some([x, y, z]),
+                attacker_species: None,
+            };
+            self.command_damage_mob(id, amount, damage);
+        }
+    }
+
     /// Every player riding stand-in `mob` gets off it (their mount threw their player off there).
     fn java1710_off_mount(&mut self, mob: u32) {
         if self.riding == Some(mob) {
@@ -2803,6 +2843,40 @@ static PLATES: std::sync::LazyLock<Mutex<HashMap<(i32, [i32; 3]), (u32, horizon_
 static CLIENT_GUI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The health last shown on each of the stand-ins of their living mobs (Horizon's own damage to one is what it lost since).
 static SHOWN_HEALTH: std::sync::LazyLock<Mutex<HashMap<u32, f32>>> = std::sync::LazyLock::new(Default::default);
+/// A Horizon mob's vanilla kind as their game names it (`EntityList`), for its ghost there.
+fn runtime_vanilla_name(kind: &str) -> Option<&'static str> {
+    Some(match kind.strip_prefix("minecraft:")? {
+        "cow" => "Cow",
+        "pig" => "Pig",
+        "sheep" => "Sheep",
+        "chicken" => "Chicken",
+        "wolf" => "Wolf",
+        "horse" => "EntityHorse",
+        "villager" => "Villager",
+        "zombie" => "Zombie",
+        "zombie_villager" => "Zombie",
+        "skeleton" => "Skeleton",
+        "creeper" => "Creeper",
+        "spider" => "Spider",
+        "cave_spider" => "CaveSpider",
+        "enderman" => "Enderman",
+        "slime" => "Slime",
+        "witch" => "Witch",
+        "iron_golem" => "VillagerGolem",
+        "snow_golem" => "SnowMan",
+        "ocelot" | "cat" => "Ozelot",
+        "squid" => "Squid",
+        "bat" => "Bat",
+        "mooshroom" => "MushroomCow",
+        "zombified_piglin" => "PigZombie",
+        "blaze" => "Blaze",
+        "ghast" => "Ghast",
+        "magma_cube" => "LavaSlime",
+        "silverfish" => "Silverfish",
+        _ => return None,
+    })
+}
+
 /// The mob of theirs their player rides (its runtime id) and its stand-in here.
 static RIDDEN: Mutex<Option<(i32, u32)>> = Mutex::new(None);
 /// The connection whose player has the mods' screen open (`java1710_frame_out`).

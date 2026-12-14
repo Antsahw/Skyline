@@ -204,7 +204,7 @@ final class World1710 {
                 Class<?> monster = type("net.minecraft.entity.monster.IMob");
                 Method dead = Content1710.named(type("net.minecraft.entity.Entity"), "func_70106_y");
                 for (Object e : new ArrayList<>((List<?>) Content1710.field(world, "field_72996_f"))) {
-                    if (monster.isInstance(e) && e.getClass().getName().startsWith("net.minecraft.")) dead.invoke(e);
+                    if (monster.isInstance(e) && e.getClass().getName().startsWith("net.minecraft.") && !GHOST_SET.contains(e)) dead.invoke(e);
                 }
             }
         } catch (Throwable t) {
@@ -1273,7 +1273,7 @@ final class World1710 {
             double pz = player != null ? ((Number) Content1710.field(player, "field_70161_v")).doubleValue() : 0;
             for (Object e : new ArrayList<>(all)) {
                 // Every entity of the mods' world but players and loose items and orbs (Horizon has its own).
-                if (players.isInstance(e) || items.isInstance(e) || orbs.isInstance(e)) continue;
+                if (players.isInstance(e) || items.isInstance(e) || orbs.isInstance(e) || GHOST_SET.contains(e)) continue;
                 // Only those near the player: Horizon shows no farther, and hundreds of far ones made every turn slow.
                 if (player != null && (Math.abs(((Number) Content1710.field(e, "field_70165_t")).doubleValue() - px) > 96
                         || Math.abs(((Number) Content1710.field(e, "field_70161_v")).doubleValue() - pz) > 96)) continue;
@@ -1849,6 +1849,100 @@ final class World1710 {
             if (e == null) return "false";
             return String.valueOf(Content1710.named(type("net.minecraft.entity.player.EntityPlayer"), "func_70998_m", entity).invoke(player, e));
         });
+    }
+
+    /** Horizon's own mobs near the player, there as ghosts (by Horizon's id): their world's mobs see them (an orc
+     *  attacks a Horizon villager, a wolf of theirs a Horizon sheep), and what they do to one is told back. */
+    static final Map<Integer, Object> GHOSTS = new HashMap<>();
+    static final java.util.Set<Object> GHOST_SET = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    static final List<String> GHOST_HURTS = new ArrayList<>();
+
+    /** The ghosts as `hid,name,x,y,z,yaw,health;` lists them (made, moved, or gone); the hits they took since, as
+     *  `hid,amount,x,y,z;` (where the hitter stood). */
+    static String ghosts(String spec) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object level = playerLevel();
+            Class<?> entity = type("net.minecraft.entity.Entity");
+            Class<?> living = type("net.minecraft.entity.EntityLiving");
+            java.util.Set<Integer> listed = new java.util.HashSet<>();
+            for (String entry : spec.split(";")) {
+                String[] f = entry.split(",");
+                if (f.length < 7 || level == null) continue;
+                int hid = Integer.parseInt(f[0]);
+                double x = Double.parseDouble(f[2]), y = Double.parseDouble(f[3]), z = Double.parseDouble(f[4]);
+                float yaw = Float.parseFloat(f[5]), health = Float.parseFloat(f[6]);
+                listed.add(hid);
+                Object g = GHOSTS.get(hid);
+                if (g != null && (Boolean.TRUE.equals(Content1710.field(g, "field_70128_L")) || Content1710.field(g, "field_70170_p") != level)) {
+                    Content1710.named(entity, "func_70106_y").invoke(g);
+                    GHOST_SET.remove(g);
+                    GHOSTS.remove(hid);
+                    g = null;
+                }
+                if (g == null) {
+                    g = Content1710.named(type("net.minecraft.entity.EntityList"), "func_75620_a", String.class, type("net.minecraft.world.World"))
+                            .invoke(null, f[1], level);
+                    if (g == null || !living.isInstance(g)) continue;
+                    // No ways of its own: Horizon's mob is the one that moves; this one only is where it is.
+                    for (String tasks : new String[] {"field_70714_bg", "field_70715_bh"}) {
+                        Object t = Content1710.field(g, tasks);
+                        Object entries = t == null ? null : Content1710.field(t, "field_75782_a");
+                        if (entries instanceof List<?> l) l.clear();
+                    }
+                    try {
+                        Content1710.named(living, "func_110163_bv").invoke(g);
+                    } catch (Throwable t) {
+                        // despawns as its kind does
+                    }
+                    Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class).invoke(g, x, y, z, yaw, 0f);
+                    GHOST_SET.add(g);
+                    GHOSTS.put(hid, g);
+                    Content1710.named(type("net.minecraft.world.World"), "func_72838_d", entity).invoke(level, g);
+                }
+                Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class).invoke(g, x, y, z, yaw, 0f);
+                setField(g, "field_70159_w", 0.0);
+                setField(g, "field_70181_x", 0.0);
+                setField(g, "field_70179_y", 0.0);
+                try {
+                    Content1710.named(type("net.minecraft.entity.EntityLivingBase"), "func_70606_j", float.class).invoke(g, Math.max(0.5f, health));
+                } catch (Throwable t) {
+                    // its own health
+                }
+            }
+            for (java.util.Iterator<Map.Entry<Integer, Object>> it = GHOSTS.entrySet().iterator(); it.hasNext(); ) {
+                Map.Entry<Integer, Object> e = it.next();
+                if (!listed.contains(e.getKey())) {
+                    Content1710.named(entity, "func_70106_y").invoke(e.getValue());
+                    GHOST_SET.remove(e.getValue());
+                    it.remove();
+                }
+            }
+            String hurts;
+            synchronized (GHOST_HURTS) {
+                hurts = String.join(";", GHOST_HURTS);
+                GHOST_HURTS.clear();
+            }
+            return hurts;
+        });
+    }
+
+    /** A ghost is attacked by an entity of their world: told to Horizon's mob, and not taken by the ghost. */
+    static boolean ghostAttacked(Object ghost, Object attacker, float amount) {
+        if (!GHOST_SET.contains(ghost) || attacker == null) return false;
+        for (Map.Entry<Integer, Object> e : GHOSTS.entrySet()) {
+            if (e.getValue() != ghost) continue;
+            try {
+                String at = String.format(java.util.Locale.ROOT, "%.2f,%.2f,%.2f", ((Number) Content1710.field(attacker, "field_70165_t")).doubleValue(),
+                        ((Number) Content1710.field(attacker, "field_70163_u")).doubleValue(), ((Number) Content1710.field(attacker, "field_70161_v")).doubleValue());
+                synchronized (GHOST_HURTS) {
+                    GHOST_HURTS.add(e.getKey() + "," + amount + "," + at);
+                }
+            } catch (Throwable t) {
+                // not told
+            }
+        }
+        return true;
     }
 
     /** Entity `id`'s lead: "p" the player holds it, "k,x,y,z" a fence's knot there, "" none (let go, nothing dropped). */
