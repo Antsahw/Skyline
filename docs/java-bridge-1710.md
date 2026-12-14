@@ -527,7 +527,7 @@ Today a mod's mob is a Horizon stand-in copied from a zombie: no AI, invisible, 
 7. **Riding (done, not compiled).** A click that mounts the viewer instead mounts their player (`ride`), and the acting player rides the stand-in (`start_riding`; its seat is the type's `passenger_attachments`, from `getMountedYOffset`, FORMAT 52). Each turn the rider's keys and look (`m.rider`) go to their player (`steer`: `moveForward`, `moveStrafing`, yaw, a horse's jump), whose mount moves there; the stand-in follows it. Sneaking off here is `unride` there; thrown off there is off here (`java1710_off_mount`). Their player isn't moved to Horizon's while it rides.
 8. **Name tags (done).** A stand-in's custom name goes to their mob (`name`), which then stays.
 9. **Leads (done).** A stand-in's lead (the player's, a fence knot's) is their mob's (`leash`).
-10. **Left:** their mobs don't see Horizon's own mobs (an orc won't attack a Horizon cow: their world holds only theirs).
+10. **Horizon's mobs in their world (done, not compiled).** Horizon's own vanilla mobs within 48 blocks are ghosts there (`ghosts`, every 4 ticks: made by their `EntityList` name, no AI tasks, moved to Horizon's, not listed back, never hurt). An attack by one of their entities on a ghost is cancelled there and dealt to Horizon's mob (`command_damage_mob`, `MobAttack` from where the attacker stood). Other players aren't ghosts yet.
 7. **Spawning (left).** Natural spawning stays the runtime's (LOTR's biome rules). Eggs and `/summon` make the runtime's mob. Eggs get the mob's own colours (LOTR's egg info).
 
 ## Working on this bridge (handoff)
