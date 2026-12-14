@@ -916,7 +916,7 @@ impl super::Game<'_> {
             self.java1710_sync_out(runtime);
             return Some(true);
         }
-        if own.split(',').next().is_some_and(|w| w.parse::<i32>().is_ok()) && self.java1710_show_gui(&own) {
+        if (own.starts_with('@') || own.split(',').next().is_some_and(|w| w.parse::<i32>().is_ok())) && self.java1710_show_gui(&own) {
             BLOCK_GUI.store(true, std::sync::atomic::Ordering::Relaxed);
             return Some(true);
         }
@@ -2311,7 +2311,7 @@ impl super::Game<'_> {
                     let _ = runtime.call_with("closeContainer", &[]);
                     self.java1710_gui_size(runtime);
                     let own = runtime.call_with("guiBlock", &[x.clone(), y.clone(), z.clone(), I32(face)]).unwrap_or_default();
-                    if own.split(',').next().is_some_and(|w| w.parse::<i32>().is_ok()) && self.java1710_show_gui(&own) {
+                    if (own.starts_with('@') || own.split(',').next().is_some_and(|w| w.parse::<i32>().is_ok())) && self.java1710_show_gui(&own) {
                         BLOCK_GUI.store(true, std::sync::atomic::Ordering::Relaxed);
                         return Some(true);
                     }
