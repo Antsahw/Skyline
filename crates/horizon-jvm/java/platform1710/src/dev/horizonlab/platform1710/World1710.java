@@ -224,7 +224,7 @@ final class World1710 {
                     Class<?>[] types = method.getParameterTypes();
                     boolean ints = types.length == 3;
                     for (Class<?> t : types) ints &= t == int.class;
-                    if (ints && method.getName().startsWith("func_1475") && args != null
+                    if (ints && !groundWriting && method.getName().startsWith("func_1475") && args != null
                             && (SENT_CHUNKS.contains(dim + ":" + (((Integer) args[0]) >> 4) + "," + (((Integer) args[2]) >> 4))
                                 || nearPlayer(dim, (Integer) args[0], (Integer) args[2]))) {
                         synchronized (OTHER_DIRTY) {
@@ -646,7 +646,7 @@ final class World1710 {
                     Class<?>[] types = method.getParameterTypes();
                     boolean ints = types.length == 3;
                     for (Class<?> t : types) ints &= t == int.class;
-                    if (ints && method.getName().startsWith("func_1475") && args != null) {
+                    if (ints && !groundWriting && method.getName().startsWith("func_1475") && args != null) {
                         synchronized (DIRTY) {
                             DIRTY.add(new int[] {(Integer) args[0], (Integer) args[1], (Integer) args[2]});
                         }
@@ -774,6 +774,9 @@ final class World1710 {
     /** The ground Horizon has (stone standing in for it) where this world has none: what this world has is never replaced (its
      *  plants stand on their own grass), and only what was put here is taken away again. */
     private static final java.util.Set<String> GROUND_PUT = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** The bridge is putting (or taking away) a block of ground for Horizon's: not a change their code made, so not
+     *  told back to Horizon (it became a stone block in Horizon's world, among its leaves). */
+    private static volatile boolean groundWriting;
 
     static void ground(int x, int y, int z, boolean solid, String as) throws Exception {
         init();
@@ -793,12 +796,22 @@ final class World1710 {
                 if (open) {
                     Object put = blockByName.invoke(null, as == null || as.isEmpty() ? "minecraft:stone" : as);
                     if (put == null) put = blockByName.invoke(null, "minecraft:stone");
-                    setBlock.invoke(here(), x, y, z, put, 0, 2);
+                    groundWriting = true;
+                    try {
+                        setBlock.invoke(here(), x, y, z, put, 0, 2);
+                    } finally {
+                        groundWriting = false;
+                    }
                     GROUND_PUT.add(k);
                     LAST.put(k, at(x, y, z));
                 }
             } else if (GROUND_PUT.remove(k) && !"minecraft:air".equals(name) && name.startsWith("minecraft:")) {
-                setBlock.invoke(here(), x, y, z, blockByName.invoke(null, "minecraft:air"), 0, 2);
+                groundWriting = true;
+                try {
+                    setBlock.invoke(here(), x, y, z, blockByName.invoke(null, "minecraft:air"), 0, 2);
+                } finally {
+                    groundWriting = false;
+                }
                 LAST.put(k, at(x, y, z));
             }
             return null;
