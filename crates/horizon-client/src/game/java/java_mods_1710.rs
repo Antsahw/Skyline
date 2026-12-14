@@ -2782,15 +2782,34 @@ impl super::Game<'_> {
     pub(in crate::game) fn java1710_screen_input(&mut self, input: &serde_json::Value) {
         use horizon_jvm_remote::wire::Value::I32;
         self.java1710_note_window();
+        let kind = input.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default();
+        // Closing always closes the window's screen, the runtime there or not (one that crashed answers nothing).
+        let closing = kind == "close";
+        let close_here = |game: &mut Self| {
+            CLIENT_GUI.store(false, std::sync::atomic::Ordering::Relaxed);
+            BLOCK_GUI.store(false, std::sync::atomic::Ordering::Relaxed);
+            *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            game.java1710_frame_out(serde_json::json!({"window": super::java_screen::CLIENT_WINDOW, "close": true}).to_string().as_bytes());
+        };
         if CLIENT_GUI.load(std::sync::atomic::Ordering::Relaxed) {
+            if closing && lock_interactive().is_none_or(|g| g.is_none()) {
+                close_here(self);
+                return;
+            }
             self.java1710_gui_input(input);
             return;
         }
-        let kind = input.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default();
         let Ok(mut guard) = RUNTIME.lock() else {
+            if closing {
+                close_here(self);
+            }
             return;
         };
         let Some(runtime) = guard.as_mut() else {
+            drop(guard);
+            if closing {
+                close_here(self);
+            }
             return;
         };
         match kind {

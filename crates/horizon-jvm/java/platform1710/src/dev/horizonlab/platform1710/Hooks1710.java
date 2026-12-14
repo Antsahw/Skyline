@@ -74,6 +74,16 @@ public final class Hooks1710 {
         World1710.said(player, component);
     }
 
+    /** Whether the window has slot `index`. */
+    public static boolean hasSlot(Object container, int index) {
+        try {
+            java.util.List<?> slots = (java.util.List<?>) Content1710.field(container, "field_75151_b");
+            return index >= 0 && slots != null && index < slots.size();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
     public static void putStacks(Object container, Object[] stacks) {
         try {
             java.util.List<?> slots = (java.util.List<?>) Content1710.field(container, "field_75151_b");

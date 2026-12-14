@@ -180,6 +180,20 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             head.add(new InsnNode(Opcodes.RETURN));
             m.instructions.insert(head);
         }
+        // `putStackInSlot(index, stack)`: a slot the open window hasn't (the server's next window's, sent before the
+        // client opened it) is left, not a crash of the client.
+        for (MethodNode m : node.methods) {
+            if (!m.name.equals("func_75141_a") || !m.desc.equals("(ILnet/minecraft/item/ItemStack;)V")) continue;
+            InsnList head = new InsnList();
+            LabelNode go = new LabelNode();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            head.add(new VarInsnNode(Opcodes.ILOAD, 1));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "hasSlot", "(Ljava/lang/Object;I)Z", false));
+            head.add(new JumpInsnNode(Opcodes.IFNE, go));
+            head.add(new InsnNode(Opcodes.RETURN));
+            head.add(go);
+            m.instructions.insert(head);
+        }
         return write(node);
     }
 
