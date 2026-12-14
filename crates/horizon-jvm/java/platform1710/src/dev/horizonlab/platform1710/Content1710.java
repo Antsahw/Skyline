@@ -584,6 +584,57 @@ final class Content1710 {
         return out.append(']').toString();
     }
 
+    private static Object bodyWorld;
+
+    /** A world to make one mob in to read its body: the game's loaded one, else a world of the game's own class
+     *  made without its constructor, with the parts mobs' constructors read (random, profiler, a provider, world
+     *  info, side). Nothing is spawned in it. */
+    private static Object bodyWorld() {
+        try {
+            if (World1710.worldObject() != null) return World1710.worldObject();
+            if (bodyWorld != null) return bodyWorld;
+            Class<?> ws = type("net.minecraft.world.WorldServer");
+            java.lang.reflect.Field theUnsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe");
+            theUnsafe.setAccessible(true);
+            Object unsafe = theUnsafe.get(null);
+            Object w = unsafe.getClass().getMethod("allocateInstance", Class.class).invoke(unsafe, ws);
+            Class<?> wc = type("net.minecraft.world.World");
+            setField(w, wc, "field_73012_v", new java.util.Random(1)); // rand
+            setField(w, wc, "field_72984_F", type("net.minecraft.profiler.Profiler").getConstructor().newInstance()); // theProfiler
+            setField(w, wc, "field_72995_K", false); // isRemote
+            setField(w, wc, "field_72996_f", new java.util.ArrayList<>()); // loadedEntityList
+            setField(w, wc, "field_73010_i", new java.util.ArrayList<>()); // playerEntities
+            Object provider = type("net.minecraft.world.WorldProviderSurface").getConstructor().newInstance();
+            setField(w, wc, "field_73011_w", provider); // provider
+            Class<?> settings = type("net.minecraft.world.WorldSettings");
+            Class<?> gameType = type("net.minecraft.world.WorldSettings$GameType");
+            Class<?> worldType = type("net.minecraft.world.WorldType");
+            Object survival = gameType.getMethod("valueOf", String.class).invoke(null, "SURVIVAL");
+            Object normal = worldType.getField("field_77137_b").get(null);
+            Object s = settings.getConstructor(long.class, gameType, boolean.class, boolean.class, worldType).newInstance(1L, survival, false, false, normal);
+            Object info = type("net.minecraft.world.storage.WorldInfo").getConstructor(settings, String.class).newInstance(s, "bodies");
+            setField(w, wc, "field_72986_A", info); // worldInfo
+            try {
+                Content1710.named(provider.getClass(), "func_76558_a", wc).invoke(provider, w); // registerWorld
+            } catch (Throwable t) {
+                // a provider without its world
+            }
+            return bodyWorld = w;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void setField(Object on, Class<?> owner, String name, Object value) {
+        try {
+            java.lang.reflect.Field f = owner.getDeclaredField(name);
+            f.setAccessible(true);
+            f.set(on, value);
+        } catch (Throwable t) {
+            // left as it is
+        }
+    }
+
     /** Each mod mob's spawn egg as its game draws it: the egg and its spots (`spawn_egg`, `spawn_egg_overlay`, as the
      *  packs give them) tinted by the egg's two colours, as `{name: base64 RGBA, size}`. The colours are the game's
      *  egg list's (`EntityList.entityEggs`), or a mod's own egg list of the same kind (a static map in its
@@ -748,7 +799,16 @@ final class Content1710 {
             if (name.indexOf('.') < 0 || !(e.getValue() instanceof Class<?> c)) continue;
             if (!living.isAssignableFrom(c) || java.lang.reflect.Modifier.isAbstract(c.getModifiers())) continue;
             try {
-                Object one = c.getConstructor(world).newInstance((Object) null);
+                // Made as the game makes it (its constructor sets its size), in a world: the game's own when one is
+                // loaded, else a stand-in world (`bodyWorld`) with what constructors read of one.
+                Object one;
+                try {
+                    one = c.getConstructor(world).newInstance((Object) null);
+                } catch (Throwable noWorld) {
+                    Object w = bodyWorld();
+                    if (w == null) throw noWorld;
+                    one = c.getConstructor(world).newInstance(w);
+                }
                 float w = width.getFloat(one), h = height.getFloat(one);
                 float eye = ((Number) eyes.invoke(one)).floatValue();
                 if (!(w > 0 && h > 0 && w <= 64 && h <= 64)) continue;
