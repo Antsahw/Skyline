@@ -1055,6 +1055,7 @@ impl super::Game<'_> {
         let mut seen = Vec::new();
         let mut natives = Vec::new();
         let mut dying: Vec<u32> = Vec::new();
+        let now = self.world.game_time as i64;
         let mut hurts: Vec<(i32, f32, bool, bool)> = Vec::new();
         let mut names: Vec<(i32, String)> = Vec::new();
         let mut leads: Vec<(i32, String)> = Vec::new();
@@ -1190,6 +1191,10 @@ impl super::Game<'_> {
                     let mut health = HEALTH.lock().unwrap_or_else(|e| e.into_inner());
                     if health.get(&id).is_some_and(|was| v[5] < *was - 0.01) && m.hurt_time == 0 {
                         m.hurt_time = 10;
+                        // The hurt the players' games are told of (the red flash there): a hit of their world's.
+                        if m.last_damage.as_ref().is_none_or(|(_, at)| *at != now) {
+                            m.last_damage = Some((horizon_client::mobs::Damage::of(horizon_client::mobs::DamageKind::Generic), now));
+                        }
                     }
                     health.insert(id, v[5]);
                     // Its health is the runtime's mob's (a health bar shows it); dead there, it dies here: the fall of a
@@ -1320,9 +1325,20 @@ impl super::Game<'_> {
             };
             let left = runtime.call_with("attack", &[I32(id)]).ok().and_then(|h| h.parse::<f32>().ok());
             drop(guard);
+            let now = self.world.game_time as i64;
             if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob) {
                 if left.is_some_and(|h| h < m.health - 0.01) && m.hurt_time == 0 {
                     m.hurt_time = 10;
+                    // The player's hit, as the players' games are told of it (the red flash, the hit's sound).
+                    m.last_damage = Some((
+                        horizon_client::mobs::Damage {
+                            kind: horizon_client::mobs::DamageKind::PlayerAttack,
+                            attacker: Some(horizon_client::mobs::Who::Player),
+                            from: None,
+                            attacker_species: None,
+                        },
+                        now,
+                    ));
                 }
                 if let Some(h) = left.filter(|h| *h > 0.0) {
                     m.health = h;
