@@ -724,7 +724,7 @@ impl Game<'_> {
     }
     /// `removePassenger` + `getDismountLocationForPassenger`: where the mount
     /// lets the rider out.
-    pub(super) fn dismount_mount(&mut self) {
+    pub(in crate::game) fn dismount_mount(&mut self) {
         let Some(id) = self.riding else {
             return;
         };

@@ -129,7 +129,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 51;
+const FORMAT: u32 = 52;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -1488,7 +1488,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         let mut declaration = json!({"template": "minecraft:giant", "width": 0.6, "height": 1.95, "eye_height": 1.74, "shadow_radius": 0.3});
         // Its own body, as their game makes one: hitbox, eyes, health, armour, spawn category and fire.
         if let Some(body) = content["bodies"].get(name).and_then(Value::as_array)
-            && let [w, h, eye, health, armour, category, fire] = body.as_slice()
+            && let [w, h, eye, health, armour, category, fire, rest @ ..] = body.as_slice()
             && let (Some(w), Some(h), Some(eye)) = (w.as_f64(), h.as_f64(), eye.as_f64())
         {
             declaration["width"] = json!(w);
@@ -1500,6 +1500,11 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             }
             if let Some(fire) = fire.as_bool() {
                 declaration["fire_immune"] = json!(fire);
+            }
+            // Where a rider sits (`getMountedYOffset`: a rider's feet half a block under it, as 1.7.10 seats a player;
+            // here, above the player's own vehicle attachment of 0.6).
+            if let Some(mounted) = rest.first().and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0 && *v < 64.0) {
+                declaration["passenger_attachments"] = json!([[0.0, mounted + 0.1, 0.0]]);
             }
             let mut attributes = serde_json::Map::new();
             if let Some(health) = health.as_f64().filter(|v| v.is_finite() && *v > 0.0) {

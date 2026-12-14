@@ -702,6 +702,32 @@ impl super::Game<'_> {
         }
         // A journey their code took the player on from one of its screens (LOTR's map's fast travel): Horizon's player
         // makes it, into the dimension too.
+        // Riding one of their mobs: the rider's keys and look steer their mount (it moves there; the stand-in follows,
+        // the rider on it). Off it here (sneaking) is off it there, and thrown off there is off it here.
+        let ridden = *RIDDEN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((runtime_id, mob)) = ridden {
+            use horizon_jvm_remote::wire::Value::F64;
+            let seated = self.seated_passengers(mob).iter().any(|s| s.2);
+            let there = runtime.call_with("riding", &[]).unwrap_or_default();
+            if !seated || there != runtime_id.to_string() {
+                RIDDEN.lock().unwrap_or_else(|e| e.into_inner()).take();
+                let _ = runtime.call_with("unride", &[]);
+                if seated {
+                    self.java1710_off_mount(mob);
+                }
+            } else if let Some(r) = self.mobs.iter().find(|m| m.id == mob).and_then(|m| m.rider) {
+                let jump = if r.jump > 0.0 { f64::from(r.jump) } else if r.jumping { 1.0 } else { 0.0 };
+                let _ = runtime.call_with(
+                    "steer",
+                    &[F64(f64::from(r.forward)), F64(f64::from(r.strafe)), F64(f64::from(r.yaw)), F64(f64::from(r.pitch)), F64(jump)],
+                );
+                if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob)
+                    && let Some(rider) = m.rider.as_mut()
+                {
+                    rider.jump = 0.0;
+                }
+            }
+        }
         // The open screen of their client as it changes (dragged, animated), at the window's size.
         if CLIENT_GUI.load(std::sync::atomic::Ordering::Relaxed) {
             if runtime.call("guiScreen").is_ok_and(|s| s.is_empty()) {
@@ -885,6 +911,16 @@ impl super::Game<'_> {
         // quest giver's) is streamed; a click that opened none (a mount, a feed) left the items as they are now.
         self.java1710_gui_size(runtime);
         let own = runtime.call_with("guiEntity", &[I32(runtime_id)]).unwrap_or_default();
+        // A mount (a horse, a warg): their player rides it, and the acting player its stand-in.
+        if let Some(rode) = own.strip_prefix("ride:") {
+            self.java1710_sync_out(runtime);
+            if rode == "true" {
+                RIDDEN.lock().unwrap_or_else(|e| e.into_inner()).replace((runtime_id, mob as u32));
+                drop(guard);
+                self.start_riding(mob as u32);
+            }
+            return Some(true);
+        }
         if own == "-" {
             self.java1710_sync_out(runtime);
             return Some(true);
@@ -2581,6 +2617,23 @@ impl super::Game<'_> {
         self.java1710_show_gui(&frame);
     }
 
+    /// Every player riding stand-in `mob` gets off it (their mount threw their player off there).
+    fn java1710_off_mount(&mut self, mob: u32) {
+        if self.riding == Some(mob) {
+            self.dismount_mount();
+        }
+        let conns: Vec<u32> = self
+            .lan
+            .iter()
+            .flat_map(|h| h.hub.guests.iter())
+            .filter(|g| g.vehicle == Some(mob))
+            .map(|g| g.conn)
+            .collect();
+        for conn in conns {
+            let _ = self.as_guest(conn, |g| g.dismount_mount());
+        }
+    }
+
     /// Their client's screen is gone (closed by Escape there, or by their code): so is the window's, and a block's
     /// screen gives the player's items back.
     fn java1710_gui_closed(&mut self, runtime: &mut forge1710::Runtime1710) {
@@ -2719,6 +2772,8 @@ static PLATES: std::sync::LazyLock<Mutex<HashMap<(i32, [i32; 3]), (u32, horizon_
 static CLIENT_GUI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The health last shown on each of the stand-ins of their living mobs (Horizon's own damage to one is what it lost since).
 static SHOWN_HEALTH: std::sync::LazyLock<Mutex<HashMap<u32, f32>>> = std::sync::LazyLock::new(Default::default);
+/// The mob of theirs their player rides (its runtime id) and its stand-in here.
+static RIDDEN: Mutex<Option<(i32, u32)>> = Mutex::new(None);
 /// The connection whose player has the mods' screen open (`java1710_frame_out`).
 static SCREEN_CONN: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
 /// The window's size and gui scale (`java1710_note_window`), and its GUI's (in GUI units, as its input comes).

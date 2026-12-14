@@ -1851,6 +1851,63 @@ final class World1710 {
         });
     }
 
+    /** The entity the player rides in their world (its id), or "" when it rides none. */
+    static String riding() throws Exception {
+        init();
+        return (String) onServer(() -> {
+            if (player == null) return "";
+            Object mount = Content1710.field(player, "field_70154_o");
+            return mount == null ? "" : String.valueOf(Content1710.named(type("net.minecraft.entity.Entity"), "func_145782_y").invoke(mount));
+        });
+    }
+
+    /** The player gets off what it rides there. */
+    static String unride() throws Exception {
+        init();
+        return (String) onServer(() -> {
+            if (player != null && Content1710.field(player, "field_70154_o") != null) {
+                Content1710.named(type("net.minecraft.entity.Entity"), "func_70078_a", type("net.minecraft.entity.Entity")).invoke(player, (Object) null);
+            }
+            return "";
+        });
+    }
+
+    /** The player gets on entity `id` there (its mount, as a click on it would seat it). */
+    static String ride(int id) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(playerLevel(), id);
+            if (player == null || e == null) return "false";
+            Content1710.named(type("net.minecraft.entity.Entity"), "func_70078_a", type("net.minecraft.entity.Entity")).invoke(player, e);
+            return String.valueOf(Content1710.field(player, "field_70154_o") == e);
+        });
+    }
+
+    /** The rider's keys and look this tick, as its mount reads them (`moveForward`, `moveStrafing`, the yaw; a horse's
+     *  jump with the power the bar charged, 0..1). */
+    static String steer(double forward, double strafe, float yaw, float pitch, double jump) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            if (player == null) return "";
+            Object mount = Content1710.field(player, "field_70154_o");
+            if (mount == null) return "";
+            setField(player, "field_70701_bs", (float) forward);
+            setField(player, "field_70702_br", (float) strafe);
+            setField(player, "field_70177_z", yaw);
+            setField(player, "field_70126_B", yaw);
+            setField(player, "field_70759_as", yaw);
+            setField(player, "field_70125_A", pitch);
+            if (jump > 0) {
+                try {
+                    Content1710.named(type("net.minecraft.entity.passive.EntityHorse"), "func_110206_u", int.class).invoke(mount, (int) Math.round(jump * 100));
+                } catch (Throwable t) {
+                    // not a horse's kind of jump
+                }
+            }
+            return "";
+        });
+    }
+
     /** Entity `id` takes damage Horizon dealt it (an arrow, a wolf's bite, an explosion): as the player's when the
      *  player dealt it, else generic; `kill` as /kill does (out of the world). Its health after, or "". */
     static String hurt(int id, double amount, boolean byPlayer, boolean kill) throws Exception {
@@ -2118,7 +2175,9 @@ final class World1710 {
             double hp = ((Number) Content1710.named(living, "func_110143_aJ").invoke(player)).doubleValue();
             double damage = Math.max(0, 20 - hp) + pendingDamage;
             pendingDamage = 0;
-            if (!moved) {
+            // Riding their mob (a horse): the mount carries it; Horizon's player sits on the mob's stand-in.
+            boolean riding = Content1710.field(player, "field_70154_o") != null;
+            if (!moved && !riding) {
                 Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class)
                         .invoke(player, x, y, z, yaw, pitch);
                 // The chunks around it load as they would around a player walking there.

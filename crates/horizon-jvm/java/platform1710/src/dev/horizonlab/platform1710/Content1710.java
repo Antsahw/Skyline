@@ -820,7 +820,8 @@ final class Content1710 {
                 if (out.length() > 1) out.append(',');
                 out.append(Runtime1710.quote(name)).append(":[").append(w).append(',').append(h).append(',').append(eye).append(',')
                         .append(((Number) health.invoke(one)).floatValue()).append(',').append(((Number) armour.invoke(one)).intValue())
-                        .append(',').append(Runtime1710.quote(category)).append(',').append(Boolean.TRUE.equals(fire.invoke(one))).append(']');
+                        .append(',').append(Runtime1710.quote(category)).append(',').append(Boolean.TRUE.equals(fire.invoke(one)))
+                        .append(',').append(((Number) named(entity, "func_70042_X").invoke(one)).doubleValue()).append(']');
             } catch (Throwable t) {
                 // not without a world: its template's body
             }

@@ -168,6 +168,14 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.spawn((String) args[0], d(args, 1), d(args, 2), d(args, 3))};
             case "interact":
                 return new Object[] {World1710.interact(i(args, 0))};
+            case "riding":
+                return new Object[] {World1710.riding()};
+            case "unride":
+                return new Object[] {World1710.unride()};
+            case "ride":
+                return new Object[] {World1710.ride(i(args, 0))};
+            case "steer":
+                return new Object[] {World1710.steer(d(args, 0), d(args, 1), (float) d(args, 2), (float) d(args, 3), d(args, 4))};
             case "hurt":
                 return new Object[] {World1710.hurt(i(args, 0), d(args, 1), i(args, 2) != 0, i(args, 3) != 0)};
             case "attack":

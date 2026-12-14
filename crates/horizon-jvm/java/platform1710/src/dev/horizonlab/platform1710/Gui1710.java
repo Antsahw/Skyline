@@ -514,6 +514,21 @@ final class Gui1710 {
             }
         });
         if (clicked == null) return "";
+        // A mount it got onto (a horse): Horizon's player rides it, so their player does (the client's gets off).
+        Object rode = World1710.onServer(() -> {
+            Object mount = Content1710.field(viewer, "field_70154_o");
+            if (mount == null) return null;
+            Content1710.named(World1710.type("net.minecraft.entity.Entity"), "func_70078_a", World1710.type("net.minecraft.entity.Entity"))
+                    .invoke(viewer, (Object) null);
+            return Content1710.named(World1710.type("net.minecraft.entity.Entity"), "func_145782_y").invoke(mount);
+        });
+        if (rode != null) {
+            World1710.onServer(() -> {
+                lendInventory(viewer, owner);
+                return null;
+            });
+            return "ride:" + World1710.ride(((Number) rode).intValue());
+        }
         String opened = awaitScreen(Boolean.TRUE.equals(clicked) ? 2500 : 600);
         System.err.println("[horizon] gui entity " + id + ": clicked " + clicked + ", client screen '" + opened + "'");
         if (opened.isEmpty()) {
