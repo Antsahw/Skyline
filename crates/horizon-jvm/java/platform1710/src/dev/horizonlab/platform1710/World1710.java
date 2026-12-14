@@ -1851,6 +1851,23 @@ final class World1710 {
         });
     }
 
+    /** Entity `id` takes damage Horizon dealt it (an arrow, a wolf's bite, an explosion): as the player's when the
+     *  player dealt it, else generic; `kill` as /kill does (out of the world). Its health after, or "". */
+    static String hurt(int id, double amount, boolean byPlayer, boolean kill) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(playerLevel(), id);
+            if (e == null) return "";
+            Class<?> sources = type("net.minecraft.util.DamageSource");
+            Object source = kill ? sources.getField("field_76380_i").get(null)
+                    : byPlayer && player != null ? Content1710.named(sources, "func_76365_a", type("net.minecraft.entity.player.EntityPlayer")).invoke(null, player)
+                    : sources.getField("field_76377_j").get(null);
+            Content1710.named(type("net.minecraft.entity.Entity"), "func_70097_a", sources, float.class).invoke(e, source, kill ? Float.MAX_VALUE : (float) amount);
+            Class<?> living = type("net.minecraft.entity.EntityLivingBase");
+            return living.isInstance(e) ? String.valueOf(Content1710.named(living, "func_110143_aJ").invoke(e)) : "";
+        });
+    }
+
     /** The player hits entity `id` (a mob's attack): its health after, or "" when there is none. */
     static String attack(int id) throws Exception {
         init();

@@ -25,7 +25,7 @@ final class Runtime1710 implements RemoteRuntime {
         // What the player does in their world: the items it lets fall (a broken block's, one thrown from a screen) are
         // Horizon's to drop.
         switch (method) {
-            case "use", "useItem", "rightClick", "click", "interact", "attack", "break", "guiMouse", "guiKey", "guiClose", "guiEntity" ->
+            case "use", "useItem", "rightClick", "click", "interact", "attack", "break", "guiMouse", "guiKey", "guiClose", "guiEntity", "hurt" ->
                 World1710.actedAt = System.currentTimeMillis();
             default -> { }
         }
@@ -168,6 +168,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.spawn((String) args[0], d(args, 1), d(args, 2), d(args, 3))};
             case "interact":
                 return new Object[] {World1710.interact(i(args, 0))};
+            case "hurt":
+                return new Object[] {World1710.hurt(i(args, 0), d(args, 1), i(args, 2) != 0, i(args, 3) != 0)};
             case "attack":
                 return new Object[] {World1710.attack(i(args, 0))};
             case "break":

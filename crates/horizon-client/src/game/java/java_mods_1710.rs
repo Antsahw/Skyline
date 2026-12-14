@@ -1019,6 +1019,7 @@ impl super::Game<'_> {
         let mut seen = Vec::new();
         let mut natives = Vec::new();
         let mut dying: Vec<u32> = Vec::new();
+        let mut hurts: Vec<(i32, f32, bool, bool)> = Vec::new();
         for entry in list.split(';').filter(|e| !e.is_empty()) {
             let f: Vec<&str> = entry.split(',').collect();
             if f.len() < 10 {
@@ -1087,13 +1088,19 @@ impl super::Game<'_> {
                     let Some(mob) = spawned.or_else(|| self.spawn_mob_raw(kind, [v[0], v[1], v[2]], true)) else {
                         continue;
                     };
+                    if living {
+                        self.died.insert(mob);
+                    }
                     if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob) {
                         m.no_ai = true;
                         m.silent = true;
-                        // Horizon's damage never reaches it (a hit is the runtime's: `java1710_hit`); its health is the
-                        // runtime's mob's, shown as it is.
-                        m.invulnerable_flag = true;
+                        // Its health is the runtime's mob's, shown as it is. Horizon's damage to it (an arrow, a wolf, an
+                        // explosion) is told to the runtime (`SHOWN_HEALTH`); it never dies of it here (no loot, no
+                        // experience of Horizon's: `died`), the runtime's mob does.
                         m.health = if living { (v[5] as f32).max(0.5) } else { FULL };
+                        if living {
+                            SHOWN_HEALTH.lock().unwrap_or_else(|e| e.into_inner()).insert(mob, m.health);
+                        }
                         // Not shown until its own model is: no stand-in's look flashes (or stays) in it.
                         // As a mob is made invisible for good: its flag alone is recomputed from its effects at once.
                         m.add_effect_with("minecraft:invisibility", 1_000_000_000, 0, true, false);
@@ -1149,12 +1156,36 @@ impl super::Game<'_> {
                     health.insert(id, v[5]);
                     // Its health is the runtime's mob's (a health bar shows it); dead there, it dies here: the fall of a
                     // death, with nothing of Horizon's dropped (its drops are the runtime's, `World1710.FELL`).
+                    // Damage Horizon dealt it since (not the melee hit, which is the runtime's already): the runtime's mob
+                    // takes it. Only what something did to it (a projectile, a mob, an explosion, magic, /kill): its own
+                    // fire, water and walls are its world's to deal.
+                    let shown = SHOWN_HEALTH.lock().unwrap_or_else(|e| e.into_inner()).get(&mine).copied();
+                    if let Some(shown) = shown
+                        && m.health < shown - 0.01
+                    {
+                        use horizon_client::mobs::DamageKind as K;
+                        let damage = m.last_damage.as_ref().map(|(d, _)| d);
+                        let kill = damage.is_some_and(|d| matches!(d.kind, K::GenericKill | K::OutOfWorld));
+                        let dealt = damage.is_some_and(|d| {
+                            d.attacker.is_some()
+                                || matches!(
+                                    d.kind,
+                                    K::Arrow | K::Thrown | K::Fireball | K::Explosion | K::Magic | K::IndirectMagic | K::Thorns | K::SonicBoom
+                                        | K::LightningBolt | K::Fireworks | K::FallingAnvil | K::Spit | K::GenericKill | K::OutOfWorld
+                                )
+                        });
+                        if dealt {
+                            let by_player = damage.is_some_and(|d| matches!(d.attacker, Some(horizon_client::mobs::Who::Player)));
+                            hurts.push((id, shown - m.health, by_player, kill));
+                        }
+                    }
                     if v[5] > 0.0 {
                         m.health = v[5] as f32;
                         m.death_time = 0;
                     } else {
                         dying.push(mine);
                     }
+                    SHOWN_HEALTH.lock().unwrap_or_else(|e| e.into_inner()).insert(mine, m.health.max(0.0));
                 }
                 // The hitbox of the runtime's entity (a hobbit is not as tall as the villager standing in for it; a banner is
                 // a block wide and three high, not a bat).
@@ -1176,6 +1207,9 @@ impl super::Game<'_> {
                     }
                 }
             }
+        }
+        for (id, amount, by_player, kill) in hurts {
+            let _ = runtime.call_with("hurt", &[I32(id), horizon_jvm_remote::wire::Value::F64(f64::from(amount)), I32(i32::from(by_player)), I32(i32::from(kill))]);
         }
         for mob in dying {
             // Not killed here (no loot, no experience: `mob_died` is the runtime's), dying as one: twenty ticks down.
@@ -1225,6 +1259,7 @@ impl super::Game<'_> {
                 }
                 if let Some(h) = left.filter(|h| *h > 0.0) {
                     m.health = h;
+                    SHOWN_HEALTH.lock().unwrap_or_else(|e| e.into_inner()).insert(mob, h);
                 }
             }
             return true;
@@ -2682,6 +2717,8 @@ static PLATES: std::sync::LazyLock<Mutex<HashMap<(i32, [i32; 3]), (u32, horizon_
 
 /// Whether a screen of the 1.7.10 client (LOTR's menu, map) is the one shown.
 static CLIENT_GUI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The health last shown on each of the stand-ins of their living mobs (Horizon's own damage to one is what it lost since).
+static SHOWN_HEALTH: std::sync::LazyLock<Mutex<HashMap<u32, f32>>> = std::sync::LazyLock::new(Default::default);
 /// The connection whose player has the mods' screen open (`java1710_frame_out`).
 static SCREEN_CONN: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
 /// The window's size and gui scale (`java1710_note_window`), and its GUI's (in GUI units, as its input comes).
