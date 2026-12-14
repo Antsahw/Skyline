@@ -129,7 +129,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 50;
+const FORMAT: u32 = 51;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -1481,10 +1481,11 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         let lang = m.lang(&mut jars, &ns).clone();
         let shown = lang.get(&format!("entity.{name}.name")).cloned().unwrap_or_else(|| title(&path));
         m.names.insert(format!("entity.{ns}.{path}"), shown);
-        // The mob's own type here (`/summon lotr:hobbit`, its egg, and the type its runtime mob is shown as): a zombie's
-        // copy, a mob with no screen of its own (a villager's or a trader's would open their trades on a click) and no
-        // brain while shown (the runtime moves it); its look, size and what a click does are the runtime's.
-        let mut declaration = json!({"template": "minecraft:zombie"});
+        // The mob's own type here (`/summon lotr:hobbit`, its egg, and the type its runtime mob is shown as): a giant's
+        // copy, the mob with no ways of its own (no goals, conversions, pickups or burning; no screen of its own, as a
+        // villager's or a trader's would open), in the body their game gives it (a person's, until measured) and its
+        // shadow as wide as it is. Its look, moves, health and what a click does are the runtime's.
+        let mut declaration = json!({"template": "minecraft:giant", "width": 0.6, "height": 1.95, "eye_height": 1.74, "shadow_radius": 0.3});
         // Its own body, as their game makes one: hitbox, eyes, health, armour, spawn category and fire.
         if let Some(body) = content["bodies"].get(name).and_then(Value::as_array)
             && let [w, h, eye, health, armour, category, fire] = body.as_slice()
@@ -1492,6 +1493,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         {
             declaration["width"] = json!(w);
             declaration["height"] = json!(h);
+            declaration["shadow_radius"] = json!((w * 0.5).clamp(0.1, 3.0));
             declaration["eye_height"] = json!(eye.min(h));
             if let Some(category) = category.as_str() {
                 declaration["category"] = json!(category);

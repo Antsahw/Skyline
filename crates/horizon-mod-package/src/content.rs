@@ -823,9 +823,10 @@ pub const DYE_COLORS: [&str; 16] = [
 /// the vanilla entity types a mod's type may copy: thrown item
 /// projectiles (`ThrowableItemProjectile`), then living mobs
 /// ([`LIVING_TEMPLATES`]).
-pub const ENTITY_TEMPLATES: [&str; 7] = [
+pub const ENTITY_TEMPLATES: [&str; 8] = [
     "minecraft:snowball",
     "minecraft:cat",
+    "minecraft:giant",
     "minecraft:parrot",
     "minecraft:villager",
     "minecraft:wandering_trader",
@@ -840,8 +841,12 @@ pub const ENTITY_TEMPLATES: [&str; 7] = [
 /// which a native mod can replace (`register_goals`); a villager's is its
 /// brain. The cat, the parrot and the wolf are the tameable ones
 /// (`TamableAnimal`): a type copying one tames, sits and follows its owner.
-pub const LIVING_TEMPLATES: [&str; 6] = [
+/// The giant is the one with no ways of its own (no goals, conversions,
+/// pickups or burning): a stand-in for a mob another game runs (a bridged
+/// mod's), with its own body (`width`, `height` ...), shown as it is told.
+pub const LIVING_TEMPLATES: [&str; 7] = [
     "minecraft:cat",
+    "minecraft:giant",
     "minecraft:parrot",
     "minecraft:villager",
     "minecraft:wandering_trader",
