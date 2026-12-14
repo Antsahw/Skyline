@@ -526,7 +526,8 @@ Today a mod's mob is a Horizon stand-in copied from a zombie: no AI, invisible, 
 6. **The stand-in's template is the giant (done, FORMAT 51).** `minecraft:giant` is now a living template: a mob with no ways of its own (no goals, conversions, pickups or burning). Each mod mob's type copies it with its own body (all 420 LOTR mobs are measured in a world, the game's or a stand-in one, `Content1710.bodyWorld`). The zombie, with its drowned conversion, reinforcements and pickups, is no longer used.
 7. **Riding (done, not compiled).** A click that mounts the viewer instead mounts their player (`ride`), and the acting player rides the stand-in (`start_riding`; its seat is the type's `passenger_attachments`, from `getMountedYOffset`, FORMAT 52). Each turn the rider's keys and look (`m.rider`) go to their player (`steer`: `moveForward`, `moveStrafing`, yaw, a horse's jump), whose mount moves there; the stand-in follows it. Sneaking off here is `unride` there; thrown off there is off here (`java1710_off_mount`). Their player isn't moved to Horizon's while it rides.
 8. **Name tags (done).** A stand-in's custom name goes to their mob (`name`), which then stays.
-9. **Left:** leads; their mobs don't see Horizon's own mobs (an orc won't attack a Horizon cow: their world holds only theirs).
+9. **Leads (done).** A stand-in's lead (the player's, a fence knot's) is their mob's (`leash`).
+10. **Left:** their mobs don't see Horizon's own mobs (an orc won't attack a Horizon cow: their world holds only theirs).
 7. **Spawning (left).** Natural spawning stays the runtime's (LOTR's biome rules). Eggs and `/summon` make the runtime's mob. Eggs get the mob's own colours (LOTR's egg info).
 
 ## Working on this bridge (handoff)
