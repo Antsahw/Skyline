@@ -1565,6 +1565,11 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
     Ok(built)
 }
 
+/// A 1.7.10 vanilla item's name in 26.3 ([`VANILLA`]): its own when it is the same.
+pub fn vanilla_item(id: &str, meta: i64) -> Option<&'static str> {
+    VANILLA.iter().find(|(old, m, _)| *old == id && (*m == -1 || *m == meta)).map(|(_, _, new)| *new)
+}
+
 /// 1.7.10's vanilla items under the names 26.3 has them by: `(id, metadata)`; metadata `-1`
 /// is any. What is not here keeps its name when it is the same, and the recipe is left out
 /// when the new id is not one of the mods' (checked against `VANILLA`).

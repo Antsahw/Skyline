@@ -43,10 +43,50 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
                 return mouseButtons(bytes);
             }
             if ("net.minecraft.client.renderer.texture.TextureManager".equals(transformedName)) return textureManager(bytes);
+            if ("net.minecraft.client.gui.FontRenderer".equals(transformedName)) {
+                return around(bytes, new String[][] {{"func_78258_a", "(Ljava/lang/String;IIIZ)I", "text", "(Ljava/lang/Object;IIIZ)V", "1,2,3,4,5"}});
+            }
+            if ("net.minecraft.client.renderer.entity.RenderItem".equals(transformedName)) {
+                String gui = "(Lnet/minecraft/client/gui/FontRenderer;Lnet/minecraft/client/renderer/texture/TextureManager;Lnet/minecraft/item/ItemStack;II";
+                return around(bytes, new String[][] {
+                        {"func_82406_b", gui + ")V", "item", "(Ljava/lang/Object;II)V", "3,4,5"},
+                        {"func_77015_a", gui + ")V", "item", "(Ljava/lang/Object;II)V", "3,4,5"},
+                        {"func_94148_a", gui + "Ljava/lang/String;)V", "decorations", "(Ljava/lang/Object;IILjava/lang/Object;)V", "3,4,5,6"}});
+            }
         } catch (Throwable t) {
             System.err.println("[horizon1710] " + transformedName + " left as it is: " + t);
         }
         return bytes;
+    }
+
+    private static final String RECORDER = "dev/horizonlab/platform1710/Recorder1710";
+
+    /** Each `{name, desc, hook, hookDesc, args}`: the method tells {@link Recorder1710} it starts (with the arguments
+     *  listed, by their local index) and that it ends (`leave`, before each return). */
+    private static byte[] around(byte[] bytes, String[][] methods) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            for (String[] spec : methods) {
+                if (!m.name.equals(spec[0]) || !m.desc.equals(spec[1])) continue;
+                Type[] params = Type.getArgumentTypes(m.desc);
+                InsnList head = new InsnList();
+                for (String a : spec[4].split(",")) {
+                    int index = Integer.parseInt(a.trim());
+                    // Local index: `this` is 0, then each parameter (none here are long or double).
+                    head.add(new VarInsnNode(params[index - 1].getOpcode(Opcodes.ILOAD), index));
+                }
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, RECORDER, spec[2], spec[3], false));
+                for (org.objectweb.asm.tree.AbstractInsnNode insn : m.instructions.toArray()) {
+                    int op = insn.getOpcode();
+                    if (op >= Opcodes.IRETURN && op <= Opcodes.RETURN) {
+                        m.instructions.insertBefore(insn, new MethodInsnNode(Opcodes.INVOKESTATIC, RECORDER, "leave", "()V", false));
+                    }
+                }
+                m.instructions.insert(head);
+            }
+        }
+        return write(node);
     }
 
     private static byte[] write(ClassNode node) {

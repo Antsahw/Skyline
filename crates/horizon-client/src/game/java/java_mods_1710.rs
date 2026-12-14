@@ -86,6 +86,38 @@ fn jars(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// An operation of their client's screen as Horizon draws it: an item (theirs by name, damage and count) as this
+/// game's own stack; an item they have no stack here for is left out.
+fn java1710_screen_op(mut o: serde_json::Value) -> Option<serde_json::Value> {
+    let kind = o.get("op").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+    if kind != "item" && kind != "decorations" {
+        return Some(o);
+    }
+    let name = o.get("name").and_then(serde_json::Value::as_str)?.to_owned();
+    let meta = o.get("meta").and_then(serde_json::Value::as_i64).unwrap_or(0);
+    let count = o.get("count").and_then(serde_json::Value::as_i64).unwrap_or(1).max(1);
+    let stack = horizon_stack(&name, meta, count)?;
+    let tag = horizon_items::item_nbt::item_to_nbt(&stack);
+    let map = o.as_object_mut()?;
+    map.insert("item".into(), serde_json::Value::String(horizon_world::snbt_text::to_snbt(&tag)));
+    if kind == "decorations" {
+        // The count drawn over it (their text: a count, or a mod's own).
+        match map.remove("text") {
+            Some(serde_json::Value::String(text)) => {
+                map.insert("count".into(), serde_json::Value::String(text));
+            }
+            _ => {
+                map.remove("count");
+            }
+        }
+    } else {
+        map.remove("count");
+    }
+    map.remove("name");
+    map.remove("meta");
+    Some(o)
+}
+
 /// Old (1.7.10) names of vanilla textures whose files are named otherwise now: `items/` then `blocks/`.
 const OLD_ITEMS: &[(&str, &str)] = &[
     ("apple_golden", "golden_apple"), ("beef_cooked", "cooked_beef"), ("beef_raw", "beef"), ("boat", "oak_boat"),
@@ -2288,6 +2320,7 @@ fn horizon_stack(name: &str, meta: i64, count: i64) -> Option<horizon_items::ite
             .as_ref()
             .and_then(|m| m.items.get(&format!("{name}|{meta}")).or_else(|| m.items.get(&format!("{name}|0"))))
             .cloned()
+            .or_else(|| horizon_jvm_remote::content1710::vanilla_item(name, meta).map(str::to_string))
             .or_else(|| name.starts_with("minecraft:").then(|| name.to_string()))?
     };
     let (tag, _) = horizon_core::nbt::parse_snbt(&format!("{{id:\"{id}\",count:{count}}}")).ok()?;
@@ -2403,6 +2436,19 @@ impl super::Game<'_> {
     /// A frame of the client's screen (`w,h,scale,rgba`) as the mod screen of the window: the picture, over the whole GUI.
     fn java1710_show_gui(&mut self, frame: &str) -> bool {
         use serde_json::json;
+        // The screen as drawing operations (`Recorder1710`): drawn here as the 1.20/1.21 mods' screens are, its items
+        // as this game's own.
+        if let Some(ops) = frame.strip_prefix('@') {
+            let Ok(serde_json::Value::Array(ops)) = serde_json::from_str::<serde_json::Value>(ops) else {
+                note("a screen of the client gave operations that don't read");
+                return false;
+            };
+            let ops: Vec<serde_json::Value> = ops.into_iter().filter_map(java1710_screen_op).collect();
+            CLIENT_GUI.store(true, std::sync::atomic::Ordering::Relaxed);
+            let frame = json!({"window": super::java_screen::CLIENT_WINDOW, "ops": ops});
+            self.java1710_frame_out(frame.to_string().as_bytes());
+            return true;
+        }
         let mut parts = frame.splitn(4, ',');
         let (Some(w), Some(h), Some(_scale), Some(rgba)) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
             note(&format!("a screen of the client gave no picture: {}", &frame[..frame.len().min(200)]));

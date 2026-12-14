@@ -19,7 +19,7 @@ public final class Hooks1710 {
     private static java.lang.reflect.Method get;
 
     /** GL11.glGetFloat(int, FloatBuffer): LWJGL 2's name, which lwjgl3ify keeps (or LWJGL 3's glGetFloatv). */
-    private static java.lang.reflect.Method getMatrix() throws Exception {
+    static java.lang.reflect.Method getMatrix() throws Exception {
         if (get != null) return get;
         Class<?> gl = Class.forName("org.lwjgl.opengl.GL11", true, Hooks1710.class.getClassLoader());
         for (String name : new String[] {"glGetFloat", "glGetFloatv"}) {
@@ -92,6 +92,10 @@ public final class Hooks1710 {
     public static void overlay() {
         try {
             Object mc = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+            // The whole window (its world, not drawn, set the place drawn to: the window's size before it was resized).
+            int w = ((Number) Content1710.field(mc, "field_71443_c")).intValue();
+            int h = ((Number) Content1710.field(mc, "field_71440_d")).intValue();
+            org.lwjgl.opengl.GL11.glViewport(0, 0, w, h);
             Object renderer = Content1710.field(mc, "field_71460_t");
             Content1710.named(renderer.getClass(), "func_78478_c").invoke(renderer);
         } catch (Throwable t) {
@@ -139,6 +143,7 @@ public final class Hooks1710 {
      * under the current matrix and texture, and the tessellator is cleared as a draw would.
      */
     public static boolean tessellate(Object t) {
+        if (Recorder1710.on) Recorder1710.tess(t);
         if (!capturing || layers == null) return false;
         try {
             Class<?> c = t.getClass();

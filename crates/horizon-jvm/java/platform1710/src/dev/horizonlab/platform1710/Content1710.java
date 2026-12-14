@@ -179,7 +179,7 @@ final class Content1710 {
     }
 
     /** The registry name of an item (`minecraft:stick`), or null. */
-    private static Object nameOfItem(Object it) throws Exception {
+    static Object nameOfItem(Object it) throws Exception {
         Object registry = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
         for (java.lang.reflect.Method m : registry.getClass().getMethods()) {
             if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) return m.invoke(registry, it);

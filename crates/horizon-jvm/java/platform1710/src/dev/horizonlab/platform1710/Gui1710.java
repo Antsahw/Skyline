@@ -59,6 +59,16 @@ final class Gui1710 {
                 own();
                 // Nothing behind the screen (the client draws no world): the frame starts see-through each time.
                 clear(0f);
+                // What the screen draws this frame, as operations (a new screen sends its textures again).
+                try {
+                    Object game = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+                    Object screen = Content1710.field(game, "field_71462_r");
+                    if (screen != recorded) Recorder1710.newScreen();
+                    recorded = screen;
+                    if (screen != null && System.getenv("HORIZON_1710_PIXELS") == null) Recorder1710.begin();
+                } catch (Throwable t) {
+                    // pixels
+                }
                 for (Runnable task; (task = TASKS.poll()) != null; ) {
                     try {
                         task.run();
@@ -75,6 +85,7 @@ final class Gui1710 {
                     }
                 }
             }
+            if (event.phase == TickEvent.Phase.END) opsDrawn = Recorder1710.end();
             if (event.phase == TickEvent.Phase.END && (want || polled)) {
                 boolean asked = want;
                 want = false;
@@ -215,7 +226,21 @@ final class Gui1710 {
     }
 
     /** `w,h,scale,base64(RGBA, top row first)` of the window's last frame. */
+    /** The screen whose drawing was last recorded, and this frame's operations (null: pixels). */
+    private static Object recorded;
+    private static String opsDrawn;
+
     private static String read(boolean onlyChanged) throws Exception {
+        // The screen as operations, when it could be written so: "@" and their JSON, sent when they changed.
+        String drawn = opsDrawn;
+        if (drawn != null) {
+            String images = Recorder1710.takeImages();
+            int hash = drawn.hashCode();
+            if (onlyChanged && hash == shownHash && !shownSmall && images.isEmpty()) return null;
+            shownHash = hash;
+            shownSmall = false;
+            return "@[" + images + (images.isEmpty() ? "" : ",") + drawn + "]";
+        }
         Class<?> mcType = World1710.type("net.minecraft.client.Minecraft");
         Object game = Content1710.named(mcType, "func_71410_x").invoke(null);
         int w = ((Number) Content1710.field(game, "field_71443_c")).intValue();
