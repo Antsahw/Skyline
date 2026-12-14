@@ -522,7 +522,9 @@ Today a mod's mob is a Horizon stand-in copied from a zombie: no AI, invisible, 
    - The vanilla sounds the mods' mobs make (`game.neutral.hurt`, `random.bow` …) play under their names now; the mods' own sounds already did.
    - Left: projectiles and other Horizon damage don't reach the mods' mobs yet.
 4. **Right click (done).** `guiEntity`: the viewer (the hidden client's player) clicks the mob, holding the lent inventory. A screen it opens (trades, quests, hiring) streams as a block's. A click without a screen returns the items as the click left them (`-`, then `sync_out`). Without the viewer it falls back to the runtime player's `interact`. Damage dealt to the runtime player already reaches Horizon's player (Phase 36).
-5. **Spawning (next).** Natural spawning stays the runtime's (LOTR's biome rules). Eggs and `/summon` make the runtime's mob. Eggs get the mob's own colours (LOTR's egg info).
+5. **Spawning and eggs (done).** Eggs are drawn as their game draws them: the egg and its spots tinted with the game's egg list colours, or a mod's own egg list (`<mod>.common.entity.<MOD>Entities`, LOTR's shape). FORMAT 49.
+6. **The stand-in's template is the giant (done, FORMAT 51).** `minecraft:giant` is now a living template: a mob with no ways of its own (no goals, conversions, pickups or burning). Each mod mob's type copies it with its own body (all 420 LOTR mobs are measured in a world, the game's or a stand-in one, `Content1710.bodyWorld`). The zombie, with its drowned conversion, reinforcements and pickups, is no longer used.
+7. **Spawning (left).** Natural spawning stays the runtime's (LOTR's biome rules). Eggs and `/summon` make the runtime's mob. Eggs get the mob's own colours (LOTR's egg info).
 
 ## Working on this bridge (handoff)
 
