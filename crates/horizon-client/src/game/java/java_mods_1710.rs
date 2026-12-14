@@ -1056,6 +1056,7 @@ impl super::Game<'_> {
         let mut natives = Vec::new();
         let mut dying: Vec<u32> = Vec::new();
         let mut hurts: Vec<(i32, f32, bool, bool)> = Vec::new();
+        let mut names: Vec<(i32, String)> = Vec::new();
         for entry in list.split(';').filter(|e| !e.is_empty()) {
             let f: Vec<&str> = entry.split(',').collect();
             if f.len() < 10 {
@@ -1222,6 +1223,15 @@ impl super::Game<'_> {
                         dying.push(mine);
                     }
                     SHOWN_HEALTH.lock().unwrap_or_else(|e| e.into_inner()).insert(mine, m.health.max(0.0));
+                    // A name given it here (a name tag) is its name there too (kept, shown as their game shows names).
+                    static NAMED: std::sync::LazyLock<Mutex<HashMap<u32, String>>> = std::sync::LazyLock::new(Default::default);
+                    if let Some(name) = m.custom_name.clone() {
+                        let mut named = NAMED.lock().unwrap_or_else(|e| e.into_inner());
+                        if named.get(&mine) != Some(&name) {
+                            named.insert(mine, name.clone());
+                            names.push((id, name));
+                        }
+                    }
                 }
                 // The hitbox of the runtime's entity (a hobbit is not as tall as the villager standing in for it; a banner is
                 // a block wide and three high, not a bat).
@@ -1243,6 +1253,9 @@ impl super::Game<'_> {
                     }
                 }
             }
+        }
+        for (id, name) in names {
+            let _ = runtime.call_with("name", &[I32(id), horizon_jvm_remote::wire::Value::Str(name)]);
         }
         for (id, amount, by_player, kill) in hurts {
             let _ = runtime.call_with("hurt", &[I32(id), horizon_jvm_remote::wire::Value::F64(f64::from(amount)), I32(i32::from(by_player)), I32(i32::from(kill))]);

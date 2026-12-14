@@ -1851,6 +1851,24 @@ final class World1710 {
         });
     }
 
+    /** Entity `id`'s name (a name tag's): set, and it stays (not despawned, as a named mob). */
+    static String name(int id, String name) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(playerLevel(), id);
+            if (e == null) return "";
+            Class<?> living = type("net.minecraft.entity.EntityLiving");
+            if (!living.isInstance(e)) return "";
+            Content1710.named(living, "func_94058_c", String.class).invoke(e, name);
+            try {
+                Content1710.named(living, "func_110163_bv").invoke(e);
+            } catch (Throwable t) {
+                // its own way of staying
+            }
+            return "true";
+        });
+    }
+
     /** The entity the player rides in their world (its id), or "" when it rides none. */
     static String riding() throws Exception {
         init();
