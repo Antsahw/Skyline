@@ -467,6 +467,12 @@ final class Content1710 {
         } catch (Throwable t) {
             out.append("{}");
         }
+        out.append(",\"eggs\":");
+        try {
+            out.append(eggs());
+        } catch (Throwable t) {
+            out.append("{}");
+        }
         out.append(",\"recipes\":");
         try {
             out.append(recipes(item, stack));
@@ -576,6 +582,141 @@ final class Content1710 {
             out.append(Runtime1710.quote(name));
         }
         return out.append(']').toString();
+    }
+
+    /** Each mod mob's spawn egg as its game draws it: the egg and its spots (`spawn_egg`, `spawn_egg_overlay`, as the
+     *  packs give them) tinted by the egg's two colours, as `{name: base64 RGBA, size}`. The colours are the game's
+     *  egg list's (`EntityList.entityEggs`), or a mod's own egg list of the same kind (a static map in its
+     *  `<mod>.common.entity.<MOD>Entities` of objects with `primaryColor`/`secondaryColor`, as LOTR keeps them). */
+    private static String eggs() throws Exception {
+        Class<?> list = type("net.minecraft.entity.EntityList");
+        java.util.Map<?, ?> names = (java.util.Map<?, ?>) staticField(list, "field_75626_c");
+        java.util.Map<?, ?> byId = (java.util.Map<?, ?>) staticField(list, "field_75623_d");
+        java.util.Map<String, int[]> colours = new java.util.HashMap<>();
+        // The game's own egg list: by global id.
+        for (Object info : ((java.util.Map<?, ?>) staticField(list, "field_75627_a")).values()) {
+            Object c = byId.get(field(info, "field_75613_a"));
+            Object name = c == null ? null : names.get(c);
+            if (name != null) colours.put(String.valueOf(name), new int[] {((Number) field(info, "field_75611_b")).intValue(), ((Number) field(info, "field_75612_c")).intValue()});
+        }
+        // Mods' own egg lists.
+        java.util.Set<String> holders = new java.util.HashSet<>();
+        for (Object c : names.keySet()) {
+            String n = ((Class<?>) c).getName();
+            int dot = n.indexOf('.');
+            if (dot <= 0 || n.startsWith("net.minecraft.")) continue;
+            String root = n.substring(0, dot);
+            holders.add(root + ".common.entity." + root.toUpperCase(java.util.Locale.ROOT) + "Entities");
+            holders.add(root + ".common.entity." + Character.toUpperCase(root.charAt(0)) + root.substring(1) + "Entities");
+        }
+        for (String holder : holders) {
+            Class<?> h;
+            try {
+                h = Class.forName(holder, false, Content1710.class.getClassLoader());
+            } catch (Throwable t) {
+                continue;
+            }
+            java.util.Map<Object, Class<?>> classes = new java.util.HashMap<>();
+            java.util.List<java.util.Map<?, ?>> eggLists = new java.util.ArrayList<>();
+            for (java.lang.reflect.Field f : h.getDeclaredFields()) {
+                if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) || !java.util.Map.class.isAssignableFrom(f.getType())) continue;
+                f.setAccessible(true);
+                java.util.Map<?, ?> m = (java.util.Map<?, ?>) f.get(null);
+                if (m == null || m.isEmpty()) continue;
+                Object v = m.values().iterator().next();
+                Object k = m.keySet().iterator().next();
+                if (v instanceof Class<?>) {
+                    for (java.util.Map.Entry<?, ?> e : m.entrySet()) classes.put(e.getKey(), (Class<?>) e.getValue());
+                } else if (k instanceof Class<?> && v instanceof Integer) {
+                    // Class → id (LOTR's `classToIDMapping`): turned round.
+                    for (java.util.Map.Entry<?, ?> e : m.entrySet()) classes.put(e.getValue(), (Class<?>) e.getKey());
+                } else if (v != null && hasInt(v, "primaryColor") && hasInt(v, "secondaryColor")) {
+                    eggLists.add(m);
+                }
+            }
+            for (java.util.Map<?, ?> eggs : eggLists) {
+                for (java.util.Map.Entry<?, ?> e : eggs.entrySet()) {
+                    Class<?> c = classes.get(e.getKey());
+                    Object name = c == null ? null : names.get(c);
+                    if (name == null) continue;
+                    colours.putIfAbsent(String.valueOf(name), new int[] {intOf(e.getValue(), "primaryColor"), intOf(e.getValue(), "secondaryColor")});
+                }
+            }
+        }
+        // The egg's two layers from the client's resources (with the packs over them).
+        java.awt.image.BufferedImage base = image("minecraft", "textures/items/spawn_egg.png");
+        java.awt.image.BufferedImage spots = image("minecraft", "textures/items/spawn_egg_overlay.png");
+        StringBuilder out = new StringBuilder("{");
+        if (base == null || spots == null) return "{}";
+        int w = base.getWidth(), h = base.getHeight();
+        for (java.util.Map.Entry<String, int[]> e : colours.entrySet()) {
+            byte[] rgba = new byte[w * h * 4];
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int px = tint(base.getRGB(x, y), e.getValue()[0]);
+                    int over = x < spots.getWidth() && y < spots.getHeight() ? tint(spots.getRGB(x, y), e.getValue()[1]) : 0;
+                    int oa = over >>> 24;
+                    if (oa > 0) {
+                        int ba = px >>> 24;
+                        int a = oa + ba * (255 - oa) / 255;
+                        int r = (((over >> 16) & 255) * oa + ((px >> 16) & 255) * ba * (255 - oa) / 255) / Math.max(1, a);
+                        int g = (((over >> 8) & 255) * oa + ((px >> 8) & 255) * ba * (255 - oa) / 255) / Math.max(1, a);
+                        int b = ((over & 255) * oa + (px & 255) * ba * (255 - oa) / 255) / Math.max(1, a);
+                        px = (a << 24) | (r << 16) | (g << 8) | b;
+                    }
+                    int i = (y * w + x) * 4;
+                    rgba[i] = (byte) (px >> 16);
+                    rgba[i + 1] = (byte) (px >> 8);
+                    rgba[i + 2] = (byte) px;
+                    rgba[i + 3] = (byte) (px >>> 24);
+                }
+            }
+            if (out.length() > 1) out.append(',');
+            out.append(Runtime1710.quote(e.getKey())).append(":[").append(w).append(',').append(h).append(",\"")
+                    .append(java.util.Base64.getEncoder().encodeToString(rgba)).append("\"]");
+        }
+        return out.append('}').toString();
+    }
+
+    private static int tint(int argb, int rgb) {
+        int r = ((argb >> 16) & 255) * ((rgb >> 16) & 255) / 255, g = ((argb >> 8) & 255) * ((rgb >> 8) & 255) / 255, b = (argb & 255) * (rgb & 255) / 255;
+        return (argb & 0xFF000000) | (r << 16) | (g << 8) | b;
+    }
+
+    private static boolean hasInt(Object o, String name) {
+        try {
+            java.lang.reflect.Field f = o.getClass().getDeclaredField(name);
+            return f.getType() == int.class;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static int intOf(Object o, String name) throws Exception {
+        java.lang.reflect.Field f = o.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.getInt(o);
+    }
+
+    private static Object staticField(Class<?> c, String name) throws Exception {
+        java.lang.reflect.Field f = c.getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(null);
+    }
+
+    /** A texture of the client's resources (its packs over the mods' and the game's), or null. */
+    private static java.awt.image.BufferedImage image(String domain, String path) {
+        try {
+            Object mc = named(type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+            Object resources = named(mc.getClass(), "func_110442_L").invoke(mc);
+            Object location = type("net.minecraft.util.ResourceLocation").getConstructor(String.class, String.class).newInstance(domain, path);
+            Object resource = named(resources.getClass(), "func_110536_a", location.getClass()).invoke(resources, location);
+            try (java.io.InputStream in = (java.io.InputStream) named(resource.getClass(), "func_110527_b").invoke(resource)) {
+                return javax.imageio.ImageIO.read(in);
+            }
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /** Each of the mods' living entities' own body, as one made (without a world) has it: hitbox width and height,

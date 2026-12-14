@@ -129,7 +129,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 48;
+const FORMAT: u32 = 49;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -1514,10 +1514,36 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         // Its spawn egg (what picking it gives, and what spawns it): the egg's use makes the type, which the runtime then
         // makes as its own mob.
         m.write(&format!("data/{ns}/horizon/item/{path}_spawn_egg.json"), &json!({"template": "minecraft:zombie_spawn_egg"}));
+        // Its own egg, as their game draws it (its colours on the egg and spots), else a villager's.
+        let own_egg = content["eggs"].get(name).and_then(Value::as_array).and_then(|e| {
+            let (w, h) = (e.first()?.as_u64()? as u32, e.get(1)?.as_u64()? as u32);
+            let rgba = base64_decode(e.get(2)?.as_str()?)?;
+            if rgba.len() != (w * h * 4) as usize {
+                return None;
+            }
+            let mut out = Vec::new();
+            let mut encoder = png::Encoder::new(&mut out, w, h);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.write_header().ok()?.write_image_data(&rgba).ok()?;
+            Some(out)
+        });
+        if let Some(png) = own_egg {
+            m.files.insert(format!("assets/{ns}/textures/item/{path}_spawn_egg.png"), png);
+            m.write(
+                &format!("assets/{ns}/models/item/{path}_spawn_egg.json"),
+                &json!({"parent": "minecraft:item/generated", "textures": {"layer0": format!("{ns}:item/{path}_spawn_egg")}}),
+            );
+            m.write(
+                &format!("assets/{ns}/items/{path}_spawn_egg.json"),
+                &json!({"model": {"type": "minecraft:model", "model": format!("{ns}:item/{path}_spawn_egg")}}),
+            );
+        } else {
         m.write(
-            &format!("assets/{ns}/items/{path}_spawn_egg.json"),
-            &json!({"model": {"type": "minecraft:model", "model": "minecraft:item/villager_spawn_egg"}}),
-        );
+                &format!("assets/{ns}/items/{path}_spawn_egg.json"),
+                &json!({"model": {"type": "minecraft:model", "model": "minecraft:item/villager_spawn_egg"}}),
+            );
+        }
         m.names.insert(format!("item.{ns}.{path}_spawn_egg"), format!("{} Spawn Egg", lang.get(&format!("entity.{name}.name")).cloned().unwrap_or_else(|| title(&path))));
         built.entities.insert(id, name.to_string());
     }
@@ -1916,6 +1942,31 @@ fn drink_in_vessel(jars: &mut Jars, ns: &str, sheet: &str, name: &str) -> Option
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.write_header().ok()?.write_image_data(&base).ok()?;
+    Some(out)
+}
+
+/// Standard base64 (the egg pixels their game sends).
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let value = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let bytes: Vec<u8> = text.bytes().filter(|c| *c != b'=' && !c.is_ascii_whitespace()).collect();
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    for chunk in bytes.chunks(4) {
+        let mut n = 0u32;
+        for (i, c) in chunk.iter().enumerate() {
+            n |= value(*c)? << (18 - 6 * i);
+        }
+        let take = chunk.len().saturating_sub(1);
+        out.extend_from_slice(&n.to_be_bytes()[1..1 + take]);
+    }
     Some(out)
 }
 
