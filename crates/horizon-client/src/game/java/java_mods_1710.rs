@@ -39,10 +39,13 @@ static LINK: Mutex<Option<Link>> = Mutex::new(None);
 /// The chunks their generators have run for in this world (read from the world folder's file on first use).
 static GENERATED: Mutex<Option<std::collections::HashSet<(i32, i32)>>> = Mutex::new(None);
 
-/// The mods' tile entities' data (chest contents, machines) by position, as the runtime saved it (hex NBT);
-/// kept in the world folder's `horizon_1710_tiles.txt` and given back when the block is put in the
-/// runtime again.
-static TILES: Mutex<Option<HashMap<[i32; 3], String>>> = Mutex::new(None);
+/// The mods' tile entities' data (chest contents, machines) by `(runtime dimension, position)`, as the runtime saved it
+/// (hex NBT); kept in the world folder's `horizon_1710_tiles.txt` and given back when the block is put in the runtime again.
+static TILES: Mutex<Option<HashMap<(i32, [i32; 3]), String>>> = Mutex::new(None);
+/// The runtime dimension the local mirror window (`KNOWN`, `GROUND`) currently belongs to.
+static ACTIVE_DIM: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+/// Cached mod server command names (lowercase) registered in the 1.7.10 runtime.
+static COMMANDS: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
 /// Positions where the runtime has a stone standing in for one of Horizon's solid blocks (so its mobs stand on the ground).
 /// The runtime's vanilla creatures already made Horizon's own (by their ids there).
 static NATIVE: std::sync::LazyLock<Mutex<std::collections::HashSet<i32>>> = std::sync::LazyLock::new(Default::default);
@@ -218,7 +221,7 @@ fn ints(args: [i32; 3]) -> [horizon_jvm_remote::wire::Value; 3] {
 
 impl super::Game<'_> {
     /// Tells the runtime's world of a block of the mods' that is at `pos` now.
-    fn java1710_put(runtime: &mut forge1710::Runtime1710, link: &Link, pos: [i32; 3], state: BlockStateId) {
+    fn java1710_put(runtime: &mut forge1710::Runtime1710, link: &Link, dim: i32, pos: [i32; 3], state: BlockStateId) {
         use horizon_jvm_remote::wire::Value::{I32, Str};
         let Some((name, meta)) = link.to_runtime.get(&state) else {
             return;
@@ -228,7 +231,7 @@ impl super::Game<'_> {
             log::warn!("1.7.10 mods: a block of theirs at {pos:?} was not put: {e}");
             return;
         }
-        let saved = TILES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|t| t.get(&pos).cloned());
+        let saved = TILES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|t| t.get(&(dim, pos)).cloned());
         if let Some(data) = saved {
             let _ = runtime.call_with("setTileData", &[x, y, z, Str(data)]);
         }
@@ -282,6 +285,15 @@ impl super::Game<'_> {
         if !self.java1710_open_world(runtime) {
             return;
         }
+        // Keep the runtime player's dimension synced before any block mirror or tile work runs, so switching
+        // dimensions never deletes the previous dimension's blocks/tiles or writes into the wrong world.
+        let cur_dim = self.java1710_dimension();
+        if cur_dim != i32::MIN && ACTIVE_DIM.swap(cur_dim, std::sync::atomic::Ordering::SeqCst) != cur_dim {
+            KNOWN.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            GROUND.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            self.java1710_player(runtime);
+        }
+        let active_dim = if cur_dim == i32::MIN { 0 } else { cur_dim };
         // Horizon's dropped items in the mods' world (their code may look for them, or take them).
         self.java1710_items(runtime);
         let registry = self.pack.assets.registry;
@@ -301,7 +313,7 @@ impl super::Game<'_> {
                 kept.push((pos, state));
             } else if self.world.loaded(pos[0], pos[2]) {
                 if let Some(t) = TILES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                    t.remove(&pos);
+                    t.remove(&(active_dim, pos));
                 }
                 let [x, y, z] = ints(pos);
                 let _ = runtime.call_with("set", &[x, y, z, horizon_jvm_remote::wire::Value::Str("minecraft:air".into()), I32(0)]);
@@ -332,13 +344,15 @@ impl super::Game<'_> {
             for (pos, state) in added.into_iter().take(512) {
                 // The ground under it first: their code breaks a door or a plant it finds nothing to stand on.
                 self.java1710_ground(runtime, link, pos);
-                Self::java1710_put(runtime, link, pos, state);
+                Self::java1710_put(runtime, link, active_dim, pos, state);
                 known.retain(|(q, _)| *q != pos);
                 known.push((pos, state));
             }
         }
-        // Their world generators, a chunk at a time near the player.
-        if self.world.game_time % 20 == 7
+        // Their overworld generators, a chunk at a time near the player (mod dimensions populate their own chunks).
+        if active_dim == 0
+            && self.dim.id() == "minecraft:overworld"
+            && self.world.game_time % 20 == 7
             && let Some(p) = self.player.as_ref()
         {
             let here = [(p.position.x.floor() as i32) >> 4, (p.position.z.floor() as i32) >> 4];
@@ -346,11 +360,19 @@ impl super::Game<'_> {
         }
         // Their tile entities' data, kept with the world.
         if self.world.game_time % 100 == 53 {
-            self.java1710_tiles(runtime);
+            self.java1710_tiles(runtime, active_dim);
         }
         // Their world's player where Horizon's is: their mobs go for it, and the sounds near it are heard.
         if self.world.game_time % 5 == 2 {
             self.java1710_player(runtime);
+        }
+        // Particles spawned by their server or world near the player.
+        if self.world.game_time % 5 == 3 {
+            self.java1710_particles(runtime);
+        }
+        // Live refresh of an open 1.7.10 container or client GUI (smelting, machines, animations).
+        if self.world.game_time % 5 == 0 {
+            self.java1710_refresh_screen(runtime);
         }
         // What their code said to the player (a probe's reading, a trader's words): the game's chat.
         if self.world.game_time % 5 == 1
@@ -434,7 +456,7 @@ impl super::Game<'_> {
             if here != want && (want == link.air && link.to_runtime.contains_key(&here) || link.to_runtime.contains_key(&want)) {
                 let _ = self.world.set(x, y, z, want);
                 if want == link.air && let Some(t) = TILES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                    t.remove(&[x, y, z]);
+                    t.remove(&(active_dim, [x, y, z]));
                 }
                 known.retain(|(q, _)| *q != [x, y, z]);
                 if want != link.air {
@@ -484,12 +506,14 @@ impl super::Game<'_> {
         {
             self.java1710_show(&container);
             opened = true;
+        } else if self.java1710_try_client_gui(runtime) {
+            opened = true;
         }
         (used || opened).then_some(true)
     }
 
-    /// Reads every tile entity's data from the runtime and writes the file when it changed.
-    fn java1710_tiles(&mut self, runtime: &mut forge1710::Runtime1710) {
+    /// Reads every tile entity's data from the runtime's active dimension and writes the file when it changed.
+    fn java1710_tiles(&mut self, runtime: &mut forge1710::Runtime1710, dim: i32) {
         let file = (!self.world_root.as_os_str().is_empty()).then(|| self.world_root.join("horizon_1710_tiles.txt"));
         Self::java1710_tiles_load(file.as_deref());
         let mut tiles = TILES.lock().unwrap_or_else(|e| e.into_inner());
@@ -501,17 +525,23 @@ impl super::Game<'_> {
         };
         let mut changed = false;
         for entry in now.split(';').filter(|e| !e.is_empty()) {
-            if let Some((pos, data)) = Self::java1710_tile_line(entry)
-                && kept.get(&pos) != Some(&data)
+            if let Some(((_, pos), data)) = Self::java1710_tile_line(entry)
+                && kept.get(&(dim, pos)) != Some(&data)
             {
-                kept.insert(pos, data);
+                kept.insert((dim, pos), data);
                 changed = true;
             }
         }
         if changed && let Some(file) = file {
             let text: String = kept
                 .iter()
-                .map(|(p, d)| format!("{},{},{}={d}\n", p[0], p[1], p[2]))
+                .map(|((d, p), data)| {
+                    if *d == 0 {
+                        format!("{},{},{}={data}\n", p[0], p[1], p[2])
+                    } else {
+                        format!("{d}:{},{},{}={data}\n", p[0], p[1], p[2])
+                    }
+                })
                 .collect();
             if let Err(e) = std::fs::write(&file, text) {
                 log::warn!("1.7.10 mods: {} was not written: {e}", file.display());
@@ -528,14 +558,18 @@ impl super::Game<'_> {
         }
     }
 
-    /// `x,y,z=hex` as a position and its data.
-    fn java1710_tile_line(line: &str) -> Option<([i32; 3], String)> {
+    /// `x,y,z=hex` (dimension 0) or `dim:x,y,z=hex` as a `(dim, position)` and its data.
+    fn java1710_tile_line(line: &str) -> Option<((i32, [i32; 3]), String)> {
         let (at, data) = line.split_once('=')?;
-        let p: Vec<i32> = at.split(',').filter_map(|n| n.parse().ok()).collect();
+        let (dim, coords) = match at.split_once(':') {
+            Some((d, c)) => (d.parse::<i32>().ok()?, c),
+            None => (0, at),
+        };
+        let p: Vec<i32> = coords.split(',').filter_map(|n| n.parse().ok()).collect();
         let [x, y, z] = p[..] else {
             return None;
         };
-        (!data.is_empty()).then(|| ([x, y, z], data.to_string()))
+        (!data.is_empty()).then(|| ((dim, [x, y, z]), data.to_string()))
     }
 
     /// Mirrors Horizon's solid blocks around a runtime mob as stone into the runtime, so it walks on the ground
@@ -671,7 +705,29 @@ impl super::Game<'_> {
                 }
             }
             if hurt {
-                match runtime.call_with("attack", &[I32(id)]).ok().and_then(|h| h.parse::<f32>().ok()) {
+                use horizon_jvm_remote::wire::Value::Str;
+                let weapon = self.held().and_then(runtime_stack);
+                let result = match weapon {
+                    Some((w_name, w_meta)) => runtime.call_with("attack", &[I32(id), Str(w_name), I32(w_meta)]),
+                    None => runtime.call_with("attack", &[I32(id)]),
+                };
+                let (hp, new_dmg) = match result.as_deref() {
+                    Ok(s) => match s.split_once('|') {
+                        Some((h, d)) => (h.parse::<f32>().ok(), d.parse::<i32>().ok()),
+                        None => (s.parse::<f32>().ok(), None),
+                    },
+                    Err(_) => (None, None),
+                };
+                if let Some(dmg) = new_dmg
+                    && self.mode != horizon_client::command::args::GameMode::Creative
+                {
+                    if dmg < 0 {
+                        *self.held_mut() = None;
+                    } else if let Some(held) = self.held_mut().as_mut() {
+                        held.damage = dmg as u32;
+                    }
+                }
+                match hp {
                     Some(h) if h > 0.0 => {}
                     _ => {
                         self.remove_mob_now(mine, true);
@@ -748,7 +804,7 @@ impl super::Game<'_> {
         use horizon_jvm_remote::wire::Value::{F64, I32, Str};
         static SEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x9E37_79B9_7F4A_7C15);
         let time = self.world.game_time as u64;
-        let mut next = || {
+        let next = || {
             let mut x = SEED.load(std::sync::atomic::Ordering::Relaxed) ^ time;
             x ^= x << 13;
             x ^= x >> 7;
@@ -926,6 +982,8 @@ impl super::Game<'_> {
                     KNOWN.lock().unwrap_or_else(|e| e.into_inner()).clear();
                     *GENERATED.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     *TILES.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    *COMMANDS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    ACTIVE_DIM.store(0, std::sync::atomic::Ordering::SeqCst);
                     GROUND.lock().unwrap_or_else(|e| e.into_inner()).clear();
                     let gone: Vec<u32> = PROXIES.lock().unwrap_or_else(|e| e.into_inner()).drain().map(|(_, m)| m).collect();
                     for mob in gone {
@@ -959,7 +1017,7 @@ impl super::Game<'_> {
                 if (item.position.x - player.x).abs() > 24.0 || (item.position.z - player.z).abs() > 24.0 || (item.position.y - player.y).abs() > 24.0 {
                     continue;
                 }
-                let Some((name, meta)) = runtime_item(&item.stack.item) else {
+                let Some((name, meta)) = runtime_stack(&item.stack) else {
                     continue;
                 };
                 let p = [item.position.x.floor() as i32, item.position.y.floor() as i32, item.position.z.floor() as i32];
@@ -1272,6 +1330,143 @@ impl super::Game<'_> {
         }
     }
 
+    /// Spawns 1.7.10 particles recorded from `IWorldAccess.spawnParticle` and `S2APacketParticles` near the player.
+    fn java1710_particles(&mut self, runtime: &mut forge1710::Runtime1710) {
+        use horizon_client::particles::{ParticleOptions, ParticleType};
+        let Some([px, pz]) = self.player.as_ref().map(|p| [p.position.x, p.position.z]) else {
+            return;
+        };
+        let Ok(list) = runtime.call_with("particles", &[]) else {
+            return;
+        };
+        if list.is_empty() {
+            return;
+        }
+        let dimension = self.dim.id();
+        for entry in list.split(';').filter(|e| !e.is_empty()).take(128) {
+            let f: Vec<&str> = entry.split(',').collect();
+            let [name, x, y, z, dx, dy, dz, count] = f[..] else {
+                continue;
+            };
+            let (Ok(x), Ok(y), Ok(z), Ok(dx), Ok(dy), Ok(dz), Ok(count)) = (
+                x.parse::<f64>(),
+                y.parse::<f64>(),
+                z.parse::<f64>(),
+                dx.parse::<f64>(),
+                dy.parse::<f64>(),
+                dz.parse::<f64>(),
+                count.parse::<i32>(),
+            ) else {
+                continue;
+            };
+            if (x - px).abs() > 48.0 || (z - pz).abs() > 48.0 {
+                continue;
+            }
+            let mapped = match name {
+                "flame" => "minecraft:flame",
+                "smoke" => "minecraft:smoke",
+                "largesmoke" => "minecraft:large_smoke",
+                "portal" => "minecraft:portal",
+                "reddust" => "minecraft:dust",
+                "heart" => "minecraft:heart",
+                "happyVillager" => "minecraft:happy_villager",
+                "angryVillager" => "minecraft:angry_villager",
+                "crit" => "minecraft:crit",
+                "magicCrit" => "minecraft:enchanted_hit",
+                "spell" | "instantSpell" => "minecraft:effect",
+                "mobSpell" | "mobSpellAmbient" => "minecraft:entity_effect",
+                "witchMagic" => "minecraft:witch",
+                "explode" => "minecraft:poof",
+                "largeexplode" => "minecraft:explosion",
+                "hugeexplosion" => "minecraft:explosion_emitter",
+                "splash" => "minecraft:splash",
+                "bubble" => "minecraft:bubble",
+                "cloud" => "minecraft:cloud",
+                "snowballpoof" => "minecraft:item_snowball",
+                "slime" => "minecraft:item_slime",
+                "dripWater" => "minecraft:dripping_water",
+                "dripLava" => "minecraft:dripping_lava",
+                "enchantmenttable" => "minecraft:enchant",
+                "note" => "minecraft:note",
+                "lava" => "minecraft:lava",
+                "fireworksSpark" => "minecraft:firework",
+                "townaura" => "minecraft:mycelium",
+                "footstep" | "snowshovel" => "minecraft:snowflake",
+                _ => continue,
+            };
+            let Some(ty) = ParticleType::from_name(mapped) else {
+                continue;
+            };
+            let mut options = ParticleOptions::simple(ty);
+            if mapped == "minecraft:dust" {
+                options.color = [1.0, 0.0, 0.0, 1.0];
+                options.scale = 1.0;
+            }
+            self.lan_send_particles(super::lan_particles::QueuedParticle {
+                dimension,
+                options: options.into(),
+                state: None,
+                at: [x, y, z],
+                spread: [dx.abs().min(4.0), dy.abs().min(4.0), dz.abs().min(4.0)],
+                speed: [0.0; 3],
+                count: count.clamp(1, 32),
+                randomization: 0,
+            });
+        }
+    }
+
+    /// Runs a 1.7.10 mod server command when the leading word matches a command registered by a 1.7.10 mod.
+    pub(in crate::game) fn guest_java1710_command(&mut self, conn: u32, command: &str) -> bool {
+        use horizon_jvm_remote::wire::Value::Str;
+        let first = command.split_whitespace().next().unwrap_or_default().to_lowercase();
+        if first.is_empty() {
+            return false;
+        }
+        let Ok(mut guard) = RUNTIME.try_lock() else {
+            return false;
+        };
+        let Some(runtime) = guard.as_mut() else {
+            return false;
+        };
+        let known = {
+            let mut cache = COMMANDS.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.is_none()
+                && let Ok(list) = runtime.call("commands")
+            {
+                let set: std::collections::HashSet<String> = list
+                    .split(';')
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_lowercase())
+                    .collect();
+                *cache = Some(set);
+            }
+            cache.as_ref().is_some_and(|set| set.contains(&first))
+        };
+        if !known {
+            return false;
+        }
+        match runtime.call_with("command", &[Str(command.to_string())]) {
+            Ok(reply) => {
+                if let Some(host) = self.lan.as_ref() {
+                    for line in reply.lines().filter(|l| !l.is_empty()) {
+                        let text = horizon_client::text::Text::literal(line);
+                        host.hub.send_to(
+                            conn,
+                            &horizon_protocol::packets::play::Clientbound::SystemChat(
+                                horizon_protocol::packets::play::SystemChat {
+                                    content: horizon_client::lan::data::component_nbt(&text.component()),
+                                    overlay: false,
+                                },
+                            ),
+                        );
+                    }
+                }
+            }
+            Err(e) => log::warn!("1.7.10 mods: command `{command}` failed: {e}"),
+        }
+        true
+    }
+
     /// A right click in the air with one of the mods' items (`Item.onItemRightClick`): Some(swing)
     /// when it changed the stack or opened a screen, None to leave the click to the game (food).
     pub(in crate::game) fn java1710_use_item(&mut self, off_hand: bool) -> Option<bool> {
@@ -1281,13 +1476,13 @@ impl super::Game<'_> {
         }
         let hand = if off_hand { super::Hand::Off } else { super::Hand::Main };
         let held = self.with_hand(hand, |g| g.held().cloned())?;
-        let (name, meta) = runtime_item(&held.item).filter(|(n, _)| !n.starts_with("minecraft:"))?;
+        let (name, meta) = runtime_stack(&held).filter(|(n, _)| !n.starts_with("minecraft:"))?;
         let count = held.count as i32;
         let mut guard = RUNTIME.try_lock().ok()?;
         let runtime = guard.as_mut()?;
         let after = runtime.call_with("rightClick", &[Str(name.clone()), I32(meta), I32(count)]).ok()?;
         let mut used = false;
-        // A screen it opened (a pouch): the runtime's container.
+        // A screen it opened (a pouch): the runtime's container, else a client-only GuiScreen.
         if let Ok(container) = runtime.call_with("container", &[])
             && serde_json::from_str::<serde_json::Value>(&container)
                 .is_ok_and(|v| v.get("window").and_then(serde_json::Value::as_i64).unwrap_or(0) != 0)
@@ -1295,6 +1490,8 @@ impl super::Game<'_> {
             self.java1710_sync_in(runtime);
             let container = runtime.call_with("container", &[]).unwrap_or(container);
             self.java1710_show(&container);
+            used = true;
+        } else if self.java1710_try_client_gui(runtime) {
             used = true;
         }
         let parts: Vec<&str> = after.splitn(3, ',').collect();
@@ -1327,11 +1524,13 @@ impl super::Game<'_> {
         let link_guard = LINK.lock().unwrap_or_else(|e| e.into_inner());
         let link = link_guard.as_ref()?;
         let [x, y, z] = ints(pos);
+        let cur_dim = self.java1710_dimension();
+        let active_dim = if cur_dim == i32::MIN { 0 } else { cur_dim };
         let is_mod = link.to_runtime.contains_key(&state);
         if is_mod {
-            Self::java1710_put(runtime, link, pos, state);
+            Self::java1710_put(runtime, link, active_dim, pos, state);
             if runtime.call_with("use", &[x.clone(), y.clone(), z.clone(), I32(face)]).ok().as_deref() == Some("true") {
-                // A screen the click opened: the mods' container.
+                // A screen the click opened: the mods' container, else a client-only GuiScreen.
                 if let Ok(container) = runtime.call_with("container", &[])
                     && serde_json::from_str::<serde_json::Value>(&container)
                         .is_ok_and(|v| v.get("window").and_then(serde_json::Value::as_i64).unwrap_or(0) != 0)
@@ -1341,6 +1540,8 @@ impl super::Game<'_> {
                     self.java1710_sync_in(runtime);
                     let container = runtime.call_with("container", &[]).unwrap_or(container);
                     self.java1710_show(&container);
+                } else {
+                    self.java1710_try_client_gui(runtime);
                 }
                 return Some(true);
             }
@@ -1349,7 +1550,7 @@ impl super::Game<'_> {
         // uses it, as the player looks (stairs and logs face by it) and where the click was.
         let hand = if off_hand { super::Hand::Off } else { super::Hand::Main };
         let held = self.with_hand(hand, |g| g.held().cloned())?;
-        let (name, meta) = runtime_item(&held.item).filter(|(n, _)| !n.starts_with("minecraft:"))?;
+        let (name, meta) = runtime_stack(&held).filter(|(n, _)| !n.starts_with("minecraft:"))?;
         // The block clicked stands in the runtime as solid ground when it is not one of the mods'.
         if !is_mod && state != link.air {
             let _ = runtime.call_with("set", &[x.clone(), y.clone(), z.clone(), Str("minecraft:stone".into()), I32(0)]);
@@ -1379,11 +1580,19 @@ impl super::Game<'_> {
         if after == "false" {
             return None;
         }
-        let left: i32 = after.parse().ok()?;
-        if left != count && self.mode != horizon_client::command::args::GameMode::Creative {
+        let (left_s, dmg_s) = match after.split_once('|') {
+            Some((l, d)) => (l, Some(d)),
+            None => (after.as_str(), None),
+        };
+        let left: i32 = left_s.parse().ok()?;
+        let new_dmg = dmg_s.and_then(|d| d.parse::<u32>().ok());
+        if (left != count || new_dmg.is_some()) && self.mode != horizon_client::command::args::GameMode::Creative {
             let replaced = (left > 0).then(|| {
                 let mut stack = held.clone();
                 stack.count = left as u32;
+                if let Some(d) = new_dmg {
+                    stack.damage = d;
+                }
                 stack
             });
             self.with_hand(hand, |g| *g.held_mut() = replaced);
@@ -1392,65 +1601,150 @@ impl super::Game<'_> {
     }
 }
 
-/// The 1.7.10 container screen open now: its slots as the runtime last said, and where the panel is.
+/// The 1.7.10 screen open now (either a server `Container` or a client-side `GuiScreen`).
 static OPEN: Mutex<Option<Open>> = Mutex::new(None);
+
+/// The last GUI size each player connection reported (`kind == "size"`), so screens open centred immediately.
+static LAST_GUI_SIZE: Mutex<Option<HashMap<u32, (i32, i32)>>> = Mutex::new(None);
 
 /// The inventory slots that went into the runtime's player (the rest are Horizon's alone).
 static SYNCED: Mutex<Vec<bool>> = Mutex::new(Vec::new());
 
-struct Open {
-    /// Slot positions in the panel, in the container's order.
-    slots: Vec<(i32, i32)>,
-    left: i32,
-    top: i32,
+enum ScreenKind {
+    Container {
+        /// Slot positions in the panel, in the container's order.
+        slots: Vec<(i32, i32)>,
+        left: i32,
+        top: i32,
+        width: i32,
+        height: i32,
+        last_json: String,
+    },
+    ClientGui {
+        class: String,
+    },
 }
 
-/// The panel's width (vanilla's inventory screens: 176).
+struct Open {
+    /// The LAN / integrated-server guest connection this screen belongs to (`None` in standalone mode).
+    conn: Option<u32>,
+    mouse: (i32, i32),
+    kind: ScreenKind,
+}
+
+/// Minimum panel width (vanilla's inventory screens: 176).
 const PANEL_W: i32 = 176;
+
+/// Resolves a 1.7.10 `(name, meta)` into `(Horizon item id, durability damage)`.
+fn resolve_horizon_item(name: &str, meta: i64) -> Option<(String, u32)> {
+    if name.starts_with("minecraft:") {
+        return content1710::vanilla_1710_to_263(name, meta);
+    }
+    let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
+    let m = mapping.as_ref()?;
+    if let Some(id) = m.items.get(&format!("{name}|{meta}")) {
+        return Some((id.clone(), 0));
+    }
+    let id = m.items.get(&format!("{name}|0"))?.clone();
+    let dmg = if m.damageable.contains(&id) { meta.max(0) as u32 } else { 0 };
+    Some((id, dmg))
+}
 
 /// A stack of the runtime's (`[name, meta, count]`) as the item operation's SNBT.
 fn stack_snbt(stack: &serde_json::Value) -> Option<String> {
     let name = stack.get(0)?.as_str()?;
     let meta = stack.get(1).and_then(serde_json::Value::as_i64).unwrap_or(0);
     let count = stack.get(2).and_then(serde_json::Value::as_i64).unwrap_or(1).max(1);
-    let id = {
-        let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
-        let items = mapping.as_ref().map(|m| &m.items);
-        items
-            .and_then(|m| m.get(&format!("{name}|{meta}")).or_else(|| m.get(&format!("{name}|0"))))
-            .cloned()
-            .unwrap_or_else(|| name.to_string())
-    };
-    Some(format!("{{id:\"{id}\",count:{count}}}"))
-}
-
-/// Horizon's item id to the 1.7.10 `(name, meta)`, from the mapping's items.
-fn runtime_item(id: &str) -> Option<(String, i32)> {
-    let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(m) = mapping.as_ref()
-        && let Some((key, _)) = m.items.iter().find(|(_, v)| v.as_str() == id)
-    {
-        let (name, meta) = key.rsplit_once('|')?;
-        return Some((name.to_string(), meta.parse().ok()?));
+    let (id, damage) = resolve_horizon_item(name, meta).unwrap_or_else(|| (name.to_string(), 0));
+    if damage > 0 {
+        Some(format!("{{id:\"{id}\",count:{count},components:{{\"minecraft:damage\":{damage}}}}}"))
+    } else {
+        Some(format!("{{id:\"{id}\",count:{count}}}"))
     }
-    id.starts_with("minecraft:").then(|| (id.to_string(), 0))
 }
 
-/// The 1.7.10 stack back as a Horizon stack.
-fn horizon_stack(name: &str, meta: i64, count: i64) -> Option<horizon_items::items::ItemStack> {
-    let id = {
-        let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
-        mapping
-            .as_ref()
-            .and_then(|m| m.items.get(&format!("{name}|{meta}")).or_else(|| m.items.get(&format!("{name}|0"))))
-            .cloned()
-            .or_else(|| name.starts_with("minecraft:").then(|| name.to_string()))?
+/// Horizon's `ItemStack` to the 1.7.10 `(name, meta)` (preserving subtype metadata and durability damage).
+fn runtime_stack(stack: &horizon_items::items::ItemStack) -> Option<(String, i32)> {
+    let id: &str = &stack.item;
+    if id.starts_with("minecraft:") {
+        return content1710::vanilla_263_to_1710(id, stack.damage);
+    }
+    let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
+    let m = mapping.as_ref()?;
+    let (key, _) = m.items.iter().find(|(_, v)| v.as_str() == id)?;
+    let (name, meta_s) = key.rsplit_once('|')?;
+    let meta = if m.damageable.contains(id) {
+        stack.damage as i32
+    } else {
+        meta_s.parse().ok()?
     };
+    Some((name.to_string(), meta))
+}
+
+/// The 1.7.10 stack back as a Horizon stack (with vanilla flattening and tool durability preserved).
+fn horizon_stack(name: &str, meta: i64, count: i64) -> Option<horizon_items::items::ItemStack> {
+    let (id, damage) = resolve_horizon_item(name, meta)?;
     let (tag, _) = horizon_core::nbt::parse_snbt(&format!("{{id:\"{id}\",count:{count}}}")).ok()?;
-    horizon_items::item_nbt::item_from_nbt(&tag)
+    let mut stack = horizon_items::item_nbt::item_from_nbt(&tag)?;
+    stack.damage = damage;
+    Some(stack)
+}
+
+/// Maps an SDL scancode (26.3's screen input) to an LWJGL 2 key code for 1.7.10 `GuiScreen.keyTyped`.
+fn sdl_to_lwjgl2(sdl: i64) -> Option<(i32, i32)> {
+    Some(match sdl {
+        41 => (27, 1),   // Escape
+        42 => (8, 14),   // Backspace
+        43 => (9, 15),   // Tab
+        40 => (13, 28),  // Enter
+        79 => (0, 205),  // Right
+        80 => (0, 203),  // Left
+        81 => (0, 208),  // Down
+        82 => (0, 200),  // Up
+        76 => (0, 211),  // Delete
+        _ => return None,
+    })
 }
 
 impl super::Game<'_> {
+    /// Sends a Java-screen payload to the guest connection (singleplayer/LAN) or directly to this game (standalone).
+    fn java1710_send_frame(&mut self, conn: Option<u32>, payload: String) {
+        if let (Some(host), Some(c)) = (self.lan.as_ref(), conn) {
+            host.hub.send_to(
+                c,
+                &horizon_protocol::packets::play::Clientbound::CustomPayload(
+                    horizon_protocol::packets::configuration::CustomPayload {
+                        channel: super::java_screen::CHANNEL.into(),
+                        data: payload.into_bytes(),
+                    },
+                ),
+            );
+        } else {
+            self.remote_java_screen(payload.as_bytes());
+        }
+    }
+
+    fn java1710_send_close(&mut self, conn: Option<u32>) {
+        let close = serde_json::json!({"window": super::java_screen::CLIENT_WINDOW, "close": true}).to_string();
+        self.java1710_send_frame(conn, close);
+    }
+
+    fn java1710_gui_size(&self, conn: Option<u32>) -> (i32, i32) {
+        if let Some(c) = conn {
+            if let Some(sz) = LAST_GUI_SIZE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .and_then(|m| m.get(&c).copied())
+            {
+                return sz;
+            }
+            return (427, 240);
+        }
+        let (w, h) = self.gui_size();
+        ((w as i32).max(176), (h as i32).max(166))
+    }
+
     /// Puts the player's inventory stacks the runtime knows into its player (the rest stay out of
     /// its reach), remembering which slots went.
     fn java1710_sync_in(&mut self, runtime: &mut forge1710::Runtime1710) {
@@ -1458,7 +1752,7 @@ impl super::Game<'_> {
         let mut synced = vec![false; 36];
         for slot in 0..36usize {
             let stack = self.inventory.get(slot).and_then(|s| s.as_ref());
-            let known = stack.and_then(|s| runtime_item(&s.item).map(|(n, m)| (n, m, s.count as i32)));
+            let known = stack.and_then(|s| runtime_stack(s).map(|(n, m)| (n, m, s.count as i32)));
             let call = match known {
                 Some((name, meta, count)) => {
                     synced[slot] = true;
@@ -1504,13 +1798,103 @@ impl super::Game<'_> {
         }
     }
 
-    /// Whether a 1.7.10 container screen is the open one.
+    /// Whether a 1.7.10 screen is open in standalone (non-remote) mode.
     pub(in crate::game) fn java1710_screen_open() -> bool {
         OPEN.lock().unwrap_or_else(|e| e.into_inner()).is_some()
     }
 
-    /// Shows the container the runtime said (`{"class","window","slots":[[x,y,stack|null]],"cursor"}`)
-    /// as a mod screen: a panel, the slots, their items, and the stack on the cursor.
+    /// If a mod opened a client-only `GuiScreen` (no server `Container`), stream its captured RGBA frame.
+    fn java1710_try_client_gui(&mut self, runtime: &mut forge1710::Runtime1710) -> bool {
+        let Ok(frame) = runtime.call("guiModFrame") else {
+            return false;
+        };
+        if frame.is_empty() {
+            return false;
+        }
+        self.java1710_show_client_gui(&frame)
+    }
+
+    fn java1710_show_client_gui(&mut self, frame: &str) -> bool {
+        use serde_json::json;
+        let Some((class, rest)) = frame.split_once('|') else {
+            return false;
+        };
+        let mut parts = rest.splitn(3, ',');
+        let (Some(Ok(w)), Some(Ok(h)), Some(rgba)) = (
+            parts.next().map(str::parse::<u32>),
+            parts.next().map(str::parse::<u32>),
+            parts.next(),
+        ) else {
+            return false;
+        };
+        if w == 0 || h == 0 || rgba.is_empty() {
+            return false;
+        }
+        let prev = OPEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|o| (o.conn, o.mouse));
+        let conn = self.lan_acting.or_else(|| prev.and_then(|(c, _)| c));
+        let (gw, gh) = self.java1710_gui_size(conn);
+        let mouse = prev.map_or((-1000, -1000), |(_, m)| m);
+        let ops = vec![
+            json!({"op": "image", "name": "horizon:dynamic/gui1710", "width": w, "height": h, "rgba": rgba}),
+            json!({"op": "blit", "texture": "horizon:dynamic/gui1710", "x0": 0, "y0": 0, "x1": gw, "y1": gh}),
+        ];
+        *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Open {
+            conn,
+            mouse,
+            kind: ScreenKind::ClientGui { class: class.to_string() },
+        });
+        let msg = json!({"window": super::java_screen::CLIENT_WINDOW, "size": [gw, gh], "ops": ops}).to_string();
+        self.java1710_send_frame(conn, msg);
+        true
+    }
+
+    /// Live-refreshes an open 1.7.10 container or client GUI during the server tick (smelting, machines, closing).
+    fn java1710_refresh_screen(&mut self, runtime: &mut forge1710::Runtime1710) {
+        let snapshot = {
+            let open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+            open.as_ref().map(|o| {
+                let kind = match &o.kind {
+                    ScreenKind::Container { last_json, .. } => (true, last_json.clone()),
+                    ScreenKind::ClientGui { class } => (false, class.clone()),
+                };
+                (o.conn, kind)
+            })
+        };
+        let Some((conn, (is_container, last))) = snapshot else {
+            return;
+        };
+        if is_container {
+            let Ok(now) = runtime.call_with("container", &[]) else {
+                return;
+            };
+            let still_open = serde_json::from_str::<serde_json::Value>(&now)
+                .is_ok_and(|v| v.get("window").and_then(serde_json::Value::as_i64).unwrap_or(0) != 0);
+            if !still_open {
+                self.java1710_sync_out(runtime);
+                *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                self.java1710_send_close(conn);
+                if let (Some(host), Some(c)) = (self.lan.as_mut(), conn)
+                    && let Some(gi) = host.hub.guests.iter().position(|g| g.conn == c)
+                {
+                    host.hub.send_inventory(gi);
+                }
+                return;
+            }
+            if now != last {
+                self.java1710_show(&now);
+            }
+        } else if let Ok(frame) = runtime.call("guiModFrame") {
+            if frame.is_empty() {
+                *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                self.java1710_send_close(conn);
+            } else {
+                self.java1710_show_client_gui(&frame);
+            }
+        }
+    }
+
+    /// Shows the container the runtime said (`{"class","title","window","slots":[[x,y,stack|null]],"cursor"}`)
+    /// as a mod screen: a beveled panel with title, slots, hover highlight & item tooltip, and cursor stack.
     fn java1710_show(&mut self, container: &str) {
         use serde_json::{Value, json};
         let Ok(v) = serde_json::from_str::<Value>(container) else {
@@ -1526,49 +1910,116 @@ impl super::Game<'_> {
         if list.is_empty() {
             return;
         }
-        let (gw, gh) = {
-            let (w, h) = self.gui_size();
-            (w as i32, h as i32)
-        };
-        let bottom = list.iter().filter_map(|s| s.get(1)?.as_i64()).max().unwrap_or(0) as i32;
-        let height = bottom + 16 + 8;
-        let (left, top) = ((gw - PANEL_W) / 2, (gh - height) / 2);
+        let prev = OPEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|o| (o.conn, o.mouse));
+        let conn = self.lan_acting.or_else(|| prev.and_then(|(c, _)| c));
+        let (gw, gh) = self.java1710_gui_size(conn);
+        let mouse = prev.map_or((-1000, -1000), |(_, m)| m);
+        let max_x = list.iter().filter_map(|s| s.get(0)?.as_i64()).max().unwrap_or(152) as i32;
+        let max_y = list.iter().filter_map(|s| s.get(1)?.as_i64()).max().unwrap_or(142) as i32;
+        let width = (max_x + 16 + 8).max(PANEL_W);
+        let height = (max_y + 16 + 8).max(80);
+        let (left, top) = ((gw - width) / 2, (gh - height) / 2);
         let mut ops = vec![
-            json!({"op": "fill", "x0": left - 1, "y0": top - 1, "x1": left + PANEL_W + 1, "y1": top + height + 1, "color": 0xFF000000u32 as i64}),
-            json!({"op": "fill", "x0": left, "y0": top, "x1": left + PANEL_W, "y1": top + height, "color": 0xFFC6C6C6u32 as i64}),
+            // Vanilla-style 3D beveled grey container panel.
+            json!({"op": "fill", "x0": left - 2, "y0": top - 2, "x1": left + width + 2, "y1": top + height + 2, "color": 0xFF000000u32 as i64}),
+            json!({"op": "fill", "x0": left - 1, "y0": top - 1, "x1": left + width + 1, "y1": top + height + 1, "color": 0xFF555555u32 as i64}),
+            json!({"op": "fill", "x0": left - 1, "y0": top - 1, "x1": left + width, "y1": top + height, "color": 0xFFFFFFFFu32 as i64}),
+            json!({"op": "fill", "x0": left, "y0": top, "x1": left + width, "y1": top + height, "color": 0xFFC6C6C6u32 as i64}),
         ];
-        let mut slots = Vec::new();
+        if let Some(title) = v.get("title").and_then(Value::as_str).filter(|t| !t.is_empty()) {
+            ops.push(json!({"op": "text", "x": left + 8, "y": top + 6, "text": title, "color": 0xFF404040u32 as i64, "shadow": false}));
+        }
+        let cursor_present = v.get("cursor").is_some_and(|c| !c.is_null());
+        let mut slots = Vec::with_capacity(list.len());
         let mut items = Vec::new();
+        let mut hovered_tooltip: Option<String> = None;
         for slot in list {
             let x = slot.get(0).and_then(Value::as_i64).unwrap_or(0) as i32;
             let y = slot.get(1).and_then(Value::as_i64).unwrap_or(0) as i32;
             slots.push((x, y));
             let (sx, sy) = (left + x, top + y);
-            ops.push(json!({"op": "fill", "x0": sx - 1, "y0": sy - 1, "x1": sx + 17, "y1": sy + 17, "color": 0xFF373737u32 as i64}));
+            ops.push(json!({"op": "fill", "x0": sx - 1, "y0": sy - 1, "x1": sx + 17, "y1": sy + 17, "color": 0xFFFFFFFFu32 as i64}));
+            ops.push(json!({"op": "fill", "x0": sx - 1, "y0": sy - 1, "x1": sx + 16, "y1": sy + 16, "color": 0xFF373737u32 as i64}));
             ops.push(json!({"op": "fill", "x0": sx, "y0": sy, "x1": sx + 16, "y1": sy + 16, "color": 0xFF8B8B8Bu32 as i64}));
+            let hovered = (sx..sx + 16).contains(&mouse.0) && (sy..sy + 16).contains(&mouse.1);
             if let Some(stack) = slot.get(2).filter(|s| !s.is_null())
                 && let Some(snbt) = stack_snbt(stack)
             {
                 let count = stack.get(2).and_then(Value::as_i64).unwrap_or(1);
                 items.push(json!({"op": "item", "x": sx, "y": sy, "item": snbt}));
-                if count > 1 {
-                    items.push(json!({"op": "decorations", "x": sx, "y": sy, "item": snbt, "count": count.to_string()}));
+                if count > 1 || snbt.contains("minecraft:damage") {
+                    let mut dec = json!({"op": "decorations", "x": sx, "y": sy, "item": snbt});
+                    if count > 1 {
+                        dec["count"] = json!(count.to_string());
+                    }
+                    items.push(dec);
                 }
+                if hovered && !cursor_present {
+                    hovered_tooltip = Some(snbt);
+                }
+            }
+            if hovered {
+                items.push(json!({"op": "fill", "x0": sx, "y0": sy, "x1": sx + 16, "y1": sy + 16, "color": 0x80FFFFFFu32 as i64}));
             }
         }
         ops.extend(items);
         if let Some(cursor) = v.get("cursor").filter(|c| !c.is_null())
             && let Some(snbt) = stack_snbt(cursor)
         {
+            let count = cursor.get(2).and_then(Value::as_i64).unwrap_or(1);
             ops.push(json!({"op": "item", "x": 0, "y": 0, "item": snbt, "carried": true}));
+            if count > 1 {
+                ops.push(json!({"op": "decorations", "x": 0, "y": 0, "item": snbt, "count": count.to_string(), "carried": true}));
+            }
         }
-        *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Open { slots, left, top });
-        let frame = json!({"window": super::java_screen::CLIENT_WINDOW, "ops": ops});
-        self.remote_java_screen(frame.to_string().as_bytes());
+        if let Some(tip) = hovered_tooltip {
+            ops.push(json!({"op": "item_tooltip", "item": tip}));
+        }
+        *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Open {
+            conn,
+            mouse,
+            kind: ScreenKind::Container { slots, left, top, width, height, last_json: container.to_string() },
+        });
+        let frame = json!({"window": super::java_screen::CLIENT_WINDOW, "size": [gw, gh], "ops": ops}).to_string();
+        self.java1710_send_frame(conn, frame);
     }
 
-    /// Input to the open 1.7.10 container screen (`send_java_screen_input` while it is shown):
-    /// a click on a slot is the runtime's `click`; closing releases the container.
+    /// Server-side packet handler for `horizon:java_screen_input` (`packets.rs`): routes input from guest `conn`
+    /// to their open 1.7.10 container or client GUI, syncing inventory back when it closes.
+    pub(in crate::game) fn java1710_screen_packet(&mut self, conn: u32, data: &[u8]) -> bool {
+        let Ok(input) = serde_json::from_slice::<serde_json::Value>(data) else {
+            return false;
+        };
+        if input.get("window").and_then(serde_json::Value::as_i64).unwrap_or(-1) as i32 != super::java_screen::CLIENT_WINDOW {
+            return false;
+        }
+        if input.get("kind").and_then(serde_json::Value::as_str) == Some("size") {
+            let w = input.get("width").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32;
+            let h = input.get("height").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32;
+            if w > 0 && h > 0 {
+                LAST_GUI_SIZE
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_or_insert_with(HashMap::new)
+                    .insert(conn, (w, h));
+            }
+        }
+        let ours = OPEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|o| o.conn == Some(conn));
+        if !ours {
+            return false;
+        }
+        let _ = self.as_guest(conn, |g| g.java1710_screen_input(&input));
+        let now_open = OPEN.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        if !now_open
+            && let Some(host) = self.lan.as_mut()
+            && let Some(gi) = host.hub.guests.iter().position(|g| g.conn == conn)
+        {
+            host.hub.send_inventory(gi);
+        }
+        true
+    }
+
+    /// Input to the open 1.7.10 screen (`press`, `release`, `move`, `size`, `key`, `char`, `close`).
     pub(in crate::game) fn java1710_screen_input(&mut self, input: &serde_json::Value) {
         use horizon_jvm_remote::wire::Value::I32;
         let kind = input.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default();
@@ -1578,31 +2029,203 @@ impl super::Game<'_> {
         let Some(runtime) = guard.as_mut() else {
             return;
         };
+        let conn = OPEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|o| o.conn).or(self.lan_acting);
+        let is_client_gui = OPEN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|o| matches!(o.kind, ScreenKind::ClientGui { .. }));
+        if is_client_gui {
+            match kind {
+                "close" => {
+                    *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    let _ = runtime.call("guiClose");
+                }
+                "size" => {
+                    let w = input.get("width").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32;
+                    let h = input.get("height").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32;
+                    if w > 0 && h > 0
+                        && let Ok(frame) = runtime.call("guiModFrame")
+                        && !frame.is_empty()
+                    {
+                        self.java1710_show_client_gui(&frame);
+                    }
+                }
+                "press" | "release" => {
+                    let at = |k: &str| input.get(k).and_then(serde_json::Value::as_i64).unwrap_or(0) as i32;
+                    let btn = match input.get("button").and_then(serde_json::Value::as_i64).unwrap_or(1) {
+                        3 => 1,
+                        2 => 2,
+                        _ => 0,
+                    };
+                    let (gw, gh) = self.java1710_gui_size(conn);
+                    let release = i32::from(kind == "release");
+                    match runtime.call_with("guiMouse", &[I32(at("x")), I32(at("y")), I32(btn), I32(release), I32(gw), I32(gh)]) {
+                        Ok(frame) if !frame.is_empty() => {
+                            self.java1710_show_client_gui(&frame);
+                        }
+                        Ok(_) => {
+                            *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                            self.java1710_send_close(conn);
+                        }
+                        Err(_) => {}
+                    }
+                }
+                "key" => {
+                    let sdl = input.get("key").and_then(serde_json::Value::as_i64).unwrap_or(0);
+                    if let Some((ch, lwjgl)) = sdl_to_lwjgl2(sdl) {
+                        let res = runtime.call_with("guiKey", &[I32(ch), I32(lwjgl)]);
+                        match res {
+                            Ok(frame) if !frame.is_empty() && sdl != 41 => {
+                                self.java1710_show_client_gui(&frame);
+                            }
+                            _ => {
+                                let _ = runtime.call("guiClose");
+                                *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                                self.java1710_send_close(conn);
+                            }
+                        }
+                    }
+                }
+                "char" => {
+                    if let Some(ch) = input.get("char").and_then(serde_json::Value::as_i64)
+                        && let Ok(frame) = runtime.call_with("guiKey", &[I32(ch as i32), I32(0)])
+                        && !frame.is_empty()
+                    {
+                        self.java1710_show_client_gui(&frame);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        let close_container = |game: &mut Self, runtime: &mut forge1710::Runtime1710| {
+            game.java1710_sync_out(runtime);
+            *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            let _ = runtime.call_with("closeContainer", &[]);
+            game.java1710_send_close(conn);
+        };
         match kind {
             "close" => {
                 self.java1710_sync_out(runtime);
                 *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 let _ = runtime.call_with("closeContainer", &[]);
             }
-            "press" => {
-                let at = |key: &str| input.get(key).and_then(serde_json::Value::as_i64).unwrap_or(-1000) as i32;
+            "size" => {
+                let w = input.get("width").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32;
+                let h = input.get("height").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32;
+                if w > 0 && h > 0 {
+                    let last = {
+                        let open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+                        open.as_ref().and_then(|o| match &o.kind {
+                            ScreenKind::Container { last_json, .. } => Some(last_json.clone()),
+                            _ => None,
+                        })
+                    };
+                    if let Some(json) = last {
+                        self.java1710_show(&json);
+                    }
+                }
+            }
+            "move" => {
+                let at = |k: &str| input.get(k).and_then(serde_json::Value::as_i64).unwrap_or(-1000) as i32;
                 let (x, y) = (at("x"), at("y"));
-                let right = input.get("button").and_then(serde_json::Value::as_i64) == Some(3);
-                let shift = input.get("mods").and_then(serde_json::Value::as_i64).unwrap_or(0) != 0;
-                let hit = {
+                let redraw = {
+                    let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+                    open.as_mut().and_then(|o| {
+                        let ScreenKind::Container { slots, left, top, last_json, .. } = &o.kind else {
+                            return None;
+                        };
+                        let slot_at = |px: i32, py: i32| {
+                            slots.iter().position(|(sx, sy)| (*left + sx..*left + sx + 16).contains(&px) && (*top + sy..*top + sy + 16).contains(&py))
+                        };
+                        let prev_hit = slot_at(o.mouse.0, o.mouse.1);
+                        let now_hit = slot_at(x, y);
+                        o.mouse = (x, y);
+                        (prev_hit != now_hit).then(|| last_json.clone())
+                    })
+                };
+                if let Some(json) = redraw {
+                    self.java1710_show(&json);
+                }
+            }
+            "key" => {
+                let sdl = input.get("key").and_then(serde_json::Value::as_i64).unwrap_or(0);
+                // Escape (41) or inventory key E (8) closes the container screen cleanly.
+                if sdl == 41 || sdl == 8 {
+                    close_container(self, runtime);
+                    return;
+                }
+                let hovered = {
                     let open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
                     open.as_ref().and_then(|o| {
-                        o.slots.iter().position(|(sx, sy)| {
-                            (o.left + sx..o.left + sx + 16).contains(&x) && (o.top + sy..o.top + sy + 16).contains(&y)
+                        let ScreenKind::Container { slots, left, top, .. } = &o.kind else {
+                            return None;
+                        };
+                        slots.iter().position(|(sx, sy)| {
+                            (left + sx..left + sx + 16).contains(&o.mouse.0) && (top + sy..top + sy + 16).contains(&o.mouse.1)
                         })
                     })
                 };
-                let Some(slot) = hit else {
+                let Some(slot) = hovered else {
                     return;
                 };
-                // ClickType: 0 pick up, 1 quick move (shift).
-                let mode = if shift { 1 } else { 0 };
-                match runtime.call_with("click", &[I32(slot as i32), I32(right as i32), I32(mode)]) {
+                let click = if (30..=38).contains(&sdl) {
+                    // Number keys 1..9: swap with hotbar slot 0..8 (mode 2).
+                    Some((slot as i32, (sdl - 30) as i32, 2))
+                } else if sdl == 20 {
+                    // Q key: drop 1 item (or full stack with Ctrl, mode 4).
+                    let ctrl = input.get("mods").and_then(serde_json::Value::as_i64).unwrap_or(0) & 0xC0 != 0;
+                    Some((slot as i32, i32::from(ctrl), 4))
+                } else {
+                    None
+                };
+                if let Some((slot, button, mode)) = click
+                    && let Ok(container) = runtime.call_with("click", &[I32(slot), I32(button), I32(mode)])
+                {
+                    self.java1710_show(&container);
+                }
+            }
+            "press" => {
+                let at = |key: &str| input.get(key).and_then(serde_json::Value::as_i64).unwrap_or(-1000) as i32;
+                let (x, y) = (at("x"), at("y"));
+                let btn = input.get("button").and_then(serde_json::Value::as_i64).unwrap_or(1);
+                let right = btn == 3;
+                let middle = btn == 2;
+                let shift = input.get("mods").and_then(serde_json::Value::as_i64).unwrap_or(0) & 0x3 != 0;
+                let target = {
+                    let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+                    open.as_mut().and_then(|o| {
+                        o.mouse = (x, y);
+                        let ScreenKind::Container { slots, left, top, width, height, .. } = &o.kind else {
+                            return None;
+                        };
+                        if let Some(idx) = slots.iter().position(|(sx, sy)| {
+                            (*left + sx..*left + sx + 16).contains(&x) && (*top + sy..*top + sy + 16).contains(&y)
+                        }) {
+                            Some(idx as i32)
+                        } else if x < *left || x >= *left + *width || y < *top || y >= *top + *height {
+                            // Clicking outside the panel drops the carried cursor stack (-999 in Minecraft's slotClick).
+                            Some(-999)
+                        } else {
+                            None
+                        }
+                    })
+                };
+                let Some(slot) = target else {
+                    return;
+                };
+                // ClickType: 0 pick up / drop outside, 1 quick move (shift), 3 creative clone (middle click).
+                let (button, mode) = if slot == -999 {
+                    (i32::from(right), 0)
+                } else if middle && self.mode == horizon_client::command::args::GameMode::Creative {
+                    (2, 3)
+                } else if shift {
+                    (i32::from(right), 1)
+                } else {
+                    (i32::from(right), 0)
+                };
+                match runtime.call_with("click", &[I32(slot), I32(button), I32(mode)]) {
                     Ok(container) => self.java1710_show(&container),
                     Err(e) => log::warn!("1.7.10 mods: a click on a slot failed: {e}"),
                 }

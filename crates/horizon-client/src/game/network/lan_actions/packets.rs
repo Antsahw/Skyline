@@ -853,6 +853,10 @@ impl Game<'_> {
                 if self.java121_screen_input(conn, &p.data) {
                     return;
                 }
+                #[cfg(feature = "java-mods-1710")]
+                if self.java1710_screen_packet(conn, &p.data) {
+                    return;
+                }
                 self.java_screen_input(conn, &p.data)
             }
             S::CustomPayload(p) if p.channel == crate::game::java_screen::OWN_SKIN => {

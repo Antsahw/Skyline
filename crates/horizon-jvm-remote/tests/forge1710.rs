@@ -73,6 +73,7 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
     // The world: a block set and read back, its tile entity, a tick, a click, a break.
     {
         use horizon_jvm_remote::wire::Value::{I32, Str};
+        let has_lotr = json["mods"]["lotr"].is_object();
         let pick = json["blocks"].as_array().unwrap().iter().filter_map(|b| b[1].as_str()).find(|n| n.starts_with("lotr:tile.brick")).unwrap_or("minecraft:stone").to_string();
         assert_eq!(runtime.call("world").unwrap(), "ok");
         let set = runtime.call_with("set", &[I32(3), I32(70), I32(5), Str(pick.clone()), I32(2)]).unwrap();
@@ -106,8 +107,9 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         }
         println!("world: generated {generated} mod blocks in total");
         println!("world: dimensions {:?}", runtime.call_with("dimensions", &[]));
-        // A chunk of Middle-earth (LOTR's dimension 100) and of the overworld.
-        for dim in [0, 100, 100, 100] {
+        // A chunk of Middle-earth (LOTR's dimension 100, if loaded) and of the overworld.
+        let sample_dims: &[i32] = if has_lotr { &[0, 100, 100, 100] } else { &[0] };
+        for &dim in sample_dims {
             let started = std::time::Instant::now();
             match runtime.call_with("chunk", &[I32(dim), I32(10), I32(10)]) {
                 Ok(c) => {
@@ -117,10 +119,15 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
                 Err(e) => println!("world: dimension {dim} chunk failed: {}", &e[..e.len().min(600)]),
             }
         }
+        let biome_dim = if has_lotr { 100 } else { 0 };
         for (qx, qz) in [(0, 0), (400, 0), (-800, 300), (2000, 2000)] {
-            println!("world: biomes at quart {qx},{qz}: {:?}", runtime.call_with("biomes", &[I32(100), I32(qx), I32(qz)]).map(|b| b.split(';').take(3).collect::<Vec<_>>().join(" ; ")));
+            println!("world: biomes(dim {biome_dim}) at quart {qx},{qz}: {:?}", runtime.call_with("biomes", &[I32(biome_dim), I32(qx), I32(qz)]).map(|b| b.split(';').take(3).collect::<Vec<_>>().join(" ; ")));
         }
-        println!("world: spawnable {:?} / {:?}", runtime.call_with("spawnable", &[I32(0), I32(8), I32(8)]), runtime.call_with("spawnable", &[I32(100), I32(1000), I32(1000)]));
+        if has_lotr {
+            println!("world: spawnable {:?} / {:?}", runtime.call_with("spawnable", &[I32(0), I32(8), I32(8)]), runtime.call_with("spawnable", &[I32(100), I32(1000), I32(1000)]));
+        } else {
+            println!("world: spawnable {:?}", runtime.call_with("spawnable", &[I32(0), I32(8), I32(8)]));
+        }
         if let Ok(cow) = runtime.call_with("spawn", &[Str("Cow".into()), F64(14.5), F64(66.0), F64(14.5)]) {
             if let Ok(id) = cow.parse::<i32>() {
                 println!("world: despawn {:?}", runtime.call_with("despawn", &[I32(id)]));
@@ -131,7 +138,7 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         println!("world: player {:?}, sounds {:?}", runtime.call_with("player", &[F64(10.0), F64(70.0), F64(10.0), F64(90.0), F64(0.0)]), runtime.call_with("sounds", &[]));
         // A mod's code sees Horizon's dropped items: the One Ring burning by the player opens LOTR's own portal, which
         // takes the player to Middle-earth (dimension 100).
-        {
+        if has_lotr {
             for _ in 0..40 {
                 let taken = runtime.call_with("items", &[Str("7,lotr:item.goldRing,0,1,12.5,70,10.5,1".into())]).unwrap_or_default();
                 let _ = runtime.call_with("player", &[F64(10.0), F64(70.0), F64(10.0), F64(0.0), F64(0.0)]);
@@ -234,61 +241,81 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
                 assert!(all.contains("40,70,40="));
             }
         }
-        // A block placed by the mod's own code is oriented by where the player looks (stairs).
+        // A block placed by the mod's (or vanilla's) code is oriented by where the player looks (stairs).
         {
             use horizon_jvm_remote::wire::Value::F64;
+            let stairs = blocks
+                .iter()
+                .filter_map(|b| b[1].as_str())
+                .find(|n| *n == "lotr:tile.stairsPine")
+                .or_else(|| blocks.iter().filter_map(|b| b[1].as_str()).find(|n| n.ends_with("_stairs")))
+                .unwrap_or("minecraft:oak_stairs");
             let mut metas = Vec::new();
             for (n, yaw) in [0.0, 90.0, 180.0, 270.0].into_iter().enumerate() {
                 let x = 20 + n as i32 * 4;
                 runtime.call_with("set", &[I32(x), I32(69), I32(20), Str("minecraft:stone".into()), I32(0)]).unwrap();
-                let r = runtime.call_with("useItem", &[I32(x), I32(69), I32(20), I32(1), Str("lotr:tile.stairsPine".into()), I32(0), I32(1), F64(0.5), F64(1.0), F64(0.5), F64(yaw), F64(0.0)]);
+                runtime.call_with("set", &[I32(x), I32(70), I32(20), Str("minecraft:air".into()), I32(0)]).unwrap();
+                let r = runtime.call_with("useItem", &[I32(x), I32(69), I32(20), I32(1), Str(stairs.into()), I32(0), I32(1), F64(0.5), F64(1.0), F64(0.5), F64(yaw), F64(0.0)]);
                 for _ in 0..2 { runtime.call_with("tick", &[]).unwrap(); }
                 let placed = runtime.call_with("get", &[I32(x), I32(70), I32(20)]).unwrap();
-                println!("world: stairs yaw {yaw}: {r:?} -> {placed}");
+                println!("world: stairs ({stairs}) yaw {yaw}: {r:?} -> {placed}");
                 metas.push(placed);
             }
             metas.sort();
             metas.dedup();
             assert!(metas.len() >= 3, "the stairs face where the player looks: {metas:?}");
         }
-        // Mobs: spawn vanilla and LOTR ones, tick, read them back, hit one.
+        // Mobs: spawn vanilla (and LOTR when loaded) ones, tick, read them back, hit one.
         // The player is back in the overworld (spawns are made in the level the player is in).
         for _ in 0..3 {
             let _ = runtime.call_with("player", &[F64(10.0), F64(70.0), F64(10.0), F64(0.0), F64(0.0), I32(0)]);
             runtime.call_with("tick", &[]).unwrap();
         }
-        for name in ["Pig", "Zombie", "lotr.Hobbit", "lotr.Orc", "NoSuchMob"] {
+        let mut spawn_names = vec!["Pig", "Zombie", "NoSuchMob"];
+        if has_lotr {
+            spawn_names.extend(["lotr.Hobbit", "lotr.Orc"]);
+        }
+        for name in spawn_names {
             let r = runtime.call_with("spawn", &[Str(name.into()), F64(4.5), F64(66.0), F64(4.5)]);
             println!("world: spawn {name}: {r:?}");
             assert!(r.is_ok(), "{r:?}");
         }
         for _ in 0..40 { runtime.call_with("tick", &[]).unwrap(); }
-        // A bed breaks in one piece: its other half goes with the first one the mod's code is told of.
-        runtime.call_with("set", &[I32(20), I32(66), I32(20), Str("lotr:tile.elvenBed".into()), I32(0)]).unwrap();
-        runtime.call_with("set", &[I32(20), I32(66), I32(21), Str("lotr:tile.elvenBed".into()), I32(8)]).unwrap();
-        for _ in 0..3 { runtime.call_with("tick", &[]).unwrap(); }
-        println!("world: bed halves {:?} {:?}", runtime.call_with("get", &[I32(20), I32(66), I32(20)]), runtime.call_with("get", &[I32(20), I32(66), I32(21)]));
-        runtime.call_with("set", &[I32(20), I32(66), I32(20), Str("minecraft:air".into()), I32(0)]).unwrap();
-        for _ in 0..3 { runtime.call_with("tick", &[]).unwrap(); }
-        println!("world: bed after {:?}", runtime.call_with("get", &[I32(20), I32(66), I32(21)]));
-        // A spawn egg used on a block (LOTR's egg 2 is a Hobbit).
-        runtime.call_with("set", &[I32(8), I32(69), I32(8), Str("minecraft:stone".into()), I32(0)]).unwrap();
-        let egg = runtime.call_with("useItem", &[I32(8), I32(69), I32(8), I32(1), Str("lotr:item.spawnEgg".into()), I32(2), I32(1)]);
-        println!("world: spawn egg used: {egg:?}");
-        for _ in 0..5 { runtime.call_with("tick", &[]).unwrap(); }
+        if has_lotr {
+            // A bed breaks in one piece: its other half goes with the first one the mod's code is told of.
+            runtime.call_with("set", &[I32(20), I32(66), I32(20), Str("lotr:tile.elvenBed".into()), I32(0)]).unwrap();
+            runtime.call_with("set", &[I32(20), I32(66), I32(21), Str("lotr:tile.elvenBed".into()), I32(8)]).unwrap();
+            for _ in 0..3 { runtime.call_with("tick", &[]).unwrap(); }
+            println!("world: bed halves {:?} {:?}", runtime.call_with("get", &[I32(20), I32(66), I32(20)]), runtime.call_with("get", &[I32(20), I32(66), I32(21)]));
+            runtime.call_with("set", &[I32(20), I32(66), I32(20), Str("minecraft:air".into()), I32(0)]).unwrap();
+            for _ in 0..3 { runtime.call_with("tick", &[]).unwrap(); }
+            println!("world: bed after {:?}", runtime.call_with("get", &[I32(20), I32(66), I32(21)]));
+            // A spawn egg used on a block (LOTR's egg 2 is a Hobbit).
+            runtime.call_with("set", &[I32(8), I32(69), I32(8), Str("minecraft:stone".into()), I32(0)]).unwrap();
+            let egg = runtime.call_with("useItem", &[I32(8), I32(69), I32(8), I32(1), Str("lotr:item.spawnEgg".into()), I32(2), I32(1)]);
+            println!("world: spawn egg used: {egg:?}");
+            for _ in 0..5 { runtime.call_with("tick", &[]).unwrap(); }
+        }
         let mobs = runtime.call_with("entities", &[]).unwrap();
         println!("world: entities {mobs}");
-        assert!(mobs.matches("lotr.Hobbit").count() >= 2, "the egg spawned a Hobbit: {mobs}");
-        println!("world: lotr entity names {:?}", json["entities"].as_array().unwrap().iter().filter(|e| e.to_string().contains("lotr") || e.to_string().contains("LOTR")).take(8).collect::<Vec<_>>());
-        assert!(mobs.contains("Pig") && mobs.contains("lotr.Hobbit"), "{mobs}");
-        for id in mobs.split(';').filter(|e| e.contains("lotr.Hobbit")).filter_map(|e| e.split(',').next()?.parse::<i32>().ok()).take(1) {
-            println!("world: interact {id}: {:?}", runtime.call_with("interact", &[I32(id)]));
-            println!("world: say {:?} -> chat {:?}", runtime.call_with("say", &[Str("\u{a7}6Voltage 42 V".into())]), runtime.call_with("chat", &[]));
-            println!("world: chat after interact: {:?}", runtime.call_with("chat", &[]));
+        assert!(mobs.contains("Pig"), "{mobs}");
+        if has_lotr {
+            assert!(mobs.matches("lotr.Hobbit").count() >= 2, "the egg spawned a Hobbit: {mobs}");
+            println!("world: lotr entity names {:?}", json["entities"].as_array().unwrap().iter().filter(|e| e.to_string().contains("lotr") || e.to_string().contains("LOTR")).take(8).collect::<Vec<_>>());
+            assert!(mobs.contains("lotr.Hobbit"), "{mobs}");
+            for id in mobs.split(';').filter(|e| e.contains("lotr.Hobbit")).filter_map(|e| e.split(',').next()?.parse::<i32>().ok()).take(1) {
+                println!("world: interact {id}: {:?}", runtime.call_with("interact", &[I32(id)]));
+                println!("world: chat after interact: {:?}", runtime.call_with("chat", &[]));
+            }
         }
+        println!("world: say {:?} -> chat {:?}", runtime.call_with("say", &[Str("\u{a7}6Voltage 42 V".into())]), runtime.call_with("chat", &[]));
         if let Some(id) = mobs.split(';').next().and_then(|e| e.split(',').next()).and_then(|i| i.parse::<i32>().ok()) {
-            println!("world: attack {id}: {:?}", runtime.call_with("attack", &[I32(id)]));
+            println!("world: attack bare {id}: {:?}", runtime.call_with("attack", &[I32(id)]));
+            println!("world: attack sword {id}: {:?}", runtime.call_with("attack", &[I32(id), Str("minecraft:iron_sword".into()), I32(0)]));
         }
+        println!("world: commands {:?}", runtime.call("commands"));
+        println!("world: particles {:?}", runtime.call("particles"));
+        assert!(facts["oredict"].is_object(), "OreDictionary entries are exported");
         // An item used in the air.
         let lotr_items: Vec<String> = json["items"].as_array().unwrap().iter().filter_map(|b| b[1].as_str()).filter(|n| n.starts_with("lotr:")).map(str::to_string).collect();
         for name in lotr_items.iter().filter(|n| n.contains("pouch") || n.contains("mango") || n.contains("bow")).take(3) {
@@ -331,6 +358,7 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
             let used = runtime.call_with("use", &[I32(8), I32(70), I32(8), I32(1)]).unwrap();
             let c = runtime.call_with("container", &[]).unwrap();
             println!("world: forge used {used}, container {}", &c[..c.len().min(500)]);
+            assert!(c.contains("\"title\":"), "container carries a title: {c}");
             runtime.call_with("give", &[Str("minecraft:iron_ingot".into()), I32(0), I32(5)]).unwrap();
             let c = runtime.call_with("container", &[]).unwrap();
             println!("world: with an ingot given {}", &c[c.len().saturating_sub(600)..]);

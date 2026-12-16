@@ -39,6 +39,8 @@ pub struct Built {
     pub tints: BTreeMap<String, Vec<String>>,
     /// The mods' living entities: Horizon's entity type to the name the runtime spawns it by (`lotr:hobbit`, `lotr.Hobbit`).
     pub entities: BTreeMap<String, String>,
+    /// Horizon item ids that carry durability damage in 1.7.10 metadata (`max_damage > 0`).
+    pub damageable: BTreeSet<String>,
 }
 
 /// What a running game needs of a build to map blocks between Horizon's names and 1.7.10's.
@@ -56,6 +58,8 @@ pub struct Mapping {
     pub tints: BTreeMap<String, Vec<String>>,
     /// Horizon's entity type of a mod's living entity to the name the runtime spawns it by.
     pub entities: BTreeMap<String, String>,
+    /// Horizon item ids whose 1.7.10 metadata is durability damage rather than a subtype.
+    pub damageable: BTreeSet<String>,
 }
 
 impl Mapping {
@@ -92,12 +96,16 @@ impl Mapping {
             .as_object()
             .map(|o| o.iter().filter_map(|(k, e)| Some((k.clone(), e.as_str()?.to_string()))).collect())
             .unwrap_or_default();
-        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities })
+        let damageable = v["damageable"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, damageable })
     }
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 32;
+const FORMAT: u32 = 33;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -192,7 +200,7 @@ pub fn make(
                 }
             }
         }
-        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities});
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "damageable": built.damageable});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)
@@ -358,6 +366,116 @@ fn torch_model(texture: &Value, meta: i64) -> Value {
     json!({"parent": "minecraft:block/block", "textures": {"torch": texture, "particle": texture}, "elements": [element]})
 }
 
+/// A ladder's model (render 8) and outline box, mounted against the wall for metadata 2..=5 (north, south, west, east).
+fn ladder_model_and_box(texture: &Value, meta: i64) -> (Value, Vec<f64>) {
+    let (from, to, face_a, face_b, bounds) = match meta {
+        3 => ([0.0, 0.0, 0.8], [16.0, 16.0, 0.8], "south", "north", vec![0.0, 0.0, 0.0, 1.0, 1.0, 0.125]),
+        4 => ([15.2, 0.0, 0.0], [15.2, 16.0, 16.0], "west", "east", vec![0.875, 0.0, 0.0, 1.0, 1.0, 1.0]),
+        5 => ([0.8, 0.0, 0.0], [0.8, 16.0, 16.0], "east", "west", vec![0.0, 0.0, 0.0, 0.125, 1.0, 1.0]),
+        _ => ([0.0, 0.0, 15.2], [16.0, 16.0, 15.2], "north", "south", vec![0.0, 0.0, 0.875, 1.0, 1.0, 1.0]),
+    };
+    let mut faces = serde_json::Map::new();
+    faces.insert(face_a.into(), json!({"uv": [0, 0, 16, 16], "texture": "#tex"}));
+    faces.insert(face_b.into(), json!({"uv": [16, 0, 0, 16], "texture": "#tex"}));
+    let model = json!({
+        "parent": "minecraft:block/block",
+        "ambientocclusion": false,
+        "textures": {"tex": texture, "particle": texture},
+        "elements": [{"from": from, "to": to, "shade": false, "faces": faces}]
+    });
+    (model, bounds)
+}
+
+/// A vine's model (render 20) and outline boxes for 1.7.10 bitmask metadata (1=south, 2=west, 4=north, 8=east; 0 defaults to north).
+fn vine_model_and_boxes(texture: &Value, meta: i64, tinted: bool) -> (Value, Vec<Vec<f64>>) {
+    let mask = if meta & 15 == 0 { 4 } else { meta & 15 };
+    let mut face_val = json!({"uv": [0, 0, 16, 16], "texture": "#tex"});
+    if tinted {
+        face_val["tintindex"] = json!(0);
+    }
+    let mut elements = Vec::new();
+    let mut boxes = Vec::new();
+    let walls = [
+        (1, [0.0, 0.0, 15.2], [16.0, 16.0, 15.2], "north", "south", vec![0.0, 0.0, 0.9375, 1.0, 1.0, 1.0]),
+        (2, [0.8, 0.0, 0.0], [0.8, 16.0, 16.0], "east", "west", vec![0.0, 0.0, 0.0, 0.0625, 1.0, 1.0]),
+        (4, [0.0, 0.0, 0.8], [16.0, 16.0, 0.8], "south", "north", vec![0.0, 0.0, 0.0, 1.0, 1.0, 0.0625]),
+        (8, [15.2, 0.0, 0.0], [15.2, 16.0, 16.0], "west", "east", vec![0.9375, 0.0, 0.0, 1.0, 1.0, 1.0]),
+    ];
+    for (bit, from, to, a, b, bx) in walls {
+        if mask & bit != 0 {
+            let mut faces = serde_json::Map::new();
+            faces.insert(a.into(), face_val.clone());
+            faces.insert(b.into(), face_val.clone());
+            elements.push(json!({"from": from, "to": to, "shade": false, "faces": faces}));
+            boxes.push(bx);
+        }
+    }
+    let model = json!({
+        "parent": "minecraft:block/block",
+        "ambientocclusion": false,
+        "textures": {"tex": texture, "particle": texture},
+        "elements": elements
+    });
+    (model, boxes)
+}
+
+/// A flat rail model on the floor (render 9).
+fn rail_model(texture: &Value) -> Value {
+    json!({
+        "parent": "minecraft:block/block",
+        "ambientocclusion": false,
+        "textures": {"rail": texture, "particle": texture},
+        "elements": [{
+            "from": [0, 1, 0],
+            "to": [16, 1, 16],
+            "shade": false,
+            "faces": {
+                "up": {"uv": [0, 0, 16, 16], "texture": "#rail"},
+                "down": {"uv": [0, 16, 16, 0], "texture": "#rail"}
+            }
+        }]
+    })
+}
+
+/// A fluid block model (render 4 / BlockFluidBase): 14/16 high surface.
+fn fluid_model(textures: &serde_json::Map<String, Value>, tinted: bool) -> Value {
+    let mut faces = serde_json::Map::new();
+    for k in ["down", "up", "north", "south", "west", "east"] {
+        let mut face = json!({"texture": format!("#{k}")});
+        if tinted {
+            face["tintindex"] = json!(0);
+        }
+        faces.insert(k.into(), face);
+    }
+    json!({
+        "parent": "minecraft:block/block",
+        "textures": textures,
+        "elements": [{"from": [0, 0, 0], "to": [16, 14, 16], "faces": faces}]
+    })
+}
+
+/// A horizontal log / pillar model (render 31, metadata axis 4=east-west or 8=north-south), with bark UVs aligned along the axis.
+fn horizontal_log_model(textures: &serde_json::Map<String, Value>, axis_ew: bool) -> Value {
+    let mut faces = serde_json::Map::new();
+    for k in ["down", "up", "north", "south", "west", "east"] {
+        let mut face = json!({"texture": format!("#{k}"), "cullface": k});
+        let rotate = if axis_ew {
+            matches!(k, "up" | "down" | "north" | "south")
+        } else {
+            matches!(k, "up" | "down" | "west" | "east")
+        };
+        if rotate {
+            face["rotation"] = json!(90);
+        }
+        faces.insert(k.into(), face);
+    }
+    json!({
+        "parent": "minecraft:block/block",
+        "textures": textures,
+        "elements": [{"from": [0, 0, 0], "to": [16, 16, 16], "faces": faces}]
+    })
+}
+
 /// Makes the content mods of `content` (the runtime's JSON) under `out`, with the textures and
 /// names of `jars`.
 pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, String> {
@@ -378,6 +496,10 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
     let mut joins: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     // The mods' full cubes, which fences, panes and walls join too.
     let mut solids: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // Climbable blocks (ladders and vines), per namespace -> `data/minecraft/tags/block/climbable.json`.
+    let mut climbable: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // Every distinct Horizon item/block id registered for a 1.7.10 registry id (for wildcard 32767 expansion).
+    let mut all_variants: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for block in content["blocks"].as_array().into_iter().flatten() {
         let id = block["id"].as_str().unwrap_or_default();
         let (ns, name) = split(id);
@@ -385,6 +507,12 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         // of plants (1).
         let render = block["render"].as_i64().unwrap_or(0);
         let full_block = block["full"].as_bool().unwrap_or(true);
+        let is_fluid = render == 4 || block["fluid"].as_bool().unwrap_or(false);
+        let is_ladder = render == 8;
+        let is_rail = render == 9;
+        let is_vine = render == 20;
+        let is_gate = render == 21;
+        let is_chest = render == 22;
         // A cube-like block that is not a full cube has its bounds by metadata (slabs): a partial box.
         let cube = matches!(render, 0 | 31 | 62 | 72 | 76 | 77) && (full_block || render == 0);
         // Crops (6) are two crossing pairs of planes (`block/crop`), the rest of the plants a cross.
@@ -398,17 +526,18 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         let cross = render == 1 || crop || (block["plant"].as_bool().unwrap_or(false) && render >= 40 && !lying);
         let tint = block["tint"].as_str().map(str::to_string);
         let opaque = block["opaque"].as_bool().unwrap_or(true);
-        // Other render types (stairs, fences, panes, doors...) are drawn as the boxes they collide with,
-        // when the runtime found any.
-        let boxed = render != 4 && block["metas"].as_array().is_some_and(|m| m.iter().any(|e| e["boxes"].is_array()));
-        if !cube && !cross && !boxed {
+        let special = is_fluid || is_ladder || is_rail || is_vine || is_chest || render == -1;
+        // Other render types (stairs, fences, panes, doors, machines...) are drawn as their collision boxes,
+        // or as a non-occluding block / stand-in when they have no collision boxes.
+        let boxed = !is_fluid && block["metas"].as_array().is_some_and(|m| !m.is_empty());
+        if !cube && !cross && !special && !boxed {
             built.shaped += 1;
             continue;
         }
         let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
         let lang = m.lang(&mut jars, &ns).clone();
         let unlocalized = format!("tile.{}.name", id.split_once(':').map_or(id, |x| x.1).trim_start_matches("tile."));
-        // A torch's runtime gave one look for all its metadata: the wall torches (1..4) are their own blocks here.
+        // Synthetic per-orientation variants when the runtime sampled one look without surrounding walls/ground.
         let mut metas: Vec<Value> = block["metas"].as_array().cloned().unwrap_or_default();
         let mut synthetic = 0;
         if render == 2 && metas.len() == 1 {
@@ -423,6 +552,48 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                     synthetic += 1;
                 }
                 metas[0]["also"] = json!(rest);
+            }
+        } else if is_ladder && metas.len() == 1 {
+            let also: Vec<i64> = metas[0]["also"].as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
+            if (2..=5).all(|n| also.contains(&n)) {
+                let rest: Vec<i64> = also.iter().copied().filter(|n| !(3..=5).contains(n)).collect();
+                metas[0]["meta"] = json!(2);
+                metas[0]["also"] = json!(rest);
+                for n in 3..=5 {
+                    let mut wall = metas[0].clone();
+                    wall["meta"] = json!(n);
+                    wall["also"] = json!([n]);
+                    metas.push(wall);
+                    synthetic += 1;
+                }
+            }
+        } else if is_vine && metas.len() == 1 {
+            let also: Vec<i64> = metas[0]["also"].as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
+            if (1..=15).all(|n| also.contains(&n)) {
+                metas[0]["meta"] = json!(0);
+                metas[0]["also"] = json!([0, 4]);
+                for n in 1..=15 {
+                    if n == 4 {
+                        continue;
+                    }
+                    let mut side = metas[0].clone();
+                    side["meta"] = json!(n);
+                    side["also"] = json!([n]);
+                    metas.push(side);
+                    synthetic += 1;
+                }
+            }
+        } else if is_rail && metas.len() == 1 {
+            let also: Vec<i64> = metas[0]["also"].as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
+            if also.contains(&1) {
+                let ew: Vec<i64> = also.iter().copied().filter(|n| matches!(n, 1 | 2 | 3 | 9 | 10 | 11)).collect();
+                let ns_metas: Vec<i64> = also.iter().copied().filter(|n| !ew.contains(n)).collect();
+                let mut turned = metas[0].clone();
+                turned["meta"] = json!(1);
+                turned["also"] = json!(ew);
+                metas[0]["also"] = json!(ns_metas);
+                metas.push(turned);
+                synthetic += 1;
             }
         }
         // A door's upper half (metadata 8 and up) was sampled as its lower half (the upper icon is picked with the world
@@ -473,28 +644,41 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 .collect();
             let mut faces = faces;
             if faces.iter().all(Option::is_none) {
-                // A block drawn by a tile renderer (Electrical Age's cables) has no icons: iron stands in.
-                if render == -1 {
-                    faces = vec![Some(("minecraft".to_string(), "iron_block".to_string())); 6];
-                } else {
-                    built.shaped += 1;
-                    continue;
-                }
+                // Blocks drawn by a TESR / custom renderer (Electrical Age's cables/machines, mod chests, banners)
+                // often register no IIcons: use a matching texture in the jar if one exists, else a material stand-in.
+                let raw_name = id.split_once(':').map_or(id, |x| x.1).trim_start_matches("tile.");
+                let jar_tex = [raw_name, name.as_str()]
+                    .into_iter()
+                    .find(|cand| jars.files.contains_key(&format!("assets/{ns}/textures/blocks/{}.png", cand.to_lowercase())))
+                    .map(|cand| (ns.clone(), cand.to_string()));
+                let stand_in = jar_tex.unwrap_or_else(|| {
+                    let mat = match block["sound"].as_str() {
+                        Some("wood" | "ladder") => "oak_planks",
+                        Some("glass") => "glass",
+                        Some("cloth") => "white_wool",
+                        Some("sand") => "sand",
+                        Some("gravel") => "gravel",
+                        Some("grass") => "grass_block_top",
+                        Some("stone") => "stone",
+                        _ if is_fluid => "water_still",
+                        _ => "iron_block",
+                    };
+                    ("minecraft".to_string(), mat.to_string())
+                });
+                faces = vec![Some(stand_in); 6];
             }
-            let boxes: Vec<Vec<f64>> = meta["boxes"]
+            let mut boxes: Vec<Vec<f64>> = meta["boxes"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .map(|b| b.as_array().map(|b| b.iter().filter_map(Value::as_f64).collect::<Vec<f64>>()).unwrap_or_default())
                 .filter(|b| b.len() == 6 && b[0] <= b[3] && b[1] <= b[4] && b[2] <= b[5])
                 .collect();
+            if is_chest && (boxes.is_empty() || (boxes.len() == 1 && boxes[0][..3].iter().all(|v| *v <= 0.001) && boxes[0][3..].iter().all(|v| *v >= 0.999))) {
+                boxes = vec![vec![0.0625, 0.0, 0.0625, 0.9375, 0.875, 0.9375]];
+            }
             let is_full = boxes.is_empty()
                 || (boxes.len() == 1 && boxes[0][..3].iter().all(|v| *v <= 0.001) && boxes[0][3..].iter().all(|v| *v >= 0.999));
-            // A block that is not a full cube and has no boxes to draw is left out.
-            if !cross && !full_block && is_full && boxes.is_empty() {
-                built.shaped += 1;
-                continue;
-            }
             // Fences (11), panes (18) and walls (32) join their neighbours: Horizon's connecting block
             // (a PipeBlock) with a post and an arm per side.
             let connect = match render {
@@ -505,7 +689,13 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 32 if !cross => Some(("wall", 8.0)),
                 _ => None,
             };
-            let partial = if !cross && !is_full && connect.is_none() && render != 2 { Some(boxes.clone()) } else { None };
+            let torch = render == 2 && !cross;
+            let flat_kind = torch || is_ladder || is_vine || is_rail;
+            let partial = if !cross && !is_full && connect.is_none() && !flat_kind && !is_fluid {
+                Some(boxes.clone())
+            } else {
+                None
+            };
             let fallback = faces.iter().flatten().next().cloned();
             let mut textures = serde_json::Map::new();
             for (side, key) in ["down", "up", "north", "south", "west", "east"].iter().enumerate() {
@@ -521,13 +711,36 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             let uniform = ["up", "north", "south", "west", "east"]
                 .iter()
                 .all(|k| textures.get(*k) == textures.get("down"));
-            // Torches (2): a post for the flame's column, standing or leaning from the wall (metadata 1..4).
-            let torch = render == 2 && !cross && textures.contains_key("north");
+            // Torches (2), ladders (8), vines (20), rails (9), fluids (4), horizontal logs (31).
+            let torch = torch && textures.contains_key("north");
+            let mut custom_outline: Option<Vec<Vec<f64>>> = None;
+            let mut no_collision = false;
+            let horiz_log = render == 31 && cube && is_full && matches!(meta_n & 12, 4 | 8);
             let model = if torch {
                 torch_model(&textures["north"], meta_n)
+            } else if is_ladder && textures.contains_key("north") {
+                let (mdl, bx) = ladder_model_and_box(&textures["north"], meta_n);
+                custom_outline = Some(vec![bx]);
+                mdl
+            } else if is_vine && textures.contains_key("north") {
+                let (mdl, bxs) = vine_model_and_boxes(&textures["north"], meta_n, tint.is_some());
+                custom_outline = Some(bxs);
+                no_collision = true;
+                mdl
+            } else if is_rail && textures.contains_key("north") {
+                custom_outline = Some(vec![vec![0.0, 0.0, 0.0, 1.0, 0.125, 1.0]]);
+                no_collision = true;
+                rail_model(&textures["north"])
+            } else if is_fluid {
+                custom_outline = Some(Vec::new());
+                no_collision = true;
+                fluid_model(&textures, tint.is_some())
             } else if let Some((kind, _)) = connect {
                 connect_model(kind, &textures, true)
             } else if let Some(list) = &partial {
+                if is_gate && (meta_n & 4 != 0) {
+                    no_collision = true;
+                }
                 let mut faces = serde_json::Map::new();
                 for k in ["down", "up", "north", "south", "west", "east"] {
                     let mut face = json!({"texture": format!("#{k}")});
@@ -548,6 +761,8 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                     let parent = if tint.is_some() { "minecraft:block/tinted_cross" } else { "minecraft:block/cross" };
                     json!({"parent": parent, "textures": {"cross": textures["north"]}})
                 }
+            } else if horiz_log && tint.is_none() {
+                horizontal_log_model(&textures, (meta_n & 12) == 4)
             } else if let Some(tint_all) = tint.as_ref().map(|_| uniform) {
                 // Coloured by the biome (leaves, grass): every face of a uniform block, only the top of one with
                 // its own sides (a grass block's sides are not).
@@ -569,7 +784,9 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             if let Some(t) = &tint
                 && connect.is_none()
                 && !torch
-                && (cross && !crop || cube || partial.is_some())
+                && !is_ladder
+                && !is_rail
+                && (cross && !crop || cube || partial.is_some() || is_vine || is_fluid)
             {
                 built.tints.insert(format!("{ns}:{path}"), vec![t.clone()]);
             }
@@ -592,26 +809,33 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 );
                 joins.entry((ns.clone(), kind.to_string())).or_default().push(format!("{ns}:{path}"));
             } else {
-                // A wall torch's model leans east: turned to the side it is on.
-                let turn = match meta_n {
-                    2 => 180,
-                    3 => 90,
-                    4 => 270,
-                    _ => 0,
+                // A wall torch's model leans east (turned to its wall), and an east-west rail turns 90 degrees.
+                let turn = if torch {
+                    match meta_n {
+                        2 => 180,
+                        3 => 90,
+                        4 => 270,
+                        _ => 0,
+                    }
+                } else if is_rail && matches!(meta_n, 1 | 2 | 3 | 9 | 10 | 11) {
+                    90
+                } else {
+                    0
                 };
                 let mut variant = json!({"model": format!("{ns}:block/{path}")});
-                if torch && turn != 0 {
+                if turn != 0 {
                     variant["y"] = json!(turn);
                 }
                 m.write(&format!("assets/{ns}/blockstates/{path}.json"), &json!({"variants": {"": variant}}));
             }
-            let mut item_model = json!({"type": "minecraft:model", "model": format!("{ns}:{}/{path}", if cross || torch { "item" } else { "block" })});
+            let flat_item = cross || torch || is_ladder || is_vine || is_rail;
+            let mut item_model = json!({"type": "minecraft:model", "model": format!("{ns}:{}/{path}", if flat_item { "item" } else { "block" })});
             // A block the game colours has its item coloured (by the block's `getRenderColor`).
-            if let Some(colour) = block["itemColor"].as_i64().filter(|_| tint.is_some() && connect.is_none() && partial.is_none() && !torch) {
+            if let Some(colour) = block["itemColor"].as_i64().filter(|_| tint.is_some() && connect.is_none() && (partial.is_none() || is_vine) && !torch && !is_ladder && !is_rail) {
                 item_model["tints"] = json!([{"type": "minecraft:constant", "value": colour & 0xffffff}]);
             }
             m.write(&format!("assets/{ns}/items/{path}.json"), &json!({"model": item_model}));
-            if cross || torch {
+            if flat_item {
                 m.write(
                     &format!("assets/{ns}/models/item/{path}.json"),
                     &json!({"parent": "minecraft:item/generated", "textures": {"layer0": textures["north"]}}),
@@ -645,29 +869,43 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             if let Some(l) = block["light"].as_i64().filter(|&l| l > 0) {
                 properties.insert("light".into(), json!(l.min(15)));
             }
-            let mut declaration = json!({"template": if cross || torch { "minecraft:poppy" } else { "minecraft:stone" }, "properties": properties});
+            let mut declaration = json!({"template": if cross || torch || is_rail { "minecraft:poppy" } else { "minecraft:stone" }, "properties": properties});
             if let Some((kind, thickness)) = connect {
                 declaration["template"] = json!("minecraft:chorus_plant");
                 declaration["connects_to"] = json!(format!("#{ns}:{kind}_joins"));
                 declaration["thickness"] = json!(thickness);
                 declaration["properties"]["occludes"] = json!(false);
             }
-            if let Some(list) = &partial {
-                declaration["shapes"] = json!({"default": list});
+            if connect.is_none() {
+                if let Some(list) = &partial {
+                    declaration["shapes"] = json!({"default": list});
+                    declaration["properties"]["occludes"] = json!(false);
+                }
+                if let Some(outline) = &custom_outline {
+                    declaration["shapes"] = json!({"default": outline});
+                    declaration["properties"]["occludes"] = json!(false);
+                }
+                if no_collision {
+                    declaration["collision_shapes"] = json!({"default": []});
+                    declaration["properties"]["occludes"] = json!(false);
+                }
+            }
+            // Light passes it and the faces of what is next to it are drawn (leaves, glass, ice, non-full custom blocks): not an occluder.
+            if (!opaque || !full_block) && !cross {
                 declaration["properties"]["occludes"] = json!(false);
             }
-            // Light passes it and the faces of what is next to it are drawn (leaves, glass, ice): not an occluder.
-            if !opaque && cube && !cross {
-                declaration["properties"]["occludes"] = json!(false);
+            if is_ladder || is_vine {
+                climbable.entry(ns.clone()).or_default().push(format!("{ns}:{path}"));
             }
             m.write(&format!("data/{ns}/horizon/block/{path}.json"), &declaration);
             // The loot table is written once the items are known (a drop is often an item of the mod's).
-            pending_loot.push((ns.clone(), path.clone(), meta.get("drop").cloned()));
+            let drop_spec = if is_fluid { Some(Value::Null) } else { meta.get("drop").cloned() };
+            pending_loot.push((ns.clone(), path.clone(), drop_spec));
             // Mineable by: Forge's harvest tool, else by what the block sounds like.
             let tool = block["tool"].as_str().map(str::to_string).or_else(|| {
                 match block["sound"].as_str() {
                     Some("stone" | "metal" | "glass") => Some("pickaxe".to_string()),
-                    Some("wood") => Some("axe".to_string()),
+                    Some("wood" | "ladder") => Some("axe".to_string()),
                     Some("gravel" | "sand" | "grass" | "snow") => Some("shovel".to_string()),
                     _ => None,
                 }
@@ -682,18 +920,25 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 lang.get(&unlocalized).cloned()
             });
             m.names.insert(format!("block.{ns}.{path}"), shown.unwrap_or_else(|| title(&path)));
-            ids.insert((id.to_string(), meta_n), format!("{ns}:{path}"));
-            if cube && is_full && connect.is_none() && !cross {
-                solids.entry(ns.clone()).or_default().push(format!("{ns}:{path}"));
+            let full_id = format!("{ns}:{path}");
+            ids.insert((id.to_string(), meta_n), full_id.clone());
+            if synthetic == 0 || i == 0 {
+                let list = all_variants.entry(id.to_string()).or_default();
+                if !list.contains(&full_id) && up_of.is_none() {
+                    list.push(full_id.clone());
+                }
             }
-            built.forward.insert(format!("{ns}:{path}"), (id.to_string(), meta_n));
-            built.item_ids.insert(format!("{id}|{meta_n}"), format!("{ns}:{path}"));
+            if cube && is_full && connect.is_none() && !cross && !is_fluid {
+                solids.entry(ns.clone()).or_default().push(full_id.clone());
+            }
+            built.forward.insert(full_id.clone(), (id.to_string(), meta_n));
+            built.item_ids.insert(format!("{id}|{meta_n}"), full_id.clone());
             for also in meta["also"].as_array().into_iter().flatten().filter_map(Value::as_i64) {
-                built.reverse.insert(format!("{id}|{also}"), format!("{ns}:{path}"));
-                ids.entry((id.to_string(), also)).or_insert_with(|| format!("{ns}:{path}"));
+                built.reverse.insert(format!("{id}|{also}"), full_id.clone());
+                ids.entry((id.to_string(), also)).or_insert_with(|| full_id.clone());
             }
-            if let Some(tab) = block["tab"].as_str().filter(|_| !(synthetic > 0 && i > 0) && up_of.is_none()) {
-                tabs.entry((ns.clone(), tab.to_string())).or_default().push(format!("{ns}:{path}"));
+            if let Some(tab) = block["tab"].as_str().filter(|_| !(synthetic > 0 && i > 0) && up_of.is_none() && !is_fluid) {
+                tabs.entry((ns.clone(), tab.to_string())).or_default().push(full_id);
             }
             built.blocks += 1;
         }
@@ -749,6 +994,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             if let Some(max) = item["damage"].as_i64().filter(|&d| d > 0) {
                 components.insert("minecraft:max_damage".into(), json!(max));
                 stack = Some(1);
+                built.damageable.insert(format!("{ns}:{path}"));
             }
             if let (Some(nutrition), Some(saturation)) = (item["food"][0].as_i64(), item["food"][1].as_f64()) {
                 components.insert("minecraft:food".into(), json!({"nutrition": nutrition, "saturation": saturation}));
@@ -843,11 +1089,16 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             }
             m.write(&format!("data/{ns}/horizon/item/{path}.json"), &declaration);
             let shown = meta["name"].as_str().filter(|n| translated(n)).map(|n| n.replace('_', " "));
+            let full_id = format!("{ns}:{path}");
             m.names.insert(format!("item.{ns}.{path}"), shown.unwrap_or_else(|| title(&path)));
-            ids.insert((id.to_string(), meta_n), format!("{ns}:{path}"));
-            built.item_ids.insert(format!("{id}|{meta_n}"), format!("{ns}:{path}"));
+            ids.insert((id.to_string(), meta_n), full_id.clone());
+            let list = all_variants.entry(id.to_string()).or_default();
+            if !list.contains(&full_id) {
+                list.push(full_id.clone());
+            }
+            built.item_ids.insert(format!("{id}|{meta_n}"), full_id.clone());
             if let Some(tab) = item["tab"].as_str() {
-                tabs.entry((ns.clone(), tab.to_string())).or_default().push(format!("{ns}:{path}"));
+                tabs.entry((ns.clone(), tab.to_string())).or_default().push(full_id);
             }
             built.items += 1;
         }
@@ -930,12 +1181,97 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
         m.write(&format!("data/minecraft/tags/block/mineable/{tool}.json"), &json!({"values": blocks}));
     }
+    for (ns, blocks) in climbable {
+        let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
+        m.write("data/minecraft/tags/block/climbable.json", &json!({"values": blocks}));
+    }
+    // Forge's OreDictionary -> convention item tags (`data/c/tags/item/oredict_<name>.json`), plus bridging
+    // modded wood/stone groups into vanilla's item/block tags so vanilla recipes (sticks, chests, furnaces, tools)
+    // accept 1.7.10 mod planks, logs, saplings, leaves and cobblestone.
+    let mut ore_tags: BTreeMap<String, String> = BTreeMap::new();
+    let first_mod_ns = mods.keys().next().cloned();
+    if let Some(oredict) = content["oredict"].as_object() {
+        let mut per_mod_tags: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+        let mut vanilla_item_tags: BTreeMap<(String, &'static str), Vec<String>> = BTreeMap::new();
+        let mut vanilla_block_tags: BTreeMap<(String, &'static str), Vec<String>> = BTreeMap::new();
+        for (ore_name, entries) in oredict {
+            let tag_path = format!("oredict_{}", clean("", ore_name));
+            let mut resolved = Vec::new();
+            let mut seen_ids = BTreeSet::new();
+            for entry in entries.as_array().into_iter().flatten() {
+                for item_id in expand_stack_ids(entry, &ids, &all_variants) {
+                    if seen_ids.insert(item_id.clone()) {
+                        resolved.push(item_id);
+                    }
+                }
+            }
+            if resolved.is_empty() {
+                continue;
+            }
+            let Some(default_ns) = first_mod_ns.as_ref() else {
+                continue;
+            };
+            for item_id in &resolved {
+                let item_ns = item_id.split_once(':').map_or("", |(n, _)| n);
+                let owner = if mods.contains_key(item_ns) { item_ns } else { default_ns.as_str() };
+                per_mod_tags.entry((owner.to_string(), tag_path.clone())).or_default().push(item_id.clone());
+                if item_ns != "minecraft" && mods.contains_key(item_ns) {
+                    let is_block = built.forward.contains_key(item_id);
+                    let bridge = match ore_name.as_str() {
+                        "plankWood" => Some(("planks", true)),
+                        "logWood" => Some(("logs", true)),
+                        "treeSapling" => Some(("saplings", true)),
+                        "treeLeaves" => Some(("leaves", true)),
+                        "cobblestone" => Some(("stone_crafting_materials", false)),
+                        _ => None,
+                    };
+                    if let Some((vtag, also_block)) = bridge {
+                        let list = vanilla_item_tags.entry((item_ns.to_string(), vtag)).or_default();
+                        if !list.contains(item_id) {
+                            list.push(item_id.clone());
+                        }
+                        if vtag == "stone_crafting_materials" {
+                            let tools = vanilla_item_tags.entry((item_ns.to_string(), "stone_tool_materials")).or_default();
+                            if !tools.contains(item_id) {
+                                tools.push(item_id.clone());
+                            }
+                        }
+                        if also_block && is_block {
+                            let blist = vanilla_block_tags.entry((item_ns.to_string(), vtag)).or_default();
+                            if !blist.contains(item_id) {
+                                blist.push(item_id.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            ore_tags.insert(ore_name.clone(), format!("#c:{tag_path}"));
+        }
+        for ((ns, tag_path), values) in per_mod_tags {
+            if let Some(m) = mods.get_mut(&ns) {
+                m.write(&format!("data/c/tags/item/{tag_path}.json"), &json!({"values": values}));
+            }
+        }
+        for ((ns, vtag), values) in vanilla_item_tags {
+            if let Some(m) = mods.get_mut(&ns) {
+                m.write(&format!("data/minecraft/tags/item/{vtag}.json"), &json!({"values": values}));
+            }
+        }
+        for ((ns, vtag), values) in vanilla_block_tags {
+            if let Some(m) = mods.get_mut(&ns) {
+                m.write(&format!("data/minecraft/tags/block/{vtag}.json"), &json!({"values": values}));
+            }
+        }
+    }
     let mut count = 0;
     for recipe in content["recipes"].as_array().into_iter().flatten() {
-        let Some((ns, path, file)) = recipe_file(recipe, &ids) else { continue };
+        let Some((ns, base_path, file)) = recipe_file(recipe, &ids, &all_variants, &ore_tags, &mods) else { continue };
         let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
-        if m.files.contains_key(&format!("data/{ns}/recipe/{path}.json")) {
-            continue;
+        let mut path = base_path.clone();
+        let mut suffix = 2usize;
+        while m.files.contains_key(&format!("data/{ns}/recipe/{path}.json")) {
+            path = format!("{base_path}_{suffix}");
+            suffix += 1;
         }
         m.write(&format!("data/{ns}/recipe/{path}.json"), &file);
         count += 1;
@@ -1055,8 +1391,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
 }
 
 /// 1.7.10's vanilla items under the names 26.3 has them by: `(id, metadata)`; metadata `-1`
-/// is any. What is not here keeps its name when it is the same, and the recipe is left out
-/// when the new id is not one of the mods' (checked against `VANILLA`).
+/// is any. Shared by recipes, loot drops, container sync, and world drops.
 const VANILLA: &[(&str, i64, &str)] = &[
     ("minecraft:planks", 0, "minecraft:oak_planks"),
     ("minecraft:planks", 1, "minecraft:spruce_planks"),
@@ -1068,22 +1403,44 @@ const VANILLA: &[(&str, i64, &str)] = &[
     ("minecraft:log", 1, "minecraft:spruce_log"),
     ("minecraft:log", 2, "minecraft:birch_log"),
     ("minecraft:log", 3, "minecraft:jungle_log"),
+    ("minecraft:log2", 0, "minecraft:acacia_log"),
+    ("minecraft:log2", 1, "minecraft:dark_oak_log"),
     ("minecraft:wooden_slab", 0, "minecraft:oak_slab"),
-    ("minecraft:fence", 0, "minecraft:oak_fence"),
-    ("minecraft:fence_gate", 0, "minecraft:oak_fence_gate"),
-    ("minecraft:wooden_door", 0, "minecraft:oak_door"),
-    ("minecraft:oak_stairs", 0, "minecraft:oak_stairs"),
+    ("minecraft:fence", -1, "minecraft:oak_fence"),
+    ("minecraft:fence_gate", -1, "minecraft:oak_fence_gate"),
+    ("minecraft:wooden_door", -1, "minecraft:oak_door"),
+    ("minecraft:trapdoor", -1, "minecraft:oak_trapdoor"),
+    ("minecraft:wooden_button", -1, "minecraft:oak_button"),
+    ("minecraft:wooden_pressure_plate", -1, "minecraft:oak_pressure_plate"),
+    ("minecraft:sign", -1, "minecraft:oak_sign"),
+    ("minecraft:boat", -1, "minecraft:oak_boat"),
+    ("minecraft:bed", -1, "minecraft:red_bed"),
+    ("minecraft:oak_stairs", -1, "minecraft:oak_stairs"),
+    ("minecraft:stone_stairs", -1, "minecraft:cobblestone_stairs"),
     ("minecraft:wool", 0, "minecraft:white_wool"),
     ("minecraft:sapling", 0, "minecraft:oak_sapling"),
     ("minecraft:leaves", 0, "minecraft:oak_leaves"),
     ("minecraft:stonebrick", 0, "minecraft:stone_bricks"),
-    ("minecraft:brick_block", 0, "minecraft:bricks"),
+    ("minecraft:brick_block", -1, "minecraft:bricks"),
     ("minecraft:brick", 0, "minecraft:brick"),
     ("minecraft:netherbrick", 0, "minecraft:nether_brick"),
-    ("minecraft:reeds", 0, "minecraft:sugar_cane"),
+    ("minecraft:nether_brick", -1, "minecraft:nether_bricks"),
+    ("minecraft:quartz_ore", -1, "minecraft:nether_quartz_ore"),
+    ("minecraft:reeds", -1, "minecraft:sugar_cane"),
+    ("minecraft:waterlily", -1, "minecraft:lily_pad"),
+    ("minecraft:deadbush", -1, "minecraft:dead_bush"),
+    ("minecraft:yellow_flower", -1, "minecraft:dandelion"),
+    ("minecraft:web", -1, "minecraft:cobweb"),
+    ("minecraft:grass", -1, "minecraft:grass_block"),
+    ("minecraft:snow", -1, "minecraft:snow_block"),
+    ("minecraft:snow_layer", -1, "minecraft:snow"),
+    ("minecraft:golden_rail", -1, "minecraft:powered_rail"),
+    ("minecraft:noteblock", -1, "minecraft:note_block"),
+    ("minecraft:mob_spawner", -1, "minecraft:spawner"),
     ("minecraft:glass_pane", 0, "minecraft:glass_pane"),
-    ("minecraft:iron_door", 0, "minecraft:iron_door"),
-    ("minecraft:lit_pumpkin", 0, "minecraft:jack_o_lantern"),
+    ("minecraft:iron_door", -1, "minecraft:iron_door"),
+    ("minecraft:lit_pumpkin", -1, "minecraft:jack_o_lantern"),
+    ("minecraft:melon_block", -1, "minecraft:melon"),
     ("minecraft:fish", 0, "minecraft:cod"),
     ("minecraft:cooked_fished", 0, "minecraft:cooked_cod"),
     ("minecraft:speckled_melon", 0, "minecraft:glistering_melon_slice"),
@@ -1097,9 +1454,27 @@ const VANILLA: &[(&str, i64, &str)] = &[
     ("minecraft:golden_apple", 0, "minecraft:golden_apple"),
     ("minecraft:gold_nugget", 0, "minecraft:gold_nugget"),
     ("minecraft:snowball", 0, "minecraft:snowball"),
+    ("minecraft:porkchop", 0, "minecraft:porkchop"),
+    ("minecraft:beef", 0, "minecraft:beef"),
+    ("minecraft:chicken", 0, "minecraft:chicken"),
     ("minecraft:cooked_beef", 0, "minecraft:cooked_beef"),
     ("minecraft:cooked_porkchop", 0, "minecraft:cooked_porkchop"),
     ("minecraft:cooked_chicken", 0, "minecraft:cooked_chicken"),
+    ("minecraft:fireworks", -1, "minecraft:firework_rocket"),
+    ("minecraft:firework_charge", -1, "minecraft:firework_star"),
+    ("minecraft:chain", -1, "minecraft:iron_chain"),
+    ("minecraft:record_13", -1, "minecraft:music_disc_13"),
+    ("minecraft:record_cat", -1, "minecraft:music_disc_cat"),
+    ("minecraft:record_blocks", -1, "minecraft:music_disc_blocks"),
+    ("minecraft:record_chirp", -1, "minecraft:music_disc_chirp"),
+    ("minecraft:record_far", -1, "minecraft:music_disc_far"),
+    ("minecraft:record_mall", -1, "minecraft:music_disc_mall"),
+    ("minecraft:record_mellohi", -1, "minecraft:music_disc_mellohi"),
+    ("minecraft:record_stal", -1, "minecraft:music_disc_stal"),
+    ("minecraft:record_strad", -1, "minecraft:music_disc_strad"),
+    ("minecraft:record_ward", -1, "minecraft:music_disc_ward"),
+    ("minecraft:record_11", -1, "minecraft:music_disc_11"),
+    ("minecraft:record_wait", -1, "minecraft:music_disc_wait"),
 ];
 
 /// 1.7.10's colours by metadata (wool, glass, clay, carpet), in 26.3's names.
@@ -1108,13 +1483,19 @@ const COLORS: [&str; 16] = [
     "green", "red", "black",
 ];
 
+const DYES_1710: [&str; 16] = [
+    "ink_sac", "red_dye", "green_dye", "cocoa_beans", "lapis_lazuli", "purple_dye", "cyan_dye", "light_gray_dye", "gray_dye",
+    "pink_dye", "lime_dye", "yellow_dye", "light_blue_dye", "magenta_dye", "orange_dye", "bone_meal",
+];
+
+const WOODS_1710: [&str; 6] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak"];
+
 /// A vanilla item whose name 1.7.10 gave by metadata (colours, wood kinds, stone kinds) as 26.3's name, or
 /// `None` when the id and metadata are not one of those.
 fn flattened(id: &str, meta: i64) -> Option<String> {
     let name = id.strip_prefix("minecraft:")?;
     let color = usize::try_from(meta).ok().filter(|m| *m < 16).map(|m| COLORS[m]);
-    let woods = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak"];
-    let wood = usize::try_from(meta).ok().filter(|m| *m < 6).map(|m| woods[m]);
+    let wood = usize::try_from(meta).ok().filter(|m| *m < 6).map(|m| WOODS_1710[m]);
     let by = |names: &[&str]| usize::try_from(meta).ok().and_then(|m| names.get(m)).map(|n| format!("minecraft:{n}"));
     Some(match name {
         "wool" => format!("minecraft:{}_wool", color?),
@@ -1123,15 +1504,12 @@ fn flattened(id: &str, meta: i64) -> Option<String> {
         "stained_glass_pane" => format!("minecraft:{}_stained_glass_pane", color?),
         "stained_hardened_clay" => format!("minecraft:{}_terracotta", color?),
         "hardened_clay" => "minecraft:terracotta".into(),
-        // Dye by its own order: ink, red, green, cocoa, lapis, purple, cyan, light gray, gray, pink, lime, yellow,
-        // light blue, magenta, orange, bone meal.
-        "dye" => by(&[
-            "ink_sac", "red_dye", "green_dye", "cocoa_beans", "lapis_lazuli", "purple_dye", "cyan_dye", "light_gray_dye", "gray_dye",
-            "pink_dye", "lime_dye", "yellow_dye", "light_blue_dye", "magenta_dye", "orange_dye", "bone_meal",
-        ])?,
+        "dye" => by(&DYES_1710)?,
+        "coal" => by(&["coal", "charcoal"])?,
         "planks" => format!("minecraft:{}_planks", wood?),
         "sapling" => format!("minecraft:{}_sapling", wood?),
         "wooden_slab" => format!("minecraft:{}_slab", wood?),
+        "double_wooden_slab" => format!("minecraft:{}_planks", wood?),
         "leaves" => by(&["oak_leaves", "spruce_leaves", "birch_leaves", "jungle_leaves"])?,
         "leaves2" => by(&["acacia_leaves", "dark_oak_leaves"])?,
         "log" => by(&["oak_log", "spruce_log", "birch_log", "jungle_log"])?,
@@ -1143,8 +1521,12 @@ fn flattened(id: &str, meta: i64) -> Option<String> {
         "sand" => by(&["sand", "red_sand"])?,
         "dirt" => by(&["dirt", "coarse_dirt", "podzol"])?,
         "cobblestone_wall" => by(&["cobblestone_wall", "mossy_cobblestone_wall"])?,
-        "stone_slab" => by(&["smooth_stone_slab", "sandstone_slab", "", "cobblestone_slab", "brick_slab", "stone_brick_slab", "nether_brick_slab", "quartz_slab"])
-            .filter(|n| n != "minecraft:")?,
+        "stone_slab" => by(&["smooth_stone_slab", "sandstone_slab", "oak_slab", "cobblestone_slab", "brick_slab", "stone_brick_slab", "nether_brick_slab", "quartz_slab"])?,
+        "tallgrass" => by(&["dead_bush", "short_grass", "fern"])?,
+        "double_plant" => by(&["sunflower", "lilac", "tall_grass", "large_fern", "rose_bush", "peony"])?,
+        "sponge" => by(&["sponge", "wet_sponge"])?,
+        "skull" => by(&["skeleton_skull", "wither_skeleton_skull", "zombie_head", "player_head", "creeper_head"])?,
+        "monster_egg" => by(&["infested_stone", "infested_cobblestone", "infested_stone_bricks", "infested_mossy_stone_bricks", "infested_cracked_stone_bricks", "infested_chiseled_stone_bricks"])?,
         "fish" => by(&["cod", "salmon", "tropical_fish", "pufferfish"])?,
         "cooked_fished" => by(&["cooked_cod", "cooked_salmon"])?,
         "red_flower" => by(&["poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip", "orange_tulip", "white_tulip", "pink_tulip", "oxeye_daisy"])?,
@@ -1153,53 +1535,440 @@ fn flattened(id: &str, meta: i64) -> Option<String> {
     })
 }
 
-/// The id a recipe names, in the new names: a mod's from `ids`, vanilla's from [`VANILLA`] or as
-/// it is when its metadata does not matter. `None` for what has no id here.
-fn recipe_id(entry: &Value, ids: &BTreeMap<(String, i64), String>) -> Option<String> {
-    let id = entry[0].as_str()?;
-    let meta = entry[1].as_i64().unwrap_or(0);
+/// Whether a vanilla 1.7.10 item carries durability damage in its metadata rather than a subtype.
+pub fn is_vanilla_damageable(id: &str) -> bool {
+    let Some(name) = id.strip_prefix("minecraft:") else {
+        return false;
+    };
+    matches!(
+        name,
+        "bow" | "flint_and_steel" | "fishing_rod" | "carrot_on_a_stick" | "shears"
+    ) || ["_sword", "_pickaxe", "_axe", "_shovel", "_hoe", "_helmet", "_chestplate", "_leggings", "_boots"]
+        .iter()
+        .any(|s| name.ends_with(s))
+}
+
+/// Translates a 1.7.10 vanilla item `(id, meta)` into `(26.3 item id, durability damage)`.
+pub fn vanilla_1710_to_263(id: &str, meta: i64) -> Option<(String, u32)> {
+    if !id.starts_with("minecraft:") {
+        return None;
+    }
+    if is_vanilla_damageable(id) {
+        return Some((id.to_string(), meta.max(0) as u32));
+    }
+    let lookup_meta = if meta == 32767 { 0 } else { meta };
+    if let Some(to) = flattened(id, lookup_meta) {
+        return Some((to, 0));
+    }
+    if let Some((_, _, to)) = VANILLA.iter().find(|(i, m, _)| *i == id && (*m == lookup_meta || *m == -1)) {
+        return Some(((*to).into(), 0));
+    }
+    // Metadata > 0 on a subtype item that out-of-ranged falls back to metadata 0 if known.
+    if lookup_meta != 0 {
+        if let Some(to) = flattened(id, 0) {
+            return Some((to, 0));
+        }
+        if let Some((_, _, to)) = VANILLA.iter().find(|(i, m, _)| *i == id && (*m == 0 || *m == -1)) {
+            return Some(((*to).into(), 0));
+        }
+    }
+    Some((id.to_string(), 0))
+}
+
+/// Translates a 26.3 vanilla item `(id, durability_damage)` back into 1.7.10 `(id, meta)`.
+pub fn vanilla_263_to_1710(id: &str, damage: u32) -> Option<(String, i32)> {
+    let name = id.strip_prefix("minecraft:")?;
+    // Modern dyes back to 1.7.10's `minecraft:dye` metadata.
+    let dye_alias = match name {
+        "black_dye" => Some(0),
+        "brown_dye" => Some(3),
+        "blue_dye" => Some(4),
+        "white_dye" => Some(15),
+        _ => DYES_1710.iter().position(|d| *d == name).map(|i| i as i32),
+    };
+    if let Some(meta) = dye_alias {
+        return Some(("minecraft:dye".into(), meta));
+    }
+    for (c_idx, c) in COLORS.iter().enumerate() {
+        let m = c_idx as i32;
+        if name == format!("{c}_wool") {
+            return Some(("minecraft:wool".into(), m));
+        }
+        if name == format!("{c}_carpet") {
+            return Some(("minecraft:carpet".into(), m));
+        }
+        if name == format!("{c}_stained_glass") {
+            return Some(("minecraft:stained_glass".into(), m));
+        }
+        if name == format!("{c}_stained_glass_pane") {
+            return Some(("minecraft:stained_glass_pane".into(), m));
+        }
+        if name == format!("{c}_terracotta") {
+            return Some(("minecraft:stained_hardened_clay".into(), m));
+        }
+        if name == format!("{c}_bed") {
+            return Some(("minecraft:bed".into(), 0));
+        }
+    }
+    for (w_idx, w) in WOODS_1710.iter().enumerate() {
+        let m = w_idx as i32;
+        if name == format!("{w}_planks") {
+            return Some(("minecraft:planks".into(), m));
+        }
+        if name == format!("{w}_sapling") {
+            return Some(("minecraft:sapling".into(), m));
+        }
+        if name == format!("{w}_slab") {
+            return Some(("minecraft:wooden_slab".into(), m));
+        }
+        if name == format!("{w}_log") {
+            return Some(if m < 4 { ("minecraft:log".into(), m) } else { ("minecraft:log2".into(), m - 4) });
+        }
+        if name == format!("{w}_leaves") {
+            return Some(if m < 4 { ("minecraft:leaves".into(), m) } else { ("minecraft:leaves2".into(), m - 4) });
+        }
+    }
+    for meta in 0..16i64 {
+        for base in [
+            "minecraft:coal",
+            "minecraft:stone",
+            "minecraft:stonebrick",
+            "minecraft:sandstone",
+            "minecraft:quartz_block",
+            "minecraft:sand",
+            "minecraft:dirt",
+            "minecraft:cobblestone_wall",
+            "minecraft:stone_slab",
+            "minecraft:tallgrass",
+            "minecraft:double_plant",
+            "minecraft:sponge",
+            "minecraft:skull",
+            "minecraft:monster_egg",
+            "minecraft:fish",
+            "minecraft:cooked_fished",
+            "minecraft:red_flower",
+            "minecraft:golden_apple",
+        ] {
+            if flattened(base, meta).as_deref() == Some(id) {
+                return Some((base.into(), meta as i32));
+            }
+        }
+    }
+    if let Some((old, m, _)) = VANILLA.iter().find(|(_, _, new)| *new == id) {
+        return Some(((*old).into(), (*m).max(0) as i32));
+    }
+    if name == "terracotta" {
+        return Some(("minecraft:hardened_clay".into(), 0));
+    }
+    let meta = if is_vanilla_damageable(id) { damage as i32 } else { 0 };
+    Some((id.to_string(), meta))
+}
+
+/// Maps 1.7.10 vanilla block/item icon paths (`planks_oak`, `stonebrick`, `wood_sword`, `wool_colored_red`...) to 26.3 texture paths.
+pub fn vanilla_icon_1710_to_263(kind: &str, path: &str) -> String {
+    fn norm_color(c: &str) -> &str {
+        if c == "silver" { "light_gray" } else { c }
+    }
+    if kind == "block" {
+        if let Some(wood) = path.strip_prefix("planks_") {
+            let w = if wood == "big_oak" { "dark_oak" } else { wood };
+            return format!("{w}_planks");
+        }
+        if let Some(rest) = path.strip_prefix("log_") {
+            let (wood, top) = match rest.strip_suffix("_top") {
+                Some(w) => (w, "_top"),
+                None => (rest, ""),
+            };
+            let w = if wood == "big_oak" { "dark_oak" } else { wood };
+            return format!("{w}_log{top}");
+        }
+        if let Some(wood) = path.strip_prefix("leaves_") {
+            let w = if wood == "big_oak" { "dark_oak" } else { wood };
+            return format!("{w}_leaves");
+        }
+        if let Some(wood) = path.strip_prefix("sapling_") {
+            let w = if wood == "roofed_oak" || wood == "big_oak" { "dark_oak" } else { wood };
+            return format!("{w}_sapling");
+        }
+        if let Some(c) = path.strip_prefix("wool_colored_") {
+            return format!("{}_wool", norm_color(c));
+        }
+        if let Some(c) = path.strip_prefix("hardened_clay_stained_") {
+            return format!("{}_terracotta", norm_color(c));
+        }
+        if let Some(c) = path.strip_prefix("glass_pane_top_") {
+            return format!("{}_stained_glass_pane_top", norm_color(c));
+        }
+        if let Some(c) = path.strip_prefix("glass_") && (COLORS.contains(&c) || c == "silver") {
+            return format!("{}_stained_glass", norm_color(c));
+        }
+        return match path {
+            "stonebrick" => "stone_bricks",
+            "stonebrick_mossy" => "mossy_stone_bricks",
+            "stonebrick_cracked" => "cracked_stone_bricks",
+            "stonebrick_carved" => "chiseled_stone_bricks",
+            "cobblestone_mossy" => "mossy_cobblestone",
+            "hardened_clay" => "terracotta",
+            "brick" => "bricks",
+            "nether_brick" => "nether_bricks",
+            "quartz_block_chiseled" => "chiseled_quartz_block",
+            "quartz_block_lines" => "quartz_pillar",
+            "sandstone_normal" => "sandstone",
+            "sandstone_carved" => "chiseled_sandstone",
+            "sandstone_smooth" => "cut_sandstone",
+            "tallgrass" => "short_grass",
+            "deadbush" => "dead_bush",
+            "reeds" => "sugar_cane",
+            "waterlily" => "lily_pad",
+            "web" => "cobweb",
+            "flower_rose" => "poppy",
+            "flower_dandelion" => "dandelion",
+            "flower_blue_orchid" => "blue_orchid",
+            "flower_allium" => "allium",
+            "flower_houstonia" => "azure_bluet",
+            "flower_tulip_red" => "red_tulip",
+            "flower_tulip_orange" => "orange_tulip",
+            "flower_tulip_white" => "white_tulip",
+            "flower_tulip_pink" => "pink_tulip",
+            "flower_oxeye_daisy" => "oxeye_daisy",
+            "noteblock" => "note_block",
+            "mob_spawner" => "spawner",
+            "torch_on" => "torch",
+            "rail_normal" => "rail",
+            "rail_golden" => "powered_rail",
+            "piston_top_normal" => "piston_top",
+            "grass_top" => "grass_block_top",
+            "grass_side" => "grass_block_side",
+            "ice_packed" => "packed_ice",
+            other => other,
+        }
+        .to_string();
+    }
+    if let Some(tool) = path.strip_prefix("wood_") {
+        return format!("wooden_{tool}");
+    }
+    if let Some(tool) = path.strip_prefix("gold_") && matches!(tool, "sword" | "pickaxe" | "axe" | "shovel" | "hoe" | "helmet" | "chestplate" | "leggings" | "boots" | "horse_armor") {
+        return format!("golden_{tool}");
+    }
+    if let Some(c) = path.strip_prefix("dye_powder_") {
+        return match norm_color(c) {
+            "black" => "ink_sac".into(),
+            "white" => "bone_meal".into(),
+            "blue" => "lapis_lazuli".into(),
+            "brown" => "cocoa_beans".into(),
+            other => format!("{other}_dye"),
+        };
+    }
+    match path {
+        "reeds" => "sugar_cane",
+        "melon" => "melon_slice",
+        "melon_speckled" => "glistering_melon_slice",
+        "fish_cod_raw" => "cod",
+        "fish_cod_cooked" => "cooked_cod",
+        "fish_salmon_raw" => "salmon",
+        "fish_salmon_cooked" => "cooked_salmon",
+        "fish_clownfish_raw" => "tropical_fish",
+        "fish_pufferfish_raw" => "pufferfish",
+        "porkchop_raw" => "porkchop",
+        "porkchop_cooked" => "cooked_porkchop",
+        "beef_raw" => "beef",
+        "beef_cooked" => "cooked_beef",
+        "chicken_raw" => "chicken",
+        "chicken_cooked" => "cooked_chicken",
+        "potato_baked" => "baked_potato",
+        "potato_poisonous" => "poisonous_potato",
+        "carrot_golden" => "golden_carrot",
+        "apple_golden" => "golden_apple",
+        "fireworks" => "firework_rocket",
+        "fireworks_charge" => "firework_star",
+        "slimeball" => "slime_ball",
+        "seeds_wheat" => "wheat_seeds",
+        "seeds_pumpkin" => "pumpkin_seeds",
+        "seeds_melon" => "melon_seeds",
+        "door_wood" => "oak_door",
+        "door_iron" => "iron_door",
+        "sign" => "oak_sign",
+        "boat" => "oak_boat",
+        "bed" => "red_bed",
+        "book_normal" => "book",
+        "book_enchanted" => "enchanted_book",
+        "book_writable" => "writable_book",
+        "book_written" => "written_book",
+        "bucket_empty" => "bucket",
+        "bucket_water" => "water_bucket",
+        "bucket_lava" => "lava_bucket",
+        "bucket_milk" => "milk_bucket",
+        "minecart_normal" => "minecart",
+        "minecart_chest" => "chest_minecart",
+        "minecart_furnace" => "furnace_minecart",
+        "minecart_tnt" => "tnt_minecart",
+        "minecart_hopper" => "hopper_minecart",
+        other => other,
+    }
+    .to_string()
+}
+
+/// Expands a `[id, meta, ...]` stack entry into one or more 26.3 item ids (expanding wildcard `32767` across subtypes).
+fn expand_stack_ids(
+    entry: &Value,
+    ids: &BTreeMap<(String, i64), String>,
+    all_variants: &BTreeMap<String, Vec<String>>,
+) -> Vec<String> {
+    let Some(id) = entry.get(0).and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    let meta = entry.get(1).and_then(Value::as_i64).unwrap_or(0);
     if id.starts_with("minecraft:") {
-        let meta = if meta == 32767 { 0 } else { meta };
-        if let Some(to) = flattened(id, meta) {
+        if meta == 32767 {
+            let mut out = Vec::new();
+            for m in 0..16 {
+                if let Some(to) = flattened(id, m)
+                    && !out.contains(&to)
+                {
+                    out.push(to);
+                }
+            }
+            if !out.is_empty() {
+                return out;
+            }
+        }
+        let lookup = if meta == 32767 { 0 } else { meta };
+        if let Some(to) = flattened(id, lookup) {
+            return vec![to];
+        }
+        if let Some((_, _, to)) = VANILLA.iter().find(|(i, m, _)| *i == id && (*m == lookup || *m == -1)) {
+            return vec![(*to).into()];
+        }
+        return if meta == 0 || meta == 32767 || is_vanilla_damageable(id) {
+            vec![id.to_string()]
+        } else {
+            Vec::new()
+        };
+    }
+    if meta == 32767
+        && let Some(variants) = all_variants.get(id)
+        && !variants.is_empty()
+    {
+        return variants.clone();
+    }
+    ids.get(&(id.to_string(), meta))
+        .cloned()
+        .or_else(|| if meta == 32767 { ids.get(&(id.to_string(), 0)).cloned() } else { None })
+        .into_iter()
+        .collect()
+}
+
+/// The single id a recipe output or loot drop names, in 26.3's names.
+fn recipe_id(entry: &Value, ids: &BTreeMap<(String, i64), String>) -> Option<String> {
+    let id = entry.get(0)?.as_str()?;
+    let meta = entry.get(1).and_then(Value::as_i64).unwrap_or(0);
+    if id.starts_with("minecraft:") {
+        let lookup = if meta == 32767 { 0 } else { meta };
+        if let Some(to) = flattened(id, lookup) {
             return Some(to);
         }
-        if let Some((_, _, to)) = VANILLA.iter().find(|(i, m, _)| *i == id && (*m == meta || *m == -1)) {
+        if let Some((_, _, to)) = VANILLA.iter().find(|(i, m, _)| *i == id && (*m == lookup || *m == -1)) {
             return Some((*to).into());
         }
-        return (meta == 0 || meta == 32767).then(|| id.to_string());
+        return (meta == 0 || meta == 32767 || is_vanilla_damageable(id)).then(|| id.to_string());
     }
     let key = |m| ids.get(&(id.to_string(), m)).cloned();
     key(meta).or_else(|| if meta == 32767 { key(0) } else { None })
 }
 
-/// A recipe as a 26.3 recipe file: its namespace, its file name and the JSON.
-fn recipe_file(recipe: &Value, ids: &BTreeMap<(String, i64), String>) -> Option<(String, String, Value)> {
-    let out = recipe_id(&recipe["out"], ids)?;
-    let count = recipe["out"][2].as_i64().unwrap_or(1).max(1);
-    let (ns, path) = out.split_once(':')?;
-    if ns == "minecraft" {
+/// Resolves a recipe input cell (`[id, meta]`, `{"ore": name}`, or `{"any": [...]}`) into a 26.3 ingredient (`"id"`, `"#c:..."`, or `["id", ...]`),
+/// along with any direct mod namespace referenced by the input.
+fn recipe_ingredient(
+    cell: &Value,
+    ids: &BTreeMap<(String, i64), String>,
+    all_variants: &BTreeMap<String, Vec<String>>,
+    ore_tags: &BTreeMap<String, String>,
+    mods: &BTreeMap<String, Mod>,
+) -> Option<(Value, Option<String>)> {
+    if let Some(ore) = cell.get("ore").and_then(Value::as_str) {
+        let tag = ore_tags.get(ore)?;
+        return Some((json!(tag), None));
+    }
+    let list = if let Some(any) = cell.get("any").and_then(Value::as_array) {
+        let mut out = Vec::new();
+        for item in any {
+            for id in expand_stack_ids(item, ids, all_variants) {
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+        out
+    } else {
+        expand_stack_ids(cell, ids, all_variants)
+    };
+    if list.is_empty() {
         return None;
     }
+    let mod_ns = list.iter().find_map(|id| {
+        let (ns, _) = id.split_once(':')?;
+        (ns != "minecraft" && mods.contains_key(ns)).then(|| ns.to_string())
+    });
+    let value = if list.len() == 1 {
+        json!(list.into_iter().next().unwrap())
+    } else {
+        json!(list)
+    };
+    Some((value, mod_ns))
+}
+
+/// A recipe as a 26.3 recipe file: its namespace, its base file name and the JSON.
+fn recipe_file(
+    recipe: &Value,
+    ids: &BTreeMap<(String, i64), String>,
+    all_variants: &BTreeMap<String, Vec<String>>,
+    ore_tags: &BTreeMap<String, String>,
+    mods: &BTreeMap<String, Mod>,
+) -> Option<(String, String, Value)> {
+    let out = recipe_id(&recipe["out"], ids)?;
+    let count = recipe["out"][2].as_i64().unwrap_or(1).max(1);
+    let (out_ns, out_path) = out.split_once(':')?;
     let result = json!({"id": out, "count": count});
     let kind = recipe["kind"].as_str()?;
     let inputs = recipe["in"].as_array()?;
     match kind {
         "smelting" => {
-            let ingredient = recipe_id(&inputs[0], ids)?;
+            let (ingredient, in_mod_ns) = recipe_ingredient(inputs.first()?, ids, all_variants, ore_tags, mods)?;
+            let target_ns = if out_ns != "minecraft" {
+                out_ns.to_string()
+            } else {
+                in_mod_ns?
+            };
+            let xp = recipe["xp"].as_f64().filter(|x| x.is_finite() && *x > 0.0).unwrap_or(0.1);
             Some((
-                ns.into(),
-                format!("{path}_smelting"),
+                target_ns,
+                format!("{out_path}_smelting"),
                 json!({"type": "minecraft:smelting", "ingredient": ingredient,
-                       "result": {"id": out}, "experience": 0.1, "cookingtime": 200}),
+                       "result": {"id": out}, "experience": xp, "cookingtime": 200}),
             ))
         }
         "shapeless" => {
-            let ingredients: Option<Vec<String>> =
-                inputs.iter().filter(|i| !i.is_null()).map(|i| recipe_id(i, ids)).collect();
+            let mut ingredients = Vec::new();
+            let mut first_mod_ns = None;
+            for i in inputs.iter().filter(|i| !i.is_null()) {
+                let (ing, mns) = recipe_ingredient(i, ids, all_variants, ore_tags, mods)?;
+                if first_mod_ns.is_none() {
+                    first_mod_ns = mns;
+                }
+                ingredients.push(ing);
+            }
+            if ingredients.is_empty() {
+                return None;
+            }
+            let target_ns = if out_ns != "minecraft" {
+                out_ns.to_string()
+            } else {
+                first_mod_ns?
+            };
             Some((
-                ns.into(),
-                path.into(),
-                json!({"type": "minecraft:crafting_shapeless", "ingredients": ingredients?, "result": result}),
+                target_ns,
+                out_path.into(),
+                json!({"type": "minecraft:crafting_shapeless", "ingredients": ingredients, "result": result}),
             ))
         }
         "shaped" => {
@@ -1210,6 +1979,7 @@ fn recipe_file(recipe: &Value, ids: &BTreeMap<(String, i64), String>) -> Option<
             let mut key = serde_json::Map::new();
             let mut letters: BTreeMap<String, char> = BTreeMap::new();
             let mut pattern = Vec::new();
+            let mut first_mod_ns = None;
             for row in 0..h {
                 let mut line = String::new();
                 for col in 0..w {
@@ -1218,17 +1988,29 @@ fn recipe_file(recipe: &Value, ids: &BTreeMap<(String, i64), String>) -> Option<
                         line.push(' ');
                         continue;
                     }
-                    let id = recipe_id(cell, ids)?;
+                    let (ing, mns) = recipe_ingredient(cell, ids, all_variants, ore_tags, mods)?;
+                    if first_mod_ns.is_none() {
+                        first_mod_ns = mns;
+                    }
+                    let sig = ing.to_string();
                     let next = (b'A' + letters.len() as u8) as char;
-                    let letter = *letters.entry(id.clone()).or_insert(next);
-                    key.insert(letter.to_string(), json!(id));
+                    let letter = *letters.entry(sig).or_insert(next);
+                    key.insert(letter.to_string(), ing);
                     line.push(letter);
                 }
                 pattern.push(line);
             }
+            if key.is_empty() {
+                return None;
+            }
+            let target_ns = if out_ns != "minecraft" {
+                out_ns.to_string()
+            } else {
+                first_mod_ns?
+            };
             Some((
-                ns.into(),
-                path.into(),
+                target_ns,
+                out_path.into(),
                 json!({"type": "minecraft:crafting_shaped", "pattern": pattern, "key": key, "result": result}),
             ))
         }
@@ -1263,7 +2045,7 @@ impl Mod {
     /// `textures/block/` or `textures/item/`; returns its 26.3 reference.
     fn texture(&mut self, jars: &mut Jars, ns: &str, path: &str, kind: &str, built: &mut Built) -> String {
         if ns == "minecraft" {
-            return format!("minecraft:{kind}/{path}");
+            return format!("minecraft:{kind}/{}", vanilla_icon_1710_to_263(kind, path));
         }
         let old = if kind == "block" { "blocks" } else { "items" };
         // The resource path is lowercase letters, digits and `_ - . /`; the jar's file keeps its own name.
@@ -1332,6 +2114,95 @@ mod tests {
         assert_eq!(split("Eln:Eln.ghostBlock"), ("eln".into(), "ghost_block".into()));
         assert_eq!(split("lotr:tile.oreCopper"), ("lotr".into(), "ore_copper".into()));
         assert_eq!(split("lotr:item.sword-Gondor"), ("lotr".into(), "sword_gondor".into()));
+    }
+
+    #[test]
+    fn vanilla_1710_and_263_round_trip() {
+        assert_eq!(vanilla_1710_to_263("minecraft:planks", 1), Some(("minecraft:spruce_planks".into(), 0)));
+        assert_eq!(vanilla_263_to_1710("minecraft:spruce_planks", 0), Some(("minecraft:planks".into(), 1)));
+        assert_eq!(vanilla_1710_to_263("minecraft:coal", 1), Some(("minecraft:charcoal".into(), 0)));
+        assert_eq!(vanilla_263_to_1710("minecraft:charcoal", 0), Some(("minecraft:coal".into(), 1)));
+        assert_eq!(vanilla_1710_to_263("minecraft:dye", 4), Some(("minecraft:lapis_lazuli".into(), 0)));
+        assert_eq!(vanilla_263_to_1710("minecraft:lapis_lazuli", 0), Some(("minecraft:dye".into(), 4)));
+        assert_eq!(vanilla_1710_to_263("minecraft:iron_sword", 42), Some(("minecraft:iron_sword".into(), 42)));
+        assert_eq!(vanilla_263_to_1710("minecraft:iron_sword", 42), Some(("minecraft:iron_sword".into(), 42)));
+        assert_eq!(vanilla_icon_1710_to_263("block", "planks_big_oak"), "dark_oak_planks");
+        assert_eq!(vanilla_icon_1710_to_263("block", "wool_colored_silver"), "light_gray_wool");
+        assert_eq!(vanilla_icon_1710_to_263("item", "wood_pickaxe"), "wooden_pickaxe");
+    }
+
+    #[test]
+    fn build_covers_oredict_wildcards_dedup_recipes_and_non_cube_blocks() {
+        let dir = std::env::temp_dir().join(format!("horizon-content1710-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sample = json!({
+            "blocks": [
+                {
+                    "id": "demo:tile.planks", "render": 0, "full": true, "opaque": true, "sound": "wood",
+                    "metas": [
+                        {"meta": 0, "faces": ["planks_oak","planks_oak","planks_oak","planks_oak","planks_oak","planks_oak"], "also": [0], "name": "Shire Planks"},
+                        {"meta": 1, "faces": ["planks_spruce","planks_spruce","planks_spruce","planks_spruce","planks_spruce","planks_spruce"], "also": [1], "name": "Mallorn Planks"}
+                    ]
+                },
+                {
+                    "id": "demo:tile.oreIron", "render": 0, "full": true, "opaque": true, "sound": "stone",
+                    "metas": [{"meta": 0, "faces": ["iron_ore","iron_ore","iron_ore","iron_ore","iron_ore","iron_ore"], "also": [0]}]
+                },
+                {
+                    "id": "demo:tile.ladder", "render": 8, "full": false, "opaque": false, "sound": "ladder",
+                    "metas": [{"meta": 0, "faces": ["ladder","ladder","ladder","ladder","ladder","ladder"], "also": [0,1,2,3,4,5]}]
+                },
+                {
+                    "id": "demo:tile.rail", "render": 9, "full": false, "opaque": false, "sound": "metal",
+                    "metas": [{"meta": 0, "faces": ["rail_normal","rail_normal","rail_normal","rail_normal","rail_normal","rail_normal"], "also": [0,1,2,3]}]
+                },
+                {
+                    "id": "demo:tile.acid", "render": 4, "fluid": true, "full": false, "opaque": false,
+                    "metas": [{"meta": 0, "faces": [null,null,null,null,null,null], "also": [0,1,2,3,4,5,6,7]}]
+                },
+                {
+                    "id": "demo:tile.chest", "render": 22, "full": false, "opaque": false, "sound": "wood",
+                    "metas": [{"meta": 0, "faces": [null,null,null,null,null,null], "also": [0,2,3,4,5]}]
+                }
+            ],
+            "items": [
+                {
+                    "id": "demo:item.blade", "damage": 250, "max": 1,
+                    "metas": [{"meta": 0, "icon": "wood_sword", "name": "Demo Blade"}]
+                },
+                {
+                    "id": "demo:item.ingot", "max": 64,
+                    "metas": [{"meta": 0, "icon": "iron_ingot", "name": "Demo Ingot"}]
+                }
+            ],
+            "oredict": {
+                "plankWood": [["minecraft:planks", 32767, 1], ["demo:tile.planks", 32767, 1]]
+            },
+            "recipes": [
+                {"kind": "shaped", "w": 1, "h": 2, "in": [{"ore": "plankWood"}, ["minecraft:stick", 0, 1]], "out": ["demo:item.blade", 0, 1]},
+                {"kind": "shapeless", "w": 0, "h": 0, "in": [["demo:tile.planks", 32767, 1]], "out": ["demo:item.ingot", 0, 1]},
+                {"kind": "shapeless", "w": 0, "h": 0, "in": [["demo:tile.oreIron", 0, 1]], "out": ["demo:item.ingot", 0, 2]},
+                {"kind": "smelting", "in": [["demo:tile.oreIron", 0, 1]], "out": ["minecraft:iron_ingot", 0, 1], "xp": 0.7}
+            ],
+            "biomes": [],
+            "entities": []
+        });
+        let built = build(&sample.to_string(), &[], &dir).expect("content builds");
+        assert!(built.damageable.contains("demo:blade"));
+        // All 4 recipes survive: OreDict recipe, wildcard recipe, deduplicated second ingot recipe, and mod->vanilla smelting.
+        assert_eq!(built.recipes, 4);
+        let mod_dir = dir.join("demo");
+        assert!(mod_dir.join("data/c/tags/item/oredict_plank_wood.json").is_file());
+        assert!(mod_dir.join("data/minecraft/tags/item/planks.json").is_file());
+        assert!(mod_dir.join("data/minecraft/tags/block/climbable.json").is_file());
+        assert!(mod_dir.join("data/demo/recipe/ingot.json").is_file());
+        assert!(mod_dir.join("data/demo/recipe/ingot_2.json").is_file());
+        assert!(mod_dir.join("data/demo/recipe/iron_ingot_smelting.json").is_file());
+        assert!(mod_dir.join("data/demo/horizon/block/acid.json").is_file());
+        assert!(mod_dir.join("data/demo/horizon/block/chest.json").is_file());
+        let manifest = horizon_mod_package::Manifest::parse(&std::fs::read_to_string(mod_dir.join("horizon-mod.toml")).unwrap()).unwrap();
+        horizon_mod_package::Content::read(&mod_dir, &manifest).expect("generated 1.7.10 content passes content fence");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

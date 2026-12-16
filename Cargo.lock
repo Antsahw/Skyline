@@ -2293,6 +2293,7 @@ dependencies = [
 name = "horizon-jvm-remote"
 version = "0.1.0"
 dependencies = [
+ "horizon-mod-package",
  "horizon-port-pack",
  "png",
  "serde_json",

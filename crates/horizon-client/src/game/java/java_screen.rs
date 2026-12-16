@@ -1284,10 +1284,11 @@ impl Game<'_> {
 
     fn send_java_screen_input(&mut self, window: i32, mut input: Value) {
         input["window"] = json!(window);
-        // A 1.7.10 mod's container screen (java_mods_1710) takes its own input.
+        // A 1.7.10 mod's screen (java_mods_1710) takes its own input directly only in standalone mode;
+        // in singleplayer / LAN, the packet travels to the server guest (`packets.rs -> java1710_screen_packet`).
         #[cfg(feature = "java-mods-1710")]
         {
-            if window == CLIENT_WINDOW && Game::java1710_screen_open() {
+            if self.remote.is_none() && window == CLIENT_WINDOW && Game::java1710_screen_open() {
                 self.java1710_screen_input(&input);
                 return;
             }

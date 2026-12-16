@@ -225,6 +225,7 @@ final class Content1710 {
             String tint = tintOf(b);
             if (tint != null) out.append(",\"tint\":").append(Runtime1710.quote(tint));
             if (isPlant(b)) out.append(",\"plant\":true");
+            if (isFluid(b)) out.append(",\"fluid\":true");
             // The colour of its item (grass in the hand is green as it is on the ground): the block's, else its item's.
             Object itemColour = call(named(block, "func_149741_a", int.class), b, 0);
             if (!(itemColour instanceof Integer c0) || (c0 & 0xffffff) == 0xffffff) {
@@ -415,15 +416,33 @@ final class Content1710 {
         } catch (Throwable t) {
             out.append("[]");
         }
+        java.util.Map<Object, String> oreLists = new java.util.IdentityHashMap<>();
+        out.append(",\"oredict\":");
+        try {
+            out.append(oredict(item, stack, oreLists));
+        } catch (Throwable t) {
+            out.append("{}");
+        }
         out.append(",\"recipes\":");
         try {
-            out.append(recipes(item, stack));
+            out.append(recipes(item, stack, oreLists));
         } catch (Throwable t) {
             out.append("[]");
         }
         return out.append("}").toString();
     }
 
+
+    /** Whether the block is a fluid (`BlockLiquid` or Forge's `BlockFluidBase`). */
+    private static boolean isFluid(Object b) {
+        for (String cls : new String[] {"net.minecraft.block.BlockLiquid", "net.minecraftforge.fluids.BlockFluidBase"}) {
+            try {
+                if (type(cls).isInstance(b)) return true;
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
 
     /** Whether the block is a plant (a bush's class: grass, flowers, saplings; the mods' own draw them with a renderer of theirs). */
     private static boolean isPlant(Object b) {
@@ -586,9 +605,80 @@ final class Content1710 {
         return out.append(']').toString();
     }
 
-    /** `[id, meta]` of a stack, or `null`; an ore dictionary list is its first stack. */
-    private static String stackOf(Object s, Class<?> item, Class<?> stack, Object names, Method nameOf) throws Exception {
-        if (s instanceof List<?> list) s = list.isEmpty() ? null : list.get(0);
+    /** Unwraps Forge's `OreDictionary$UnmodifiableArrayList` to its backing list so recipe lists match by identity. */
+    private static Object backingOreList(Object list) {
+        Object inner = list == null ? null : field(list, "list");
+        return inner instanceof List<?> ? inner : list;
+    }
+
+    /** Forge's `OreDictionary`: `{"plankWood": [["minecraft:planks", 32767, 1], ...], ...}`, recording list identities in `oreLists`. */
+    private static String oredict(Class<?> item, Class<?> stack, java.util.Map<Object, String> oreLists) throws Exception {
+        Class<?> dict = type("net.minecraftforge.oredict.OreDictionary");
+        Object names = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+        Method nameOf = null;
+        for (Method m : names.getClass().getMethods()) {
+            if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) nameOf = m;
+        }
+        String[] oreNames = (String[]) dict.getMethod("getOreNames").invoke(null);
+        Method getOres = null;
+        try {
+            getOres = dict.getMethod("getOres", String.class, boolean.class);
+        } catch (NoSuchMethodException e) {
+            getOres = dict.getMethod("getOres", String.class);
+        }
+        StringBuilder out = new StringBuilder("{");
+        boolean first = true;
+        if (oreNames != null) {
+            for (String oreName : oreNames) {
+                if (oreName == null || oreName.isEmpty()) continue;
+                List<?> list = (List<?>) (getOres.getParameterCount() == 2
+                        ? getOres.invoke(null, oreName, false)
+                        : getOres.invoke(null, oreName));
+                if (list == null || list.isEmpty()) continue;
+                oreLists.put(list, oreName);
+                oreLists.put(backingOreList(list), oreName);
+                StringBuilder entries = new StringBuilder("[");
+                boolean firstStack = true;
+                for (Object s : list) {
+                    String one = stackOf(s, item, stack, names, nameOf, null);
+                    if ("null".equals(one)) continue;
+                    if (!firstStack) entries.append(',');
+                    firstStack = false;
+                    entries.append(one);
+                }
+                entries.append(']');
+                if (firstStack) continue;
+                if (!first) out.append(',');
+                first = false;
+                out.append(Runtime1710.quote(oreName)).append(':').append(entries);
+            }
+        }
+        return out.append('}').toString();
+    }
+
+    /** `[id, meta, count]` of a stack, `{"ore": name}` for a registered OreDictionary list, `{"any": [...]}` for an ad-hoc list, or `null`. */
+    private static String stackOf(Object s, Class<?> item, Class<?> stack, Object names, Method nameOf, java.util.Map<Object, String> oreLists) throws Exception {
+        if (s instanceof String oreName && !oreName.isEmpty()) {
+            return "{\"ore\":" + Runtime1710.quote(oreName) + "}";
+        }
+        if (s instanceof List<?> list) {
+            if (list.isEmpty()) return "null";
+            String oreName = oreLists == null ? null : oreLists.get(list);
+            if (oreName == null && oreLists != null) oreName = oreLists.get(backingOreList(list));
+            if (oreName != null) {
+                return "{\"ore\":" + Runtime1710.quote(oreName) + "}";
+            }
+            StringBuilder any = new StringBuilder("{\"any\":[");
+            boolean first = true;
+            for (Object elem : list) {
+                String one = stackOf(elem, item, stack, names, nameOf, null);
+                if ("null".equals(one)) continue;
+                if (!first) any.append(',');
+                first = false;
+                any.append(one);
+            }
+            return first ? "null" : any.append("]}").toString();
+        }
         if (s == null || !stack.isInstance(s)) return "null";
         Object it = call(bySignature(stack, item), s);
         Object meta = call(named(stack, "func_77960_j"), s);
@@ -599,11 +689,19 @@ final class Content1710 {
     }
 
     /** Crafting and smelting recipes: {"kind", "w", "h", "in": [...], "out": [...]}. */
-    private static String recipes(Class<?> item, Class<?> stack) throws Exception {
+    private static String recipes(Class<?> item, Class<?> stack, java.util.Map<Object, String> oreLists) throws Exception {
         Object names = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
         Method nameOf = null;
         for (Method m : names.getClass().getMethods()) {
             if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) nameOf = m;
+        }
+        Class<?> shapedClass = type("net.minecraft.item.crafting.ShapedRecipes");
+        Class<?> shapelessClass = type("net.minecraft.item.crafting.ShapelessRecipes");
+        Class<?> shapedOreClass = null, shapelessOreClass = null;
+        try {
+            shapedOreClass = type("net.minecraftforge.oredict.ShapedOreRecipe");
+            shapelessOreClass = type("net.minecraftforge.oredict.ShapelessOreRecipe");
+        } catch (ClassNotFoundException ignored) {
         }
         Class<?> manager = type("net.minecraft.item.crafting.CraftingManager");
         Object instance = manager.getMethod("func_77594_a").invoke(null);
@@ -611,51 +709,63 @@ final class Content1710 {
         StringBuilder out = new StringBuilder("[");
         boolean first = true;
         for (Object r : all) {
-            String kind = r.getClass().getName();
+            if (r == null) continue;
             Object output = call(named(r.getClass(), "func_77571_b"), r);
-            String o = output == null ? "null" : stackOf(output, item, stack, names, nameOf);
+            String o = output == null ? "null" : stackOf(output, item, stack, names, nameOf, null);
+            if (o.equals("null")) continue;
             StringBuilder in = new StringBuilder("[");
             int w = 0, h = 0;
             String shape;
             Object[] items;
-            if (kind.endsWith("ShapedRecipes")) {
+            if (shapedClass.isInstance(r)) {
                 shape = "shaped";
-                w = (Integer) field(r, "field_77576_b");
-                h = (Integer) field(r, "field_77577_c");
-                items = (Object[]) field(r, "field_77574_d");
-            } else if (kind.endsWith("ShapelessRecipes")) {
+                Object rw = field(r, "field_77576_b"), rh = field(r, "field_77577_c"), ri = field(r, "field_77574_d");
+                if (!(rw instanceof Integer) || !(rh instanceof Integer) || !(ri instanceof Object[])) continue;
+                w = (Integer) rw;
+                h = (Integer) rh;
+                items = (Object[]) ri;
+            } else if (shapelessClass.isInstance(r)) {
                 shape = "shapeless";
-                items = ((List<?>) field(r, "field_77579_b")).toArray();
-            } else if (kind.endsWith("ShapedOreRecipe")) {
+                Object ri = field(r, "field_77579_b");
+                if (!(ri instanceof List<?>)) continue;
+                items = ((List<?>) ri).toArray();
+            } else if (shapedOreClass != null && shapedOreClass.isInstance(r)) {
                 shape = "shaped";
-                w = (Integer) field(r, "width");
-                h = (Integer) field(r, "height");
-                items = (Object[]) field(r, "input");
-            } else if (kind.endsWith("ShapelessOreRecipe")) {
+                Object rw = field(r, "width"), rh = field(r, "height"), ri = field(r, "input");
+                if (!(rw instanceof Integer) || !(rh instanceof Integer) || !(ri instanceof Object[])) continue;
+                w = (Integer) rw;
+                h = (Integer) rh;
+                items = (Object[]) ri;
+            } else if (shapelessOreClass != null && shapelessOreClass.isInstance(r)) {
                 shape = "shapeless";
-                items = ((List<?>) field(r, "input")).toArray();
+                Object ri = field(r, "input");
+                if (!(ri instanceof List<?>)) continue;
+                items = ((List<?>) ri).toArray();
             } else {
                 continue;
             }
             for (int i = 0; i < items.length; i++) {
-                in.append(i > 0 ? "," : "").append(stackOf(items[i], item, stack, names, nameOf));
+                in.append(i > 0 ? "," : "").append(stackOf(items[i], item, stack, names, nameOf, oreLists));
             }
             in.append(']');
-            if (o.equals("null")) continue;
             if (!first) out.append(',');
             first = false;
             out.append("{\"kind\":\"").append(shape).append("\",\"w\":").append(w).append(",\"h\":").append(h)
                     .append(",\"in\":").append(in).append(",\"out\":").append(o).append('}');
         }
         Object smelting = type("net.minecraft.item.crafting.FurnaceRecipes").getMethod("func_77602_a").invoke(null);
+        Method xpOf = named(smelting.getClass(), "func_151398_b", stack);
         Map<?, ?> list = (Map<?, ?>) smelting.getClass().getMethod("func_77599_b").invoke(smelting);
         for (Map.Entry<?, ?> e : list.entrySet()) {
-            String in = stackOf(e.getKey(), item, stack, names, nameOf);
-            String o = stackOf(e.getValue(), item, stack, names, nameOf);
+            String in = stackOf(e.getKey(), item, stack, names, nameOf, null);
+            String o = stackOf(e.getValue(), item, stack, names, nameOf, null);
             if (in.equals("null") || o.equals("null")) continue;
+            Object xp = xpOf != null && stack.isInstance(e.getValue()) ? call(xpOf, smelting, e.getValue()) : null;
             if (!first) out.append(',');
             first = false;
-            out.append("{\"kind\":\"smelting\",\"in\":[").append(in).append("],\"out\":").append(o).append('}');
+            out.append("{\"kind\":\"smelting\",\"in\":[").append(in).append("],\"out\":").append(o);
+            if (xp instanceof Float f && Float.isFinite(f) && f > 0f) out.append(",\"xp\":").append(f);
+            out.append('}');
         }
         return out.append(']').toString();
     }

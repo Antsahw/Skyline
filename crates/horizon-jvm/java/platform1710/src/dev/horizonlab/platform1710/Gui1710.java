@@ -254,7 +254,7 @@ final class Gui1710 {
         return capture();
     }
 
-    /** The next frame the client draws. */
+    /** The next frame the client draws (zlib-compressed). */
     static String capture() throws Exception {
         register();
         int before = frames;
@@ -263,5 +263,82 @@ final class Gui1710 {
         long until = System.currentTimeMillis() + 15_000;
         while (frames == before && System.currentTimeMillis() < until) Thread.sleep(20);
         return frame;
+    }
+
+    /** Whether `cls` is an active in-game screen opened by a mod (as opposed to the hidden client's idle main menu). */
+    static boolean isModScreen(String cls) {
+        if (cls == null || cls.isEmpty()) return false;
+        return !(cls.equals("net.minecraft.client.gui.GuiMainMenu")
+                || cls.equals("net.minecraft.client.gui.GuiScreen")
+                || cls.equals("net.minecraft.client.gui.GuiIngameMenu")
+                || cls.equals("net.minecraft.client.gui.GuiDownloadTerrain")
+                || cls.equals("net.minecraft.client.gui.GuiGameOver"));
+    }
+
+    /** Raw RGBA capture (`class|w,h,base64(RGBA)`) when a mod client `GuiScreen` is currently open, else `""`. */
+    static String modFrame() throws Exception {
+        String cls = screen();
+        if (!isModScreen(cls)) return "";
+        return (String) onRender(() -> {
+            String now = screen();
+            if (!isModScreen(now)) return "";
+            Object game = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+            int w = ((Number) Content1710.field(game, "field_71443_c")).intValue();
+            int h = ((Number) Content1710.field(game, "field_71440_d")).intValue();
+            if (w <= 0 || h <= 0) return "";
+            ByteBuffer pixels = org.lwjgl.BufferUtils.createByteBuffer(w * h * 4);
+            org.lwjgl.opengl.GL11.glReadBuffer(org.lwjgl.opengl.GL11.GL_BACK);
+            org.lwjgl.opengl.GL11.glReadPixels(0, 0, w, h, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, pixels);
+            int step = (w > 960 || h > 540) ? 2 : 1;
+            int ow = w / step, oh = h / step;
+            byte[] rgba = new byte[ow * oh * 4];
+            for (int y = 0; y < oh; y++) {
+                int sy = h - 1 - (y * step);
+                for (int x = 0; x < ow; x++) {
+                    int si = (sy * w + x * step) * 4;
+                    int di = (y * ow + x) * 4;
+                    rgba[di] = pixels.get(si);
+                    rgba[di + 1] = pixels.get(si + 1);
+                    rgba[di + 2] = pixels.get(si + 2);
+                    rgba[di + 3] = (byte) 255;
+                }
+            }
+            return now + "|" + ow + "," + oh + "," + Base64.getEncoder().encodeToString(rgba);
+        });
+    }
+
+    /** Forwards a mouse press or release to the open client `GuiScreen` (coordinates in Horizon's `guiW x guiH`). */
+    static String mouse(int x, int y, int button, boolean release, int guiW, int guiH) throws Exception {
+        if (!isModScreen(screen())) return "";
+        onRender(() -> {
+            Class<?> mcClass = World1710.type("net.minecraft.client.Minecraft");
+            Object mc = Content1710.named(mcClass, "func_71410_x").invoke(null);
+            Object scr = Content1710.field(mc, "field_71462_r");
+            if (scr == null || !isModScreen(scr.getClass().getName())) return null;
+            int sw = ((Number) Content1710.field(scr, "field_146294_l")).intValue();
+            int sh = ((Number) Content1710.field(scr, "field_146295_m")).intValue();
+            int sx = guiW > 0 && sw > 0 ? x * sw / guiW : x;
+            int sy = guiH > 0 && sh > 0 ? y * sh / guiH : y;
+            String mName = release ? "func_146286_b" : "func_73864_a";
+            Method m = Content1710.named(scr.getClass(), mName, int.class, int.class, int.class);
+            if (m != null) m.invoke(scr, sx, sy, button);
+            return null;
+        });
+        return modFrame();
+    }
+
+    /** Forwards a key press `(ch, lwjgl2Key)` to the open client `GuiScreen` (`keyTyped`). */
+    static String key(int ch, int lwjglKey) throws Exception {
+        if (!isModScreen(screen())) return "";
+        onRender(() -> {
+            Class<?> mcClass = World1710.type("net.minecraft.client.Minecraft");
+            Object mc = Content1710.named(mcClass, "func_71410_x").invoke(null);
+            Object scr = Content1710.field(mc, "field_71462_r");
+            if (scr == null || !isModScreen(scr.getClass().getName())) return null;
+            Method m = Content1710.named(scr.getClass(), "func_73869_a", char.class, int.class);
+            if (m != null) m.invoke(scr, (char) ch, lwjglKey);
+            return null;
+        });
+        return modFrame();
     }
 }

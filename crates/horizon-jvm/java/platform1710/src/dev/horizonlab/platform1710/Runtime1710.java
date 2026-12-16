@@ -75,6 +75,12 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.sound(String.valueOf(args[0]), d(args, 1), d(args, 2), d(args, 3))};
             case "sounds":
                 return new Object[] {World1710.sounds()};
+            case "particles":
+                return new Object[] {World1710.particles()};
+            case "commands":
+                return new Object[] {World1710.commands()};
+            case "command":
+                return new Object[] {World1710.command(String.valueOf(args[0]))};
             case "player":
                 return new Object[] {args.length > 5
                         ? World1710.player(d(args, 0), d(args, 1), d(args, 2), (float) d(args, 3), (float) d(args, 4), i(args, 5))
@@ -102,6 +108,12 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {Gui1710.close()};
             case "guiFrame":
                 return new Object[] {Gui1710.capture()};
+            case "guiModFrame":
+                return new Object[] {Gui1710.modFrame()};
+            case "guiMouse":
+                return new Object[] {Gui1710.mouse(i(args, 0), i(args, 1), i(args, 2), i(args, 3) != 0, i(args, 4), i(args, 5))};
+            case "guiKey":
+                return new Object[] {Gui1710.key(i(args, 0), i(args, 1))};
             case "model":
                 return new Object[] {World1710.model(i(args, 0))};
             case "texture":
@@ -135,6 +147,9 @@ final class Runtime1710 implements RemoteRuntime {
             case "interact":
                 return new Object[] {World1710.interact(i(args, 0))};
             case "attack":
+                if (args.length >= 3) {
+                    return new Object[] {World1710.attack(i(args, 0), String.valueOf(args[1]), i(args, 2), true)};
+                }
                 return new Object[] {World1710.attack(i(args, 0))};
             case "break":
                 return new Object[] {World1710.breakBlock(i(args, 0), i(args, 1), i(args, 2))};
