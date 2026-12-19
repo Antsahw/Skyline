@@ -871,6 +871,9 @@ final class Gui1710 {
                 Content1710.named(binding, "func_74510_a", int.class, boolean.class).invoke(null, code, true);
                 Content1710.named(binding, "func_74507_a", int.class).invoke(null, code);
                 Content1710.named(binding, "func_74510_a", int.class, boolean.class).invoke(null, code, false);
+                // The mods' handlers hear of a key as an event (FML's `InputEvent.KeyInputEvent`, fired by the keyboard loop).
+                Object handler = World1710.type("cpw.mods.fml.common.FMLCommonHandler").getMethod("instance").invoke(null);
+                handler.getClass().getMethod("fireKeyInput").invoke(handler);
             } catch (Throwable t) {
                 System.err.println("[horizon] key press: " + t);
             }

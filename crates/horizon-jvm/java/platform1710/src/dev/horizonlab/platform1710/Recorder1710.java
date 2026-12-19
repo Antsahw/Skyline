@@ -104,6 +104,16 @@ public final class Recorder1710 {
             else if (drawn.startsWith("\"op\":\"image", i)) images++;
             else quads++;
         }
+        if (images > 0) {
+            // The first images' names and sizes (what the HUD draws from).
+            StringBuilder names = new StringBuilder();
+            int shown = 0;
+            for (int i = drawn.indexOf("\"op\":\"image\""); i >= 0 && shown < 8; i = drawn.indexOf("\"op\":\"image\"", i + 6), shown++) {
+                int rgba = drawn.indexOf(",\"rgba\"", i);
+                names.append(drawn, i + 6, rgba < 0 ? Math.min(drawn.length(), i + 120) : rgba).append(' ');
+            }
+            System.err.println("[horizon] hud images: " + names);
+        }
         System.err.println("[horizon] hud frame: " + quads + " shapes, " + texts + " texts, " + images + " images, left out (Recorder1710 line:count) " + hudDropped);
         hudDropped.clear();
     }
