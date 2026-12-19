@@ -70,37 +70,50 @@ public final class Recorder1710 {
     private static Map<Integer, String> hudSent = new HashMap<>();
     private static Map<String, String> hudImages = new java.util.LinkedHashMap<>();
     private static Map<String, String> hudParts = new HashMap<>();
+    private static boolean hudOn, hudFailed, hudShadow;
+    private static int hudInside;
+    /** Recording the HUD (`hudOpen` .. `hudClose`): what draws then is the HUD's, in a state of its own. */
+    private static boolean inHud;
+    /** In the HUD's state: what can't be written as operations (a 3D model, a line) is left out, not a failed frame. */
+    private static boolean lenient;
 
-    /** Exchanges what is recorded for the screen with the HUD's own (the textures each has sent are its own). */
+    /** What can't be written as operations: the frame is pixels again, but a HUD only leaves that drawing out. */
+    private static void fail() {
+        if (!lenient) failed = true;
+    }
+
+    /** Exchanges the recording state of the screen with the HUD's (what each has sent of textures is its own). */
     private static void swapHud() {
         List<String> o = ops; ops = hudOps; hudOps = o;
         Map<Integer, String> s = sent; sent = hudSent; hudSent = s;
         Map<String, String> i = images; images = hudImages; hudImages = i;
         Map<String, String> p = parts; parts = hudParts; hudParts = p;
+        boolean b = on; on = hudOn; hudOn = b;
+        b = failed; failed = hudFailed; hudFailed = b;
+        b = shadowPending; shadowPending = hudShadow; hudShadow = b;
+        int n = inside; inside = hudInside; hudInside = n;
     }
 
-    /**
-     * The HUD `draw` makes, as `@[images and operations]` (`@[]` for none): recorded apart from the screen's, whose
-     * state is put back after. Called when no screen is being recorded.
-     */
-    static String hud(java.util.concurrent.Callable<Object> draw) {
+    /** From here until `hudClose` what the client draws is the HUD's (the mods' draw it at the end of a frame). */
+    static void hudOpen() {
+        if (inHud) hudClose();
         swapHud();
-        try {
-            begin();
-            try {
-                draw.call();
-            } catch (Throwable t) {
-                failed = true;
-            }
-            boolean bad = failed;
-            String drawn = end();
-            String shown = takeImages();
-            if (bad || (drawn == null && shown.isEmpty())) return "@[]";
-            return "@[" + shown + (shown.isEmpty() || drawn == null ? "" : ",") + (drawn == null ? "" : drawn) + "]";
-        } finally {
-            on = false;
-            swapHud();
-        }
+        lenient = true;
+        begin();
+        inHud = true;
+    }
+
+    /** The HUD drawn since `hudOpen`, as `@[images and operations]` (`@[]` for none), the screen's state put back. */
+    static String hudClose() {
+        if (!inHud) return "@[]";
+        String drawn = ops.isEmpty() ? null : String.join(",", ops);
+        String shown = takeImages();
+        on = false;
+        lenient = false;
+        inHud = false;
+        swapHud();
+        if (drawn == null && shown.isEmpty()) return "@[]";
+        return "@[" + shown + (shown.isEmpty() || drawn == null ? "" : ",") + (drawn == null ? "" : drawn) + "]";
     }
 
     /** The images of textures not sent yet (a JSON array's items, "" for none): taken by the frame that is sent. */
@@ -154,7 +167,7 @@ public final class Recorder1710 {
             if (n == 0) return;
             if (how != 7) {
                 // Lines and triangles (a graph, a compass needle): not a screen's usual shapes.
-                failed = true;
+                fail();
                 return;
             }
             boolean coloured = hasColor.getBoolean(t);
@@ -167,7 +180,7 @@ public final class Recorder1710 {
             boolean whole = size != null && size[0] <= 512 && size[1] <= 512;
             String texture = textured && whole ? texture(size) : null;
             if (textured && size == null) {
-                failed = true;
+                fail();
                 return;
             }
             for (int v = 0; v + 4 <= n; v += 4) {
@@ -191,7 +204,7 @@ public final class Recorder1710 {
                 for (int k = 0; k < 4; k++) {
                     boolean onX = xs[k] == minX || xs[k] == maxX, onY = ys[k] == minY || ys[k] == maxY;
                     if (!onX || !onY) {
-                        failed = true;
+                        fail();
                         return;
                     }
                     if (xs[k] == minX && ys[k] == minY) corner00 = k;
@@ -210,7 +223,7 @@ public final class Recorder1710 {
                     pw = Math.min(pw, size[0] - px);
                     ph = Math.min(ph, size[1] - py);
                     if (pw <= 0 || ph <= 0 || pw > 1024 || ph > 1024) {
-                        failed = true;
+                        fail();
                         return;
                     }
                     String part = crop(size, px, py, pw, ph);
@@ -240,7 +253,7 @@ public final class Recorder1710 {
                 ops.add(o.toString());
             }
         } catch (Throwable e) {
-            failed = true;
+            fail();
         }
     }
 
@@ -313,7 +326,7 @@ public final class Recorder1710 {
             ops.add("{\"op\":\"text\",\"json\":" + Runtime1710.quote(legacyJson(String.valueOf(text))) + ",\"x\":" + x + ",\"y\":" + y + ",\"color\":"
                     + (colour & 0xFFFFFFFFL) + ",\"shadow\":" + shadowPending + ",\"pose\":" + pose() + "}");
         } catch (Throwable e) {
-            failed = true;
+            fail();
         }
         shadowPending = false;
     }
@@ -327,7 +340,7 @@ public final class Recorder1710 {
             ops.add("{\"op\":\"item\",\"name\":" + Runtime1710.quote(s[0]) + ",\"meta\":" + s[1] + ",\"count\":" + s[2] + ",\"x\":" + x + ",\"y\":" + y
                     + ",\"pose\":" + pose() + "}");
         } catch (Throwable e) {
-            failed = true;
+            fail();
         }
     }
 
@@ -341,7 +354,7 @@ public final class Recorder1710 {
             ops.add("{\"op\":\"decorations\",\"name\":" + Runtime1710.quote(s[0]) + ",\"meta\":" + s[1] + ",\"count\":" + s[2] + ",\"text\":"
                     + (count == null ? "null" : Runtime1710.quote(count)) + ",\"x\":" + x + ",\"y\":" + y + ",\"pose\":" + pose() + "}");
         } catch (Throwable e) {
-            failed = true;
+            fail();
         }
     }
 

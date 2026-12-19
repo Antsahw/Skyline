@@ -51,8 +51,13 @@ final class Gui1710 {
 
     /** The render thread's hook: queued work before a frame, the frame read after it. */
     public static final class Frames {
-        @SubscribeEvent
+        // Last, after the mods' own end-of-frame drawing (their HUD, recorded between `HudFrames.open` and here).
+        @SubscribeEvent(priority = cpw.mods.fml.common.eventhandler.EventPriority.LOWEST)
         public void render(TickEvent.RenderTickEvent event) {
+            if (event.phase == TickEvent.Phase.END && hudThisFrame) {
+                hudThisFrame = false;
+                finishHud();
+            }
             if (event.phase == TickEvent.Phase.START) {
                 keepConnection();
                 // Drawn at the size asked for, whatever the hidden window's own (it may never be made that big).
@@ -99,8 +104,6 @@ final class Gui1710 {
                 }
                 if (asked) frames++;
             }
-            // The mods' HUD, drawn (recorded) in the frame's own target before it is let go.
-            if (event.phase == TickEvent.Phase.END) drawHud();
             if (event.phase == TickEvent.Phase.END && fbo != 0) {
                 try {
                     org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, 0);
@@ -132,43 +135,58 @@ final class Gui1710 {
         return f;
     }
 
-    /** The client's own HUD drawn once, recorded apart from the screen's operations, with vanilla's parts cancelled. */
-    private static void drawHud() {
-        // Only while Horizon asks for it, and every third frame.
-        if (System.currentTimeMillis() - hudPolled > 3000 || ++hudFrames % 3 != 0) return;
+    /** Before the mods' end-of-frame drawing (their HUD: LOTR's alignment bar, its notices): what is drawn until `Frames` is the HUD's. */
+    public static final class HudFrames {
+        @SubscribeEvent(priority = cpw.mods.fml.common.eventhandler.EventPriority.HIGHEST)
+        public void open(TickEvent.RenderTickEvent event) {
+            if (event.phase != TickEvent.Phase.END) return;
+            // Only while Horizon asks for it, and every third frame.
+            if (System.currentTimeMillis() - hudPolled > 3000 || ++hudFrames % 3 != 0) return;
+            try {
+                Recorder1710.hudOpen();
+                hudThisFrame = true;
+            } catch (Throwable t) {
+                hudThisFrame = false;
+            }
+        }
+    }
+
+    private static boolean hudThisFrame;
+
+    /** The client's own HUD drawn too (its events are the mods' HUD's too), vanilla's parts cancelled; then what was drawn since `open`. */
+    private static void finishHud() {
+        String drawn = "@[]";
         try {
             Class<?> mcType = World1710.type("net.minecraft.client.Minecraft");
             Object mc = Content1710.named(mcType, "func_71410_x").invoke(null);
             Object ingame = Content1710.field(mc, "field_71456_v");
-            if (ingame == null || Content1710.field(mc, "field_71439_g") == null || Content1710.field(mc, "field_71441_e") == null) return;
-            java.lang.reflect.Method render = Content1710.named(ingame.getClass(), "func_73830_a", float.class, boolean.class, int.class, int.class);
-            if (render == null) return;
-            Object settings = Content1710.field(mc, "field_71474_y");
-            Object fancy = Content1710.field(settings, "field_74347_j");
-            Object timer = Content1710.field(mc, "field_71428_T");
-            float partial = timer == null ? 0f : ((Number) Content1710.field(timer, "field_74281_c")).floatValue();
-            String drawn;
-            Hooks1710.hudNow = true;
-            try {
-                // No vignette (it is not one of the events, and would darken Horizon's own screen's edges).
-                if (fancy instanceof Boolean) Content1710.setField(settings, "field_74347_j", Boolean.FALSE);
-                drawn = Recorder1710.hud(() -> {
+            if (ingame != null && Content1710.field(mc, "field_71439_g") != null && Content1710.field(mc, "field_71441_e") != null) {
+                java.lang.reflect.Method render = Content1710.named(ingame.getClass(), "func_73830_a", float.class, boolean.class, int.class, int.class);
+                Object settings = Content1710.field(mc, "field_71474_y");
+                Object fancy = Content1710.field(settings, "field_74347_j");
+                Object timer = Content1710.field(mc, "field_71428_T");
+                float partial = timer == null ? 0f : ((Number) Content1710.field(timer, "field_74281_c")).floatValue();
+                Hooks1710.hudNow = true;
+                try {
+                    // No vignette (it is not one of the events, and would darken Horizon's own screen's edges).
+                    if (fancy instanceof Boolean) Content1710.setField(settings, "field_74347_j", Boolean.FALSE);
                     Hooks1710.overlay();
-                    render.invoke(ingame, partial, false, 0, 0);
-                    return null;
-                });
-            } finally {
-                Hooks1710.hudNow = false;
-                if (fancy instanceof Boolean) Content1710.setField(settings, "field_74347_j", fancy);
-            }
-            int hash = drawn.hashCode();
-            // An unchanged frame is not sent again (a texture's image rides the first frame that uses it).
-            if (hash != hudHash) {
-                hudHash = hash;
-                hudReady = drawn;
+                    if (render != null) render.invoke(ingame, partial, false, 0, 0);
+                } finally {
+                    Hooks1710.hudNow = false;
+                    if (fancy instanceof Boolean) Content1710.setField(settings, "field_74347_j", fancy);
+                }
             }
         } catch (Throwable t) {
-            // no HUD of theirs this frame
+            // what was drawn is what there is
+        } finally {
+            drawn = Recorder1710.hudClose();
+        }
+        int hash = drawn.hashCode();
+        // An unchanged frame is not sent again (a texture's image rides the first frame that uses it).
+        if (hash != hudHash) {
+            hudHash = hash;
+            hudReady = drawn;
         }
     }
 
@@ -229,7 +247,10 @@ final class Gui1710 {
         Object handler = common.getMethod("instance").invoke(null);
         Object bus = handler.getClass().getMethod("bus").invoke(handler);
         for (Method m : bus.getClass().getMethods()) {
-            if (m.getName().equals("register") && m.getParameterTypes().length == 1) m.invoke(bus, new Frames());
+            if (m.getName().equals("register") && m.getParameterTypes().length == 1) {
+                m.invoke(bus, new HudFrames());
+                m.invoke(bus, new Frames());
+            }
         }
         registered = true;
     }
@@ -839,6 +860,22 @@ final class Gui1710 {
         ready = "";
         polled = true;
         return f;
+    }
+
+    /** A key of the game (LWJGL's code) pressed once while playing: every mod key binding on it is clicked (as `KeyBinding.onTick`). */
+    static String press(int code) throws Exception {
+        register();
+        TASKS.add(() -> {
+            try {
+                Class<?> binding = World1710.type("net.minecraft.client.settings.KeyBinding");
+                Content1710.named(binding, "func_74510_a", int.class, boolean.class).invoke(null, code, true);
+                Content1710.named(binding, "func_74507_a", int.class).invoke(null, code);
+                Content1710.named(binding, "func_74510_a", int.class, boolean.class).invoke(null, code, false);
+            } catch (Throwable t) {
+                System.err.println("[horizon] key press: " + t);
+            }
+        });
+        return "ok";
     }
 
     /** A key typed on the open screen (`keyTyped(char, LWJGL key code)`); the frame after it. */

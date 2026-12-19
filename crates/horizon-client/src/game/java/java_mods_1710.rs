@@ -2549,6 +2549,28 @@ impl super::Game<'_> {
         if self.java1710_dimension() == i32::MIN && !MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.biomes.len() > 0) {
             return false;
         }
+        // The arrows click the mods' key bindings on them (LOTR's alignment bar: left and right cycle the factions, up and
+        // down its groups). Only for a client that already joined (it is not joined just for a key).
+        let arrow = match key {
+            winit::keyboard::KeyCode::ArrowLeft => Some(203),
+            winit::keyboard::KeyCode::ArrowRight => Some(205),
+            winit::keyboard::KeyCode::ArrowUp => Some(200),
+            winit::keyboard::KeyCode::ArrowDown => Some(208),
+            _ => None,
+        };
+        if let Some(code) = arrow {
+            if self.java1710_dimension() == i32::MIN {
+                return false;
+            }
+            let Some(mut guard) = lock_interactive() else {
+                return false;
+            };
+            if let Some(runtime) = guard.as_mut() {
+                let _ = runtime.call_with("press", &[horizon_jvm_remote::wire::Value::I32(code)]);
+            }
+            // Not taken: the arrows still do what the game does with them.
+            return false;
+        }
         let class = match key {
             winit::keyboard::KeyCode::KeyL => "lotr.client.gui.LOTRGuiMenu",
             winit::keyboard::KeyCode::KeyM => "lotr.client.gui.LOTRGuiMap",
@@ -3897,6 +3919,24 @@ impl super::Game<'_> {
         // The hidden client draws it at the window's size, once it is known.
         if WINDOW_SEEN.load(std::sync::atomic::Ordering::Relaxed) && self.world.game_time % 80 == 2 {
             self.java1710_gui_size(runtime);
+        }
+        // The client of the mods joins their world once the player is in a dimension of theirs, so the HUD (LOTR's
+        // alignment bar, in Middle-earth) is there without opening a screen first.
+        static JOINED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !JOINED.load(std::sync::atomic::Ordering::Relaxed) {
+            if self.java1710_dimension() == i32::MIN {
+                return;
+            }
+            match runtime.call("join") {
+                Ok(r) if r.starts_with("joined") => {
+                    JOINED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    self.java1710_gui_size(runtime);
+                }
+                other => {
+                    note(&format!("the client of the mods could not join their world for the HUD: {other:?}"));
+                    return;
+                }
+            }
         }
         let Ok(frame) = runtime.call_with("hudLatest", &[]) else {
             return;
