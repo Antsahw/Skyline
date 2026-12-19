@@ -844,6 +844,9 @@ impl Game<'_> {
             }
             S::ChatCommand(c) => self.guest_chat_command(conn, &c.command),
             S::CustomPayload(p) if p.channel == crate::game::java_screen::INPUT => {
+                // A 1.7.10 mod's key binding pressed (its row on the Controls page): the others hear it too.
+                #[cfg(feature = "java-mods-1710")]
+                self.java1710_bind_input(conn, &p.data);
                 // A 1.20.1 mod's screen takes its own input; any other is the 26.3 bridge's.
                 #[cfg(feature = "java-mods-120")]
                 if self.java120_screen_input(conn, &p.data) {

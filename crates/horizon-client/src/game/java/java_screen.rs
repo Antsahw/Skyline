@@ -56,6 +56,8 @@ pub(super) const CONFIG_MODS: &str = "horizon:java_config_mods";
 /// options.txt (`key_<name>`), and names the mappings a key is bound to in its `bind` input
 /// (`"mappings": [name, ...]`), which Java sets in that player's keys only.
 pub(super) const KEY_MAPPINGS: &str = "horizon:java_key_mappings";
+/// The 1.7.10 mods' key bindings, as [`KEY_MAPPINGS`]' JSON: rows of their own on the Controls page, beside the 26.3 mods'.
+pub(super) const KEY_MAPPINGS_1710: &str = "horizon:java1710_key_mappings";
 
 /// Server to game: the player's field of view as the Java mods make it (`Camera.calculateFov`'s
 /// hooks: a zoom mod's), over vanilla's: a number, the scale the camera takes (1: none), sent
@@ -66,6 +68,9 @@ pub(super) const VIEW: &str = "horizon:java_view";
 #[derive(Default)]
 pub(super) struct JavaBinds {
     pub(super) keys: std::collections::HashSet<i32>,
+    /// The Controls' rows each bridge told ([`KEY_MAPPINGS`], [`KEY_MAPPINGS_1710`]), shown together.
+    mods263: Vec<horizon_client::keybinds::ModKey>,
+    mods1710: Vec<horizon_client::keybinds::ModKey>,
     /// The 1.20.1 mods' ([`KEYS_120`]).
     pub(super) keys120: std::collections::HashSet<i32>,
     down: std::collections::HashSet<i32>,
@@ -402,8 +407,23 @@ impl Game<'_> {
     /// The server's Java mods' key bindings ([`KEY_MAPPINGS`]): the Controls page's rows.
     pub(super) fn remote_java_key_mappings(&mut self, data: &[u8]) {
         if let Some(mods) = mod_keys(data) {
-            self.settings.keys.set_mods(mods);
+            self.java.binds.mods263 = mods;
+            self.set_java_mod_keys();
         }
+    }
+
+    /// The 1.7.10 mods' key bindings ([`KEY_MAPPINGS_1710`]): their rows on the Controls page.
+    pub(super) fn remote_java1710_key_mappings(&mut self, data: &[u8]) {
+        if let Some(mods) = mod_keys(data) {
+            self.java.binds.mods1710 = mods;
+            self.set_java_mod_keys();
+        }
+    }
+
+    fn set_java_mod_keys(&mut self) {
+        let mut all = self.java.binds.mods263.clone();
+        all.extend(self.java.binds.mods1710.iter().cloned());
+        self.settings.keys.set_mods(all);
     }
 
     /// The field-of-view scale the server's Java mods make ([`VIEW`]).

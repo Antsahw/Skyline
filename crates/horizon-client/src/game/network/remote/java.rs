@@ -43,6 +43,7 @@ impl Game<'_> {
                 self.remote_java121_block_renders(data)
             }
             super::super::java_screen::KEY_MAPPINGS if !own => self.remote_java_key_mappings(data),
+            super::super::java_screen::KEY_MAPPINGS_1710 => self.remote_java1710_key_mappings(data),
             super::super::java_screen::VIEW if !own => self.remote_java_view(data),
             #[cfg(feature = "java-mods")]
             super::super::java_entities::CHANNEL => self.remote_java_entities(data),

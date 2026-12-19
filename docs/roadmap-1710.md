@@ -33,4 +33,4 @@ State on 2026-12-19. Target: LOTR (v36.15) first, then Electrical Age and CoFH-b
 
 HUD models (LOTR's on-screen compass): drawn from display lists, so their square on the screen (from the parts' reach and the GL matrices) is read back from the hidden frame and sent as an image (`t1710_hudmodel`). Written, untested.
 
-Keys: the mods' key bindings (KeyBinding.keybindArray outside vanilla's categories) are read once; such a key pressed while playing in their world is clicked in the mods' client with FML's KeyInputEvent, and a screen it opens is shown. LOTR's L and M keep opening the menu and map directly. Not yet: rebinding them on Horizon's Controls page, held keys (only presses).
+Keys: the mods' key bindings (outside vanilla's categories) are read from their client once it runs and sent to each player's game as Controls rows (`horizon:java1710_key_mappings`, names `forge1710.<binding>`, default their own key), rebindable there and saved with Horizon's options. A press of the key bound comes back as a `bind` input and that binding is pressed and clicked in the mods' client with FML's KeyInputEvent; a screen it opens is shown. Not yet: held keys (presses only).

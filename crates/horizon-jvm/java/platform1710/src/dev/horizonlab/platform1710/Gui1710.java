@@ -931,6 +931,62 @@ final class Gui1710 {
         return before.isEmpty() && !now.isEmpty() ? frame : "";
     }
 
+    /** The mods' key bindings (not in vanilla's categories) as JSON: `[{"desc","category","code","label"}]`, for Horizon's Controls. */
+    static String keyList() throws Exception {
+        Class<?> binding = World1710.type("net.minecraft.client.settings.KeyBinding");
+        java.lang.reflect.Field all = binding.getDeclaredField("field_74516_a");
+        all.setAccessible(true);
+        Class<?> i18n = World1710.type("net.minecraft.client.resources.I18n");
+        Method format = i18n.getMethod("func_135052_a", String.class, Object[].class);
+        StringBuilder out = new StringBuilder("[");
+        for (Object b : (java.util.List<?>) all.get(null)) {
+            String category = String.valueOf(Content1710.named(binding, "func_151466_e").invoke(b));
+            if (category.startsWith("key.categories.")) continue;
+            String desc = String.valueOf(Content1710.named(binding, "func_151464_g").invoke(b));
+            int code = ((Number) Content1710.named(binding, "func_151469_h").invoke(b)).intValue();
+            String label = String.valueOf(format.invoke(null, desc, new Object[0]));
+            String categoryLabel = String.valueOf(format.invoke(null, category, new Object[0]));
+            if (out.length() > 1) out.append(',');
+            out.append("{\"desc\":").append(Runtime1710.quote(desc)).append(",\"category\":").append(Runtime1710.quote(category))
+                    .append(",\"code\":").append(code).append(",\"label\":").append(Runtime1710.quote(label))
+                    .append(",\"categoryLabel\":").append(Runtime1710.quote(categoryLabel)).append('}');
+        }
+        return out.append(']').toString();
+    }
+
+    /**
+     * The mods' key binding `desc` pressed once, whatever key it is on (the player binds it in Horizon's Controls): it is
+     * pressed and clicked, and the mods hear a key (FML's `KeyInputEvent`), as 1.7.10's keyboard loop does. The frame of a
+     * screen it opened (a mod's menu), or "".
+     */
+    static String pressBinding(String desc) throws Exception {
+        register();
+        String before = screen();
+        TASKS.add(() -> {
+            try {
+                Class<?> binding = World1710.type("net.minecraft.client.settings.KeyBinding");
+                java.lang.reflect.Field all = binding.getDeclaredField("field_74516_a");
+                all.setAccessible(true);
+                Object found = null;
+                for (Object b : (java.util.List<?>) all.get(null)) {
+                    if (desc.equals(String.valueOf(Content1710.named(binding, "func_151464_g").invoke(b)))) found = b;
+                }
+                if (found == null) return;
+                Content1710.setField(found, "field_74513_e", Boolean.TRUE);
+                Object times = Content1710.field(found, "field_151474_i");
+                Content1710.setField(found, "field_151474_i", (times instanceof Number n ? n.intValue() : 0) + 1);
+                Object handler = World1710.type("cpw.mods.fml.common.FMLCommonHandler").getMethod("instance").invoke(null);
+                handler.getClass().getMethod("fireKeyInput").invoke(handler);
+                Content1710.setField(found, "field_74513_e", Boolean.FALSE);
+            } catch (Throwable t) {
+                System.err.println("[horizon] key binding " + desc + ": " + t);
+            }
+        });
+        String frame = capture();
+        String now = screen();
+        return before.isEmpty() && !now.isEmpty() ? frame : "";
+    }
+
     /** The mods' key bindings' keys (LWJGL codes), comma-separated: those not in vanilla's categories. */
     static String modKeys() throws Exception {
         Class<?> binding = World1710.type("net.minecraft.client.settings.KeyBinding");

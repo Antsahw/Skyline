@@ -849,6 +849,10 @@ impl super::Game<'_> {
         {
             self.java1710_hud(runtime);
         }
+        // The mods' key bindings to the players' Controls (once each).
+        if self.world.game_time % 20 == 7 {
+            self.java1710_tell_keys(runtime);
+        }
         // In a level of their own dimensions (Middle-earth), what their code changed there since Horizon had the chunk.
         if self.world.game_time % 5 == 4 {
             self.java1710_changes(runtime, link);
@@ -2546,74 +2550,122 @@ impl super::Game<'_> {
         OPEN.lock().unwrap_or_else(|e| e.into_inner()).is_some() || CLIENT_GUI.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// A key of the game's own, while playing: the keys of LOTR's screens (L its menu, with the map, the factions and the
-    /// waypoints). True when it opened one.
-    pub(in crate::game) fn java1710_gui_key(&mut self, key: winit::keyboard::KeyCode) -> bool {
-        if self.java1710_dimension() == i32::MIN && !MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.biomes.len() > 0) {
-            return false;
-        }
-        // LOTR's menu and map keep their own way in (below); any other key a mod binds is pressed in the mods' client.
-        if !matches!(key, winit::keyboard::KeyCode::KeyL | winit::keyboard::KeyCode::KeyM) {
-            return self.java1710_mod_key(key);
-        }
-        let class = match key {
-            winit::keyboard::KeyCode::KeyL => "lotr.client.gui.LOTRGuiMenu",
-            winit::keyboard::KeyCode::KeyM => "lotr.client.gui.LOTRGuiMap",
-            _ => return false,
-        };
-        // Only where the mods' world is the game's (the overworld of Horizon has no LOTR to open).
-        if self.java1710_dimension() == i32::MIN {
-            return false;
-        }
-        self.java1710_open_gui(class)
+    /// A key of the game's own, while playing. The 1.7.10 mods' keys are their key bindings' rows on the Controls page (sent
+    /// as the window's `bind` input, `java1710_bind_input`), as in 1.7.10: no key is taken here.
+    pub(in crate::game) fn java1710_gui_key(&mut self, _key: winit::keyboard::KeyCode) -> bool {
+        false
     }
 
-    /// A key the mods bind (their `KeyBinding`s, read once from the client), pressed in the mods' client while the player is in
-    /// their world: what their handlers do runs, and a screen it opens is shown. True when one opened (the key is taken).
-    fn java1710_mod_key(&mut self, key: winit::keyboard::KeyCode) -> bool {
-        use horizon_jvm_remote::wire::Value::I32;
-        static KEYS: Mutex<Option<Vec<i32>>> = Mutex::new(None);
-        let Some(code) = lwjgl_of(key) else {
-            return false;
+    /// Each player's game is told the mods' key bindings (their rows on its Controls page), once each, as `{"name","category",
+    /// "default","label","categoryLabel"}`: `name` is `forge1710.` and the binding's own name, `default` its key as Horizon names
+    /// keys.
+    fn java1710_tell_keys(&mut self, runtime: &mut forge1710::Runtime1710) {
+        static TOLD: Mutex<(Option<String>, Vec<u32>)> = Mutex::new((None, Vec::new()));
+        let Some(host) = self.lan.as_ref() else {
+            return;
         };
-        if self.java1710_dimension() == i32::MIN {
-            return false;
+        let placed: Vec<u32> = host.hub.guests.iter().filter(|g| g.placed).map(|g| g.conn).collect();
+        let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+        if placed.iter().all(|c| told.1.contains(c)) {
+            return;
+        }
+        if told.0.is_none() {
+            let Ok(list) = runtime.call("keyList") else {
+                return;
+            };
+            let Ok(serde_json::Value::Array(list)) = serde_json::from_str::<serde_json::Value>(&list) else {
+                return;
+            };
+            let mut bindings = BINDINGS.lock().unwrap_or_else(|e| e.into_inner());
+            bindings.clear();
+            let rows: Vec<serde_json::Value> = list
+                .iter()
+                .filter_map(|b| {
+                    let desc = b.get("desc")?.as_str()?;
+                    let name = format!("forge1710.{desc}");
+                    bindings.push((name.clone(), desc.to_owned()));
+                    let code = b.get("code").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32;
+                    let default = lwjgl_name(code).unwrap_or("key.keyboard.unknown");
+                    let category = b.get("category").and_then(serde_json::Value::as_str).unwrap_or_default();
+                    Some(serde_json::json!({
+                        "name": name,
+                        "category": format!("forge1710:{category}"),
+                        "default": default,
+                        "label": b.get("label").and_then(serde_json::Value::as_str).unwrap_or(desc),
+                        "categoryLabel": b.get("categoryLabel").and_then(serde_json::Value::as_str).unwrap_or(category),
+                    }))
+                })
+                .collect();
+            note(&format!("{} key binding(s) of theirs for the Controls", rows.len()));
+            told.0 = Some(serde_json::Value::Array(rows).to_string());
+        }
+        let data = told.0.clone().unwrap_or_default();
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        for conn in placed {
+            if told.1.contains(&conn) {
+                continue;
+            }
+            told.1.push(conn);
+            host.hub.send_to(
+                conn,
+                &horizon_protocol::packets::play::Clientbound::CustomPayload(horizon_protocol::packets::configuration::CustomPayload {
+                    channel: super::java_screen::KEY_MAPPINGS_1710.into(),
+                    data: data.clone().into_bytes(),
+                }),
+            );
+        }
+    }
+
+    /// A player's game pressed keys of the mods' bindings (`{"kind":"bind","down":true,"mappings":[names]}`, the rows its
+    /// Controls bind to that key): each pressed in the mods' client, in their world; a screen it opens is shown to them.
+    pub(in crate::game) fn java1710_bind_input(&mut self, conn: u32, data: &[u8]) {
+        use horizon_jvm_remote::wire::Value::Str;
+        let Ok(input) = serde_json::from_slice::<serde_json::Value>(data) else {
+            return;
+        };
+        if input.get("kind").and_then(serde_json::Value::as_str) != Some("bind")
+            || input.get("down").and_then(serde_json::Value::as_bool) != Some(true)
+        {
+            return;
+        }
+        let descs: Vec<String> = {
+            let bindings = BINDINGS.lock().unwrap_or_else(|e| e.into_inner());
+            input
+                .get("mappings")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+                .filter_map(|m| bindings.iter().find(|(n, _)| n == m).map(|(_, d)| d.clone()))
+                .collect()
+        };
+        if descs.is_empty() || self.java1710_dimension() == i32::MIN {
+            return;
         }
         let Some(mut guard) = lock_interactive() else {
-            return false;
+            return;
         };
         let Some(runtime) = guard.as_mut() else {
-            return false;
+            return;
         };
-        let mut keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
-        if keys.is_none() {
-            match runtime.call("modKeys") {
-                Ok(list) => {
-                    let read: Vec<i32> = list.split(',').filter_map(|k| k.trim().parse().ok()).collect();
-                    note(&format!("the mods bind {} key(s): {read:?} (LWJGL codes)", read.len()));
-                    *keys = Some(read);
-                }
-                Err(e) => {
-                    log::warn!("1.7.10 mods: their key bindings can't be read: {e}");
-                    return false;
-                }
-            }
-        }
-        if !keys.as_ref().is_some_and(|k| k.contains(&code)) {
-            return false;
-        }
-        drop(keys);
         match runtime.call("join") {
             Ok(r) if r.starts_with("joined") => {}
-            _ => return false,
+            _ => return,
         }
-        match runtime.call_with("press", &[I32(code)]) {
-            Ok(frame) if !frame.is_empty() && !frame.starts_with("error") => {
-                self.java1710_gui_size(runtime);
-                drop(guard);
-                self.java1710_show_gui(&frame)
+        for desc in descs {
+            match runtime.call_with("pressBinding", &[Str(desc)]) {
+                Ok(frame) if !frame.is_empty() && !frame.starts_with("error") => {
+                    self.java1710_gui_size(runtime);
+                    *SCREEN_CONN.lock().unwrap_or_else(|e| e.into_inner()) = Some(conn);
+                    drop(guard);
+                    self.java1710_show_gui(&frame);
+                    return;
+                }
+                Ok(_) => {}
+                Err(e) => log::warn!("1.7.10 mods: a key binding: {e}"),
             }
-            _ => false,
         }
     }
 
@@ -3034,6 +3086,28 @@ fn lwjgl_key(scancode: i32) -> Option<(i32, i32)> {
         82 => (200, 0),
         _ => return None,
     })
+}
+
+/// The mods' key bindings told to the players' Controls: Horizon's name (`forge1710.` + theirs) and their own.
+static BINDINGS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// LWJGL 2's key code as Horizon names the key (`key.keyboard.l`), for a binding's default.
+fn lwjgl_name(code: i32) -> Option<&'static str> {
+    use winit::keyboard::KeyCode as K;
+    const ALL: &[K] = &[
+        K::KeyA, K::KeyB, K::KeyC, K::KeyD, K::KeyE, K::KeyF, K::KeyG, K::KeyH, K::KeyI, K::KeyJ, K::KeyK, K::KeyL, K::KeyM,
+        K::KeyN, K::KeyO, K::KeyP, K::KeyQ, K::KeyR, K::KeyS, K::KeyT, K::KeyU, K::KeyV, K::KeyW, K::KeyX, K::KeyY, K::KeyZ,
+        K::Digit1, K::Digit2, K::Digit3, K::Digit4, K::Digit5, K::Digit6, K::Digit7, K::Digit8, K::Digit9, K::Digit0,
+        K::Minus, K::Equal, K::Backspace, K::Tab, K::BracketLeft, K::BracketRight, K::Enter, K::ControlLeft, K::Semicolon,
+        K::Quote, K::Backquote, K::ShiftLeft, K::Backslash, K::Comma, K::Period, K::Slash, K::ShiftRight, K::NumpadMultiply,
+        K::AltLeft, K::Space, K::CapsLock, K::F1, K::F2, K::F3, K::F4, K::F5, K::F6, K::F7, K::F8, K::F9, K::F10, K::F11,
+        K::F12, K::Numpad7, K::Numpad8, K::Numpad9, K::NumpadSubtract, K::Numpad4, K::Numpad5, K::Numpad6, K::NumpadAdd,
+        K::Numpad1, K::Numpad2, K::Numpad3, K::Numpad0, K::NumpadDecimal, K::NumpadEnter, K::ControlRight, K::NumpadDivide,
+        K::AltRight, K::Home, K::ArrowUp, K::PageUp, K::ArrowLeft, K::ArrowRight, K::End, K::ArrowDown, K::PageDown,
+        K::Insert, K::Delete,
+    ];
+    let key = ALL.iter().copied().find(|k| lwjgl_of(*k) == Some(code))?;
+    horizon_client::keybinds::key_name(key)
 }
 
 /// A key of the window as LWJGL 2's key code (1.7.10's `Keyboard.KEY_*`).
