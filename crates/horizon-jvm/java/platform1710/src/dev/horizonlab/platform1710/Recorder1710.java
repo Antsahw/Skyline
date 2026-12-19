@@ -151,8 +151,14 @@ public final class Recorder1710 {
     /** The HUD drawn since `hudOpen`, as `@[images and operations]` (`@[]` for none), the screen's state put back. */
     static String hudClose() {
         if (!inHud) return "@[]";
+        modelsAsPixels();
         String drawn = ops.isEmpty() ? null : String.join(",", ops);
-        String shown = takeImages();
+        String shown;
+        synchronized (Recorder1710.class) {
+            shown = String.join(",", images.values());
+            hudPending.putAll(images);
+            images.clear();
+        }
         hudReport((drawn == null ? "" : drawn) + shown);
         on = false;
         lenient = false;
@@ -160,17 +166,133 @@ public final class Recorder1710 {
         swapHud();
         // The images wait apart until they are taken (`takeHudImages`): a frame overwritten before Horizon read it must
         // not take them with it.
-        if (!shown.isEmpty()) synchronized (Recorder1710.class) { hudShown = hudShown.isEmpty() ? shown : hudShown + "," + shown; }
         return drawn == null ? "@[]" : "@[" + drawn + "]";
     }
 
-    private static String hudShown = "";
+    /** The HUD's images made since last taken, by name (a newer one of a name replaces the older). */
+    private static final Map<String, String> hudPending = new java.util.LinkedHashMap<>();
 
     /** The HUD's images made since last taken (a JSON array's items, "" for none). */
     static synchronized String takeHudImages() {
-        String out = hudShown;
-        hudShown = "";
+        String out = String.join(",", hudPending.values());
+        hudPending.clear();
         return out;
+    }
+
+    /** Where the models drawn in the HUD this frame are, in the frame's pixels: x0, y0 (from the bottom), x1, y1; and GUI scale. */
+    private static int[] modelBox;
+    private static float modelScale = 1;
+    private static final FloatBuffer projection = org.lwjgl.BufferUtils.createFloatBuffer(16);
+
+    /**
+     * A model part drawn while the HUD is recorded (LOTR's compass): drawn from display lists, nothing of it is recorded,
+     * so the square its parts can reach on the screen is read back as pixels when the HUD ends ({@link #modelsAsPixels}).
+     */
+    public static void hudModel(Object part, float scale) {
+        if (!inHud || !on) return;
+        try {
+            float reach = reach(part, 0) * scale;
+            if (reach <= 0) return;
+            matrix.clear();
+            Hooks1710.getMatrix().invoke(null, org.lwjgl.opengl.GL11.GL_MODELVIEW_MATRIX, matrix);
+            projection.clear();
+            Hooks1710.getMatrix().invoke(null, org.lwjgl.opengl.GL11.GL_PROJECTION_MATRIX, projection);
+            ints.clear();
+            org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_VIEWPORT, ints);
+            int vx = ints.get(0), vy = ints.get(1), vw = ints.get(2), vh = ints.get(3);
+            float[] mv = new float[16], pr = new float[16];
+            matrix.get(mv);
+            projection.get(pr);
+            float[] o = project(mv, pr, 0, 0, 0);
+            float r = 0;
+            for (float[] axis : new float[][] {{reach, 0, 0}, {0, reach, 0}, {0, 0, reach}}) {
+                float[] e = project(mv, pr, axis[0], axis[1], axis[2]);
+                r = Math.max(r, (float) Math.hypot((e[0] - o[0]) * vw / 2, (e[1] - o[1]) * vh / 2));
+            }
+            float cx = vx + (o[0] + 1) * vw / 2, cy = vy + (o[1] + 1) * vh / 2;
+            int x0 = Math.max(vx, (int) Math.floor(cx - r)), y0 = Math.max(vy, (int) Math.floor(cy - r));
+            int x1 = Math.min(vx + vw, (int) Math.ceil(cx + r)), y1 = Math.min(vy + vh, (int) Math.ceil(cy + r));
+            if (x1 <= x0 || y1 <= y0) return;
+            modelBox = modelBox == null ? new int[] {x0, y0, x1, y1}
+                    : new int[] {Math.min(modelBox[0], x0), Math.min(modelBox[1], y0), Math.max(modelBox[2], x1), Math.max(modelBox[3], y1)};
+            // GUI units per pixel from the HUD's orthographic projection (2 / GUI width).
+            if (pr[0] > 0 && pr[15] == 1) modelScale = vw * pr[0] / 2;
+            modelViewH = vh + vy;
+        } catch (Throwable t) {
+            // left out
+        }
+    }
+
+    private static int modelViewH;
+
+    private static float[] project(float[] mv, float[] pr, float x, float y, float z) {
+        float[] e = new float[4], c = new float[4];
+        for (int i = 0; i < 4; i++) e[i] = mv[i] * x + mv[4 + i] * y + mv[8 + i] * z + mv[12 + i];
+        for (int i = 0; i < 4; i++) c[i] = pr[i] * e[0] + pr[4 + i] * e[1] + pr[8 + i] * e[2] + pr[12 + i] * e[3];
+        float w = c[3] == 0 ? 1 : c[3];
+        return new float[] {c[0] / w, c[1] / w};
+    }
+
+    /** How far a model part (its boxes and children, in model units) can reach from its parent's origin. */
+    private static float reach(Object part, int depth) throws Exception {
+        if (part == null || depth > 8) return 0;
+        float px = num(part, "field_78800_c") + num(part, "field_82906_o"), py = num(part, "field_78797_d") + num(part, "field_82908_p"),
+                pz = num(part, "field_78798_e") + num(part, "field_82907_q");
+        float own = 0;
+        Object boxes = Content1710.field(part, "field_78804_l");
+        if (boxes instanceof List<?> list) {
+            for (Object b : list) {
+                float[] c = {num(b, "field_78252_a"), num(b, "field_78250_b"), num(b, "field_78251_c"), num(b, "field_78248_d"), num(b, "field_78249_e"),
+                        num(b, "field_78246_f")};
+                for (int i = 0; i < 8; i++) {
+                    float x = c[(i & 1) == 0 ? 0 : 3], y = c[(i & 2) == 0 ? 1 : 4], z = c[(i & 4) == 0 ? 2 : 5];
+                    own = Math.max(own, (float) Math.sqrt(x * x + y * y + z * z));
+                }
+            }
+        }
+        Object children = Content1710.field(part, "field_78805_m");
+        if (children instanceof List<?> list) for (Object child : list) own = Math.max(own, reach(child, depth + 1));
+        return (float) Math.sqrt(px * px + py * py + pz * pz) + own;
+    }
+
+    private static float num(Object on, String field) {
+        Object v = Content1710.field(on, field);
+        return v instanceof Number n ? n.floatValue() : 0;
+    }
+
+    /** The square the HUD's models were drawn in, read back from the frame and drawn as an image of its own. */
+    private static void modelsAsPixels() {
+        int[] box = modelBox;
+        modelBox = null;
+        if (box == null) return;
+        try {
+            int w = box[2] - box[0], h = box[3] - box[1];
+            if (w <= 0 || h <= 0 || w > 512 || h > 512) return;
+            ByteBuffer read = org.lwjgl.BufferUtils.createByteBuffer(w * h * 4);
+            org.lwjgl.opengl.GL11.glReadPixels(box[0], box[1], w, h, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, read);
+            byte[] rgba = new byte[w * h * 4];
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w * 4; x += 4) {
+                    int from = (h - 1 - y) * w * 4 + x, to = y * w * 4 + x;
+                    int a = read.get(from + 3) & 0xFF;
+                    for (int k = 0; k < 3; k++) {
+                        // Drawn over nothing (the frame starts see-through): its colour was weighed by its alpha.
+                        int c = read.get(from + k) & 0xFF;
+                        rgba[to + k] = (byte) (a == 0 ? 0 : Math.min(255, c * 255 / a));
+                    }
+                    rgba[to + 3] = (byte) a;
+                }
+            }
+            String name = "horizon:dynamic/t1710_hudmodel";
+            images.put(name, "{\"op\":\"image\",\"name\":\"" + name + "\",\"width\":" + w + ",\"height\":" + h + ",\"rgba\":\""
+                    + Base64.getEncoder().encodeToString(rgba) + "\"}");
+            float k = modelScale <= 0 ? 1 : modelScale;
+            float gx0 = box[0] / k, gx1 = box[2] / k, gy0 = (modelViewH - box[3]) / k, gy1 = (modelViewH - box[1]) / k;
+            ops.add("{\"op\":\"blit\",\"texture\":\"" + name + "\",\"u0\":0,\"v0\":0,\"u1\":1,\"v1\":1,\"color\":4294967295,\"x0\":" + gx0
+                    + ",\"y0\":" + gy0 + ",\"x1\":" + gx1 + ",\"y1\":" + gy1 + ",\"pose\":[1.0,0.0,0.0,1.0,0.0,0.0],\"model\":" + (System.nanoTime() / 1_000_000) + "}");
+        } catch (Throwable t) {
+            // left out
+        }
     }
 
     /** The images of textures not sent yet (a JSON array's items, "" for none): taken by the frame that is sent. */

@@ -209,7 +209,11 @@ public final class Hooks1710 {
     }
 
     public static boolean part(Object part, float scale) {
-        if (!capturing || layers == null) return false;
+        if (!capturing || layers == null) {
+            // Drawn in the HUD: where it is, for its pixels to be read back.
+            Recorder1710.hudModel(part, scale);
+            return false;
+        }
         try {
             World1710.modelPart(part, matrix(), current(), scale, true);
         } catch (Throwable t) {

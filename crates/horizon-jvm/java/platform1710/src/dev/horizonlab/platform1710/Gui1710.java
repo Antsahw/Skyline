@@ -68,6 +68,8 @@ final class Gui1710 {
                 try {
                     Object game = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
                     Object screen = Content1710.field(game, "field_71462_r");
+                    // The viewer stands where Horizon's player stands each frame (between them its own tick would move it).
+                    followBridgePlayer(game);
                     if (screen != recorded) Recorder1710.newScreen();
                     recorded = screen;
                     if (screen != null && System.getenv("HORIZON_1710_PIXELS") == null) Recorder1710.begin();

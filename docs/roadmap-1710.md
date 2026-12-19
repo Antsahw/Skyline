@@ -30,3 +30,5 @@ State on 2026-12-19. Target: LOTR (v36.15) first, then Electrical Age and CoFH-b
 13. **Dimensions**: Middle-earth and other mod dimensions, Nether, End.
 14. **Robustness and speed**: restart once, cleanly, after a runtime crash (the failed-tick line is already rate-limited); memory and CPU of the hidden client.
 15. **Other mods**: Electrical Age (wires, machines, GUIs), CoFH-based mods (Thermal and others).
+
+HUD models (LOTR's on-screen compass): drawn from display lists, so their square on the screen (from the parts' reach and the GL matrices) is read back from the hidden frame and sent as an image (`t1710_hudmodel`). Written, untested.
