@@ -2628,7 +2628,6 @@ impl super::Game<'_> {
     /// A player's game pressed keys of the mods' bindings (`{"kind":"bind","down":true,"mappings":[names]}`, the rows its
     /// Controls bind to that key): each pressed in the mods' client, in their world; a screen it opens is shown to them.
     pub(in crate::game) fn java1710_bind_input(&mut self, conn: u32, data: &[u8]) {
-        use horizon_jvm_remote::wire::Value::Str;
         let Ok(input) = serde_json::from_slice::<serde_json::Value>(data) else {
             return;
         };
@@ -2648,7 +2647,21 @@ impl super::Game<'_> {
                 .filter_map(|m| bindings.iter().find(|(n, _)| n == m).map(|(_, d)| d.clone()))
                 .collect()
         };
-        if descs.is_empty() || self.java1710_dimension() == i32::MIN {
+        if descs.is_empty() {
+            return;
+        }
+        // The host has no player of its own: the press is the guest's, in their level (as their turn is, `tick_java1710`).
+        if self.player.is_none() && self.lan.is_some() {
+            let _ = self.for_player(super::commands::Target::Guest(conn), |game| game.java1710_press_bindings(conn, descs));
+            return;
+        }
+        self.java1710_press_bindings(conn, descs);
+    }
+
+    fn java1710_press_bindings(&mut self, conn: u32, descs: Vec<String>) {
+        use horizon_jvm_remote::wire::Value::Str;
+        if self.java1710_dimension() == i32::MIN {
+            note("a key binding of theirs pressed outside their world: not pressed");
             return;
         }
         let Some(mut guard) = lock_interactive() else {
@@ -2662,6 +2675,7 @@ impl super::Game<'_> {
             _ => return,
         }
         for desc in descs {
+            note(&format!("their key binding {desc} pressed"));
             match runtime.call_with("pressBinding", &[Str(desc)]) {
                 Ok(frame) if !frame.is_empty() && !frame.starts_with("error") => {
                     self.java1710_gui_size(runtime);
