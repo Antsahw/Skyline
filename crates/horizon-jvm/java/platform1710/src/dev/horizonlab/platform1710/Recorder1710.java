@@ -220,6 +220,9 @@ public final class Recorder1710 {
                 fail();
                 return;
             }
+            // A HUD leaves out what is cut from a big texture (a part per quad: dozens of them would push the bar's own image
+            // out of Horizon's few big image slots).
+            if (lenient && textured && !whole) return;
             for (int v = 0; v + 4 <= n; v += 4) {
                 float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
                 float[] xs = new float[4], ys = new float[4], us = new float[4], vs = new float[4];
