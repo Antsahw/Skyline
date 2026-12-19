@@ -850,7 +850,11 @@ impl super::Game<'_> {
         let dirty = match runtime.call_with("tick", &[I32(1)]) {
             Ok(d) => d,
             Err(e) => {
-                log::warn!("1.7.10 mods: their tick failed: {e}");
+                // Said the first time and then now and again: a runtime that is gone fails every tick, with the same last lines.
+                static FAILED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                if FAILED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 200 == 0 {
+                    log::warn!("1.7.10 mods: their tick failed: {e}");
+                }
                 return;
             }
         };
