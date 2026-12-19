@@ -240,6 +240,10 @@ final class Content1710 {
             // Forge's harvest tool of the block ("pickaxe", "axe", "shovel").
             Object harvest = call(named(block, "getHarvestTool", int.class), b, 0);
             if (harvest != null) out.append(",\"tool\":").append(Runtime1710.quote(String.valueOf(harvest)));
+            // Its material needs no tool (leaves, plants, litter, cloth): any hand or blade breaks it at its hardness.
+            Object material = field(b, "field_149764_J");
+            Object free = material == null ? null : call(named(material.getClass(), "func_76229_l"), material);
+            if (Boolean.TRUE.equals(free)) out.append(",\"free\":true");
             Object level = call(named(block, "getHarvestLevel", int.class), b, 0);
             if (level instanceof Integer lv && lv >= 0 && lv <= 3) out.append(",\"level\":").append(lv);
             if (asItem != null) {

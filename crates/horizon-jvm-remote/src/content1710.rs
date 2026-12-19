@@ -129,7 +129,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 52;
+const FORMAT: u32 = 53;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -938,6 +938,10 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             }
             if let Some(r) = block["resistance"].as_f64() {
                 properties.insert("explosion_resistance".into(), json!(r));
+            }
+            // Its material needs no tool (leaves, litter, plants): the hand or a sword breaks it as fast as 1.7.10's.
+            if block["free"].as_bool().unwrap_or(false) {
+                properties.insert("requires_tool".into(), json!(false));
             }
             // The block whose sounds it uses: 1.7.10's step sound by name.
             let sounds = match block["sound"].as_str() {

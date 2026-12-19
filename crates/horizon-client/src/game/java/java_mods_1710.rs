@@ -637,6 +637,43 @@ impl super::Game<'_> {
             }
         }
         *known = kept;
+        // What holds a block of theirs (the ground under a litter of leaves, the block a plant stands on) is gone: the runtime's
+        // world is told, where it has it still, and its own rule (`onNeighborBlockChange`) breaks what cannot stay; that
+        // comes back as the change of theirs below. Every block of theirs looks at its six neighbours every 5th tick.
+        {
+            use std::hash::{Hash, Hasher};
+            static SEEN: std::sync::LazyLock<Mutex<HashMap<[i32; 3], u64>>> = std::sync::LazyLock::new(Default::default);
+            let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+            for pos in &removed {
+                seen.remove(pos);
+            }
+            let tick = self.world.game_time as i32;
+            let mut changed: Vec<[i32; 3]> = Vec::new();
+            for (pos, _) in known.iter() {
+                if (pos[0] + pos[2] + tick).rem_euclid(5) != 0 || !self.world.loaded(pos[0], pos[2]) {
+                    continue;
+                }
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                for d in [[0, -1, 0], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] {
+                    self.world.block(pos[0] + d[0], pos[1] + d[1], pos[2] + d[2]).hash(&mut h);
+                }
+                let h = h.finish();
+                if seen.insert(*pos, h).is_some_and(|was| was != h) {
+                    changed.push(*pos);
+                }
+            }
+            drop(seen);
+            for pos in changed {
+                for d in [[0, -1, 0], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] {
+                    let q = [pos[0] + d[0], pos[1] + d[1], pos[2] + d[2]];
+                    if self.world.block(q[0], q[1], q[2]) == link.air {
+                        let [qx, qy, qz] = ints(q);
+                        // (Set only where it differs there; the set tells the block next to it.)
+                        let _ = runtime.call_with("set", &[qx, qy, qz, horizon_jvm_remote::wire::Value::Str("minecraft:air".into()), I32(0)]);
+                    }
+                }
+            }
+        }
         // Their code may have taken a neighbour with it (the other half of a bed): that one goes in Horizon too.
         for pos in removed {
             for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] {
@@ -1344,7 +1381,7 @@ impl super::Game<'_> {
         if !alive {
             THINGS.lock().unwrap_or_else(|e| e.into_inner()).remove(&mob);
             PROXIES.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, m| *m != mob);
-            self.remove_mob_now(mob, true);
+            self.remove_mob_now(mob, false);
         }
         true
     }
