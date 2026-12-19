@@ -200,6 +200,14 @@ final class Gui1710 {
                 float partial = timer == null ? 0f : ((Number) Content1710.field(timer, "field_74281_c")).floatValue();
                 // The viewer stands where Horizon's player stands, looking as it looks (the HUD's place, direction, biome).
                 followBridgePlayer(mc);
+                try {
+                    Class<?> resolution = World1710.type("net.minecraft.client.gui.ScaledResolution");
+                    Object sr = resolution.getConstructor(mcType, int.class, int.class)
+                            .newInstance(mc, Content1710.field(mc, "field_71443_c"), Content1710.field(mc, "field_71440_d"));
+                    Recorder1710.hudGuiScale = ((Number) Content1710.named(resolution, "func_78325_e").invoke(sr)).intValue();
+                } catch (Throwable t) {
+                    // the projection's
+                }
                 Hooks1710.hudNow = true;
                 try {
                     // No vignette (it is not one of the events, and would darken Horizon's own screen's edges).

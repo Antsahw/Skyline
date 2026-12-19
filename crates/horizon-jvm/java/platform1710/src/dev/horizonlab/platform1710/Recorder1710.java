@@ -146,6 +146,8 @@ public final class Recorder1710 {
         lenient = true;
         begin();
         inHud = true;
+        modelBox = null;
+        modelImages = 0;
     }
 
     /** The HUD drawn since `hudOpen`, as `@[images and operations]` (`@[]` for none), the screen's state put back. */
@@ -214,6 +216,15 @@ public final class Recorder1710 {
             int x0 = Math.max(vx, (int) Math.floor(cx - r)), y0 = Math.max(vy, (int) Math.floor(cy - r));
             int x1 = Math.min(vx + vw, (int) Math.ceil(cx + r)), y1 = Math.min(vy + vh, (int) Math.ceil(cy + r));
             if (x1 <= x0 || y1 <= y0) return;
+            if (modelBox == null) {
+                // What the HUD drew there before is recorded already: the square starts see-through, so only the model is read.
+                boolean scissor = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
+                org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
+                org.lwjgl.opengl.GL11.glScissor(x0, y0, x1 - x0, y1 - y0);
+                org.lwjgl.opengl.GL11.glClearColor(0f, 0f, 0f, 0f);
+                org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT);
+                if (!scissor) org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
+            }
             modelBox = modelBox == null ? new int[] {x0, y0, x1, y1}
                     : new int[] {Math.min(modelBox[0], x0), Math.min(modelBox[1], y0), Math.max(modelBox[2], x1), Math.max(modelBox[3], y1)};
             // GUI units per pixel from the HUD's orthographic projection (2 / GUI width).
@@ -225,6 +236,9 @@ public final class Recorder1710 {
     }
 
     private static int modelViewH;
+    /** The HUD's GUI scale (`ScaledResolution`'s), set as it is drawn: pixels per GUI unit. */
+    static volatile int hudGuiScale;
+    private static int modelImages;
 
     private static float[] project(float[] mv, float[] pr, float x, float y, float z) {
         float[] e = new float[4], c = new float[4];
@@ -284,10 +298,10 @@ public final class Recorder1710 {
                     rgba[to + 3] = (byte) a;
                 }
             }
-            String name = "horizon:dynamic/t1710_hudmodel";
+            String name = "horizon:dynamic/t1710_hudmodel" + (modelImages++ == 0 ? "" : String.valueOf(modelImages - 1));
             images.put(name, "{\"op\":\"image\",\"name\":\"" + name + "\",\"width\":" + w + ",\"height\":" + h + ",\"rgba\":\""
                     + Base64.getEncoder().encodeToString(rgba) + "\"}");
-            float k = modelScale <= 0 ? 1 : modelScale;
+            float k = hudGuiScale > 0 ? hudGuiScale : modelScale <= 0 ? 1 : modelScale;
             float gx0 = box[0] / k, gx1 = box[2] / k, gy0 = (modelViewH - box[3]) / k, gy1 = (modelViewH - box[1]) / k;
             ops.add("{\"op\":\"blit\",\"texture\":\"" + name + "\",\"u0\":0,\"v0\":0,\"u1\":1,\"v1\":1,\"color\":4294967295,\"x0\":" + gx0
                     + ",\"y0\":" + gy0 + ",\"x1\":" + gx1 + ",\"y1\":" + gy1 + ",\"pose\":[1.0,0.0,0.0,1.0,0.0,0.0],\"model\":" + (System.nanoTime() / 1_000_000) + "}");
@@ -331,6 +345,8 @@ public final class Recorder1710 {
 
     /** `Tessellator.draw()` while recording: its quads as fills, gradients or blits. */
     static void tess(Object t) {
+        // A model drawn before it: its pixels read now, before this draws over them.
+        if (inHud && modelBox != null) modelsAsPixels();
         if (!on || inside > 0 || failed) return;
         try {
             Class<?> c = t.getClass();
@@ -499,6 +515,8 @@ public final class Recorder1710 {
 
     /** `FontRenderer.renderString(text, x, y, colour, shadow)`: a shadow's pass marks the text after it as shadowed. */
     public static void text(Object text, int x, int y, int colour, boolean shadow) {
+        // A model drawn before it: its pixels read now, before this draws over them.
+        if (inHud && modelBox != null) modelsAsPixels();
         inside++;
         if (!on || inside > 1 || failed || text == null) return;
         if (shadow) {
@@ -516,6 +534,8 @@ public final class Recorder1710 {
 
     /** `RenderItem`'s item in a GUI at x, y (the outermost of its calls). */
     public static void item(Object stack, int x, int y) {
+        // A model drawn before it: its pixels read now, before this draws over them.
+        if (inHud && modelBox != null) modelsAsPixels();
         inside++;
         if (!on || inside > 1 || failed || stack == null) return;
         try {
@@ -529,6 +549,8 @@ public final class Recorder1710 {
 
     /** `RenderItem`'s count and damage bar over an item at x, y. */
     public static void decorations(Object stack, int x, int y, Object text) {
+        // A model drawn before it: its pixels read now, before this draws over them.
+        if (inHud && modelBox != null) modelsAsPixels();
         inside++;
         if (!on || inside > 1 || failed || stack == null) return;
         try {
