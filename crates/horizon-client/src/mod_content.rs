@@ -1836,6 +1836,17 @@ impl<'a> Plan<'a> {
                 if let Some(o) = own {
                     b.own_row(o, rows, next, list, &mut row);
                 }
+                // A state declared with nothing to bump into (a Java mod's plant, stood in by a carpet): the mobs' path data
+                // says so too (no floor of its own, as vanilla's flowers), or they would step up onto it and hop over it.
+                if rows == Rows::Shape
+                    && b.collision_shapes.as_ref().and_then(|s| s.get(state_index)).is_some_and(|s| s.is_empty())
+                {
+                    match &mut row {
+                        J::Arr(cols) if cols.len() == 3 && matches!(cols[0], J::Str(_)) => cols[2] = J::Num(0.into()),
+                        J::Bool(full) => *full = false,
+                        _ => {}
+                    }
+                }
                 if gameplay {
                     row.set("id", J::Num(next.into()));
                     if let Some(item) = b.item_row() {

@@ -172,6 +172,15 @@ final class Gui1710 {
             double z = ((Number) Content1710.field(from, "field_70161_v")).doubleValue();
             float yaw = ((Number) Content1710.field(from, "field_70177_z")).floatValue();
             float pitch = ((Number) Content1710.field(from, "field_70125_A")).floatValue();
+            // Horizon's look as told this tick (the bridge player is moved only every few ticks).
+            double[] look = World1710.look;
+            if (look != null) {
+                x = look[0];
+                y = look[1];
+                z = look[2];
+                yaw = (float) look[3];
+                pitch = (float) look[4];
+            }
             Class<?> entity = World1710.type("net.minecraft.entity.Entity");
             Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class)
                     .invoke(to, x, y, z, yaw, pitch);

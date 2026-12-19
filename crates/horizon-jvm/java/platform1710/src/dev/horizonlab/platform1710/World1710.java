@@ -2365,6 +2365,14 @@ final class World1710 {
         });
     }
 
+    /** Horizon's player's place and look, told every tick (`look`): x, y, z, yaw, pitch. */
+    static volatile double[] look;
+
+    static String look(double x, double y, double z, float yaw, float pitch) {
+        look = new double[] {x, y, z, yaw, pitch};
+        return "ok";
+    }
+
     /** The bridge's player (Horizon's), for the screens' client to stand where it stands. */
     static Object bridgePlayer() {
         return player;

@@ -92,6 +92,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.sound(String.valueOf(args[0]), d(args, 1), d(args, 2), d(args, 3))};
             case "sounds":
                 return new Object[] {World1710.sounds()};
+            case "look":
+                return new Object[] {World1710.look(d(args, 0), d(args, 1), d(args, 2), (float) d(args, 3), (float) d(args, 4))};
             case "player":
                 Hooks1710.horizonTick = System.nanoTime();
                 return new Object[] {args.length > 5

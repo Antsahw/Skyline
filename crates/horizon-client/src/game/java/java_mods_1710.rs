@@ -737,6 +737,13 @@ impl super::Game<'_> {
         if self.world.game_time % 5 == 2 {
             self.java1710_player(runtime);
         }
+        // Its look every tick, for what is drawn as it looks (LOTR's compass turns with it).
+        else if let Some(([x, y, z], yaw, pitch)) =
+            self.player.as_ref().map(|p| ([p.position.x, p.position.y, p.position.z], self.yaw, self.pitch))
+        {
+            use horizon_jvm_remote::wire::Value::F64;
+            let _ = runtime.call_with("look", &[F64(x), F64(y), F64(z), F64(f64::from(yaw)), F64(f64::from(pitch))]);
+        }
         // A journey their code took the player on from one of its screens (LOTR's map's fast travel): Horizon's player
         // makes it, into the dimension too.
         // Riding one of their mobs: the rider's keys and look steer their mount (it moves there; the stand-in follows,
