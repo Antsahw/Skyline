@@ -1155,6 +1155,9 @@ impl super::Game<'_> {
                     let Some(mob) = spawned.or_else(|| self.spawn_mob_raw(kind, [v[0], v[1], v[2]], true)) else {
                         continue;
                     };
+                    if !living {
+                        note(&format!("a thing of theirs, {}, made at {:.2},{:.2},{:.2} (the runtime's entity)", f[1], v[0], v[1], v[2]));
+                    }
                     if living {
                         self.died.insert(mob);
                     }
