@@ -245,6 +245,9 @@ impl JavaImages {
 #[derive(Default)]
 pub(super) struct JavaHud {
     ops: Vec<Value>,
+    /// The images its frames brought (by name, the newest of each): stored again when another's took the slot (a model's
+    /// texture stored as it is drawn), as a frame brings each only once.
+    images: Vec<Value>,
     /// The GUI size and scale last sent.
     sent_size: Option<(i32, i32, i32)>,
 }
@@ -660,6 +663,17 @@ impl Game<'_> {
         let Ok(Value::Array(ops)) = serde_json::from_slice::<Value>(data) else {
             return;
         };
+        let hud = self.java.hud.get_or_insert_with(Default::default);
+        for o in &ops {
+            if o.get("op").and_then(Value::as_str) == Some("image") {
+                let name = o.get("name").cloned();
+                hud.images.retain(|i| i.get("name").cloned() != name);
+                hud.images.push(o.clone());
+            }
+        }
+        // Kept to a few (a HUD draws from a handful; a mod sending new names would grow it).
+        let extra = hud.images.len().saturating_sub(8);
+        hud.images.drain(..extra);
         let ops = self.take_java_images(&ops);
         self.java.hud.get_or_insert_with(Default::default).ops = ops;
     }
@@ -808,6 +822,26 @@ impl Game<'_> {
         if hud.sent_size != Some((size.0, size.1, scale as i32)) {
             hud.sent_size = Some((size.0, size.1, scale as i32));
             self.send_java_screen_input(HUD_WINDOW, self.java_size_input(size, scale));
+        }
+        // Its images another's took the slot of, stored again.
+        let lost: Vec<Value> = self
+            .java
+            .hud
+            .as_ref()
+            .map(|h| {
+                h.images
+                    .iter()
+                    .filter(|i| {
+                        let name = i.get("name").and_then(Value::as_str).unwrap_or_default();
+                        self.java.images.own_image(name).is_none()
+                            && !self.java.images.slots.iter().any(|s| s.0 == name)
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        for image in &lost {
+            self.store_java_image(image);
         }
         let ops = std::mem::take(&mut self.java.hud.as_mut().expect("checked").ops);
         if !ops.is_empty() {
