@@ -114,6 +114,15 @@ public final class Recorder1710 {
             }
             System.err.println("[horizon] hud images: " + names);
         }
+        if (n < 3) {
+            // The shapes themselves (not texts or images): where, what colour, which texture part.
+            StringBuilder shapes = new StringBuilder();
+            for (String op : ops) {
+                if (op.startsWith("{\"op\":\"text") || op.startsWith("{\"op\":\"image")) continue;
+                shapes.append(op.length() > 400 ? op.substring(0, 400) : op).append('\n');
+            }
+            System.err.println("[horizon] hud shapes:\n" + shapes);
+        }
         System.err.println("[horizon] hud frame: " + quads + " shapes, " + texts + " texts, " + images + " images, left out (Recorder1710 line:count) " + hudDropped);
         hudDropped.clear();
     }
