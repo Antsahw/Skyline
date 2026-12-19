@@ -79,7 +79,33 @@ public final class Recorder1710 {
 
     /** What can't be written as operations: the frame is pixels again, but a HUD only leaves that drawing out. */
     private static void fail() {
-        if (!lenient) failed = true;
+        if (!lenient) {
+            failed = true;
+            return;
+        }
+        // The HUD leaves it out: counted by the line that gave it up (logged now and then by `hudReport`).
+        int line = new Throwable().getStackTrace()[1].getLineNumber();
+        hudDropped.merge(line, 1, Integer::sum);
+    }
+
+    private static final Map<Integer, Integer> hudDropped = new java.util.TreeMap<>();
+    private static int hudReports;
+
+    /** What the HUD drew and left out, logged for the first frames and then every 300th (for finding what a mod's HUD needs). */
+    static void hudReport(String drawn) {
+        int n = hudReports++;
+        if (n >= 5 && n % 300 != 0) {
+            hudDropped.clear();
+            return;
+        }
+        int quads = 0, texts = 0, images = 0;
+        for (int i = drawn.indexOf("\"op\":\""); i >= 0; i = drawn.indexOf("\"op\":\"", i + 6)) {
+            if (drawn.startsWith("\"op\":\"text", i)) texts++;
+            else if (drawn.startsWith("\"op\":\"image", i)) images++;
+            else quads++;
+        }
+        System.err.println("[horizon] hud frame: " + quads + " shapes, " + texts + " texts, " + images + " images, left out (Recorder1710 line:count) " + hudDropped);
+        hudDropped.clear();
     }
 
     /** Exchanges the recording state of the screen with the HUD's (what each has sent of textures is its own). */
@@ -108,6 +134,7 @@ public final class Recorder1710 {
         if (!inHud) return "@[]";
         String drawn = ops.isEmpty() ? null : String.join(",", ops);
         String shown = takeImages();
+        hudReport((drawn == null ? "" : drawn) + shown);
         on = false;
         lenient = false;
         inHud = false;
