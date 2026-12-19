@@ -2376,9 +2376,11 @@ final class World1710 {
      * HUD and screens show Horizon's player's. On the server thread; a mod without such a map is left alone.
      */
     private static void shareWithViewer() {
+        java.util.UUID viewer = java.util.UUID.nameUUIDFromBytes("horizon-viewer".getBytes());
+        // Any mod's HUD is the viewer's: it is where the bridge player is, in its dimension.
+        bringViewer(viewer);
         if (sharingNone) return;
         try {
-            java.util.UUID viewer = java.util.UUID.nameUUIDFromBytes("horizon-viewer".getBytes());
             java.util.UUID own = (java.util.UUID) Content1710.named(type("net.minecraft.entity.Entity"), "func_110124_au").invoke(player);
             if (own == null || own.equals(viewer)) return;
             Class<?> levelData = type("lotr.common.LOTRLevelData");
@@ -2399,6 +2401,40 @@ final class World1710 {
         }
     }
 
+    /** The viewer (its server player) into the bridge player's dimension and place, when it is in another (a new save puts it at the spawn). */
+    private static void bringViewer(java.util.UUID viewer) {
+        try {
+            Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+            Object list = Content1710.named(serverClass, "func_71203_ab").invoke(server);
+            Object players = Content1710.field(list, "field_72404_b");
+            if (!(players instanceof List<?> all)) return;
+            Object found = null;
+            Class<?> entity = type("net.minecraft.entity.Entity");
+            for (Object p : all) {
+                if (viewer.equals(Content1710.named(entity, "func_110124_au").invoke(p))) found = p;
+            }
+            if (found == null) return;
+            int at = ((Number) Content1710.field(found, "field_71093_bK")).intValue();
+            int want = ((Number) Content1710.field(player, "field_71093_bK")).intValue();
+            if (at == want) return;
+            Hooks1710.quietTeleport = true;
+            try {
+                Content1710.named(list.getClass(), "func_72356_a", found.getClass(), int.class).invoke(list, found, want);
+            } finally {
+                Hooks1710.quietTeleport = false;
+            }
+            Object net = Content1710.field(found, "field_71135_a");
+            if (net != null) {
+                Content1710.named(net.getClass(), "func_147364_a", double.class, double.class, double.class, float.class, float.class).invoke(net,
+                        f(player, "field_70165_t"), f(player, "field_70163_u"), f(player, "field_70161_v"), 0f, 0f);
+            }
+        } catch (Throwable t) {
+            if (!viewerMoveFailed) System.err.println("[horizon] the viewer's dimension: " + t);
+            viewerMoveFailed = true;
+        }
+    }
+
+    private static boolean viewerMoveFailed;
     private static java.lang.reflect.Field dataMap;
     private static boolean sharingFailed, sharingNone;
 
