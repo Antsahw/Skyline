@@ -2400,7 +2400,17 @@ final class World1710 {
             @SuppressWarnings("unchecked")
             java.util.Map<Object, Object> map = (java.util.Map<Object, Object>) dataMap.get(null);
             Object data = Content1710.named(levelData, "getData", java.util.UUID.class).invoke(null, own);
-            if (data != null && map.get(viewer) != data) map.put(viewer, data);
+            // Every id the viewer goes by: the one it logged in with, the server's for its name (an offline server makes
+            // one from it), and its client player's (the session's): LOTR keys its data by whichever it has at hand.
+            java.util.Set<java.util.UUID> ids = viewerIds(viewer);
+            if (!ids.equals(sharedIds)) {
+                sharedIds = ids;
+                System.err.println("[horizon] the viewer's ids " + ids + " share the data of " + own);
+            }
+            for (java.util.UUID id : ids) {
+                if (!id.equals(own) && data != null && map.get(id) != data) map.put(id, data);
+            }
+
         } catch (ClassNotFoundException e) {
             sharingNone = true;
         } catch (Throwable t) {
@@ -2409,18 +2419,44 @@ final class World1710 {
         }
     }
 
+    /** The viewer's ids: its server player's (found by name too) and its client player's. */
+    private static java.util.Set<java.util.UUID> viewerIds(java.util.UUID viewer) {
+        java.util.Set<java.util.UUID> ids = new java.util.HashSet<>();
+        ids.add(viewer);
+        try {
+            Class<?> entity = type("net.minecraft.entity.Entity");
+            Method uuid = Content1710.named(entity, "func_110124_au");
+            Object viewerPlayer = viewerPlayer(viewer);
+            if (viewerPlayer != null) ids.add((java.util.UUID) uuid.invoke(viewerPlayer));
+            Object mc = Content1710.named(type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+            Object client = mc == null ? null : Content1710.field(mc, "field_71439_g");
+            if (client != null) ids.add((java.util.UUID) uuid.invoke(client));
+        } catch (Throwable t) {
+            // the one it logged in with
+        }
+        return ids;
+    }
+
+    /** The viewer's server player: by its id, else by its name. */
+    private static Object viewerPlayer(java.util.UUID viewer) throws Exception {
+        Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+        Object list = Content1710.named(serverClass, "func_71203_ab").invoke(server);
+        Object players = Content1710.field(list, "field_72404_b");
+        if (!(players instanceof List<?> all)) return null;
+        Class<?> entity = type("net.minecraft.entity.Entity");
+        Method uuid = Content1710.named(entity, "func_110124_au");
+        Method name = Content1710.named(type("net.minecraft.entity.player.EntityPlayer"), "func_70005_c_");
+        for (Object p : all) if (viewer.equals(uuid.invoke(p))) return p;
+        for (Object p : all) if ("HorizonView".equals(String.valueOf(name.invoke(p)))) return p;
+        return null;
+    }
+
     /** The viewer (its server player) into the bridge player's dimension and place, when it is in another (a new save puts it at the spawn). */
     private static void bringViewer(java.util.UUID viewer) {
         try {
             Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
             Object list = Content1710.named(serverClass, "func_71203_ab").invoke(server);
-            Object players = Content1710.field(list, "field_72404_b");
-            if (!(players instanceof List<?> all)) return;
-            Object found = null;
-            Class<?> entity = type("net.minecraft.entity.Entity");
-            for (Object p : all) {
-                if (viewer.equals(Content1710.named(entity, "func_110124_au").invoke(p))) found = p;
-            }
+            Object found = viewerPlayer(viewer);
             if (found == null) return;
             int at = ((Number) Content1710.field(found, "field_71093_bK")).intValue();
             int want = ((Number) Content1710.field(player, "field_71093_bK")).intValue();
@@ -2443,6 +2479,7 @@ final class World1710 {
     }
 
     private static boolean viewerMoveFailed;
+    private static java.util.Set<java.util.UUID> sharedIds;
     private static java.lang.reflect.Field dataMap;
     private static boolean sharingFailed, sharingNone;
 
