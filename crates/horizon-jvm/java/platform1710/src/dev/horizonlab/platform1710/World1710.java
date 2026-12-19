@@ -2359,10 +2359,48 @@ final class World1710 {
             }
             Content1710.named(living, "func_70606_j", float.class).invoke(player, 20f);
             setField(player, "field_70143_R", 0f);
+            shareWithViewer();
             return String.format(java.util.Locale.ROOT, "%.1f|%d|%.3f|%.3f|%.3f|%d", damage, now,
                     f(player, "field_70165_t"), f(player, "field_70163_u"), f(player, "field_70161_v"), moved ? 1 : 0);
         });
     }
+
+    /** The bridge's player (Horizon's), for the screens' client to stand where it stands. */
+    static Object bridgePlayer() {
+        return player;
+    }
+
+    /**
+     * The screens' client's player (HorizonView, a viewer of its own) has the bridge player's mods' data: a mod's player
+     * data kept by UUID in a map (LOTR's alignment, fast travel, titles) is the same object under the viewer's UUID, so its
+     * HUD and screens show Horizon's player's. On the server thread; a mod without such a map is left alone.
+     */
+    private static void shareWithViewer() {
+        if (sharingNone) return;
+        try {
+            java.util.UUID viewer = java.util.UUID.nameUUIDFromBytes("horizon-viewer".getBytes());
+            java.util.UUID own = (java.util.UUID) Content1710.named(type("net.minecraft.entity.Entity"), "func_110124_au").invoke(player);
+            if (own == null || own.equals(viewer)) return;
+            Class<?> levelData = type("lotr.common.LOTRLevelData");
+            if (dataMap == null) {
+                java.lang.reflect.Field f = levelData.getDeclaredField("playerDataMap");
+                f.setAccessible(true);
+                dataMap = f;
+            }
+            @SuppressWarnings("unchecked")
+            java.util.Map<Object, Object> map = (java.util.Map<Object, Object>) dataMap.get(null);
+            Object data = Content1710.named(levelData, "getData", java.util.UUID.class).invoke(null, own);
+            if (data != null && map.get(viewer) != data) map.put(viewer, data);
+        } catch (ClassNotFoundException e) {
+            sharingNone = true;
+        } catch (Throwable t) {
+            if (!sharingFailed) System.err.println("[horizon] the viewer's mod data: " + t);
+            sharingFailed = true;
+        }
+    }
+
+    private static java.lang.reflect.Field dataMap;
+    private static boolean sharingFailed, sharingNone;
 
     /** The biomes of the cells around those asked for, made together (the game asks for the next one next). */
     private static final java.util.concurrent.ConcurrentHashMap<String, String> BIOMES_AHEAD = new java.util.concurrent.ConcurrentHashMap<>();

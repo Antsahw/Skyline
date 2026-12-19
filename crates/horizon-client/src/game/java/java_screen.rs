@@ -853,6 +853,9 @@ impl Game<'_> {
         };
         let size = (batch.width as i32, batch.height as i32);
         let scale = batch.scale;
+        // The mods' 1.7.10 client lays its HUD out at this window's size and scale too.
+        #[cfg(feature = "java-mods-1710")]
+        Game::java1710_window_seen(size, scale);
         if hud.sent_size != Some((size.0, size.1, scale as i32)) {
             hud.sent_size = Some((size.0, size.1, scale as i32));
             self.send_java_screen_input(HUD_WINDOW, self.java_size_input(size, scale));

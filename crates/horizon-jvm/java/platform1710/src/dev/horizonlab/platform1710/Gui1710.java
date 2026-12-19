@@ -159,6 +159,30 @@ final class Gui1710 {
 
     private static boolean hudThisFrame;
 
+    private static void followBridgePlayer(Object mc) {
+        try {
+            Object from = World1710.bridgePlayer();
+            Object to = Content1710.field(mc, "field_71439_g");
+            if (from == null || to == null) return;
+            if (!java.util.Objects.equals(Content1710.field(from, "field_71093_bK"), Content1710.field(to, "field_71093_bK"))) return;
+            double x = ((Number) Content1710.field(from, "field_70165_t")).doubleValue();
+            double y = ((Number) Content1710.field(from, "field_70163_u")).doubleValue();
+            double z = ((Number) Content1710.field(from, "field_70161_v")).doubleValue();
+            float yaw = ((Number) Content1710.field(from, "field_70177_z")).floatValue();
+            float pitch = ((Number) Content1710.field(from, "field_70125_A")).floatValue();
+            Class<?> entity = World1710.type("net.minecraft.entity.Entity");
+            Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class)
+                    .invoke(to, x, y, z, yaw, pitch);
+            for (String f : new String[] {"field_70169_q", "field_70142_S"}) Content1710.setField(to, f, x);
+            for (String f : new String[] {"field_70167_r", "field_70137_T"}) Content1710.setField(to, f, y);
+            for (String f : new String[] {"field_70166_s", "field_70136_U"}) Content1710.setField(to, f, z);
+            Content1710.setField(to, "field_70126_B", yaw);
+            Content1710.setField(to, "field_70127_C", pitch);
+        } catch (Throwable t) {
+            // where it was
+        }
+    }
+
     /** The client's own HUD drawn too (its events are the mods' HUD's too), vanilla's parts cancelled; then what was drawn since `open`. */
     private static void finishHud() {
         String drawn = "@[]";
@@ -172,6 +196,8 @@ final class Gui1710 {
                 Object fancy = Content1710.field(settings, "field_74347_j");
                 Object timer = Content1710.field(mc, "field_71428_T");
                 float partial = timer == null ? 0f : ((Number) Content1710.field(timer, "field_74281_c")).floatValue();
+                // The viewer stands where Horizon's player stands, looking as it looks (the HUD's place, direction, biome).
+                followBridgePlayer(mc);
                 Hooks1710.hudNow = true;
                 try {
                     // No vignette (it is not one of the events, and would darken Horizon's own screen's edges).
