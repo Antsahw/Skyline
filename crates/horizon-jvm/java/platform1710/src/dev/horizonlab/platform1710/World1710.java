@@ -2723,6 +2723,7 @@ final class World1710 {
                         // The collision boxes (stairs, fences: several), in the block's own space; the one
                         // box of the bounds where there are none.
                         List<double[]> found = new java.util.ArrayList<>();
+                        boolean failed = false;
                         if (collide != null && make != null) {
                             try {
                                 List<Object> list = new java.util.ArrayList<>();
@@ -2738,9 +2739,10 @@ final class World1710 {
                                 }
                             } catch (Throwable t) {
                                 found.clear();
+                                failed = true;
                             }
                         }
-                        if (collide != null && make != null) {
+                        if (collide != null && make != null && !failed) {
                             if (found.isEmpty()) empty[meta] = true; else solid[meta] = true;
                         }
                         all[meta] = found.isEmpty() ? new double[][] {out} : found.toArray(new double[0][]);
@@ -2751,8 +2753,9 @@ final class World1710 {
                 setBlock.invoke(world, 1000, 70, 1000, blockByName.invoke(null, "minecraft:air"), 0, 3);
                 LAST.put(key(1000, 70, 1000), "minecraft:air|0");
                 boolean any = false;
-                for (boolean b : solid) any |= b;
-                // Only a block that is solid in some values: the others (open) are passable. A block solid in none (a plant) stays as it was.
+                for (boolean b : empty) any |= b;
+                // The values with no collision box (a gate open, litter on the ground, leaves' fallen ones) are passable, in a
+                // block solid in some values and in one solid in none alike.
                 if (any) PASSABLE.put(name, empty); else PASSABLE.remove(name);
                 return all;
             });

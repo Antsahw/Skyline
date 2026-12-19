@@ -7,18 +7,20 @@ State on 2026-12-19. Target: LOTR (v36.15) first, then Electrical Age and CoFH-b
 - Blocks, items, models, tints, eggs, tile data, containers (as drawn screens, `Recorder1710`).
 - Mobs: template body measured in a world, health, hits, riding, name tags, leads, ghosts, smooth movement.
 - Breaking: blocks whose material needs no tool (leaves, litter) break by hand or sword (untested).
+- Litter and other blocks with no collision box in any value are passable (untested).
+- Pause: the runtime's worlds already stand still while Horizon's game does not tick (`Hooks1710.idle`); untested.
 - Support: a block of theirs whose neighbour went has the runtime told, and its own rule breaks it (untested).
 - Crash guards: slot update before the window is open, closing a screen without a runtime.
 
 ## Next, in this order
 1. **Test what is untested**: oven/barrel/chest/map screens, mod leaves by hand, litter under a broken block, banner hit.
 2. **Banners** (entities, not blocks):
-   - standing banner sits one block too low on bare ground (top block at the aim, bottom clipped into the ground)
+   - standing banner sits one block too low on bare ground (top block at the aim, bottom clipped into the ground). LOTR puts the entity at the block above the clicked one, so the runtime's place is right; the offset is in how Horizon shows the stand-in (a bat, positioned by the entity's feet) or the captured model. Needs a run with a log of the entity's y and the model's lowest point.
    - wall banner is refused on full blocks of Horizon's walls (the runtime lacks those blocks; widen the grounded area)
 3. **Red flash on things** (banners, portals): confirm gone after the hit no longer "kills" the stand-in.
-4. **Blocks**: signs, player-placed fences (joins), reeds, litter that has collision in Horizon but none in 1.7.10.
-5. **Pause**: the 1.7.10 world must stop while Horizon is paused.
-6. **"Block removed" log flood**: find what removes columns of air above grass; stop reporting it.
+4. **Blocks**: signs, player-placed fences (joins), reeds.
+5. **Pause**: test that the 1.7.10 world stops while Horizon is paused.
+6. **"Block removed" log lines**: a diagnostic capped at 300 lines; find what removes the columns of air above grass, or drop the line.
 7. **Drops and loot**: what a mob or broken block drops from the runtime (stand-ins drop nothing from Horizon).
 8. **Mob looks**: draw the mod's model and animation, not only the body size.
 9. **Player data**: LOTR alignment, fast travel, quests; saving and loading checked.
