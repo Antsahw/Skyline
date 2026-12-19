@@ -158,8 +158,19 @@ public final class Recorder1710 {
         lenient = false;
         inHud = false;
         swapHud();
-        if (drawn == null && shown.isEmpty()) return "@[]";
-        return "@[" + shown + (shown.isEmpty() || drawn == null ? "" : ",") + (drawn == null ? "" : drawn) + "]";
+        // The images wait apart until they are taken (`takeHudImages`): a frame overwritten before Horizon read it must
+        // not take them with it.
+        if (!shown.isEmpty()) synchronized (Recorder1710.class) { hudShown = hudShown.isEmpty() ? shown : hudShown + "," + shown; }
+        return drawn == null ? "@[]" : "@[" + drawn + "]";
+    }
+
+    private static String hudShown = "";
+
+    /** The HUD's images made since last taken (a JSON array's items, "" for none). */
+    static synchronized String takeHudImages() {
+        String out = hudShown;
+        hudShown = "";
+        return out;
     }
 
     /** The images of textures not sent yet (a JSON array's items, "" for none): taken by the frame that is sent. */

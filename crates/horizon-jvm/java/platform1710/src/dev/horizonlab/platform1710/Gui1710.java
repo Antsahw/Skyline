@@ -126,13 +126,19 @@ final class Gui1710 {
     private static volatile String hudReady = "";
     private static volatile long hudPolled;
     private static int hudFrames, hudHash;
+    private static volatile String hudLast = "@[]";
 
     static String hudLatest() throws Exception {
         register();
         hudPolled = System.currentTimeMillis();
         String f = hudReady;
         hudReady = "";
-        return f;
+        String images = Recorder1710.takeHudImages();
+        if (images.isEmpty()) return f;
+        // New images go with the frame, or with the last frame again when none is new.
+        String frame = f.isEmpty() ? hudLast : f;
+        String inner = frame.length() > 3 ? frame.substring(2, frame.length() - 1) : "";
+        return "@[" + images + (inner.isEmpty() ? "" : "," + inner) + "]";
     }
 
     /** Before the mods' end-of-frame drawing (their HUD: LOTR's alignment bar, its notices): what is drawn until `Frames` is the HUD's. */
@@ -187,6 +193,7 @@ final class Gui1710 {
         if (hash != hudHash) {
             hudHash = hash;
             hudReady = drawn;
+            hudLast = drawn;
         }
     }
 
