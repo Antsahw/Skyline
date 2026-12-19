@@ -197,9 +197,10 @@ public final class Recorder1710 {
             Hooks1710.getMatrix().invoke(null, org.lwjgl.opengl.GL11.GL_MODELVIEW_MATRIX, matrix);
             projection.clear();
             Hooks1710.getMatrix().invoke(null, org.lwjgl.opengl.GL11.GL_PROJECTION_MATRIX, projection);
-            ints.clear();
-            org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_VIEWPORT, ints);
-            int vx = ints.get(0), vy = ints.get(1), vw = ints.get(2), vh = ints.get(3);
+            // The viewport as floats (the GL11 here has only the single-value glGetInteger).
+            colour.clear();
+            Hooks1710.getMatrix().invoke(null, org.lwjgl.opengl.GL11.GL_VIEWPORT, colour);
+            int vx = (int) colour.get(0), vy = (int) colour.get(1), vw = (int) colour.get(2), vh = (int) colour.get(3);
             float[] mv = new float[16], pr = new float[16];
             matrix.get(mv);
             projection.get(pr);
