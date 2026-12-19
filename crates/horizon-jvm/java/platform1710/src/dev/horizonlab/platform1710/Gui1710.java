@@ -980,6 +980,10 @@ final class Gui1710 {
                 for (Object b : (java.util.List<?>) all.get(null)) {
                     if (desc.equals(String.valueOf(Content1710.named(binding, "func_151464_g").invoke(b)))) found = b;
                 }
+                Object mcNow = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+                Object open = Content1710.field(mcNow, "field_71462_r");
+                System.err.println("[horizon] key binding " + desc + " pressed: " + (found == null ? "no such binding" : "found")
+                        + ", screen " + (open == null ? "none" : open.getClass().getName()) + ", before " + viewingNote());
                 if (found == null) return;
                 Content1710.setField(found, "field_74513_e", Boolean.TRUE);
                 Object times = Content1710.field(found, "field_151474_i");
@@ -987,6 +991,7 @@ final class Gui1710 {
                 Object handler = World1710.type("cpw.mods.fml.common.FMLCommonHandler").getMethod("instance").invoke(null);
                 handler.getClass().getMethod("fireKeyInput").invoke(handler);
                 Content1710.setField(found, "field_74513_e", Boolean.FALSE);
+                System.err.println("[horizon] key binding " + desc + " done, after " + viewingNote());
             } catch (Throwable t) {
                 System.err.println("[horizon] key binding " + desc + ": " + t);
             }
@@ -994,6 +999,23 @@ final class Gui1710 {
         String frame = capture();
         String now = screen();
         return before.isEmpty() && !now.isEmpty() ? frame : "";
+    }
+
+    /** For the log: the viewer's LOTR viewing faction, if LOTR is there (what its alignment keys change). */
+    private static String viewingNote() {
+        try {
+            Object mc = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+            Object player = Content1710.field(mc, "field_71439_g");
+            Class<?> levelData = World1710.type("lotr.common.LOTRLevelData");
+            Object data = levelData.getMethod("getData", World1710.type("net.minecraft.entity.player.EntityPlayer")).invoke(null, player);
+            Object faction = data.getClass().getMethod("getViewingFaction").invoke(data);
+            Class<?> handler = World1710.type("lotr.client.LOTRKeyHandler");
+            java.lang.reflect.Field tick = handler.getDeclaredField("alignmentChangeTick");
+            tick.setAccessible(true);
+            return "viewing " + faction + " (data " + System.identityHashCode(data) + ", change tick " + tick.get(null) + ")";
+        } catch (Throwable t) {
+            return "-";
+        }
     }
 
     /** The mods' key bindings' keys (LWJGL codes), comma-separated: those not in vanilla's categories. */
