@@ -232,6 +232,24 @@ impl JavaImages {
         ));
     }
 
+    /// An image op (`{"op":"image","name","width","height","rgba"}`) into a texture of its own, whatever its size (the
+    /// HUD's: the slots are shared with the models' textures, which take them as they are drawn).
+    fn store_own_op(&mut self, o: &Value) {
+        let (Some(name), Some(rgba)) = (
+            o.get("name").and_then(Value::as_str),
+            o.get("rgba")
+                .and_then(Value::as_str)
+                .and_then(horizon_client::skins::base64_decode),
+        ) else {
+            return;
+        };
+        let (w, h) = (int(o, "width") as u32, int(o, "height") as u32);
+        if w == 0 || h == 0 || rgba.len() < (w * h * 4) as usize {
+            return;
+        }
+        self.store_own(name, w, h, rgba[..(w * h * 4) as usize].to_vec());
+    }
+
     /// Image `name`'s own texture: its id and size.
     fn own_image(&self, name: &str) -> Option<(u32, u32, u32)> {
         self.own
@@ -672,9 +690,18 @@ impl Game<'_> {
             }
         }
         // Kept to a few (a HUD draws from a handful; a mod sending new names would grow it).
-        let extra = hud.images.len().saturating_sub(8);
+        let extra = hud.images.len().saturating_sub(4);
         hud.images.drain(..extra);
-        let ops = self.take_java_images(&ops);
+        // Each into a texture of its own (drawn from there before any slot).
+        let mut kept = Vec::with_capacity(ops.len());
+        for o in ops {
+            if o.get("op").and_then(Value::as_str) == Some("image") {
+                self.java.images.store_own_op(&o);
+            } else {
+                kept.push(o);
+            }
+        }
+        let ops = kept;
         self.java.hud.get_or_insert_with(Default::default).ops = ops;
     }
 
@@ -834,14 +861,13 @@ impl Game<'_> {
                     .filter(|i| {
                         let name = i.get("name").and_then(Value::as_str).unwrap_or_default();
                         self.java.images.own_image(name).is_none()
-                            && !self.java.images.slots.iter().any(|s| s.0 == name)
                     })
                     .cloned()
                     .collect()
             })
             .unwrap_or_default();
         for image in &lost {
-            self.store_java_image(image);
+            self.java.images.store_own_op(image);
         }
         let ops = std::mem::take(&mut self.java.hud.as_mut().expect("checked").ops);
         if !ops.is_empty() {
