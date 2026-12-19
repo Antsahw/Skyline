@@ -23,10 +23,10 @@ State on 2026-12-19. Target: LOTR (v36.15) first, then Electrical Age and CoFH-b
 6. **"Block removed" log lines**: a diagnostic capped at 300 lines; find what removes the columns of air above grass, or drop the line.
 7. **Drops and loot**: what a mob or broken block drops from the runtime (stand-ins drop nothing from Horizon).
 8. **Mob looks**: draw the mod's model and animation, not only the body size.
-9. **Player data**: LOTR alignment, fast travel, quests; saving and loading checked.
-10. **HUD and keys**: mod overlays (alignment bar), keybinds, map.
+9. **Player data**: LOTR alignment, fast travel and quests live in the runtime's own save of each Horizon world (`openWorld`), written by the 1.7.10 server's autosave and at world close; a hard kill loses up to ~45 s. Check once in the game that they come back; a save on Horizon's own save is the next step if not.
+10. **HUD and keys**: the hidden client draws no HUD, so mod overlays (LOTR's alignment bar) are missing. Plan: post `RenderGameOverlayEvent.Post` (ALL) inside the recorder and show the ops as an overlay surface, not a screen window. Keybinds and the map key come after.
 11. **GUI polish**: Horizon resource-pack textures, vanilla item textures inside mod GUIs, the LOTR menu (now a picture stream).
 12. **Other players**: mirror them into the runtime as ghosts.
 13. **Dimensions**: Middle-earth and other mod dimensions, Nether, End.
-14. **Robustness and speed**: restart once, cleanly, after a runtime crash; memory and CPU of the hidden client.
+14. **Robustness and speed**: restart once, cleanly, after a runtime crash (the failed-tick line is already rate-limited); memory and CPU of the hidden client.
 15. **Other mods**: Electrical Age (wires, machines, GUIs), CoFH-based mods (Thermal and others).
