@@ -845,7 +845,8 @@ impl super::Game<'_> {
         }
         self.java1710_mobs(runtime, link);
         // What their code draws on the HUD (LOTR's alignment bar), to the players' games.
-        if self.world.game_time % 4 == 2 {
+        // Every tick: the HUD moves with the player (LOTR's compass turns as they look).
+        {
             self.java1710_hud(runtime);
         }
         // In a level of their own dimensions (Middle-earth), what their code changed there since Horizon had the chunk.

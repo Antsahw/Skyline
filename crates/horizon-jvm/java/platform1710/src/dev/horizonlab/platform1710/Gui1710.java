@@ -148,8 +148,8 @@ final class Gui1710 {
         @SubscribeEvent(priority = cpw.mods.fml.common.eventhandler.EventPriority.HIGHEST)
         public void open(TickEvent.RenderTickEvent event) {
             if (event.phase != TickEvent.Phase.END) return;
-            // Only while Horizon asks for it, and every third frame.
-            if (System.currentTimeMillis() - hudPolled > 3000 || ++hudFrames % 3 != 0) return;
+            // Only while Horizon asks for it, and only once it took the last one (it asks every tick).
+            if (System.currentTimeMillis() - hudPolled > 3000 || (!hudReady.isEmpty() && ++hudFrames % 4 != 0)) return;
             try {
                 Recorder1710.hudOpen();
                 hudThisFrame = true;
