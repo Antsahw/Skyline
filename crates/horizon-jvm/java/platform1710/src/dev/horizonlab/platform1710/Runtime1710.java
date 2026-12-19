@@ -122,6 +122,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {Gui1710.screen()};
             case "guiMouse":
                 return new Object[] {Gui1710.mouse(String.valueOf(args[0]), d(args, 1), d(args, 2), i(args, 3))};
+            case "modKeys":
+                return new Object[] {Gui1710.modKeys()};
             case "press":
                 return new Object[] {Gui1710.press(i(args, 0))};
             case "guiKey":

@@ -905,23 +905,46 @@ final class Gui1710 {
         return f;
     }
 
-    /** A key of the game (LWJGL's code) pressed once while playing: every mod key binding on it is clicked (as `KeyBinding.onTick`). */
+    /**
+     * A key of the game (LWJGL's code) pressed once while playing: every key binding on it is clicked and the mods hear it
+     * (FML's `KeyInputEvent`), as 1.7.10's keyboard loop does. The frame of the screen it opened (a mod's menu), or "".
+     */
     static String press(int code) throws Exception {
         register();
+        String before = screen();
         TASKS.add(() -> {
             try {
                 Class<?> binding = World1710.type("net.minecraft.client.settings.KeyBinding");
                 Content1710.named(binding, "func_74510_a", int.class, boolean.class).invoke(null, code, true);
                 Content1710.named(binding, "func_74507_a", int.class).invoke(null, code);
-                Content1710.named(binding, "func_74510_a", int.class, boolean.class).invoke(null, code, false);
                 // The mods' handlers hear of a key as an event (FML's `InputEvent.KeyInputEvent`, fired by the keyboard loop).
                 Object handler = World1710.type("cpw.mods.fml.common.FMLCommonHandler").getMethod("instance").invoke(null);
                 handler.getClass().getMethod("fireKeyInput").invoke(handler);
+                Content1710.named(binding, "func_74510_a", int.class, boolean.class).invoke(null, code, false);
             } catch (Throwable t) {
                 System.err.println("[horizon] key press: " + t);
             }
         });
-        return "ok";
+        String frame = capture();
+        // A screen it opened (none was before): shown as the window's mod screen.
+        String now = screen();
+        return before.isEmpty() && !now.isEmpty() ? frame : "";
+    }
+
+    /** The mods' key bindings' keys (LWJGL codes), comma-separated: those not in vanilla's categories. */
+    static String modKeys() throws Exception {
+        Class<?> binding = World1710.type("net.minecraft.client.settings.KeyBinding");
+        java.lang.reflect.Field all = binding.getDeclaredField("field_74516_a");
+        all.setAccessible(true);
+        StringBuilder out = new StringBuilder();
+        java.util.Set<Integer> seen = new java.util.TreeSet<>();
+        for (Object b : (java.util.List<?>) all.get(null)) {
+            String category = String.valueOf(Content1710.named(binding, "func_151466_e").invoke(b));
+            if (category.startsWith("key.categories.")) continue;
+            int code = ((Number) Content1710.named(binding, "func_151463_i").invoke(b)).intValue();
+            if (code > 0 && seen.add(code)) out.append(out.length() == 0 ? "" : ",").append(code);
+        }
+        return out.toString();
     }
 
     /** A key typed on the open screen (`keyTyped(char, LWJGL key code)`); the frame after it. */

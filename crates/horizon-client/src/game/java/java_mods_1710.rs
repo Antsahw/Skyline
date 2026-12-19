@@ -2551,27 +2551,9 @@ impl super::Game<'_> {
         if self.java1710_dimension() == i32::MIN && !MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.biomes.len() > 0) {
             return false;
         }
-        // The arrows click the mods' key bindings on them (LOTR's alignment bar: left and right cycle the factions, up and
-        // down its groups). Only for a client that already joined (it is not joined just for a key).
-        let arrow = match key {
-            winit::keyboard::KeyCode::ArrowLeft => Some(203),
-            winit::keyboard::KeyCode::ArrowRight => Some(205),
-            winit::keyboard::KeyCode::ArrowUp => Some(200),
-            winit::keyboard::KeyCode::ArrowDown => Some(208),
-            _ => None,
-        };
-        if let Some(code) = arrow {
-            if self.java1710_dimension() == i32::MIN {
-                return false;
-            }
-            let Some(mut guard) = lock_interactive() else {
-                return false;
-            };
-            if let Some(runtime) = guard.as_mut() {
-                let _ = runtime.call_with("press", &[horizon_jvm_remote::wire::Value::I32(code)]);
-            }
-            // Not taken: the arrows still do what the game does with them.
-            return false;
+        // LOTR's menu and map keep their own way in (below); any other key a mod binds is pressed in the mods' client.
+        if !matches!(key, winit::keyboard::KeyCode::KeyL | winit::keyboard::KeyCode::KeyM) {
+            return self.java1710_mod_key(key);
         }
         let class = match key {
             winit::keyboard::KeyCode::KeyL => "lotr.client.gui.LOTRGuiMenu",
@@ -2583,6 +2565,55 @@ impl super::Game<'_> {
             return false;
         }
         self.java1710_open_gui(class)
+    }
+
+    /// A key the mods bind (their `KeyBinding`s, read once from the client), pressed in the mods' client while the player is in
+    /// their world: what their handlers do runs, and a screen it opens is shown. True when one opened (the key is taken).
+    fn java1710_mod_key(&mut self, key: winit::keyboard::KeyCode) -> bool {
+        use horizon_jvm_remote::wire::Value::I32;
+        static KEYS: Mutex<Option<Vec<i32>>> = Mutex::new(None);
+        let Some(code) = lwjgl_of(key) else {
+            return false;
+        };
+        if self.java1710_dimension() == i32::MIN {
+            return false;
+        }
+        let Some(mut guard) = lock_interactive() else {
+            return false;
+        };
+        let Some(runtime) = guard.as_mut() else {
+            return false;
+        };
+        let mut keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
+        if keys.is_none() {
+            match runtime.call("modKeys") {
+                Ok(list) => {
+                    let read: Vec<i32> = list.split(',').filter_map(|k| k.trim().parse().ok()).collect();
+                    note(&format!("the mods bind {} key(s): {read:?} (LWJGL codes)", read.len()));
+                    *keys = Some(read);
+                }
+                Err(e) => {
+                    log::warn!("1.7.10 mods: their key bindings can't be read: {e}");
+                    return false;
+                }
+            }
+        }
+        if !keys.as_ref().is_some_and(|k| k.contains(&code)) {
+            return false;
+        }
+        drop(keys);
+        match runtime.call("join") {
+            Ok(r) if r.starts_with("joined") => {}
+            _ => return false,
+        }
+        match runtime.call_with("press", &[I32(code)]) {
+            Ok(frame) if !frame.is_empty() && !frame.starts_with("error") => {
+                self.java1710_gui_size(runtime);
+                drop(guard);
+                self.java1710_show_gui(&frame)
+            }
+            _ => false,
+        }
     }
 
     /// Opens one of the 1.7.10 client's own screens (the runtime's hidden window draws it): its picture is shown, and the
@@ -3000,6 +3031,34 @@ fn lwjgl_key(scancode: i32) -> Option<(i32, i32)> {
         80 => (203, 0),
         81 => (208, 0),
         82 => (200, 0),
+        _ => return None,
+    })
+}
+
+/// A key of the window as LWJGL 2's key code (1.7.10's `Keyboard.KEY_*`).
+fn lwjgl_of(key: winit::keyboard::KeyCode) -> Option<i32> {
+    use winit::keyboard::KeyCode as K;
+    let letters = [
+        K::KeyA, K::KeyB, K::KeyC, K::KeyD, K::KeyE, K::KeyF, K::KeyG, K::KeyH, K::KeyI, K::KeyJ, K::KeyK, K::KeyL, K::KeyM,
+        K::KeyN, K::KeyO, K::KeyP, K::KeyQ, K::KeyR, K::KeyS, K::KeyT, K::KeyU, K::KeyV, K::KeyW, K::KeyX, K::KeyY, K::KeyZ,
+    ];
+    if let Some(i) = letters.iter().position(|k| *k == key) {
+        return Some(LETTERS[i]);
+    }
+    Some(match key {
+        K::Digit1 => 2, K::Digit2 => 3, K::Digit3 => 4, K::Digit4 => 5, K::Digit5 => 6,
+        K::Digit6 => 7, K::Digit7 => 8, K::Digit8 => 9, K::Digit9 => 10, K::Digit0 => 11,
+        K::Minus => 12, K::Equal => 13, K::Backspace => 14, K::Tab => 15, K::BracketLeft => 26, K::BracketRight => 27,
+        K::Enter => 28, K::ControlLeft => 29, K::Semicolon => 39, K::Quote => 40, K::Backquote => 41, K::ShiftLeft => 42,
+        K::Backslash => 43, K::Comma => 51, K::Period => 52, K::Slash => 53, K::ShiftRight => 54, K::NumpadMultiply => 55,
+        K::AltLeft => 56, K::Space => 57, K::CapsLock => 58,
+        K::F1 => 59, K::F2 => 60, K::F3 => 61, K::F4 => 62, K::F5 => 63, K::F6 => 64, K::F7 => 65, K::F8 => 66,
+        K::F9 => 67, K::F10 => 68, K::F11 => 87, K::F12 => 88,
+        K::Numpad7 => 71, K::Numpad8 => 72, K::Numpad9 => 73, K::NumpadSubtract => 74, K::Numpad4 => 75, K::Numpad5 => 76,
+        K::Numpad6 => 77, K::NumpadAdd => 78, K::Numpad1 => 79, K::Numpad2 => 80, K::Numpad3 => 81, K::Numpad0 => 82,
+        K::NumpadDecimal => 83, K::NumpadEnter => 156, K::ControlRight => 157, K::NumpadDivide => 181, K::AltRight => 184,
+        K::Home => 199, K::ArrowUp => 200, K::PageUp => 201, K::ArrowLeft => 203, K::ArrowRight => 205, K::End => 207,
+        K::ArrowDown => 208, K::PageDown => 209, K::Insert => 210, K::Delete => 211,
         _ => return None,
     })
 }
