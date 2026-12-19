@@ -3914,7 +3914,7 @@ impl super::Game<'_> {
     /// The mods' HUD (the part of the client's they draw; vanilla's is Horizon's own) to every player in the world, when it
     /// changed, and now and again for a player who joined after.
     fn java1710_hud(&mut self, runtime: &mut forge1710::Runtime1710) {
-        use super::java_screen::{HudPart, send_hud_part};
+        use super::java_screen::{HudPart, send_hud_part_with};
         static LAST: Mutex<(String, i64)> = Mutex::new((String::new(), i64::MIN));
         // The hidden client draws it at the window's size, once it is known.
         if WINDOW_SEEN.load(std::sync::atomic::Ordering::Relaxed) && self.world.game_time % 80 == 2 {
@@ -3942,10 +3942,28 @@ impl super::Game<'_> {
             return;
         };
         let now = self.world.game_time;
+        // The images the HUD draws from are kept here and go to each player's game until it holds them (a frame sent before
+        // the game was there would otherwise lose them for good: a frame carries each image only once).
+        static IMAGES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+        static HELD: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
         let text = match frame.strip_prefix('@').map(serde_json::from_str::<serde_json::Value>) {
             Some(Ok(serde_json::Value::Array(ops))) => {
-                let ops: Vec<serde_json::Value> = ops.into_iter().filter_map(java1710_screen_op).collect();
-                Some(serde_json::Value::Array(ops).to_string())
+                let mut shapes = Vec::new();
+                {
+                    let mut images = IMAGES.lock().unwrap_or_else(|e| e.into_inner());
+                    for op in ops.into_iter().filter_map(java1710_screen_op) {
+                        if op.get("op").and_then(serde_json::Value::as_str) == Some("image") {
+                            let name = op.get("name").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+                            images.retain(|(n, _)| *n != name);
+                            // A name drawn again with new pixels goes again to every game.
+                            HELD.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, n)| *n != name);
+                            images.push((name, op.to_string()));
+                        } else {
+                            shapes.push(op);
+                        }
+                    }
+                }
+                Some(serde_json::Value::Array(shapes).to_string())
             }
             _ => None,
         };
@@ -3969,7 +3987,25 @@ impl super::Game<'_> {
         };
         let conns: Vec<u32> = host.hub.guests.iter().filter(|g| g.placed).map(|g| g.conn).collect();
         for conn in conns {
-            send_hud_part(host, conn, HudPart::Mods1710, &text);
+            let extra = {
+                let images = IMAGES.lock().unwrap_or_else(|e| e.into_inner());
+                let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+                let missing: Vec<&str> = images
+                    .iter()
+                    .filter(|(name, _)| !held.iter().any(|(c, n)| *c == conn && n == name))
+                    .map(|(_, op)| op.as_str())
+                    .collect();
+                let names: Vec<String> = images
+                    .iter()
+                    .filter(|(name, _)| !held.iter().any(|(c, n)| *c == conn && n == name))
+                    .map(|(name, _)| name.clone())
+                    .collect();
+                for name in names {
+                    held.push((conn, name));
+                }
+                format!("[{}]", missing.join(","))
+            };
+            send_hud_part_with(host, conn, HudPart::Mods1710, &text, &extra);
         }
     }
 

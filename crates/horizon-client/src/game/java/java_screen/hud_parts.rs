@@ -61,6 +61,34 @@ pub(in crate::game) fn send_hud_part(
     );
 }
 
+/// Like [`send_hud_part`], with `extra` (operations, `[...]`: images the player's game doesn't hold yet) in the frame sent
+/// this once and not kept in the part (they would go again with every later frame of either bridge).
+pub(in crate::game) fn send_hud_part_with(
+    host: &mut crate::game::lan::LanHost,
+    conn: u32,
+    part: HudPart,
+    frame: &str,
+    extra: &str,
+) {
+    let merged = {
+        let mut guard = HUD_PARTS.lock().unwrap_or_else(|e| e.into_inner());
+        let parts = guard
+            .get_or_insert_with(Default::default)
+            .entry(conn)
+            .or_default();
+        parts[part as usize] = frame.to_owned();
+        let kept = merge_hud(parts);
+        merge_hud(&[extra.to_owned(), kept, String::new()])
+    };
+    host.hub.send_to(
+        conn,
+        &horizon_protocol::packets::play::Clientbound::CustomPayload(CustomPayload {
+            channel: HUD_CHANNEL.into(),
+            data: merged.into_bytes(),
+        }),
+    );
+}
+
 /// A player left: their HUD's parts with them.
 #[cfg(feature = "java-mods-120")]
 pub(in crate::game) fn forget_hud(conn: u32) {
