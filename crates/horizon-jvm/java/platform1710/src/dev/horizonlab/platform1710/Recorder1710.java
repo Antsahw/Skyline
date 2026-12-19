@@ -30,11 +30,11 @@ public final class Recorder1710 {
     private static int inside;
     /** What this frame drew could not be written as operations. */
     static boolean failed;
-    private static final List<String> ops = new ArrayList<>();
+    private static List<String> ops = new ArrayList<>();
     /** The textures sent with this screen (GL id → its name and size), sent again with the next screen. */
-    private static final Map<Integer, String> sent = new HashMap<>();
+    private static Map<Integer, String> sent = new HashMap<>();
     /** Images not sent yet, by name (a part sent again before a frame went out keeps only its newest pixels). */
-    private static final Map<String, String> images = new java.util.LinkedHashMap<>();
+    private static Map<String, String> images = new java.util.LinkedHashMap<>();
     private static boolean shadowPending;
     private static Field raw, count, mode, hasColor, hasTexture;
     private static final FloatBuffer matrix = org.lwjgl.BufferUtils.createFloatBuffer(16);
@@ -64,6 +64,43 @@ public final class Recorder1710 {
         on = false;
         if (failed || ops.isEmpty()) return null;
         return String.join(",", ops);
+    }
+
+    private static List<String> hudOps = new ArrayList<>();
+    private static Map<Integer, String> hudSent = new HashMap<>();
+    private static Map<String, String> hudImages = new java.util.LinkedHashMap<>();
+    private static Map<String, String> hudParts = new HashMap<>();
+
+    /** Exchanges what is recorded for the screen with the HUD's own (the textures each has sent are its own). */
+    private static void swapHud() {
+        List<String> o = ops; ops = hudOps; hudOps = o;
+        Map<Integer, String> s = sent; sent = hudSent; hudSent = s;
+        Map<String, String> i = images; images = hudImages; hudImages = i;
+        Map<String, String> p = parts; parts = hudParts; hudParts = p;
+    }
+
+    /**
+     * The HUD `draw` makes, as `@[images and operations]` (`@[]` for none): recorded apart from the screen's, whose
+     * state is put back after. Called when no screen is being recorded.
+     */
+    static String hud(java.util.concurrent.Callable<Object> draw) {
+        swapHud();
+        try {
+            begin();
+            try {
+                draw.call();
+            } catch (Throwable t) {
+                failed = true;
+            }
+            boolean bad = failed;
+            String drawn = end();
+            String shown = takeImages();
+            if (bad || (drawn == null && shown.isEmpty())) return "@[]";
+            return "@[" + shown + (shown.isEmpty() || drawn == null ? "" : ",") + (drawn == null ? "" : drawn) + "]";
+        } finally {
+            on = false;
+            swapHud();
+        }
     }
 
     /** The images of textures not sent yet (a JSON array's items, "" for none): taken by the frame that is sent. */
@@ -261,7 +298,7 @@ public final class Recorder1710 {
         return name;
     }
 
-    private static final Map<String, String> parts = new HashMap<>();
+    private static Map<String, String> parts = new HashMap<>();
     private static final Map<Integer, Integer> cropsThisFrame = new HashMap<>();
 
     /** `FontRenderer.renderString(text, x, y, colour, shadow)`: a shadow's pass marks the text after it as shadowed. */

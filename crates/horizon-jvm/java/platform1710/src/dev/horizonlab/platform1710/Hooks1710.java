@@ -98,6 +98,13 @@ public final class Hooks1710 {
         }
     }
 
+    /** The HUD is being drawn for recording (`Gui1710.drawHud`): the client's own `renderGameOverlay` runs then. */
+    static volatile boolean hudNow;
+
+    public static boolean hudNow() {
+        return hudNow;
+    }
+
     /** In place of the HUD (not drawn by the hidden client): the screen's 2D view it would have set up. */
     public static void overlay() {
         try {

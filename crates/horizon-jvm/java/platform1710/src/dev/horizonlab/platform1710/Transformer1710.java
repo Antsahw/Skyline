@@ -37,7 +37,7 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             if ("net.minecraft.inventory.Container".equals(transformedName)) return container(bytes);
             if ("net.minecraft.client.renderer.EntityRenderer".equals(transformedName)) return skip(bytes, "func_78471_a", "(FJ)V", null);
             if ("net.minecraft.client.gui.GuiIngame".equals(transformedName)
-                    || "net.minecraftforge.client.GuiIngameForge".equals(transformedName)) return skip(bytes, "func_73830_a", "(FZII)V", "overlay");
+                    || "net.minecraftforge.client.GuiIngameForge".equals(transformedName)) return skipUnlessHud(bytes, "func_73830_a", "(FZII)V", "overlay");
             if (transformedName != null && !transformedName.startsWith("org.lwjgl") && !transformedName.startsWith("dev.horizonlab")
                     && new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1).contains("isButtonDown")) {
                 return mouseButtons(bytes);
@@ -161,6 +161,24 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             InsnList head = new InsnList();
             if (instead != null) head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, instead, "()V", false));
             head.add(new InsnNode(Opcodes.RETURN));
+            m.instructions.insert(head);
+        }
+        return write(node);
+    }
+
+    /** As {@link #skip}, except while the HUD is being recorded ({@link Hooks1710#hudNow}): the method runs then. */
+    private static byte[] skipUnlessHud(byte[] bytes, String name, String desc, String instead) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (!m.name.equals(name) || !m.desc.equals(desc)) continue;
+            InsnList head = new InsnList();
+            LabelNode go = new LabelNode();
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "hudNow", "()Z", false));
+            head.add(new JumpInsnNode(Opcodes.IFNE, go));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, instead, "()V", false));
+            head.add(new InsnNode(Opcodes.RETURN));
+            head.add(go);
             m.instructions.insert(head);
         }
         return write(node);

@@ -116,6 +116,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {Gui1710.openEntity(i(args, 0))};
             case "guiLatest":
                 return new Object[] {Gui1710.latest()};
+            case "hudLatest":
+                return new Object[] {Gui1710.hudLatest()};
             case "guiScreen":
                 return new Object[] {Gui1710.screen()};
             case "guiMouse":

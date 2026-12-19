@@ -842,6 +842,10 @@ impl super::Game<'_> {
             self.java1710_summoned(runtime);
         }
         self.java1710_mobs(runtime, link);
+        // What their code draws on the HUD (LOTR's alignment bar), to the players' games.
+        if self.world.game_time % 4 == 2 {
+            self.java1710_hud(runtime);
+        }
         // In a level of their own dimensions (Middle-earth), what their code changed there since Horizon had the chunk.
         if self.world.game_time % 5 == 4 {
             self.java1710_changes(runtime, link);
@@ -3885,6 +3889,50 @@ impl super::Game<'_> {
     /// A frame of a 1.7.10 screen to the player it is for: the window's own game draws it, or, when this game acts for a
     /// player's game (`lan_acting`: the window's player is a connection of the game's own server too), it goes to that
     /// game on the screens' channel, as the other bridges' do.
+    /// The mods' HUD (the part of the client's they draw; vanilla's is Horizon's own) to every player in the world, when it
+    /// changed, and now and again for a player who joined after.
+    fn java1710_hud(&mut self, runtime: &mut forge1710::Runtime1710) {
+        use super::java_screen::{HudPart, send_hud_part};
+        static LAST: Mutex<(String, i64)> = Mutex::new((String::new(), i64::MIN));
+        // The hidden client draws it at the window's size, once it is known.
+        if WINDOW_SEEN.load(std::sync::atomic::Ordering::Relaxed) && self.world.game_time % 80 == 2 {
+            self.java1710_gui_size(runtime);
+        }
+        let Ok(frame) = runtime.call_with("hudLatest", &[]) else {
+            return;
+        };
+        let now = self.world.game_time;
+        let text = match frame.strip_prefix('@').map(serde_json::from_str::<serde_json::Value>) {
+            Some(Ok(serde_json::Value::Array(ops))) => {
+                let ops: Vec<serde_json::Value> = ops.into_iter().filter_map(java1710_screen_op).collect();
+                Some(serde_json::Value::Array(ops).to_string())
+            }
+            _ => None,
+        };
+        let text = {
+            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            match text {
+                Some(text) => {
+                    *last = (text.clone(), now);
+                    text
+                }
+                // Nothing new: the last one again, now and again.
+                None if now.saturating_sub(last.1) >= 100 && !last.0.is_empty() => {
+                    last.1 = now;
+                    last.0.clone()
+                }
+                None => return,
+            }
+        };
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        let conns: Vec<u32> = host.hub.guests.iter().filter(|g| g.placed).map(|g| g.conn).collect();
+        for conn in conns {
+            send_hud_part(host, conn, HudPart::Mods1710, &text);
+        }
+    }
+
     fn java1710_frame_out(&mut self, data: &[u8]) {
         // The connection the screen is shown on: the one this game acts for now, else the one it was opened for (a
         // frame sent from the game's own turn, as it changes, or as it closes).

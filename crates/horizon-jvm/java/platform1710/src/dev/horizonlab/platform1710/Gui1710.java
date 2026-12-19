@@ -99,6 +99,8 @@ final class Gui1710 {
                 }
                 if (asked) frames++;
             }
+            // The mods' HUD, drawn (recorded) in the frame's own target before it is let go.
+            if (event.phase == TickEvent.Phase.END) drawHud();
             if (event.phase == TickEvent.Phase.END && fbo != 0) {
                 try {
                     org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, 0);
@@ -106,6 +108,67 @@ final class Gui1710 {
                     // as it is
                 }
             }
+        }
+    }
+
+    /** The vanilla parts of the HUD are Horizon's own (drawn there): of the events of the client's HUD only the mods' stay. */
+    public static final class HudFilter {
+        @SubscribeEvent(priority = cpw.mods.fml.common.eventhandler.EventPriority.LOWEST, receiveCanceled = true)
+        public void pre(net.minecraftforge.client.event.RenderGameOverlayEvent.Pre event) {
+            if (Hooks1710.hudNow && event.type != net.minecraftforge.client.event.RenderGameOverlayEvent.ElementType.ALL) event.setCanceled(true);
+        }
+    }
+
+    /** The mods' part of the HUD as operations (`@[...]`), made since the last asked for; "" for none or unchanged. */
+    private static volatile String hudReady = "";
+    private static volatile long hudPolled;
+    private static int hudFrames, hudHash;
+
+    static String hudLatest() throws Exception {
+        register();
+        hudPolled = System.currentTimeMillis();
+        String f = hudReady;
+        hudReady = "";
+        return f;
+    }
+
+    /** The client's own HUD drawn once, recorded apart from the screen's operations, with vanilla's parts cancelled. */
+    private static void drawHud() {
+        // Only while Horizon asks for it, and every third frame.
+        if (System.currentTimeMillis() - hudPolled > 3000 || ++hudFrames % 3 != 0) return;
+        try {
+            Class<?> mcType = World1710.type("net.minecraft.client.Minecraft");
+            Object mc = Content1710.named(mcType, "func_71410_x").invoke(null);
+            Object ingame = Content1710.field(mc, "field_71456_v");
+            if (ingame == null || Content1710.field(mc, "field_71439_g") == null || Content1710.field(mc, "field_71441_e") == null) return;
+            java.lang.reflect.Method render = Content1710.named(ingame.getClass(), "func_73830_a", float.class, boolean.class, int.class, int.class);
+            if (render == null) return;
+            Object settings = Content1710.field(mc, "field_71474_y");
+            Object fancy = Content1710.field(settings, "field_74347_j");
+            Object timer = Content1710.field(mc, "field_71428_T");
+            float partial = timer == null ? 0f : ((Number) Content1710.field(timer, "field_74281_c")).floatValue();
+            String drawn;
+            Hooks1710.hudNow = true;
+            try {
+                // No vignette (it is not one of the events, and would darken Horizon's own screen's edges).
+                if (fancy instanceof Boolean) Content1710.setField(settings, "field_74347_j", Boolean.FALSE);
+                drawn = Recorder1710.hud(() -> {
+                    Hooks1710.overlay();
+                    render.invoke(ingame, partial, false, 0, 0);
+                    return null;
+                });
+            } finally {
+                Hooks1710.hudNow = false;
+                if (fancy instanceof Boolean) Content1710.setField(settings, "field_74347_j", fancy);
+            }
+            int hash = drawn.hashCode();
+            // An unchanged frame is not sent again (a texture's image rides the first frame that uses it).
+            if (hash != hudHash) {
+                hudHash = hash;
+                hudReady = drawn;
+            }
+        } catch (Throwable t) {
+            // no HUD of theirs this frame
         }
     }
 
@@ -154,7 +217,10 @@ final class Gui1710 {
         try {
             Object forgeBus = World1710.type("net.minecraftforge.common.MinecraftForge").getField("EVENT_BUS").get(null);
             for (Method m : forgeBus.getClass().getMethods()) {
-                if (m.getName().equals("register") && m.getParameterTypes().length == 1) m.invoke(forgeBus, new NoPickup());
+                if (m.getName().equals("register") && m.getParameterTypes().length == 1) {
+                    m.invoke(forgeBus, new NoPickup());
+                    m.invoke(forgeBus, new HudFilter());
+                }
             }
         } catch (Throwable t) {
             System.err.println("[horizon] no pickup: " + t);

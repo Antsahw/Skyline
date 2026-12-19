@@ -1,4 +1,4 @@
-//! The mods' HUD as one frame per player: the 26.3 bridge's part and the 1.20.1 bridge's, each
+//! The mods' HUD as one frame per player: the 26.3 bridge's part, the 1.20.1 bridge's and the 1.7.10's, each
 //! as it last drew it.
 use super::{CustomPayload, HUD_CHANNEL};
 
@@ -11,15 +11,18 @@ pub(in crate::game) enum HudPart {
     /// The 1.20.1 mods' (`java_mods_120/hud.rs`).
     #[cfg_attr(not(feature = "java-mods-120"), allow(dead_code))]
     Mods120 = 1,
+    /// The 1.7.10 mods' (`java_mods_1710`).
+    #[cfg_attr(not(feature = "java-mods-1710"), allow(dead_code))]
+    Mods1710 = 2,
 }
 
 /// Each player's HUD as each bridge last drew it, by connection: a world with both kinds of
 /// mods sends one frame holding both, as each changes.
-static HUD_PARTS: std::sync::Mutex<Option<std::collections::HashMap<u32, [String; 2]>>> =
+static HUD_PARTS: std::sync::Mutex<Option<std::collections::HashMap<u32, [String; 3]>>> =
     std::sync::Mutex::new(None);
 
-/// The two bridges' parts of a HUD as one frame: their operations one after the other.
-fn merge_hud(parts: &[String; 2]) -> String {
+/// The bridges' parts of a HUD as one frame: their operations one after the other.
+fn merge_hud(parts: &[String; 3]) -> String {
     let inner: Vec<&str> = parts
         .iter()
         .map(|p| {
@@ -75,6 +78,7 @@ mod tests {
         let parts = [
             r#"[{"op":"fill"}]"#.to_owned(),
             r#"[{"op":"blit"},{"op":"text"}]"#.to_owned(),
+            "[]".to_owned(),
         ];
         let merged: serde_json::Value = serde_json::from_str(&merge_hud(&parts)).unwrap();
         let ops: Vec<&str> = merged
@@ -85,7 +89,7 @@ mod tests {
             .collect();
         assert_eq!(ops, ["fill", "blit", "text"]);
         // A bridge that drew nothing, or hasn't drawn yet, adds nothing.
-        let parts = [String::new(), "[]".to_owned()];
+        let parts = [String::new(), "[]".to_owned(), String::new()];
         assert_eq!(merge_hud(&parts), "[]");
     }
 }
