@@ -372,6 +372,8 @@ fn make_content(_base: &Path) -> Vec<PathBuf> {
                     Err(e) => log::warn!("1.7.10 mods: their block tints were not read: {e}"),
                 }
             }
+            // Their levels are a mod's: a world with Middle-earth is not one with experimental settings.
+            horizon_client::save::level_mods::add_mod_level_namespace(LEVEL_NAMESPACE);
             {
                 let m = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
                 match m.as_ref() {

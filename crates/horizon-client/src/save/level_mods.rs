@@ -169,6 +169,25 @@ pub fn set_block_namespaces(namespaces: Option<Vec<String>>) -> Option<Vec<Strin
     )
 }
 
+/// Namespaces of levels the Java mods' bridges make (`forge1710`: the 1.7.10 mods' Middle-earth).
+static LEVEL_NAMESPACES: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+/// A bridge makes levels under `namespace`: theirs are a mod's, not experimental settings.
+pub fn add_mod_level_namespace(namespace: &str) {
+    let mut all = LEVEL_NAMESPACES.write().unwrap_or_else(|e| e.into_inner());
+    if !all.iter().any(|n| n == namespace) {
+        all.push(namespace.to_owned());
+    }
+}
+
+/// Whether `namespace` is a mod's: one with blocks in the live registry, or one a bridge makes
+/// levels under (a data pack's own namespace is neither).
+pub fn is_mod_namespace(namespace: &str) -> bool {
+    namespace != "minecraft"
+        && (LEVEL_NAMESPACES.read().unwrap_or_else(|e| e.into_inner()).iter().any(|n| n == namespace)
+            || block_namespaces().is_some_and(|all| all.iter().any(|n| n == namespace)))
+}
+
 /// The block namespaces `set_block_namespaces` gave; `None` before it.
 pub fn block_namespaces() -> Option<Vec<String>> {
     NAMESPACES.read().unwrap_or_else(|e| e.into_inner()).clone()

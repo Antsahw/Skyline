@@ -474,7 +474,23 @@ pub fn world_gen_unstable(world: &Path) -> bool {
     builtin.iter().any(|key| !dimensions.contains_key(*key))
         || dimensions
             .iter()
-            .any(|(key, dimension)| !dimension_is_vanilla_like(key, dimension))
+            .any(|(key, dimension)| !dimension_is_vanilla_like(key, dimension) && !dimension_is_a_mods(key, dimension))
+}
+
+/// A dimension a mod makes, or one made with a mod's dimension type, generator or biome source
+/// (Middle-earth's world type; a data pack's is not a mod's): stable, as Forge and NeoForge register theirs
+/// (`Lifecycle.stable`), so no "experimental settings" warning as a modded Java game shows none.
+fn dimension_is_a_mods(key: &str, dimension: &Tag) -> bool {
+    let modded = |id: Option<String>| {
+        id.and_then(|id| id.split_once(':').map(|(ns, _)| ns.to_owned()))
+            .is_some_and(|ns| level_mods::is_mod_namespace(&ns))
+    };
+    let generator = dimension.get("generator");
+    let source = generator.and_then(|g| g.get("biome_source"));
+    modded(Some(key.to_owned()))
+        || modded(stem_id(dimension.get("type")))
+        || modded(generator.and_then(|g| stem_id(g.get("type"))))
+        || modded(source.and_then(|s| stem_id(s.get("type"))))
 }
 /// Move a world saved by an older Horizon build (pre-26.3 layout with a
 /// DataVersion that keeps vanilla from upgrading it) into the 26.3 layout.
