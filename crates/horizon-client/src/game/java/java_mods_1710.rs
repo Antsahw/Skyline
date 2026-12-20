@@ -2715,6 +2715,30 @@ fn stack_snbt(stack: &serde_json::Value) -> Option<String> {
 }
 
 /// Horizon's item id to the 1.7.10 `(name, meta)`, from the mapping's items.
+impl super::Game<'_> {
+    /// A mod's bow or crossbow let go with `ammo` (drawn `charge` ticks; a crossbow fully): shot by the mod's own code in
+    /// the runtime (its own projectile: LOTR's crossbow bolt, its poisoned arrow, with the weapon's damage), which its
+    /// world draws and sends here. False when the runtime did not shoot (Horizon's own arrow goes then).
+    pub(in crate::game) fn java1710_fire(&mut self, weapon: &horizon_client::items::ItemStack, ammo: &horizon_client::items::ItemStack, charge: i32) -> bool {
+        use horizon_jvm_remote::wire::Value::{I32, Str};
+        if self.remote.is_some() || horizon_items::mod_bows::get(&weapon.item).is_none() {
+            return false;
+        }
+        let (Some((wn, wm)), Some((an, am))) = (runtime_item(&weapon.item), runtime_item(&ammo.item)) else {
+            return false;
+        };
+        let Some(mut guard) = lock_interactive() else {
+            return false;
+        };
+        let Some(runtime) = guard.as_mut() else {
+            return false;
+        };
+        let shot = runtime.call_with("fire", &[Str(wn.clone()), I32(wm), Str(an.clone()), I32(am), I32(charge)]);
+        note(&format!("{wn} let go with {an} ({charge} ticks): their code shot: {shot:?}"));
+        shot.is_ok_and(|a| a == "true")
+    }
+}
+
 fn runtime_item(id: &str) -> Option<(String, i32)> {
     let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(m) = mapping.as_ref()

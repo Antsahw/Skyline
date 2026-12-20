@@ -849,6 +849,8 @@ impl Game<'_> {
         // how many arrows leave and how far apart they fan (Multishot: two more
         // arrows, ten degrees of spread).
         let (count, spread) = self.bow_volley(stack);
+        // A mod's bow: its own code shoots (its own arrow and damage), the game only takes the ammo and wear.
+        let by_mod = self.mod_fire(stack, &ammo, i32::try_from(ticks).unwrap_or(i32::MAX));
         let (velocity, on_ground) = self.player.as_ref().map_or((Vec3::ZERO, true), |pl| {
             (self.known_player_movement(), pl.ground.on_ground)
         });
@@ -863,6 +865,10 @@ impl Game<'_> {
         let offset = (count.saturating_sub(1) % 2) as f32 * step / 2.0;
         let mut direction = 1.0f32;
         for index in 0..count {
+            if by_mod {
+                self.damage_held(1);
+                break;
+            }
             let angle = offset + direction * index.div_ceil(2) as f32 * step;
             direction = -direction;
             let mut arrow = horizon_client::projectiles::Projectile::new(

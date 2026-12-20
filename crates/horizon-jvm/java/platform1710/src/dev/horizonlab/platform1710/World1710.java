@@ -1191,6 +1191,57 @@ final class World1710 {
         });
     }
 
+    /**
+     * Horizon's player let go of a mod's bow or crossbow `weapon` drawn `charge` ticks with `ammo`: the weapon's own code
+     * shoots, as their player holding it with the ammo by it (`onPlayerStoppedUsing`; a crossbow that it left loaded is
+     * fired by `onItemRightClick`). Its own projectile (LOTR's bolt, poisoned or not) goes from where Horizon's player
+     * looks. Their player's inventory is as it was after. "true" when the weapon shot.
+     */
+    static String fire(String weapon, int weaponMeta, String ammo, int ammoMeta, int charge) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            if (player == null) return "false";
+            Class<?> stack = type("net.minecraft.item.ItemStack");
+            Class<?> itemType = type("net.minecraft.item.Item");
+            Class<?> w = type("net.minecraft.world.World");
+            Class<?> entityPlayer = type("net.minecraft.entity.player.EntityPlayer");
+            Object registry = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+            Method byName = Content1710.named(registry.getClass(), "func_82594_a", String.class);
+            Object weaponItem = byName.invoke(registry, weapon), ammoItem = byName.invoke(registry, ammo);
+            if (weaponItem == null || ammoItem == null) return "false";
+            Object held = stack.getConstructor(itemType, int.class, int.class).newInstance(weaponItem, 1, weaponMeta);
+            Object arrows = stack.getConstructor(itemType, int.class, int.class).newInstance(ammoItem, 64, ammoMeta);
+            Object inventory = Content1710.field(player, "field_71071_by");
+            Object[] main = (Object[]) Content1710.field(inventory, "field_70462_a");
+            Object[] saved = main.clone();
+            Field current = inventory.getClass().getDeclaredField("field_70461_c");
+            current.setAccessible(true);
+            int was = current.getInt(inventory);
+            int before = ((java.util.List<?>) Content1710.field(here(), "field_72996_f")).size();
+            try {
+                java.util.Arrays.fill(main, null);
+                main[0] = held;
+                main[1] = arrows;
+                current.setInt(inventory, 0);
+                int max = (Integer) Content1710.named(itemType, "func_77626_a", stack).invoke(weaponItem, held);
+                Object tagBefore = Content1710.named(stack, "func_77978_p").invoke(held);
+                Content1710.named(itemType, "func_77615_a", stack, w, entityPlayer, int.class)
+                        .invoke(weaponItem, held, here(), player, Math.max(0, max - Math.max(0, charge)));
+                // Left loaded (a crossbow keeps its bolt until the next use): that use shoots.
+                Object tagAfter = Content1710.named(stack, "func_77978_p").invoke(held);
+                if (tagAfter != null && tagBefore == null) {
+                    Content1710.named(itemType, "func_77659_a", stack, w, entityPlayer).invoke(weaponItem, held, here(), player);
+                }
+                Content1710.named(entityPlayer, "func_71041_bz").invoke(player);
+            } finally {
+                System.arraycopy(saved, 0, main, 0, main.length);
+                current.setInt(inventory, was);
+            }
+            int after = ((java.util.List<?>) Content1710.field(here(), "field_72996_f")).size();
+            return after > before ? "true" : "false";
+        });
+    }
+
     /** The slot of the item the bridge's player holds in use (a bow drawn), -1 for none; the server tick it began. */
     private static int useSlot = -1;
     private static int useBegan;

@@ -229,6 +229,15 @@ impl Game<'_> {
         loaded
     }
     /// `CrossbowItem.use`: shoot when charged, else start charging.
+    /// A mod's bow or crossbow shot by the mod's own code (the 1.7.10 runtime's); false when the game shoots.
+    pub(super) fn mod_fire(&mut self, weapon: &ItemStack, ammo: &ItemStack, charge: i32) -> bool {
+        #[cfg(feature = "java-mods-1710")]
+        if horizon_items::mod_bows::get(&weapon.item).is_some() {
+            return self.java1710_fire(weapon, ammo, charge);
+        }
+        let _ = (weapon, ammo, charge);
+        false
+    }
     pub(super) fn use_crossbow(&mut self, stack: &ItemStack) -> bool {
         if horizon_items::mod_bows::kind(&stack.item) != CROSSBOW {
             return false;
@@ -357,6 +366,10 @@ impl Game<'_> {
                     shot.shoot(own, dir.to_array(), power, 1.0);
                     shot.velocity
                 });
+            }
+            // A mod's crossbow: its own code shoots its own bolt (LOTR's, poisoned or not, with the crossbow's damage).
+            if !rocket && self.mod_fire(&weapon, ammo, 1000) {
+                continue;
             }
             if !rocket {
                 let effect = super::dispenser::tipped_effect(ammo).or_else(|| {
