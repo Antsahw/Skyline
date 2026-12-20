@@ -35,6 +35,7 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             if ("net.minecraft.world.WorldServer".equals(transformedName)) return worldServer(bytes);
             if ("net.minecraft.entity.player.EntityPlayerMP".equals(transformedName)) return playerChat(bytes);
             if ("net.minecraft.inventory.Container".equals(transformedName)) return container(bytes);
+            if ("net.minecraft.network.NetHandlerPlayServer".equals(transformedName)) return quietMoves(bytes);
             if ("net.minecraft.client.renderer.EntityRenderer".equals(transformedName)) return skip(bytes, "func_78471_a", "(FJ)V", null);
             if ("net.minecraft.client.gui.GuiIngame".equals(transformedName)
                     || "net.minecraftforge.client.GuiIngameForge".equals(transformedName)) return skipUnlessHud(bytes, "func_73830_a", "(FZII)V", "overlay");
@@ -84,6 +85,24 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
                     }
                 }
                 m.instructions.insert(head);
+            }
+        }
+        return write(node);
+    }
+
+    /** `NetHandlerPlayServer`: its warnings go through {@link Hooks1710#warn}, which leaves out the "moved too quickly" and
+     *  "moved wrongly" lines (the players there are Horizon's, moved by the bridge: they say nothing). */
+    private static byte[] quietMoves(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            for (org.objectweb.asm.tree.AbstractInsnNode insn : m.instructions.toArray()) {
+                if (insn instanceof MethodInsnNode call && call.getOpcode() == Opcodes.INVOKEINTERFACE
+                        && call.owner.equals("org/apache/logging/log4j/Logger") && call.name.equals("warn")
+                        && call.desc.equals("(Ljava/lang/String;)V")) {
+                    m.instructions.set(insn, new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "warn",
+                            "(Lorg/apache/logging/log4j/Logger;Ljava/lang/String;)V", false));
+                }
             }
         }
         return write(node);

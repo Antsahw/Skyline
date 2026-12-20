@@ -1685,8 +1685,14 @@ impl super::Game<'_> {
         {
             use horizon_jvm_remote::wire::Value::{I32, Str};
             let mut beds = NATIVE_BEDS.lock().unwrap_or_else(|e| e.into_inner());
-            beds.retain(|(at, state)| {
-                if !self.world.loaded(at[0], at[2]) || self.world.block(at[0], at[1], at[2]) == *state {
+            beds.retain_mut(|(at, state)| {
+                if !self.world.loaded(at[0], at[2]) {
+                    return true;
+                }
+                // Lain in (`occupied`), it is the same bed: only another block there is a broken one.
+                let now = self.world.block(at[0], at[1], at[2]);
+                if now == *state || self.res.facts().get(now).name == self.res.facts().get(*state).name {
+                    *state = now;
                     return true;
                 }
                 let _ = runtime.call_with("set", &[I32(at[0]), I32(at[1]), I32(at[2]), Str("minecraft:air".into()), I32(0)]);

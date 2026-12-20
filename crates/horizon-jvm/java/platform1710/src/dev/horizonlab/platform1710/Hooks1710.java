@@ -127,6 +127,12 @@ public final class Hooks1710 {
         return button >= 0 && button < 8 && (buttons & (1 << button)) != 0;
     }
 
+    /** The server's move warnings left out (Horizon's players are moved by the bridge); any other warning as it was. */
+    public static void warn(org.apache.logging.log4j.Logger logger, String message) {
+        if (message != null && (message.contains(" moved too quickly!") || message.contains(" moved wrongly!"))) return;
+        logger.warn(message);
+    }
+
     public static boolean capturing() {
         return capturing;
     }
