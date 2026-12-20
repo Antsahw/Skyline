@@ -134,7 +134,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 57;
+const FORMAT: u32 = 58;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -795,6 +795,25 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                         let along = left.ends_with(foot_end.chars().last().unwrap_or(' '));
                         if along && left != foot_end {
                             face["uv"] = json!([16.0, bed_v.0, 0.0, bed_v.1]);
+                        }
+                    }
+                    // A bed half's face against the other half is not drawn (it shows through under the bed).
+                    if render == 14 {
+                        let toward = match meta_n & 3 {
+                            0 => "south",
+                            1 => "west",
+                            2 => "north",
+                            _ => "east",
+                        };
+                        let away = match toward {
+                            "south" => "north",
+                            "west" => "east",
+                            "north" => "south",
+                            _ => "west",
+                        };
+                        let seam = if meta_n & 8 != 0 || meta["up_of"].is_number() { away } else { toward };
+                        if k == seam {
+                            continue;
                         }
                     }
                     faces.insert(k.into(), face);
