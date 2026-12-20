@@ -1375,7 +1375,20 @@ impl super::Game<'_> {
                 }
             };
             // A thing's look changes as it goes (a portal grows and turns): read again now and then.
-            let refresh = !living && (self.world.game_time + i64::from(id)) % 40 == 0;
+            // A projectile's model is drawn at its pitch (an arrow's renderer tilts it as it flies): drawn again as that turns.
+            static PITCHES: std::sync::LazyLock<Mutex<HashMap<i32, f64>>> = std::sync::LazyLock::new(Default::default);
+            let tilted = !living && {
+                let mut pitches = PITCHES.lock().unwrap_or_else(|e| e.into_inner());
+                let moved = pitches.get(&id).is_none_or(|p| (p - v[4]).abs() > 4.0);
+                if moved {
+                    pitches.insert(id, v[4]);
+                }
+                if pitches.len() > 4096 {
+                    pitches.clear();
+                }
+                moved
+            };
+            let refresh = !living && (tilted || (self.world.game_time + i64::from(id)) % 40 == 0);
             let wearing = WEARING.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&mine);
             // A mob's look of its own (one hobbit's skin of the several, an orc's armour and weapon): asked when it comes
             // and every 5 s after (it picks up a sword, puts on a helmet), and read again when it changed.

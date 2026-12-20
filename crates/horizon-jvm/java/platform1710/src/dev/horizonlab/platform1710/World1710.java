@@ -1471,8 +1471,13 @@ final class World1710 {
                     }
                 }
                 out.append(Content1710.field(e, "field_145783_c")).append(',').append(name);
+                // A projectile's yaw is its flight's `atan2(x, z)`, the other way round from a mob's facing (its renderer
+                // turns by yaw - 90, a mob's by 180 - yaw): told as a mob's, so its model turns the way it flies.
+                boolean projectile = !living.isInstance(e) && type("net.minecraft.entity.IProjectile").isInstance(e);
                 for (String f : new String[] {"field_70165_t", "field_70163_u", "field_70161_v", "field_70177_z", "field_70125_A"}) {
-                    out.append(',').append(String.format(java.util.Locale.ROOT, "%.3f", ((Number) Content1710.field(e, f)).doubleValue()));
+                    double value = ((Number) Content1710.field(e, f)).doubleValue();
+                    if (projectile && f.equals("field_70177_z")) value = -value;
+                    out.append(',').append(String.format(java.util.Locale.ROOT, "%.3f", value));
                 }
                 out.append(',').append(String.format(java.util.Locale.ROOT, "%.1f", living.isInstance(e) ? ((Number) health.invoke(e)).doubleValue() : 0.0));
                 for (String f : new String[] {"field_70130_N", "field_70131_O"}) {

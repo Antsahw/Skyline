@@ -267,7 +267,14 @@ final class Gui1710 {
                     event.setCanceled(true);
                     return;
                 }
-                if (World1710.ghostAttacked(event.entityLiving, attacker, event.ammount)) event.setCanceled(true);
+                if (World1710.ghostAttacked(event.entityLiving, attacker, event.ammount)) {
+                    event.setCanceled(true);
+                    // What hit it (an arrow, a bolt) hit: gone, as from a mob it hurt (refused, it would bounce back off).
+                    Object by = Content1710.named(World1710.type("net.minecraft.util.DamageSource"), "func_76364_f").invoke(source);
+                    if (by != null && by != attacker && !World1710.type("net.minecraft.entity.EntityLivingBase").isInstance(by)) {
+                        Content1710.named(World1710.type("net.minecraft.entity.Entity"), "func_70106_y").invoke(by);
+                    }
+                }
                 else if (World1710.GHOST_SET.contains(event.entityLiving)) event.setCanceled(true);
             } catch (Throwable t) {
                 // as it was
