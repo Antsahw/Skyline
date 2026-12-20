@@ -2738,7 +2738,20 @@ final class World1710 {
             if (found == null) return;
             int at = ((Number) Content1710.field(found, "field_71093_bK")).intValue();
             int want = ((Number) Content1710.field(player, "field_71093_bK")).intValue();
-            if (at == want) return;
+            if (at == want) {
+                // Its client moves it with Horizon's player; a move of more than 10 blocks the server refuses ("moved too
+                // quickly"), and then every one after it. Far behind: put where the bridge player is.
+                double dx = f(found, "field_70165_t") - f(player, "field_70165_t");
+                double dy = f(found, "field_70163_u") - f(player, "field_70163_u");
+                double dz = f(found, "field_70161_v") - f(player, "field_70161_v");
+                if (dx * dx + dy * dy + dz * dz < 64) return;
+                Object net = Content1710.field(found, "field_71135_a");
+                if (net != null) {
+                    Content1710.named(net.getClass(), "func_147364_a", double.class, double.class, double.class, float.class, float.class).invoke(net,
+                            f(player, "field_70165_t"), f(player, "field_70163_u"), f(player, "field_70161_v"), f(player, "field_70177_z"), f(player, "field_70125_A"));
+                }
+                return;
+            }
             Hooks1710.quietTeleport = true;
             try {
                 Content1710.named(list.getClass(), "func_72356_a", found.getClass(), int.class).invoke(list, found, want);

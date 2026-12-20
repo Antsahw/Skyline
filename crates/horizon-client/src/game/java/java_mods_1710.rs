@@ -715,8 +715,10 @@ impl super::Game<'_> {
         let mut kept = Vec::with_capacity(known.len());
         let mut removed: Vec<[i32; 3]> = Vec::new();
         for (pos, state) in known.drain(..) {
-            if self.world.block(pos[0], pos[1], pos[2]) == state {
-                kept.push((pos, state));
+            let now = self.world.block(pos[0], pos[1], pos[2]);
+            // The same block in another state (a bed lain in, a fence joined to its neighbour) is still there.
+            if now == state || self.res.facts().get(now).name == self.res.facts().get(state).name {
+                kept.push((pos, now));
             } else if self.world.loaded(pos[0], pos[2]) {
                 if let Some(t) = TILES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                     t.remove(&pos);
