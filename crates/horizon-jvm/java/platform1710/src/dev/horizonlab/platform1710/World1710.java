@@ -1170,6 +1170,70 @@ final class World1710 {
         });
     }
 
+    /** The slot of the item the bridge's player holds in use (a bow drawn), -1 for none; the server tick it began. */
+    private static int useSlot = -1;
+    private static int useBegan;
+
+    /**
+     * Horizon's player starts using its item in slot `slot` (its inventory put in first): `onItemRightClick` as the
+     * game's right click. "using" when the item went into use (a bow drawn: `useStop` lets it go), else what
+     * `rightClick` answers (the stack after, or "").
+     */
+    static String useStart(int slot) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> stack = type("net.minecraft.item.ItemStack");
+            Class<?> itemType = type("net.minecraft.item.Item");
+            Class<?> w = type("net.minecraft.world.World");
+            Class<?> entityPlayer = type("net.minecraft.entity.player.EntityPlayer");
+            Object inventory = Content1710.field(player, "field_71071_by");
+            Field current = inventory.getClass().getDeclaredField("field_70461_c");
+            current.setAccessible(true);
+            current.set(inventory, slot);
+            Object held = Content1710.named(inventory.getClass(), "func_70301_a", int.class).invoke(inventory, slot);
+            if (held == null) return "";
+            Object it = Content1710.call(Content1710.bySignature(stack, itemType), held);
+            Object after = Content1710.named(itemType, "func_77659_a", stack, w, entityPlayer).invoke(it, held, here(), player);
+            Content1710.named(inventory.getClass(), "func_70299_a", int.class, stack).invoke(inventory, slot, after);
+            if (Content1710.field(player, "field_71074_e") != null) {
+                useSlot = slot;
+                useBegan = serverTicks;
+                return "using";
+            }
+            if (after == null || (Integer) Content1710.field(after, "field_77994_a") <= 0) return "";
+            Object registry = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+            Object back = Content1710.call(Content1710.bySignature(stack, itemType), after);
+            return Content1710.named(registry.getClass(), "func_148750_c", Object.class).invoke(registry, back) + ","
+                    + Content1710.call(Content1710.named(stack, "func_77960_j"), after) + "," + Content1710.field(after, "field_77994_a");
+        });
+    }
+
+    /** The item in use is let go (the use key released): `onPlayerStoppedUsing` with the ticks left (a bow fires). */
+    static String useStop() throws Exception {
+        init();
+        return (String) onServer(() -> {
+            if (useSlot < 0) return "";
+            int slot = useSlot;
+            useSlot = -1;
+            Class<?> stack = type("net.minecraft.item.ItemStack");
+            Class<?> itemType = type("net.minecraft.item.Item");
+            Class<?> w = type("net.minecraft.world.World");
+            Class<?> entityPlayer = type("net.minecraft.entity.player.EntityPlayer");
+            Object inventory = Content1710.field(player, "field_71071_by");
+            Object held = Content1710.named(inventory.getClass(), "func_70301_a", int.class).invoke(inventory, slot);
+            Content1710.named(entityPlayer, "func_71041_bz").invoke(player);
+            if (held == null) return "";
+            Object it = Content1710.call(Content1710.bySignature(stack, itemType), held);
+            int max = (Integer) Content1710.named(itemType, "func_77626_a", stack).invoke(it, held);
+            int left = Math.max(0, max - (serverTicks - useBegan));
+            Content1710.named(itemType, "func_77615_a", stack, w, entityPlayer, int.class).invoke(it, held, here(), player, left);
+            if ((Integer) Content1710.field(held, "field_77994_a") <= 0) {
+                Content1710.named(inventory.getClass(), "func_70299_a", int.class, stack).invoke(inventory, slot, (Object) null);
+            }
+            return "let go";
+        });
+    }
+
     private static String tileHex(Object t) throws Exception {
         Class<?> nbt = type("net.minecraft.nbt.NBTTagCompound");
         Object tag = nbt.getConstructor().newInstance();

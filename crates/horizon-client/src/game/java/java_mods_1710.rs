@@ -73,6 +73,8 @@ static CLOSE_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// What the player wears, as the runtime's items (`name|meta`, boots first as 1.7.10 keeps armour; empty for none):
 /// told on each turn, for a hit to be put to the mods' armour (`hurt_player`).
 static ARMOR: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The main-hand slot whose item is in use in the runtime (a bow drawn) and the tick of the last use the client sent.
+static USING: Mutex<Option<(usize, i64)>> = Mutex::new(None);
 /// Horizon's other players for the next turn (`others`): `uuid,name,dim,x,y,z,yaw,pitch;...`.
 static OTHERS: Mutex<Option<String>> = Mutex::new(None);
 /// The look each stand-in's model was read for (`lookOf`: the mob's own skin, what it wears and holds).
@@ -716,6 +718,17 @@ impl super::Game<'_> {
                 })
                 .collect();
             *ARMOR.lock().unwrap_or_else(|e| e.into_inner()) = worn;
+        }
+        // The item in use let go: no repeated use for a few ticks (the key released), or another slot held.
+        let released = USING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some_and(|(slot, last)| self.world.game_time - last > 6 || slot != self.selected);
+        if released {
+            *USING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            if runtime.call("useStop").is_ok() {
+                self.java1710_sync_out(runtime);
+            }
         }
         // Horizon's other players, as ghosts there (their mobs see them).
         if let Some(list) = OTHERS.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -2438,9 +2451,31 @@ impl super::Game<'_> {
         let held = self.with_hand(hand, |g| g.held().cloned())?;
         let (name, meta) = runtime_item(&held.item).filter(|(n, _)| !n.starts_with("minecraft:"))?;
         let count = held.count as i32;
+        // The use key held: the client repeats the use every few ticks, and the item in use (a bow drawn) goes on.
+        let now = self.world.game_time;
+        if !off_hand
+            && let Some(using) = USING.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+            && using.0 == self.selected
+        {
+            using.1 = now;
+            return Some(false);
+        }
         let mut guard = lock_interactive()?;
         let runtime = guard.as_mut()?;
-        let after = runtime.call_with("rightClick", &[Str(name.clone()), I32(meta), I32(count)]).ok()?;
+        // The main hand: used where it is in the player's inventory (their code finds the arrows there), and an item that
+        // goes into use (a bow) stays in use until the key is let go (`java1710_use_released`).
+        let after = if off_hand {
+            runtime.call_with("rightClick", &[Str(name.clone()), I32(meta), I32(count)]).ok()?
+        } else {
+            self.java1710_sync_in(runtime);
+            let answer = runtime.call_with("useStart", &[I32(self.selected as i32)]).ok()?;
+            if answer == "using" {
+                *USING.lock().unwrap_or_else(|e| e.into_inner()) = Some((self.selected, now));
+                return Some(false);
+            }
+            self.java1710_sync_out(runtime);
+            answer
+        };
         let mut used = false;
         // A screen it opened (a pouch): the runtime's container.
         if let Ok(container) = runtime.call_with("container", &[])
