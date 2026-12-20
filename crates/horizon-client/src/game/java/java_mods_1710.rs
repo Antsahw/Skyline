@@ -1584,7 +1584,7 @@ impl super::Game<'_> {
             let generator = stem["generator"]["type"].as_str()?;
             ours.iter().find(|(level, _)| level == generator).map(|(_, d)| *d)
         };
-        let dim = ours
+        ours
             .iter()
             .find(|(level, _)| *level == here)
             .map(|(_, d)| *d)
@@ -1598,7 +1598,7 @@ impl super::Game<'_> {
         use horizon_jvm_remote::wire::Value::{F64, I32, Str};
         static SEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x9E37_79B9_7F4A_7C15);
         let time = self.world.game_time as u64;
-        let mut next = || {
+        let next = || {
             let mut x = SEED.load(std::sync::atomic::Ordering::Relaxed) ^ time;
             x ^= x << 13;
             x ^= x >> 7;
@@ -3891,7 +3891,7 @@ impl ModChunkGenerator for Dimension1710 {
         let any_joins = blocks.iter().any(|b| join_kind(b, &joins).is_some());
         let height = chunk.height().max(0) as usize;
         let mut grid: Vec<u16> = if any_joins { vec![0; 16 * 16 * height] } else { Vec::new() };
-        let cell = |x: i32, y: i32, z: i32| ((y as usize * 16 + z as usize) * 16 + x as usize);
+        let cell = |x: i32, y: i32, z: i32| (y as usize * 16 + z as usize) * 16 + x as usize;
         for (column, runs) in columns.split('|').enumerate() {
             let (x, z) = ((column / 16) as i32, (column % 16) as i32);
             let mut y = 0;
