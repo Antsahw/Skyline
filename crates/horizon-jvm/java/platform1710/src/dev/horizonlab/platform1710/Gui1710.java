@@ -656,6 +656,39 @@ final class Gui1710 {
         }
     }
 
+    /**
+     * An item used in the air that opens a screen of the client's only (LOTR's red book: `openGui` on the client's side):
+     * the client's player right clicks it too, and the screen it opens is streamed. "" when none opened.
+     */
+    static String useItem(String name, int meta) throws Exception {
+        Hooks1710.joining = true;
+        try {
+            join();
+            if (viewer == null) return "";
+            if (!screen().isEmpty()) close();
+            onRender(() -> {
+                Class<?> game = World1710.type("net.minecraft.client.Minecraft");
+                Object mc = Content1710.named(game, "func_71410_x").invoke(null);
+                Object me = Content1710.field(mc, "field_71439_g");
+                Object level = Content1710.field(mc, "field_71441_e");
+                if (me == null || level == null) return null;
+                Class<?> stack = World1710.type("net.minecraft.item.ItemStack");
+                Class<?> itemType = World1710.type("net.minecraft.item.Item");
+                Object registry = World1710.type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+                Object it = Content1710.named(registry.getClass(), "func_82594_a", String.class).invoke(registry, name);
+                if (it == null) return null;
+                Object held = stack.getConstructor(itemType, int.class, int.class).newInstance(it, 1, meta);
+                Content1710.named(itemType, "func_77659_a", stack, World1710.type("net.minecraft.world.World"), World1710.type("net.minecraft.entity.player.EntityPlayer"))
+                        .invoke(it, held, level, me);
+                return null;
+            });
+            String opened = awaitScreen(600);
+            return opened.isEmpty() ? "" : capture();
+        } finally {
+            Hooks1710.joining = false;
+        }
+    }
+
     private static String openEntityNow(int id) throws Exception {
         join();
         if (viewer == null) return "";

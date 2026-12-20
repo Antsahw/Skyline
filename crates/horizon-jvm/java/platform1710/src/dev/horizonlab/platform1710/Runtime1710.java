@@ -122,6 +122,8 @@ final class Runtime1710 implements RemoteRuntime {
             case "join":
                 World1710.init();
                 return new Object[] {Gui1710.join()};
+            case "guiItem":
+                return new Object[] {Gui1710.useItem(String.valueOf(args[0]), i(args, 1))};
             case "guiUse":
                 return new Object[] {Gui1710.useBlock(i(args, 0), i(args, 1), i(args, 2), i(args, 3))};
             case "guiEntity":

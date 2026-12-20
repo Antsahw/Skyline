@@ -2475,6 +2475,14 @@ impl super::Game<'_> {
                 return Some(false);
             }
             self.java1710_sync_out(runtime);
+            // Nothing changed on the server's side: a screen of their client's own (LOTR's red book) opens there.
+            if answer == format!("{name},{meta},{count}")
+                && let Ok(frame) = runtime.call_with("guiItem", &[Str(name.clone()), I32(meta)])
+                && !frame.is_empty()
+                && self.java1710_show_gui(&frame)
+            {
+                return Some(true);
+            }
             answer
         };
         let mut used = false;
