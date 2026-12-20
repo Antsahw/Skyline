@@ -62,6 +62,12 @@ static IMAGES: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
 /// The models by what the mob is called (none: its renderer or texture could not be read), and which stand-in wears which.
 static MODELS: std::sync::LazyLock<Mutex<HashMap<String, Option<Arc<MobModel>>>>> = std::sync::LazyLock::new(Default::default);
 static WEARING: std::sync::LazyLock<Mutex<HashMap<u32, Arc<MobModel>>>> = std::sync::LazyLock::new(Default::default);
+/// The Horizon world the runtime plays the save of (`openWorld`); none after a restart, so it is opened again.
+static OPENED: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// How the runtime is started (the jars, the install), for a restart after it crashed.
+static START: std::sync::OnceLock<fn() -> forge1710::Forge1710> = std::sync::OnceLock::new();
+/// Restarts after a crash: how many, and when the last one began.
+static RESTARTS: Mutex<(u32, Option<std::time::Instant>)> = Mutex::new((0, None));
 /// Horizon's other players for the next turn (`others`): `uuid,name,dim,x,y,z,yaw,pitch;...`.
 static OTHERS: Mutex<Option<String>> = Mutex::new(None);
 /// The look each stand-in's model was read for (`lookOf`: the mob's own skin, what it wears and holds).
@@ -389,23 +395,11 @@ fn make_content(_base: &Path) -> Vec<PathBuf> {
                     None => println!("1.7.10 mods: no mapping was read from {}", cache.display()),
                 }
             }
+            let _ = START.set(config as fn() -> forge1710::Forge1710);
             match runtime {
                 Some(runtime) => *RUNTIME.lock().unwrap_or_else(|e| e.into_inner()) = Some(runtime),
                 // From the cache: their code runs beside the game's start.
-                None => {
-                    let started = std::thread::Builder::new().name("1.7.10 runtime start".into()).spawn(move || {
-                        match forge1710::start(&config()).and_then(|(mut runtime, _)| runtime.call("world").map(|_| runtime)) {
-                            Ok(runtime) => {
-                                log::info!("1.7.10 mods: the runtime is up");
-                                *RUNTIME.lock().unwrap_or_else(|e| e.into_inner()) = Some(runtime);
-                            }
-                            Err(e) => log::warn!("1.7.10 mods: their code doesn't run: {e}"),
-                        }
-                    });
-                    if let Err(e) = started {
-                        log::warn!("1.7.10 mods: their code doesn't run: {e}");
-                    }
-                }
+                None => start_runtime(config),
             }
             folders
         }
@@ -413,6 +407,22 @@ fn make_content(_base: &Path) -> Vec<PathBuf> {
             log::warn!("1.7.10 mods: their content was not made: {e}");
             Vec::new()
         }
+    }
+}
+
+/// Starts the runtime on a thread of its own; it is the game's once its world is up.
+fn start_runtime(config: fn() -> forge1710::Forge1710) {
+    let started = std::thread::Builder::new().name("1.7.10 runtime start".into()).spawn(move || {
+        match forge1710::start(&config()).and_then(|(mut runtime, _)| runtime.call("world").map(|_| runtime)) {
+            Ok(runtime) => {
+                log::info!("1.7.10 mods: the runtime is up");
+                *RUNTIME.lock().unwrap_or_else(|e| e.into_inner()) = Some(runtime);
+            }
+            Err(e) => log::warn!("1.7.10 mods: their code doesn't run: {e}"),
+        }
+    });
+    if let Err(e) = started {
+        log::warn!("1.7.10 mods: their code doesn't run: {e}");
     }
 }
 
@@ -652,6 +662,30 @@ impl super::Game<'_> {
             return;
         };
         TURN_WANTS.store(false, std::sync::atomic::Ordering::SeqCst);
+        // Its process ended (a crash, killed): let go of it and of what was its (its mobs' stand-ins), and start another,
+        // which opens this world's save again. A few times a session, not in a loop.
+        if guard.as_mut().is_some_and(|r| !r.child.running()) {
+            let last = guard.take().map(|r| r.child.last_lines().join("\n")).unwrap_or_default();
+            log::warn!("1.7.10 mods: the runtime ended; its last lines:\n{last}");
+            *OPENED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            let gone: Vec<u32> = PROXIES.lock().unwrap_or_else(|e| e.into_inner()).drain().map(|(_, m)| m).collect();
+            for mob in gone {
+                self.remove_mob_now(mob, true);
+            }
+            WEARING.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            LOOKS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            GROUND.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            let mut restarts = RESTARTS.lock().unwrap_or_else(|e| e.into_inner());
+            let due = restarts.1.is_none_or(|t| t.elapsed() > Duration::from_secs(30));
+            if restarts.0 < 3 && due && let Some(config) = START.get() {
+                restarts.0 += 1;
+                restarts.1 = Some(std::time::Instant::now());
+                log::warn!("1.7.10 mods: starting the runtime again ({} of 3)", restarts.0);
+                self.chat_line(horizon_client::text::Text::literal("The 1.7.10 mods crashed; starting them again..."));
+                start_runtime(*config);
+            }
+            return;
+        }
         let Some(runtime) = guard.as_mut() else {
             return;
         };
@@ -1818,7 +1852,6 @@ impl super::Game<'_> {
     /// while it could not.
     fn java1710_open_world(&mut self, runtime: &mut forge1710::Runtime1710) -> bool {
         use horizon_jvm_remote::wire::Value::Str;
-        static OPENED: Mutex<Option<PathBuf>> = Mutex::new(None);
         static FAILED_AT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
         if self.world_root.as_os_str().is_empty() {
             return true;
