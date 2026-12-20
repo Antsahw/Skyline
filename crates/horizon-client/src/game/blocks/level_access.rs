@@ -7,7 +7,7 @@ impl LevelAccess for GameLevel<'_> {
         if java_mods_120::is_fluid(state) {
             return true;
         }
-        #[cfg(feature = "java-mods-120")]
+        #[cfg(feature = "java-mods-121")]
         if java_mods_121::is_fluid(state) {
             return true;
         }
@@ -20,7 +20,7 @@ impl LevelAccess for GameLevel<'_> {
             java_mods_120::fluid_changed(pos);
             return;
         }
-        #[cfg(feature = "java-mods-120")]
+        #[cfg(feature = "java-mods-121")]
         if java_mods_121::is_fluid(self.block_state(pos)) {
             java_mods_121::fluid_changed(pos);
             return;

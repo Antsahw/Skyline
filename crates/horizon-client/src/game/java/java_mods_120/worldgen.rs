@@ -13,6 +13,43 @@ use horizon_world::worldgen::structure::foreign::{
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+#[cfg(feature = "java-mods-121")]
+use super::super::java_mods_121 as j121;
+
+/// Without the 1.21.1 bridge no set, structure or feature is its: the calls below never run.
+#[cfg(not(feature = "java-mods-121"))]
+mod j121 {
+    use horizon_jvm_remote::mirror120::{PlaceFeature, StructureStart120, World120};
+    use horizon_jvm_remote::mirror121::Outcome;
+
+    pub(super) fn owns(_: &str) -> bool {
+        false
+    }
+    pub(super) fn placement_chunk(_: &str, _: i64, _: [i32; 2]) -> Result<bool, String> {
+        Err("the 1.21.1 bridge is not built".into())
+    }
+    pub(super) fn structure_start(
+        _: &dyn World120,
+        _: &str,
+        _: i64,
+        _: [i32; 2],
+    ) -> Result<Option<StructureStart120>, String> {
+        Err("the 1.21.1 bridge is not built".into())
+    }
+    pub(super) fn structure_place(
+        _: &dyn World120,
+        _: i64,
+        _: i64,
+        _: [i32; 2],
+        _: i32,
+    ) -> Result<(bool, Outcome), String> {
+        Err("the 1.21.1 bridge is not built".into())
+    }
+    pub(super) fn place_feature(_: &dyn World120, _: &PlaceFeature) -> Result<(bool, Outcome), String> {
+        Err("the 1.21.1 bridge is not built".into())
+    }
+}
+
 /// The mods' features, each with its runtime: both runtimes' in Horizon's one generator.
 struct Features120 {
     features: HashMap<String, Loader>,
@@ -115,8 +152,8 @@ impl ForeignStructures for Structures120 {
         }
         // The set's mod's runtime (its namespace's).
         let _route = super::route_id(set);
-        let answer = if super::super::java_mods_121::owns(set) {
-            match super::super::java_mods_121::placement_chunk(set, world_seed, chunk) {
+        let answer = if j121::owns(set) {
+            match j121::placement_chunk(set, world_seed, chunk) {
                 Ok(placed) => placed,
                 Err(e) => {
                     failed_once(set, &e);
@@ -154,9 +191,9 @@ impl ForeignStructures for Structures120 {
         chunk: [i32; 2],
         world: &mut dyn ForeignStartWorld,
     ) -> Option<ForeignStart> {
-        if super::super::java_mods_121::owns(structure) {
+        if j121::owns(structure) {
             let region = StartWorld(std::cell::RefCell::new(world));
-            return match super::super::java_mods_121::structure_start(&region, structure, world_seed, chunk) {
+            return match j121::structure_start(&region, structure, world_seed, chunk) {
                 Ok(start) => start.map(|s| ForeignStart {
                     handle: s.handle | HANDLE_121,
                     position: s.position,
@@ -208,7 +245,7 @@ impl ForeignStructures for Structures120 {
             let handle = handle & !HANDLE_121;
             let result = {
                 let region = RegionWorld(std::cell::RefCell::new(&mut *world));
-                super::super::java_mods_121::structure_place(&region, handle, world_seed, chunk, step)
+                j121::structure_place(&region, handle, world_seed, chunk, step)
             };
             let (placed, outcome) = match result {
                 Ok(done) => done,
@@ -504,7 +541,7 @@ fn place_121(placement: &ForeignPlacement<'_>, world: &mut dyn ForeignWorld) -> 
     };
     let result = {
         let region = RegionWorld(std::cell::RefCell::new(&mut *world));
-        super::super::java_mods_121::place_feature(&region, &place)
+        j121::place_feature(&region, &place)
     };
     let (placed, outcome) = match result {
         Ok(done) => done,

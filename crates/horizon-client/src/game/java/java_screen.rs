@@ -475,11 +475,6 @@ impl Game<'_> {
     /// A key of the window, for Java mods' key bindings: pressed while playing (no screen), or
     /// released after it was sent down (KeyboardHandler.keyPress: KeyMapping.set and click).
     pub(super) fn java_bind_key(&mut self, key: KeyCode, pressed: bool) {
-        // The 1.7.10 mods' screens (LOTR's menu and map) open on their keys.
-        #[cfg(feature = "java-mods-1710")]
-        if pressed && self.screen == Screen::Playing && self.java1710_gui_key(key) {
-            return;
-        }
         if (self.java.binds.keys.is_empty()
             && self.java.binds.keys120.is_empty()
             && self.settings.keys.mod_keys().is_empty())
@@ -716,14 +711,7 @@ impl Game<'_> {
         let mut kept = Vec::with_capacity(ops.len());
         for o in ops {
             if o.get("op").and_then(Value::as_str) == Some("image") {
-                let name = o.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
                 self.java.images.store_own_op(&o);
-                eprintln!(
-                    "Java HUD: image {name} ({}x{}) came; its own texture: {:?}",
-                    int(&o, "width"),
-                    int(&o, "height"),
-                    self.java.images.own_image(&name)
-                );
             } else {
                 kept.push(o);
             }
@@ -900,34 +888,6 @@ impl Game<'_> {
             self.java.images.store_own_op(image);
         }
         let ops = std::mem::take(&mut self.java.hud.as_mut().expect("checked").ops);
-        {
-            // What the HUD draws (now and then): its blits, and whether their images are here.
-            static SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-            let n = SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if n % 600 == 0 && n < 6000 {
-                let blits: Vec<String> = ops
-                    .iter()
-                    .filter(|o| o.get("op").and_then(Value::as_str) == Some("blit"))
-                    .map(|o| {
-                        let t = o.get("texture").and_then(Value::as_str).unwrap_or_default();
-                        format!(
-                            "{t} own={:?} slot={}",
-                            self.java.images.own_image(t),
-                            self.java.images.slots.iter().any(|s| s.0 == t)
-                        )
-                    })
-                    .collect();
-                eprintln!(
-                    "Java HUD: {} ops, {} blits {blits:?}; {} own images; screen {}x{} scale {}",
-                    ops.len(),
-                    blits.len(),
-                    self.java.images.own_images().len(),
-                    batch.width,
-                    batch.height,
-                    batch.scale
-                );
-            }
-        }
         if !ops.is_empty() {
             self.draw_java_ops(batch, &ops);
         }

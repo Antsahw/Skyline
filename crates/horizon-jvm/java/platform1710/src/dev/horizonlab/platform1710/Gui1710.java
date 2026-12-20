@@ -914,32 +914,6 @@ final class Gui1710 {
         return f;
     }
 
-    /**
-     * A key of the game (LWJGL's code) pressed once while playing: every key binding on it is clicked and the mods hear it
-     * (FML's `KeyInputEvent`), as 1.7.10's keyboard loop does. The frame of the screen it opened (a mod's menu), or "".
-     */
-    static String press(int code) throws Exception {
-        register();
-        String before = screen();
-        TASKS.add(() -> {
-            try {
-                Class<?> binding = World1710.type("net.minecraft.client.settings.KeyBinding");
-                Content1710.named(binding, "func_74510_a", int.class, boolean.class).invoke(null, code, true);
-                Content1710.named(binding, "func_74507_a", int.class).invoke(null, code);
-                // The mods' handlers hear of a key as an event (FML's `InputEvent.KeyInputEvent`, fired by the keyboard loop).
-                Object handler = World1710.type("cpw.mods.fml.common.FMLCommonHandler").getMethod("instance").invoke(null);
-                handler.getClass().getMethod("fireKeyInput").invoke(handler);
-                Content1710.named(binding, "func_74510_a", int.class, boolean.class).invoke(null, code, false);
-            } catch (Throwable t) {
-                System.err.println("[horizon] key press: " + t);
-            }
-        });
-        String frame = capture();
-        // A screen it opened (none was before): shown as the window's mod screen.
-        String now = screen();
-        return before.isEmpty() && !now.isEmpty() ? frame : "";
-    }
-
     /** The mods' key bindings (not in vanilla's categories) as JSON: `[{"desc","category","code","label"}]`, for Horizon's Controls. */
     static String keyList() throws Exception {
         Class<?> binding = World1710.type("net.minecraft.client.settings.KeyBinding");
@@ -980,10 +954,6 @@ final class Gui1710 {
                 for (Object b : (java.util.List<?>) all.get(null)) {
                     if (desc.equals(String.valueOf(Content1710.named(binding, "func_151464_g").invoke(b)))) found = b;
                 }
-                Object mcNow = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
-                Object open = Content1710.field(mcNow, "field_71462_r");
-                System.err.println("[horizon] key binding " + desc + " pressed: " + (found == null ? "no such binding" : "found")
-                        + ", screen " + (open == null ? "none" : open.getClass().getName()) + ", before " + viewingNote());
                 if (found == null) return;
                 Content1710.setField(found, "field_74513_e", Boolean.TRUE);
                 Object times = Content1710.field(found, "field_151474_i");
@@ -991,7 +961,6 @@ final class Gui1710 {
                 Object handler = World1710.type("cpw.mods.fml.common.FMLCommonHandler").getMethod("instance").invoke(null);
                 handler.getClass().getMethod("fireKeyInput").invoke(handler);
                 Content1710.setField(found, "field_74513_e", Boolean.FALSE);
-                System.err.println("[horizon] key binding " + desc + " done, after " + viewingNote());
             } catch (Throwable t) {
                 System.err.println("[horizon] key binding " + desc + ": " + t);
             }
@@ -999,39 +968,6 @@ final class Gui1710 {
         String frame = capture();
         String now = screen();
         return before.isEmpty() && !now.isEmpty() ? frame : "";
-    }
-
-    /** For the log: the viewer's LOTR viewing faction, if LOTR is there (what its alignment keys change). */
-    private static String viewingNote() {
-        try {
-            Object mc = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
-            Object player = Content1710.field(mc, "field_71439_g");
-            Class<?> levelData = World1710.type("lotr.common.LOTRLevelData");
-            Object data = levelData.getMethod("getData", World1710.type("net.minecraft.entity.player.EntityPlayer")).invoke(null, player);
-            Object faction = data.getClass().getMethod("getViewingFaction").invoke(data);
-            Class<?> handler = World1710.type("lotr.client.LOTRKeyHandler");
-            java.lang.reflect.Field tick = handler.getDeclaredField("alignmentChangeTick");
-            tick.setAccessible(true);
-            return "viewing " + faction + " (data " + System.identityHashCode(data) + ", change tick " + tick.get(null) + ")";
-        } catch (Throwable t) {
-            return "-";
-        }
-    }
-
-    /** The mods' key bindings' keys (LWJGL codes), comma-separated: those not in vanilla's categories. */
-    static String modKeys() throws Exception {
-        Class<?> binding = World1710.type("net.minecraft.client.settings.KeyBinding");
-        java.lang.reflect.Field all = binding.getDeclaredField("field_74516_a");
-        all.setAccessible(true);
-        StringBuilder out = new StringBuilder();
-        java.util.Set<Integer> seen = new java.util.TreeSet<>();
-        for (Object b : (java.util.List<?>) all.get(null)) {
-            String category = String.valueOf(Content1710.named(binding, "func_151466_e").invoke(b));
-            if (category.startsWith("key.categories.")) continue;
-            int code = ((Number) Content1710.named(binding, "func_151463_i").invoke(b)).intValue();
-            if (code > 0 && seen.add(code)) out.append(out.length() == 0 ? "" : ",").append(code);
-        }
-        return out.toString();
     }
 
     /** A key typed on the open screen (`keyTyped(char, LWJGL key code)`); the frame after it. */

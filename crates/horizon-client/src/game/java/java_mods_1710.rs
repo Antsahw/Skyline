@@ -2557,12 +2557,6 @@ impl super::Game<'_> {
         OPEN.lock().unwrap_or_else(|e| e.into_inner()).is_some() || CLIENT_GUI.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// A key of the game's own, while playing. The 1.7.10 mods' keys are their key bindings' rows on the Controls page (sent
-    /// as the window's `bind` input, `java1710_bind_input`), as in 1.7.10: no key is taken here.
-    pub(in crate::game) fn java1710_gui_key(&mut self, _key: winit::keyboard::KeyCode) -> bool {
-        false
-    }
-
     /// Each player's game is told the mods' key bindings (their rows on its Controls page), once each, as `{"name","category",
     /// "default","label","categoryLabel"}`: `name` is `forge1710.` and the binding's own name, `default` its key as Horizon names
     /// keys.

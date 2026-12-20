@@ -128,10 +128,6 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {Gui1710.keyList()};
             case "pressBinding":
                 return new Object[] {Gui1710.pressBinding(String.valueOf(args[0]))};
-            case "modKeys":
-                return new Object[] {Gui1710.modKeys()};
-            case "press":
-                return new Object[] {Gui1710.press(i(args, 0))};
             case "guiKey":
                 return new Object[] {Gui1710.key(i(args, 0), i(args, 1))};
             case "travel":

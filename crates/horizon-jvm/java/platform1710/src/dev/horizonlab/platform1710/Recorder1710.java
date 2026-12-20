@@ -83,48 +83,7 @@ public final class Recorder1710 {
             failed = true;
             return;
         }
-        // The HUD leaves it out: counted by the line that gave it up (logged now and then by `hudReport`).
-        int line = new Throwable().getStackTrace()[1].getLineNumber();
-        hudDropped.merge(line, 1, Integer::sum);
-    }
-
-    private static final Map<Integer, Integer> hudDropped = new java.util.TreeMap<>();
-    private static int hudReports;
-
-    /** What the HUD drew and left out, logged for the first frames and then every 300th (for finding what a mod's HUD needs). */
-    static void hudReport(String drawn) {
-        int n = hudReports++;
-        if (n >= 5 && n % 300 != 0) {
-            hudDropped.clear();
-            return;
-        }
-        int quads = 0, texts = 0, images = 0;
-        for (int i = drawn.indexOf("\"op\":\""); i >= 0; i = drawn.indexOf("\"op\":\"", i + 6)) {
-            if (drawn.startsWith("\"op\":\"text", i)) texts++;
-            else if (drawn.startsWith("\"op\":\"image", i)) images++;
-            else quads++;
-        }
-        if (images > 0) {
-            // The first images' names and sizes (what the HUD draws from).
-            StringBuilder names = new StringBuilder();
-            int shown = 0;
-            for (int i = drawn.indexOf("\"op\":\"image\""); i >= 0 && shown < 8; i = drawn.indexOf("\"op\":\"image\"", i + 6), shown++) {
-                int rgba = drawn.indexOf(",\"rgba\"", i);
-                names.append(drawn, i + 6, rgba < 0 ? Math.min(drawn.length(), i + 120) : rgba).append(' ');
-            }
-            System.err.println("[horizon] hud images: " + names);
-        }
-        if (n < 3) {
-            // The shapes themselves (not texts or images): where, what colour, which texture part.
-            StringBuilder shapes = new StringBuilder();
-            for (String op : ops) {
-                if (op.startsWith("{\"op\":\"text") || op.startsWith("{\"op\":\"image")) continue;
-                shapes.append(op.length() > 400 ? op.substring(0, 400) : op).append('\n');
-            }
-            System.err.println("[horizon] hud shapes:\n" + shapes);
-        }
-        System.err.println("[horizon] hud frame: " + quads + " shapes, " + texts + " texts, " + images + " images, left out (Recorder1710 line:count) " + hudDropped);
-        hudDropped.clear();
+        // The HUD simply leaves that drawing out.
     }
 
     /** Exchanges the recording state of the screen with the HUD's (what each has sent of textures is its own). */
@@ -161,7 +120,6 @@ public final class Recorder1710 {
             hudPending.putAll(images);
             images.clear();
         }
-        hudReport((drawn == null ? "" : drawn) + shown);
         on = false;
         lenient = false;
         inHud = false;
