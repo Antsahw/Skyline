@@ -1586,6 +1586,86 @@ final class World1710 {
         return named.apply("field_76377_j");
     }
 
+    /** The client's copy of entity `id` (with what only the client keeps: LOTR's quest offer mark), or null. */
+    static Object clientEntity(int id) {
+        try {
+            Object mc = Content1710.named(type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+            Object level = mc == null ? null : Content1710.field(mc, "field_71441_e");
+            return level == null ? null : Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(level, id);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** The public `client...` fields of an entity's parts (its fields' objects of a mod's class: LOTR's `questInfo`). */
+    private static List<Object[]> clientParts(Object entity) {
+        List<Object[]> out = new ArrayList<>();
+        for (Class<?> c = entity.getClass(); c != null && !c.getName().startsWith("net.minecraft."); c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive() || f.getType().getName().startsWith("java.")) continue;
+                try {
+                    f.setAccessible(true);
+                    Object part = f.get(entity);
+                    if (part == null) continue;
+                    for (Field g : part.getClass().getFields()) {
+                        int m = g.getModifiers();
+                        if (g.getName().startsWith("client") && !java.lang.reflect.Modifier.isStatic(m) && !java.lang.reflect.Modifier.isFinal(m)) {
+                            out.add(new Object[] {f, g});
+                        }
+                    }
+                } catch (Throwable t) {
+                    // a field that can't be read
+                }
+            }
+        }
+        return out;
+    }
+
+    /** The client's state of entity `id` put on `target` (to be drawn as the client sees it); what to put back after. */
+    static List<Object[]> lendClientState(Object target, int id) {
+        List<Object[]> undo = new ArrayList<>();
+        Object client = clientEntity(id);
+        if (client == null || client.getClass() != target.getClass()) return undo;
+        for (Object[] p : clientParts(target)) {
+            try {
+                Field f = (Field) p[0], g = (Field) p[1];
+                Object to = f.get(target), from = f.get(client);
+                if (to == null || from == null || to.getClass() != from.getClass()) continue;
+                undo.add(new Object[] {g, to, g.get(to)});
+                g.set(to, g.get(from));
+            } catch (Throwable t) {
+                // left as it is
+            }
+        }
+        return undo;
+    }
+
+    static void putBack(List<Object[]> undo) {
+        for (Object[] u : undo) {
+            try {
+                ((Field) u[0]).set(u[1], u[2]);
+            } catch (Throwable t) {
+                // as it is
+            }
+        }
+    }
+
+    /** The client's state of entity `id` as text, for its look's key. */
+    private static String clientStateKey(int id) {
+        Object client = clientEntity(id);
+        if (client == null) return "";
+        StringBuilder key = new StringBuilder();
+        for (Object[] p : clientParts(client)) {
+            try {
+                Object part = ((Field) p[0]).get(client);
+                key.append(((Field) p[1]).getName()).append('=').append(((Field) p[1]).get(part)).append(' ');
+            } catch (Throwable t) {
+                // left out
+            }
+        }
+        return key.toString();
+    }
+
     /** Entity `id` in any of the server's worlds. */
     static Object entityById(int id) throws Exception {
         Object[] worlds = (Object[]) Content1710.field(server, "field_71305_c");
@@ -1658,6 +1738,9 @@ final class World1710 {
         for (String f : limbs) was.put(f, Content1710.field(target, f));
         List<java.util.LinkedHashMap<String, StringBuilder>> frames = new ArrayList<>();
         boolean any = false;
+        // Drawn as the client sees it (LOTR's quest offer mark over an NPC is the client's state).
+        Object targetId = Content1710.field(target, "field_145783_c");
+        List<Object[]> lent = targetId instanceof Number num ? lendClientState(target, num.intValue()) : List.of();
         try {
             for (int frame = 0; frame < (living ? 9 : 1); frame++) {
                 // Facing south: the renderers turn by 180 - yaw.
@@ -1703,6 +1786,7 @@ final class World1710 {
             }
         } finally {
             for (java.util.Map.Entry<String, Object> e : was.entrySet()) if (e.getValue() != null) setField(target, e.getKey(), e.getValue());
+            putBack(lent);
         }
         if (!any) return "";
         // One layer a texture ("texture|frame#frame...", layers joined by \u001e); a frame without a layer has its first.
@@ -1949,6 +2033,7 @@ final class World1710 {
             } catch (Throwable t) {
                 // its kind's look
             }
+            key.append('/').append(clientStateKey(id));
             Class<?> living = type("net.minecraft.entity.EntityLivingBase");
             if (living.isInstance(target)) {
                 Method slot = Content1710.named(living, "func_71124_b", int.class);
