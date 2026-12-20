@@ -1669,6 +1669,8 @@ final class World1710 {
     /** A texture from the mods' jars as `width,height,base64 of RGBA`, empty when there is none. */
     static String texture(String domain, String path) throws Exception {
         init();
+        // An atlas (a held item's icon, a block a mob carries): stitched in the client, read back from its GL texture.
+        if (path.startsWith("textures/atlas/")) return atlas(domain, path);
         try (java.io.InputStream in = Runtime1710.class.getClassLoader().getResourceAsStream("assets/" + domain + "/" + path)) {
             if (in == null) return "";
             java.awt.image.BufferedImage image = javax.imageio.ImageIO.read(in);
@@ -1685,6 +1687,84 @@ final class World1710 {
                 }
             return w + "," + h + "," + java.util.Base64.getEncoder().encodeToString(rgba);
         }
+    }
+
+    /** A texture the client made (an atlas) as `width,height,base64 of RGBA`, read back from GL; empty when there is none. */
+    private static String atlas(String domain, String path) throws Exception {
+        if (renderStalled) return "";
+        return (String) Gui1710.onRender(() -> {
+            Object mc = Content1710.named(type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+            Object textures = Content1710.call(Content1710.named(mc.getClass(), "func_110434_K"), mc);
+            Class<?> locationType = type("net.minecraft.util.ResourceLocation");
+            Object location = locationType.getConstructor(String.class, String.class).newInstance(domain, path);
+            Object texture = Content1710.call(Content1710.named(textures.getClass(), "func_110581_b", locationType), textures, location);
+            if (texture == null) return "";
+            int id = ((Number) Content1710.call(Content1710.named(texture.getClass(), "func_110552_b"), texture)).intValue();
+            Class<?> gl = org.lwjgl.opengl.GL11.class;
+            Method levelParameter = null, image = null;
+            for (Method m : gl.getMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if (m.getName().equals("glGetTexLevelParameteri") && p.length == 3 && p[2] == int.class && m.getReturnType() == int.class) levelParameter = m;
+                if (m.getName().equals("glGetTexImage") && p.length == 5 && p[4] == java.nio.ByteBuffer.class) image = m;
+            }
+            if (levelParameter == null || image == null) return "";
+            int was = org.lwjgl.opengl.GL11.glGetInteger(0x8069);
+            org.lwjgl.opengl.GL11.glBindTexture(0x0DE1, id);
+            try {
+                int w = (Integer) levelParameter.invoke(null, 0x0DE1, 0, 0x1000);
+                int h = (Integer) levelParameter.invoke(null, 0x0DE1, 0, 0x1001);
+                if (w <= 0 || h <= 0 || (long) w * h > 2048L * 2048L) return "";
+                java.nio.ByteBuffer pixels = java.nio.ByteBuffer.allocateDirect(w * h * 4).order(java.nio.ByteOrder.nativeOrder());
+                image.invoke(null, 0x0DE1, 0, 0x1908, 0x1401, pixels);
+                byte[] rgba = new byte[w * h * 4];
+                pixels.get(rgba);
+                return w + "," + h + "," + java.util.Base64.getEncoder().encodeToString(rgba);
+            } finally {
+                org.lwjgl.opengl.GL11.glBindTexture(0x0DE1, was);
+            }
+        });
+    }
+
+    /**
+     * What a mob looks like now, as a key: its renderer's texture (a hobbit's own skin of the several) and what it wears
+     * and holds. Two mobs of a kind with the same key look the same; a new key is a new model to read.
+     */
+    static String lookOf(int id) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object target = entityById(id);
+            if (target == null) return "";
+            StringBuilder key = new StringBuilder();
+            try {
+                Class<?> managerType = type("net.minecraft.client.renderer.entity.RenderManager");
+                Field instance = managerType.getDeclaredField("field_78727_a");
+                instance.setAccessible(true);
+                Object manager = instance.get(null);
+                Class<?> entity = type("net.minecraft.entity.Entity");
+                Object renderer = manager == null ? null : Content1710.bySignature(managerType, type("net.minecraft.client.renderer.entity.Render"), entity).invoke(manager, target);
+                Method textureOf = renderer == null ? null : Content1710.named(renderer.getClass(), "func_110775_a", entity);
+                Object location = textureOf == null ? null : textureOf.invoke(renderer, target);
+                if (location != null) key.append(Content1710.field(location, "field_110626_a")).append(':').append(Content1710.field(location, "field_110625_b"));
+            } catch (Throwable t) {
+                // its kind's look
+            }
+            Class<?> living = type("net.minecraft.entity.EntityLivingBase");
+            if (living.isInstance(target)) {
+                Method slot = Content1710.named(living, "func_71124_b", int.class);
+                Class<?> stack = type("net.minecraft.item.ItemStack");
+                Method itemOf = Content1710.bySignature(stack, type("net.minecraft.item.Item"));
+                Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+                Method itemName = Content1710.named(items.getClass(), "func_148750_c", Object.class);
+                for (int i = 0; i < 5; i++) {
+                    Object s = slot == null ? null : slot.invoke(target, i);
+                    key.append('/');
+                    if (s == null) continue;
+                    Object it = Content1710.call(itemOf, s);
+                    if (it != null) key.append(itemName.invoke(items, it)).append('@').append(Content1710.call(Content1710.named(stack, "func_77960_j"), s));
+                }
+            }
+            return key.toString();
+        });
     }
 
     /**

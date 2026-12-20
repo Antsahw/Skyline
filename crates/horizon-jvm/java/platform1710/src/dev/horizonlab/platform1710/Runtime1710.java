@@ -142,6 +142,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {Gui1710.capture()};
             case "model":
                 return new Object[] {World1710.model(i(args, 0))};
+            case "lookOf":
+                return new Object[] {World1710.lookOf(i(args, 0))};
             case "texture":
                 return new Object[] {World1710.texture(String.valueOf(args[0]), String.valueOf(args[1]))};
             case "drops":

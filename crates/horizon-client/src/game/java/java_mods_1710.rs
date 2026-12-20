@@ -62,6 +62,8 @@ static IMAGES: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
 /// The models by what the mob is called (none: its renderer or texture could not be read), and which stand-in wears which.
 static MODELS: std::sync::LazyLock<Mutex<HashMap<String, Option<Arc<MobModel>>>>> = std::sync::LazyLock::new(Default::default);
 static WEARING: std::sync::LazyLock<Mutex<HashMap<u32, Arc<MobModel>>>> = std::sync::LazyLock::new(Default::default);
+/// The look each stand-in's model was read for (`lookOf`: the mob's own skin, what it wears and holds).
+static LOOKS: std::sync::LazyLock<Mutex<HashMap<u32, String>>> = std::sync::LazyLock::new(Default::default);
 
 static PROXIES: std::sync::LazyLock<Mutex<HashMap<i32, u32>>> = std::sync::LazyLock::new(Default::default);
 /** The stand-ins of things that are not living (a banner, a portal): Horizon's mob id to the runtime's entity id. */
@@ -1249,13 +1251,25 @@ impl super::Game<'_> {
             };
             // A thing's look changes as it goes (a portal grows and turns): read again now and then.
             let refresh = !living && (self.world.game_time + i64::from(id)) % 40 == 0;
-            if (refresh || !WEARING.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&mine))
-                && let Some(model) = self.java1710_model(runtime, id, f[1], !living)
+            let wearing = WEARING.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&mine);
+            // A mob's look of its own (one hobbit's skin of the several, an orc's armour and weapon): asked when it comes
+            // and every 5 s after (it picks up a sword, puts on a helmet), and read again when it changed.
+            let look = (living && (!wearing || (self.world.game_time + i64::from(id)) % 100 == 0))
+                .then(|| runtime.call_with("lookOf", &[horizon_jvm_remote::wire::Value::I32(id)]).ok())
+                .flatten()
+                .filter(|k| !k.is_empty());
+            let changed = look.as_ref().is_some_and(|k| LOOKS.lock().unwrap_or_else(|e| e.into_inner()).get(&mine) != Some(k));
+            let cached_as = look.as_ref().map_or_else(|| f[1].to_string(), |k| format!("{}|{k}", f[1]));
+            if (refresh || !wearing || changed)
+                && let Some(model) = self.java1710_model(runtime, id, &cached_as, !living)
             {
                 if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mine) {
                     m.invisible = true;
                 }
                 WEARING.lock().unwrap_or_else(|e| e.into_inner()).insert(mine, model);
+                if let Some(k) = look {
+                    LOOKS.lock().unwrap_or_else(|e| e.into_inner()).insert(mine, k);
+                }
             }
             let mut hurt = false;
             if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mine) {
@@ -1387,6 +1401,7 @@ impl super::Game<'_> {
         }
         // Gone from the runtime: dead.
         WEARING.lock().unwrap_or_else(|e| e.into_inner()).retain(|mob, _| proxies.values().any(|p| p == mob));
+        LOOKS.lock().unwrap_or_else(|e| e.into_inner()).retain(|mob, _| proxies.values().any(|p| p == mob));
         let gone: Vec<i32> = proxies.keys().copied().filter(|k| !seen.contains(k)).collect();
         for id in gone {
             if let Some(mob) = proxies.remove(&id) {
@@ -1807,6 +1822,7 @@ impl super::Game<'_> {
                         self.remove_mob_now(mob, true);
                     }
                     WEARING.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                    LOOKS.lock().unwrap_or_else(|e| e.into_inner()).clear();
                 }
                 true
             }
