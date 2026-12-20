@@ -134,7 +134,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 56;
+const FORMAT: u32 = 57;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -752,6 +752,8 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 connect_model(kind, &textures, true)
             } else if let Some(list) = &partial {
                 let mut faces = serde_json::Map::new();
+                // A side's rows: those of the (first) box's height, from the texture's bottom (a bed's 9 of 16).
+                let bed_v = list.first().map_or((0.0, 16.0), |b| (16.0 - b[4] * 16.0, 16.0 - b[1] * 16.0));
                 for k in ["down", "up", "north", "south", "west", "east"] {
                     let mut face = json!({"texture": format!("#{k}")});
                     if tint.is_some() {
@@ -771,6 +773,28 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                         face["uv"] = json!(uv);
                         if turn != 0 {
                             face["rotation"] = json!(turn);
+                        }
+                    }
+                    // A bed's long sides: the leg of both halves' side textures (the foot's at the left, the head's at
+                    // the right) goes at the bed's outer ends, so each side's left is towards the foot end (1.7.10's
+                    // renderer mirrors them by direction). A side's left, seen from outside: north +x, south -x,
+                    // east +z, west -z; the foot end is the way opposite the bed's (south +z, west -x, north -z, east +x).
+                    if render == 14 && matches!(k, "north" | "south" | "east" | "west") {
+                        let foot_end = match meta_n & 3 {
+                            0 => "-z",
+                            1 => "+x",
+                            2 => "+z",
+                            _ => "-x",
+                        };
+                        let left = match k {
+                            "north" => "+x",
+                            "south" => "-x",
+                            "east" => "+z",
+                            _ => "-z",
+                        };
+                        let along = left.ends_with(foot_end.chars().last().unwrap_or(' '));
+                        if along && left != foot_end {
+                            face["uv"] = json!([16.0, bed_v.0, 0.0, bed_v.1]);
                         }
                     }
                     faces.insert(k.into(), face);
@@ -797,6 +821,22 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                         }
                     })
                     .collect();
+                // A bed's underside is 3 pixels up, over its legs (as 1.7.10 draws it), not at the ground.
+                let elements = if render == 14 {
+                    let mut elements = elements;
+                    let under = faces.get("down").cloned();
+                    for e in elements.iter_mut() {
+                        if let Some(f) = e["faces"].as_object_mut() {
+                            f.remove("down");
+                        }
+                    }
+                    if let Some(under) = under {
+                        elements.push(json!({"from": [0.0, 3.0, 0.0], "to": [16.0, 3.0, 16.0], "faces": {"down": under, "up": under}}));
+                    }
+                    elements
+                } else {
+                    elements
+                };
                 json!({"parent": "minecraft:block/block", "textures": textures, "elements": elements})
             } else if cross {
                 if crop {
@@ -1161,9 +1201,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             // 1.7.10's direction (0 south, 1 west, 2 north, 3 east) is the way from the foot to the head: this game's facing.
             for (dir, facing) in ["south", "west", "north", "east"].iter().enumerate() {
                 for (part, bit) in [("foot", 0), ("head", 8)] {
-                    // West is east turned round: its own sampled look has the sides' legs at the wrong ends (1.7.10's
-                    // renderer mirrors them by direction), a bed turned round has them right.
-                    let (from, turn) = if *facing == "west" { (3, 180) } else { (dir as i64, 0) };
+                    let (from, turn) = (dir as i64, 0);
                     if let Some(model) = path_of(from | bit) {
                         let (mns, mpath) = model.split_once(':').unwrap_or(("minecraft", &model));
                         let mut variant = json!({"model": format!("{mns}:block/{mpath}")});
@@ -1394,11 +1432,19 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             entries
         };
         let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
+        // A bed drops one item, from its foot (the head drops nothing, as in 1.7.10).
+        let condition = if path.ends_with("_native_bed") {
+            json!({"type": "minecraft:all_of", "terms": [
+                {"type": "minecraft:survives_explosion"},
+                {"type": "minecraft:block_state_property", "block": own, "properties": {"part": "foot"}}]})
+        } else {
+            json!({"type": "minecraft:survives_explosion"})
+        };
         m.write(
             &format!("data/{ns}/loot_table/blocks/{path}.json"),
             &json!({"type": "minecraft:block", "pools": [{
                 "rolls": 1,
-                "condition": {"type": "minecraft:survives_explosion"},
+                "condition": condition,
                 "entries": entries}]}),
         );
     }
