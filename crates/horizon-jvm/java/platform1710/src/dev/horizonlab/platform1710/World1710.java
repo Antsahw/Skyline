@@ -1403,6 +1403,19 @@ final class World1710 {
             } catch (Throwable t) {
                 // the vanilla three
             }
+            // A mod's player data shared under the viewer's ids (LOTR's): every id's file written, not only the first one's
+            // (its "changed" mark is cleared by the first, and the others' files would stay as they were).
+            try {
+                Class<?> levelData = type("lotr.common.LOTRLevelData");
+                Method saveData = levelData.getMethod("saveData", java.util.UUID.class);
+                java.util.Set<java.util.UUID> ids = new java.util.HashSet<>(viewerIds(java.util.UUID.nameUUIDFromBytes("horizon-viewer".getBytes())));
+                if (player != null) ids.add((java.util.UUID) Content1710.named(type("net.minecraft.entity.Entity"), "func_110124_au").invoke(player));
+                for (java.util.UUID id : ids) saveData.invoke(null, id);
+            } catch (ClassNotFoundException e) {
+                // no LOTR
+            } catch (Throwable t) {
+                System.err.println("[horizon] saving the shared player data: " + t);
+            }
             Class<?> progress = type("net.minecraft.util.IProgressUpdate");
             int saved = 0;
             for (Object w : worlds) {
@@ -2709,6 +2722,12 @@ final class World1710 {
             Object mc = Content1710.named(type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
             Object client = mc == null ? null : Content1710.field(mc, "field_71439_g");
             if (client != null) ids.add((java.util.UUID) uuid.invoke(client));
+            // The client session's id, before its player exists: shared before the viewer logs in, so what its client
+            // tells the server then (LOTR's ClientInfo: the faction it views) is already the bridge player's.
+            Object session = mc == null ? null : Content1710.call(Content1710.named(mc.getClass(), "func_110432_I"), mc);
+            Object profile = session == null ? null : Content1710.call(Content1710.named(session.getClass(), "func_148256_e"), session);
+            Object sessionId = profile == null ? null : profile.getClass().getMethod("getId").invoke(profile);
+            ids.add(sessionId instanceof java.util.UUID u ? u : new java.util.UUID(0L, 0L));
         } catch (Throwable t) {
             // the one it logged in with
         }
@@ -2748,7 +2767,7 @@ final class World1710 {
                 Object net = Content1710.field(found, "field_71135_a");
                 if (net != null) {
                     Content1710.named(net.getClass(), "func_147364_a", double.class, double.class, double.class, float.class, float.class).invoke(net,
-                            f(player, "field_70165_t"), f(player, "field_70163_u"), f(player, "field_70161_v"), f(player, "field_70177_z"), f(player, "field_70125_A"));
+                            f(player, "field_70165_t"), f(player, "field_70163_u"), f(player, "field_70161_v"), (float) f(player, "field_70177_z"), (float) f(player, "field_70125_A"));
                 }
                 return;
             }

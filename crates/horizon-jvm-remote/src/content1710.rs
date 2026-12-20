@@ -134,7 +134,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 55;
+const FORMAT: u32 = 56;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -1161,9 +1161,16 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             // 1.7.10's direction (0 south, 1 west, 2 north, 3 east) is the way from the foot to the head: this game's facing.
             for (dir, facing) in ["south", "west", "north", "east"].iter().enumerate() {
                 for (part, bit) in [("foot", 0), ("head", 8)] {
-                    if let Some(model) = path_of(dir as i64 | bit) {
+                    // West is east turned round: its own sampled look has the sides' legs at the wrong ends (1.7.10's
+                    // renderer mirrors them by direction), a bed turned round has them right.
+                    let (from, turn) = if *facing == "west" { (3, 180) } else { (dir as i64, 0) };
+                    if let Some(model) = path_of(from | bit) {
                         let (mns, mpath) = model.split_once(':').unwrap_or(("minecraft", &model));
-                        states.insert(format!("facing={facing},part={part}"), json!({"model": format!("{mns}:block/{mpath}")}));
+                        let mut variant = json!({"model": format!("{mns}:block/{mpath}")});
+                        if turn != 0 {
+                            variant["y"] = json!(turn);
+                        }
+                        states.insert(format!("facing={facing},part={part}"), variant);
                     }
                 }
             }
