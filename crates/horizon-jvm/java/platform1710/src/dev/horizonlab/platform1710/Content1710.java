@@ -320,6 +320,11 @@ final class Content1710 {
                 if (!gateTag.isEmpty()) out.append(",\"gate\":").append(gateTag);
                 if (parts.length > 1) out.append(",\"boxes\":").append(parts[1]);
                 if (name != null) out.append(",\"name\":").append(Runtime1710.quote(name));
+                // Its item with an icon of its own (LOTR's reeds: a bundle, not the stalk the block draws).
+                if (asItem != null) {
+                    String own = iconName(iconName, call(itemIcon, asItem, meta));
+                    if (own != null && !parts[0].contains(Runtime1710.quote(own))) out.append(",\"itemIcon\":").append(Runtime1710.quote(own));
+                }
                 // What breaking it drops: Block.func_149650_a (the item), func_149692_a (its damage), func_149745_a (the count).
                 try {
                     Object dropped = named(block, "func_149650_a", int.class, java.util.Random.class, int.class).invoke(b, meta, new java.util.Random(1), 0);

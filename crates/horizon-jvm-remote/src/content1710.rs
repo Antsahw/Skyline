@@ -134,7 +134,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 54;
+const FORMAT: u32 = 55;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -930,8 +930,15 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             if let Some(colour) = block["itemColor"].as_i64().or(default_colour).filter(|_| tint.is_some() && connect.is_none() && partial.is_none() && !torch) {
                 item_model["tints"] = json!([{"type": "minecraft:constant", "value": colour & 0xffffff}]);
             }
+            // Its item's icon of its own (not the block's look): a flat item.
+            let own_icon = meta["itemIcon"].as_str().map(icon);
+            if let Some((ins, ipath)) = &own_icon {
+                let reference = m.texture(&mut jars, ins, ipath, "item", &mut built);
+                m.write(&format!("assets/{ns}/models/item/{path}.json"), &json!({"parent": "minecraft:item/generated", "textures": {"layer0": reference}}));
+                item_model = json!({"type": "minecraft:model", "model": format!("{ns}:item/{path}")});
+            }
             m.write(&format!("assets/{ns}/items/{path}.json"), &json!({"model": item_model}));
-            if cross || torch {
+            if (cross || torch) && own_icon.is_none() {
                 m.write(
                     &format!("assets/{ns}/models/item/{path}.json"),
                     &json!({"parent": "minecraft:item/generated", "textures": {"layer0": textures["north"]}}),
