@@ -130,7 +130,7 @@ impl Game<'_> {
         // a mod's tick ran the use out: finished now, or frozen until let go
         // for an item used on release (CrossbowItem.useOnRelease).
         if !going_on {
-            if &*stack.item != "minecraft:crossbow" {
+            if horizon_items::mod_bows::kind(&stack.item) != "minecraft:crossbow" {
                 self.complete_using_item(slot, &stack, &info);
             }
             return;
@@ -149,7 +149,7 @@ impl Game<'_> {
             self.using = Some((slot, ticks + 1));
             return;
         }
-        if &*stack.item == "minecraft:crossbow" {
+        if horizon_items::mod_bows::kind(&stack.item) == "minecraft:crossbow" {
             self.tick_crossbow(slot, ticks, &stack);
             return;
         }

@@ -852,7 +852,7 @@ impl Game<'_> {
                 Some(s) if &*s.item == "minecraft:trident" => {
                     TriggerFeel::Draw(ticks as f32 / 10.0)
                 }
-                Some(s) if &*s.item == "minecraft:crossbow" => {
+                Some(s) if horizon_items::mod_bows::kind(&s.item) == "minecraft:crossbow" => {
                     TriggerFeel::Draw(ticks as f32 / Self::charge_ticks(s).max(1) as f32)
                 }
                 Some(s) if self.blocks_attacks(s).is_some() => TriggerFeel::Brace,
@@ -881,7 +881,7 @@ impl Game<'_> {
             .and_then(|id| self.mobs.iter().find(|m| m.id == id));
         let mount = mount.map_or("", |m| m.kind.id.as_str());
         let feel = |stack: Option<&horizon_client::items::ItemStack>| match stack
-            .map(|s| (s, &*s.item))
+            .map(|s| (s, horizon_items::mod_bows::kind(&s.item)))
         {
             Some((s, "minecraft:crossbow")) if s.data().is_some_and(|d| !d.charged.is_empty()) => {
                 TriggerFeel::Click

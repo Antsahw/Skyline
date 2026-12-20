@@ -164,6 +164,8 @@ impl Game<'_> {
         let info = self.items().get(&stack.item);
         !stack.item.starts_with("minecraft:")
             && info.is_some()
+            // A mod's bow or crossbow is the game's: drawn only with ammunition, fired on release.
+            && horizon_items::mod_bows::get(&stack.item).is_none()
             && self.consumable(stack).is_none()
             && !self.stack_carries_blocks_attacks(stack, info)
             && !stack.carries_component(info, "minecraft:kinetic_weapon")

@@ -105,8 +105,20 @@ final class Content1710 {
             }
             // A bow (LOTR's mallorn bow): its draw time, arrow damage factor and the icons it is drawn with.
             Class<?> bowType = type("net.minecraft.item.ItemBow");
+            // Ammunition of a mod's (LOTR's crossbow bolts, its poisoned arrows): what its bows or crossbows load.
+            if (kind == null && !bowType.isInstance(it)) {
+                String simple = it.getClass().getSimpleName();
+                if (simple.contains("Bolt")) {
+                    out.append(",\"ammo\":\"bolt\"");
+                    return;
+                }
+                if (simple.contains("Arrow")) {
+                    out.append(",\"ammo\":\"arrow\"");
+                    return;
+                }
+            }
             if (kind == null && bowType.isInstance(it)) {
-                kind = "bow";
+                kind = it.getClass().getSimpleName().contains("Crossbow") ? "crossbow" : "bow";
                 int draw = 20;
                 double damage = 1.0;
                 List<String> pulls = new ArrayList<>();

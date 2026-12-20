@@ -958,7 +958,7 @@ impl Game<'_> {
 /// on them): a right-click on a mod's entity with one also uses it (a bow drawn at a mod mob).
 pub(super) fn used_past_entities(item: &str) -> bool {
     matches!(
-        item,
+        horizon_items::mod_bows::kind(item),
         "minecraft:bow"
             | "minecraft:crossbow"
             | "minecraft:trident"

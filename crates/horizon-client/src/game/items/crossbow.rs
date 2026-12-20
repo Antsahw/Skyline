@@ -39,16 +39,15 @@ pub(super) fn projectile_slot(
     inventory: &[Option<ItemStack>],
     items: &Items,
 ) -> Option<usize> {
-    let held =
-        |s: &ItemStack| is_arrow(items, s) || weapon == CROSSBOW && &*s.item == FIREWORK_ROCKET;
+    // A mod's crossbow loads only the mod's bolts (`mod_bows::loads`); anything else arrows.
+    let ammo = |s: &ItemStack| {
+        horizon_items::mod_bows::loads(weapon, &s.item).unwrap_or_else(|| is_arrow(items, s))
+    };
+    let held = |s: &ItemStack| ammo(s) || weapon == CROSSBOW && &*s.item == FIREWORK_ROCKET;
     hands
         .into_iter()
         .find_map(|(slot, s)| s.is_some_and(held).then_some(slot))
-        .or_else(|| {
-            inventory
-                .iter()
-                .position(|s| s.as_ref().is_some_and(|s| is_arrow(items, s)))
-        })
+        .or_else(|| inventory.iter().position(|s| s.as_ref().is_some_and(ammo)))
 }
 
 /// `CrossbowItem.onUseTick`'s loading sounds for a charge now at `charge`
@@ -231,7 +230,7 @@ impl Game<'_> {
     }
     /// `CrossbowItem.use`: shoot when charged, else start charging.
     pub(super) fn use_crossbow(&mut self, stack: &ItemStack) -> bool {
-        if &*stack.item != CROSSBOW {
+        if horizon_items::mod_bows::kind(&stack.item) != CROSSBOW {
             return false;
         }
         // Use is not re-triggered while the crossbow is still held charging.
@@ -365,7 +364,7 @@ impl Game<'_> {
                         .then_some(("minecraft:glowing", 200))
                 });
                 let kind = ProjectileKind::Arrow {
-                    base_damage: 2.0,
+                    base_damage: 2.0 * f64::from(horizon_items::mod_bows::damage(&weapon.item)),
                     critical: true,
                     effect,
                 };

@@ -382,7 +382,11 @@ fn make_content(_base: &Path) -> Vec<PathBuf> {
             // Their bows are the game's own bows to its bow code, each with its draw time and arrow damage.
             if let Some(m) = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                 for (id, (draw, damage)) in &m.bows {
-                    horizon_items::mod_bows::register(id, horizon_items::mod_bows::Bow { draw_ticks: *draw as f32, damage: *damage as f32 });
+                    let crossbow = m.crossbows.contains(id);
+                    horizon_items::mod_bows::register(id, horizon_items::mod_bows::Bow { draw_ticks: *draw as f32, damage: *damage as f32, crossbow });
+                }
+                for bolt in &m.bolts {
+                    horizon_items::mod_bows::register_bolt(bolt);
                 }
             }
             // The blocks the biome colours (leaves, grass, flowers), for the mesher.

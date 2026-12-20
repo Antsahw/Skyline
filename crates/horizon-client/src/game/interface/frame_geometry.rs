@@ -391,7 +391,7 @@ impl Game<'_> {
                 },
                 Some(ItemUseState::Other(UseAnimation::Bow)) => ItemPose::Bow { ticks_used },
                 Some(ItemUseState::Other(UseAnimation::Crossbow)) | None
-                    if &*stack.item == "minecraft:crossbow"
+                    if horizon_items::mod_bows::kind(&stack.item) == "minecraft:crossbow"
                         || state.map(ItemUseState::animation) == Some(UseAnimation::Crossbow) =>
                 {
                     let charged = stack.data().is_some_and(|d| !d.charged.is_empty());

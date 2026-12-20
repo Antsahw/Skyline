@@ -55,6 +55,12 @@ pub struct Built {
     pub tops: std::collections::BTreeMap<String, String>,
     /// A bow's item to its draw ticks and arrow damage factor.
     pub bows: std::collections::BTreeMap<String, (f64, f64)>,
+    /// The bows of `bows` that are crossbows.
+    pub crossbows: BTreeSet<String>,
+    /// The mods' crossbow bolts (what their crossbows load).
+    pub bolts: BTreeSet<String>,
+    /// The mods' arrows by namespace (put in `#minecraft:arrows`: bows shoot them).
+    pub arrows: BTreeMap<String, Vec<String>>,
 }
 
 /// What a running game needs of a build to map blocks between Horizon's names and 1.7.10's.
@@ -87,6 +93,10 @@ pub struct Mapping {
     pub tops: std::collections::HashMap<String, String>,
     /// A bow's item to its draw ticks and arrow damage factor.
     pub bows: std::collections::HashMap<String, (f64, f64)>,
+    /// The bows that are crossbows.
+    pub crossbows: std::collections::HashSet<String>,
+    /// The mods' crossbow bolts.
+    pub bolts: std::collections::HashSet<String>,
 }
 
 impl Mapping {
@@ -141,12 +151,16 @@ impl Mapping {
                     .collect()
             })
             .unwrap_or_default();
-        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids, tiled, doors, beds, waters, tops, bows })
+        let set = |key: &str| -> std::collections::HashSet<String> {
+            v[key].as_array().into_iter().flatten().filter_map(|e| e.as_str().map(str::to_string)).collect()
+        };
+        let (crossbows, bolts) = (set("crossbows"), set("bolts"));
+        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids, tiled, doors, beds, waters, tops, bows, crossbows, bolts })
     }
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 60;
+const FORMAT: u32 = 61;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -255,7 +269,7 @@ pub fn make(
                 }
             }
         }
-        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids, "tiled": built.tiled, "doors": built.doors, "beds": built.beds, "waters": built.waters, "tops": built.tops, "bows": built.bows});
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids, "tiled": built.tiled, "doors": built.doors, "beds": built.beds, "waters": built.waters, "tops": built.tops, "bows": built.bows, "crossbows": built.crossbows, "bolts": built.bolts});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)
@@ -1322,12 +1336,18 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             let mut template = "minecraft:stick".to_string();
             // A bow: the game's own bow (drawn, fired, held as one), its draw time and damage the mod's, drawn with its
             // own pulling icons as the draw goes on.
-            if item["gear"]["kind"].as_str() == Some("bow") {
+            // A crossbow (LOTR's): the game's crossbow, charged with the mod's bolts, shown with its own textures.
+            let crossbow = item["gear"]["kind"].as_str() == Some("crossbow");
+            if crossbow || item["gear"]["kind"].as_str() == Some("bow") {
                 let gear = &item["gear"];
-                template = "minecraft:bow".to_string();
+                template = if crossbow { "minecraft:crossbow" } else { "minecraft:bow" }.to_string();
+                let held = if crossbow { "minecraft:item/crossbow" } else { "minecraft:item/bow" };
                 let draw = gear["draw"].as_f64().filter(|d| *d > 0.0).unwrap_or(20.0);
                 built.bows.insert(format!("{ns}:{path}"), (draw, gear["damage"].as_f64().unwrap_or(1.0)));
-                m.write(&format!("assets/{ns}/models/item/{path}.json"), &json!({"parent": "minecraft:item/bow", "textures": {"layer0": reference}}));
+                if crossbow {
+                    built.crossbows.insert(format!("{ns}:{path}"));
+                }
+                m.write(&format!("assets/{ns}/models/item/{path}.json"), &json!({"parent": held, "textures": {"layer0": reference}}));
                 // Its own draw textures from the jar (`large/<icon>_pull_N`, else `<icon>_pull_N`), each with the arrow on the
                 // string: the mod's renderer draws that apart in 1.7.10 (not run here), so the vanilla arrow is painted
                 // where vanilla's bow has it at that stage.
@@ -1342,22 +1362,32 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                     else {
                         break;
                     };
-                    let with_arrow = nocked_arrow(&bytes, i).unwrap_or(bytes);
+                    // A crossbow's own textures already show its bolt; a bow's get the arrow.
+                    let with_arrow = if crossbow { bytes } else { nocked_arrow(&bytes, i).unwrap_or(bytes) };
                     let name = format!("{path}_pulling_{i}");
                     m.files.insert(format!("assets/{ns}/textures/item/{name}.png"), with_arrow);
-                    m.write(&format!("assets/{ns}/models/item/{name}.json"), &json!({"parent": "minecraft:item/bow", "textures": {"layer0": format!("{ns}:item/{name}")}}));
+                    m.write(&format!("assets/{ns}/models/item/{name}.json"), &json!({"parent": held, "textures": {"layer0": format!("{ns}:item/{name}")}}));
                     drawn.push(format!("{ns}:item/{name}"));
                 }
                 let pulls: Vec<String> = if !drawn.is_empty() { drawn } else { gear["pulls"].as_array().into_iter().flatten().filter_map(Value::as_str).take(3).enumerate().map(|(i, p)| {
                     let (pns, ppath) = icon(p);
                     let texture = m.texture(&mut jars, &pns, &ppath, "item", &mut built);
                     let model = format!("{path}_pulling_{i}");
-                    m.write(&format!("assets/{ns}/models/item/{model}.json"), &json!({"parent": "minecraft:item/bow", "textures": {"layer0": texture}}));
+                    m.write(&format!("assets/{ns}/models/item/{model}.json"), &json!({"parent": held, "textures": {"layer0": texture}}));
                     format!("{ns}:item/{model}")
                 }).collect() };
                 let still = json!({"type": "minecraft:model", "model": format!("{ns}:item/{path}")});
                 let item_model = if pulls.is_empty() {
                     still
+                } else if crossbow {
+                    // Charging: its stages by the pull; loaded: its last stage; else its still look.
+                    let one = |m: &String| json!({"type": "minecraft:model", "model": m});
+                    let entries: Vec<Value> = pulls.iter().enumerate().skip(1).map(|(i, m)| json!({"threshold": if i == 1 { 0.58 } else { 1.0 }, "model": one(m)})).collect();
+                    json!({"type": "minecraft:condition", "property": "minecraft:using_item",
+                        "on_false": {"type": "minecraft:select", "property": "minecraft:charge_type",
+                            "cases": [{"when": ["arrow", "rocket"], "model": one(pulls.last().expect("not empty"))}], "fallback": still},
+                        "on_true": {"type": "minecraft:range_dispatch", "property": "minecraft:crossbow/pull",
+                            "fallback": one(&pulls[0]), "entries": entries}})
                 } else {
                     let one = |m: &String| json!({"type": "minecraft:model", "model": m});
                     let entries: Vec<Value> = pulls.iter().enumerate().skip(1).map(|(i, m)| json!({"threshold": if i == 1 { 0.65 } else { 0.9 }, "model": one(m)})).collect();
@@ -1472,11 +1502,23 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             m.names.insert(format!("item.{ns}.{path}"), shown.unwrap_or_else(|| title(&path)));
             ids.insert((id.to_string(), meta_n), format!("{ns}:{path}"));
             built.item_ids.insert(format!("{id}|{meta_n}"), format!("{ns}:{path}"));
+            match item["ammo"].as_str() {
+                Some("bolt") => {
+                    built.bolts.insert(format!("{ns}:{path}"));
+                }
+                Some("arrow") => built.arrows.entry(ns.clone()).or_default().push(format!("{ns}:{path}")),
+                _ => {}
+            }
             if let Some(tab) = item["tab"].as_str() {
                 tabs.entry((ns.clone(), tab.to_string())).or_default().push(format!("{ns}:{path}"));
             }
             built.items += 1;
         }
+    }
+    // The mods' arrows are arrows: bows (theirs and the game's) shoot them.
+    for (ns, arrows) in std::mem::take(&mut built.arrows) {
+        let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
+        m.write("data/minecraft/tags/item/arrows.json", &json!({"replace": false, "values": arrows}));
     }
     // The blocks' loot tables: what 1.7.10's block says it drops (an item of the mod's, a vanilla item, nothing), else itself.
     for (ns, path, drop) in pending_loot {
