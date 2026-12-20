@@ -146,7 +146,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 59;
+const FORMAT: u32 = 60;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -199,6 +199,7 @@ pub fn make(
     let (mut runtime, _report) = crate::forge1710::start(config)?;
     let made = runtime.call("content").and_then(|content| {
         let _ = std::fs::remove_dir_all(cache);
+        *VANILLA_JAR.lock().unwrap_or_else(|e| e.into_inner()) = Some(config.install.join("versions").join("1.7.10.jar"));
         let built = build(&content, &config.mods, &cache.join("mods"))?;
         log(format!(
             "1.7.10 mods: {} block(s), {} item(s), {} recipe(s) of theirs; {} block(s) without a cube shape, {} texture(s) missing",
@@ -1327,13 +1328,33 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 let draw = gear["draw"].as_f64().filter(|d| *d > 0.0).unwrap_or(20.0);
                 built.bows.insert(format!("{ns}:{path}"), (draw, gear["damage"].as_f64().unwrap_or(1.0)));
                 m.write(&format!("assets/{ns}/models/item/{path}.json"), &json!({"parent": "minecraft:item/bow", "textures": {"layer0": reference}}));
-                let pulls: Vec<String> = gear["pulls"].as_array().into_iter().flatten().filter_map(Value::as_str).take(3).enumerate().map(|(i, p)| {
+                // Its own draw textures from the jar (`large/<icon>_pull_N`, else `<icon>_pull_N`), each with the arrow on the
+                // string: the mod's renderer draws that apart in 1.7.10 (not run here), so the vanilla arrow is painted
+                // where vanilla's bow has it at that stage.
+                let still_icon = meta["icon"].as_str().unwrap_or_default().to_string();
+                let (sns, spath) = still_icon.split_once(':').unwrap_or(("minecraft", &still_icon));
+                let (sns, spath) = (sns.to_string(), spath.to_string());
+                let mut drawn: Vec<String> = Vec::new();
+                for i in 0..3 {
+                    let Some(bytes) = jars
+                        .read(&format!("assets/{sns}/textures/items/large/{spath}_pull_{i}.png"))
+                        .or_else(|| jars.read(&format!("assets/{sns}/textures/items/{spath}_pull_{i}.png")))
+                    else {
+                        break;
+                    };
+                    let with_arrow = nocked_arrow(&bytes, i).unwrap_or(bytes);
+                    let name = format!("{path}_pulling_{i}");
+                    m.files.insert(format!("assets/{ns}/textures/item/{name}.png"), with_arrow);
+                    m.write(&format!("assets/{ns}/models/item/{name}.json"), &json!({"parent": "minecraft:item/bow", "textures": {"layer0": format!("{ns}:item/{name}")}}));
+                    drawn.push(format!("{ns}:item/{name}"));
+                }
+                let pulls: Vec<String> = if !drawn.is_empty() { drawn } else { gear["pulls"].as_array().into_iter().flatten().filter_map(Value::as_str).take(3).enumerate().map(|(i, p)| {
                     let (pns, ppath) = icon(p);
                     let texture = m.texture(&mut jars, &pns, &ppath, "item", &mut built);
                     let model = format!("{path}_pulling_{i}");
                     m.write(&format!("assets/{ns}/models/item/{model}.json"), &json!({"parent": "minecraft:item/bow", "textures": {"layer0": texture}}));
                     format!("{ns}:item/{model}")
-                }).collect();
+                }).collect() };
                 let still = json!({"type": "minecraft:model", "model": format!("{ns}:item/{path}")});
                 let item_model = if pulls.is_empty() {
                     still
@@ -2118,6 +2139,97 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
         let take = chunk.len().saturating_sub(1);
         out.extend_from_slice(&n.to_be_bytes()[1..1 + take]);
     }
+    Some(out)
+}
+
+/// The 1.7.10 game's own jar (its vanilla textures), set before a build.
+static VANILLA_JAR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// The vanilla arrow (16x16 RGBA) and where vanilla's bow has it at each of its three draw stages (its offset).
+fn vanilla_arrow() -> Option<(Vec<u8>, [(i32, i32); 3])> {
+    static MADE: std::sync::OnceLock<Option<(Vec<u8>, [(i32, i32); 3])>> = std::sync::OnceLock::new();
+    MADE.get_or_init(|| {
+        let path = VANILLA_JAR.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+        let mut read = |name: &str| -> Option<(usize, usize, Vec<u8>)> {
+            let mut bytes = Vec::new();
+            zip.by_name(&format!("assets/minecraft/textures/items/{name}.png")).ok()?.read_to_end(&mut bytes).ok()?;
+            decode_rgba(&bytes)
+        };
+        let (aw, ah, arrow) = read("arrow")?;
+        if aw != 16 || ah != 16 {
+            return None;
+        }
+        let shown: usize = arrow.chunks(4).filter(|p| p[3] > 0).count();
+        let mut offsets = [(0, 0); 3];
+        for (stage, offset) in offsets.iter_mut().enumerate() {
+            let (bw, bh, bow) = read(&format!("bow_pulling_{stage}"))?;
+            if bw != 16 || bh != 16 {
+                return None;
+            }
+            // The offset at which most of the arrow's pixels are the bow's (same colour, near enough).
+            let mut best = (0usize, (0, 0));
+            for dy in -8..=8i32 {
+                for dx in -8..=8i32 {
+                    let mut same = 0;
+                    for y in 0..16i32 {
+                        for x in 0..16i32 {
+                            let a = ((y * 16 + x) * 4) as usize;
+                            let (tx, ty) = (x + dx, y + dy);
+                            if arrow[a + 3] == 0 || !(0..16).contains(&tx) || !(0..16).contains(&ty) {
+                                continue;
+                            }
+                            let b = ((ty * 16 + tx) * 4) as usize;
+                            if bow[b + 3] > 0 && (0..3).all(|c| (i32::from(arrow[a + c]) - i32::from(bow[b + c])).abs() <= 12) {
+                                same += 1;
+                            }
+                        }
+                    }
+                    if same > best.0 {
+                        best = (same, (dx, dy));
+                    }
+                }
+            }
+            if best.0 * 2 < shown {
+                return None;
+            }
+            *offset = best.1;
+        }
+        Some((arrow, offsets))
+    })
+    .clone()
+}
+
+/// A bow's draw texture (`stage` 0..2) with the vanilla arrow painted on where vanilla's bow has it (scaled to the
+/// texture's size: LOTR's large bows are 32 pixels).
+fn nocked_arrow(bow: &[u8], stage: usize) -> Option<Vec<u8>> {
+    let (w, h, mut base) = decode_rgba(bow)?;
+    if w != h || w % 16 != 0 {
+        return None;
+    }
+    let (arrow, offsets) = vanilla_arrow()?;
+    let scale = w / 16;
+    let (dx, dy) = *offsets.get(stage)?;
+    for y in 0..16i32 {
+        for x in 0..16i32 {
+            let a = ((y * 16 + x) * 4) as usize;
+            let (tx, ty) = (x + dx, y + dy);
+            if arrow[a + 3] == 0 || !(0..16).contains(&tx) || !(0..16).contains(&ty) {
+                continue;
+            }
+            for sy in 0..scale {
+                for sx in 0..scale {
+                    let i = ((ty as usize * scale + sy) * w + tx as usize * scale + sx) * 4;
+                    base[i..i + 4].copy_from_slice(&arrow[a..a + 4]);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, w as u32, h as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header().ok()?.write_image_data(&base).ok()?;
     Some(out)
 }
 
