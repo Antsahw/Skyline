@@ -195,7 +195,10 @@ final class Runtime1710 implements RemoteRuntime {
             case "attack":
                 return new Object[] {World1710.attack(i(args, 0))};
             case "break":
+            case "breakBlock":
                 return new Object[] {World1710.breakBlock(i(args, 0), i(args, 1), i(args, 2))};
+            case "blockDrops":
+                return new Object[] {World1710.blockDrops(i(args, 0), i(args, 1), i(args, 2), String.valueOf(args[3]), i(args, 4))};
             default:
                 throw new IllegalArgumentException("no " + method + " in the 1.7.10 runtime yet");
         }

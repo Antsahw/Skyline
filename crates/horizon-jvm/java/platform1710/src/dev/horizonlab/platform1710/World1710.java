@@ -963,6 +963,38 @@ final class World1710 {
         });
     }
 
+    /**
+     * What breaking the block at x, y, z gives now (`Block.getDrops` with `fortune`, rolled by the world's random: a leaf's
+     * sapling, a crop's seeds by its age), "name,meta,count;..."; the block stays (Horizon removes it, then tells the runtime).
+     * "-" when the block there is not `name` (another dimension's, or not in step): Horizon's own loot table decides then.
+     */
+    static String blockDrops(int x, int y, int z, String name, int fortune) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object block = getBlock.invoke(here(), x, y, z);
+            if (!name.equals(String.valueOf(nameOf.invoke(blockRegistry, block)))) return "-";
+            int meta = (Integer) getMeta.invoke(here(), x, y, z);
+            Class<?> w = type("net.minecraft.world.World");
+            Method drops = Content1710.named(block.getClass(), "getDrops", w, int.class, int.class, int.class, int.class, int.class);
+            if (drops == null) return "-";
+            List<?> list = (List<?>) drops.invoke(block, here(), x, y, z, meta, fortune);
+            Class<?> stack = type("net.minecraft.item.ItemStack");
+            Class<?> item = type("net.minecraft.item.Item");
+            Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+            Method itemName = Content1710.named(items.getClass(), "func_148750_c", Object.class);
+            StringBuilder out = new StringBuilder();
+            for (Object s : list) {
+                if (s == null) continue;
+                Object it = Content1710.call(Content1710.bySignature(stack, item), s);
+                if (it == null) continue;
+                Object damage = Content1710.call(Content1710.named(stack, "func_77960_j"), s);
+                out.append(itemName.invoke(items, it)).append(',').append(damage).append(',')
+                        .append(Content1710.field(s, "field_77994_a")).append(';');
+            }
+            return out.toString();
+        });
+    }
+
     // ---- Containers: what a block's right click opens, as slots (phase 5, without pixels first).
 
     private static Object container() throws Exception {

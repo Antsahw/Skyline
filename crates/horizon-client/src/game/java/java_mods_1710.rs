@@ -2530,6 +2530,54 @@ fn runtime_item(id: &str) -> Option<(String, i32)> {
 }
 
 /// The 1.7.10 stack back as a Horizon stack.
+/// A mod block's drops as the 1.7.10 game rolls them now (`Block.getDrops`, with the tool's fortune): random drops (a
+/// leaf's sapling or fruit, a crop's seeds by its age) come out as in 1.7.10, which a loot table sampled once at export
+/// can't do. `None` (Horizon's loot table decides): not one of the runtime's mod blocks, one with a drops path of its own
+/// (`tiled`), a silk touch tool, or the runtime busy or not in step there.
+pub(crate) fn block_drops(
+    state: BlockStateId,
+    pos: [i32; 3],
+    tool: Option<&horizon_items::items::ItemStack>,
+) -> Option<Vec<horizon_items::items::ItemStack>> {
+    use horizon_jvm_remote::wire::Value::{I32, Str};
+    if tool.is_some_and(|t| t.enchantment_level("minecraft:silk_touch") > 0) {
+        return None;
+    }
+    let (name, _) = LINK.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.to_runtime.get(&state).cloned()?;
+    if name.starts_with("minecraft:")
+        || MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.tiled.contains(&name))
+    {
+        return None;
+    }
+    let fortune = tool.map_or(0, |t| t.enchantment_level("minecraft:fortune")) as i32;
+    // Never a long wait: the turn may hold it on this very thread (a block it set broke another).
+    let mut guard = None;
+    for _ in 0..4 {
+        if let Ok(g) = RUNTIME.try_lock() {
+            guard = Some(g);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let mut guard = guard?;
+    let runtime = guard.as_mut()?;
+    let list = runtime
+        .call_with("blockDrops", &[I32(pos[0]), I32(pos[1]), I32(pos[2]), Str(name), I32(fortune)])
+        .ok()?;
+    if list == "-" {
+        return None;
+    }
+    Some(
+        list.split(';')
+            .filter_map(|entry| {
+                let f: Vec<&str> = entry.split(',').collect();
+                let [name, meta, count] = f[..] else { return None };
+                horizon_stack(name, meta.parse().ok()?, count.parse().ok()?)
+            })
+            .collect(),
+    )
+}
+
 fn horizon_stack(name: &str, meta: i64, count: i64) -> Option<horizon_items::items::ItemStack> {
     let id = {
         let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());

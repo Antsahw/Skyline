@@ -1158,6 +1158,11 @@ impl Game<'_> {
         entity: Option<u32>,
         roll: BlockLootRoll<'_>,
     ) -> Vec<ItemStack> {
+        // A 1.7.10 mod block: what its own code drops now.
+        #[cfg(feature = "java-mods-1710")]
+        if let Some(drops) = crate::game::java_mods_1710::block_drops(state, pos, roll.held) {
+            return drops;
+        }
         if mod_api::__private::listened(mod_api::HookId::EnchantedBlockLoot) {
             let at = BlockPos::new(pos[0], pos[1], pos[2]);
             let entity = self.loot_entity_ref(entity);

@@ -25,6 +25,11 @@ impl GameLevel<'_> {
         entity: Option<EntityRef>,
         roll: BlockLootRoll<'_>,
     ) -> Vec<ItemStack> {
+        // A 1.7.10 mod block: what its own code drops now.
+        #[cfg(feature = "java-mods-1710")]
+        if let Some(drops) = crate::game::java_mods_1710::block_drops(state, [pos.x, pos.y, pos.z], roll.held) {
+            return drops;
+        }
         let (items, registry, seed) = (self.items, self.registry, self.seed);
         if !self.native_authoritative
             || !mod_api::__private::listened(mod_api::HookId::EnchantedBlockLoot)
