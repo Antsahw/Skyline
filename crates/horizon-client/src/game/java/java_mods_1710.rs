@@ -1104,6 +1104,7 @@ impl super::Game<'_> {
             return None;
         }
         let runtime_id = PROXIES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, m)| **m as i32 == mob).map(|(k, _)| *k)?;
+        note(&format!("a click on their mob {runtime_id} (stand-in {mob}), a screen of theirs open: {}", CLIENT_GUI.load(std::sync::atomic::Ordering::Relaxed)));
         let mut guard = lock_interactive()?;
         let runtime = guard.as_mut()?;
         self.java1710_sync_in(runtime);
@@ -3035,6 +3036,7 @@ impl super::Game<'_> {
                 return false;
             };
             let ops: Vec<serde_json::Value> = ops.into_iter().filter_map(java1710_screen_op).collect();
+            note(&format!("a screen of the client shown as {} operation(s), for connection {:?}", ops.len(), self.lan_acting));
             CLIENT_GUI.store(true, std::sync::atomic::Ordering::Relaxed);
             let frame = json!({"window": super::java_screen::CLIENT_WINDOW, "ops": ops});
             self.java1710_frame_out(frame.to_string().as_bytes());
@@ -3067,6 +3069,9 @@ impl super::Game<'_> {
     fn java1710_gui_input(&mut self, input: &serde_json::Value) {
         use horizon_jvm_remote::wire::Value::{F64, I32, Str};
         let kind = input.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default();
+        if kind != "move" {
+            note(&format!("screen input {input}"));
+        }
         let (gw, gh) = WINDOW_GUI.lock().unwrap_or_else(|e| e.into_inner()).map_or_else(
             || {
                 let (gw, gh) = self.gui_size();
