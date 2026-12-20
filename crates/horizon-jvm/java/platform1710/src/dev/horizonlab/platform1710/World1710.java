@@ -2512,8 +2512,8 @@ final class World1710 {
     // ---- Horizon's other players: ghosts in the mods' world, so their code sees them. ----
 
     /** The ghost of each other player (by Horizon's UUID as 32 hex digits) and its channel that goes nowhere. */
-    private static final Map<String, Object> GHOSTS = new HashMap<>();
-    private static final Map<String, io.netty.channel.embedded.EmbeddedChannel> GHOST_CHANNELS = new HashMap<>();
+    private static final Map<String, Object> PLAYER_GHOSTS = new HashMap<>();
+    private static final Map<String, io.netty.channel.embedded.EmbeddedChannel> PLAYER_GHOST_CHANNELS = new HashMap<>();
     /** The server the ghosts are players of (another world's server has none of them). */
     private static Object ghostServer;
 
@@ -2527,9 +2527,9 @@ final class World1710 {
         if (server == null) return "0";
         return (String) onServer(() -> {
             if (ghostServer != server) {
-                GHOSTS.clear();
-                for (io.netty.channel.embedded.EmbeddedChannel c : GHOST_CHANNELS.values()) c.close();
-                GHOST_CHANNELS.clear();
+                PLAYER_GHOSTS.clear();
+                for (io.netty.channel.embedded.EmbeddedChannel c : PLAYER_GHOST_CHANNELS.values()) c.close();
+                PLAYER_GHOST_CHANNELS.clear();
                 ghostServer = server;
             }
             Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
@@ -2544,18 +2544,18 @@ final class World1710 {
                     double x = Double.parseDouble(f[3]), y = Double.parseDouble(f[4]), z = Double.parseDouble(f[5]);
                     float yaw = Float.parseFloat(f[6]), pitch = Float.parseFloat(f[7]);
                     seen.add(hex);
-                    Object ghost = GHOSTS.get(hex);
+                    Object ghost = PLAYER_GHOSTS.get(hex);
                     if (ghost == null) {
                         java.util.UUID id = new java.util.UUID(Long.parseUnsignedLong(hex.substring(0, 16), 16), Long.parseUnsignedLong(hex.substring(16), 16));
                         ghost = newGhost(hex, id, f[1], x, y, z, yaw, pitch);
-                        GHOSTS.put(hex, ghost);
+                        PLAYER_GHOSTS.put(hex, ghost);
                     }
                     placeGhost(players, ghost, dim, x, y, z, yaw, pitch);
                 } catch (Throwable t) {
                     System.err.println("[horizon] other player " + f[1] + ": " + t);
                 }
             }
-            for (java.util.Iterator<Map.Entry<String, Object>> it = GHOSTS.entrySet().iterator(); it.hasNext();) {
+            for (java.util.Iterator<Map.Entry<String, Object>> it = PLAYER_GHOSTS.entrySet().iterator(); it.hasNext();) {
                 Map.Entry<String, Object> e = it.next();
                 if (seen.contains(e.getKey())) continue;
                 try {
@@ -2563,13 +2563,13 @@ final class World1710 {
                 } catch (Throwable t) {
                     System.err.println("[horizon] other player left: " + t);
                 }
-                io.netty.channel.embedded.EmbeddedChannel c = GHOST_CHANNELS.remove(e.getKey());
+                io.netty.channel.embedded.EmbeddedChannel c = PLAYER_GHOST_CHANNELS.remove(e.getKey());
                 if (c != null) c.close();
                 it.remove();
             }
             // What the server sent them goes nowhere (and is not kept).
-            for (io.netty.channel.embedded.EmbeddedChannel c : GHOST_CHANNELS.values()) c.releaseOutbound();
-            return String.valueOf(GHOSTS.size());
+            for (io.netty.channel.embedded.EmbeddedChannel c : PLAYER_GHOST_CHANNELS.values()) while (c.readOutbound() != null) { }
+            return String.valueOf(PLAYER_GHOSTS.size());
         });
     }
 
@@ -2595,7 +2595,7 @@ final class World1710 {
         Field channelField = network.getDeclaredField("field_150746_k");
         channelField.setAccessible(true);
         channelField.set(connection, channel);
-        GHOST_CHANNELS.put(key, channel);
+        PLAYER_GHOST_CHANNELS.put(key, channel);
         Class<?> dispatcher = type("cpw.mods.fml.common.network.handshake.NetworkDispatcher");
         Constructor<?> dc = dispatcher.getDeclaredConstructor(network);
         dc.setAccessible(true);
