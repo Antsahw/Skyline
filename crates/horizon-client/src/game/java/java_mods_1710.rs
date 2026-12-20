@@ -2656,10 +2656,10 @@ pub(crate) fn block_drops(
     if tool.is_some_and(|t| t.enchantment_level("minecraft:silk_touch") > 0) {
         return None;
     }
-    let (name, _) = LINK.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.to_runtime.get(&state).cloned()?;
-    if name.starts_with("minecraft:")
-        || MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.tiled.contains(&name))
-    {
+    // Never waited for: the runtime's turn holds these while it sets blocks, and a block it breaks that way rolls its
+    // drops here, on the same thread (waiting would stop the server). Then Horizon's loot table decides.
+    let (name, _) = LINK.try_lock().ok()?.as_ref()?.to_runtime.get(&state).cloned()?;
+    if name.starts_with("minecraft:") || MAPPING.try_lock().ok()?.as_ref().is_some_and(|m| m.tiled.contains(&name)) {
         return None;
     }
     let fortune = tool.map_or(0, |t| t.enchantment_level("minecraft:fortune")) as i32;
