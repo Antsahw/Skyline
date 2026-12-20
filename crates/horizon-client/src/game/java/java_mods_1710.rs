@@ -1316,9 +1316,18 @@ impl super::Game<'_> {
                 continue;
             }
             seen.push(id);
-            // The ground under it, kept in the runtime: every few ticks only (it is many block lookups a mob).
-            if (self.world.game_time + i64::from(id)) % 6 == 0 || !proxies.contains_key(&id) {
+            // The ground under it, kept in the runtime: every few ticks only (it is many block lookups a mob). A thing flying
+            // (a bolt, an arrow) has it every tick, where it is and where it goes next, or it flies through Horizon's ground
+            // (the runtime's own terrain is not Horizon's) and never sticks in it.
+            let flying = f.get(10).is_some_and(|l| *l == "0")
+                && proxies.get(&id).and_then(|mob| self.mobs.iter().find(|m| m.id == *mob)).map(|m| Vec3::new(v[0], v[1], v[2]).subtract(m.position));
+            let flying = flying.filter(|d| d.length() > 0.05);
+            if (self.world.game_time + i64::from(id)) % 6 == 0 || !proxies.contains_key(&id) || flying.is_some() {
                 self.java1710_ground(runtime, link, [v[0].floor() as i32, v[1].floor() as i32, v[2].floor() as i32]);
+            }
+            if let Some(d) = flying {
+                let ahead = Vec3::new(v[0], v[1], v[2]).add_vector(d);
+                self.java1710_ground(runtime, link, [ahead.x.floor() as i32, ahead.y.floor() as i32, ahead.z.floor() as i32]);
             }
             let at = Vec3::new(v[0], v[1], v[2]);
             // Not a living thing (a portal, a projectile): drawn by its model only, and nothing to bump into.
@@ -2142,8 +2151,10 @@ impl super::Game<'_> {
         if !fresh && let Some(known) = MODELS.lock().unwrap_or_else(|e| e.into_inner()).get(name) {
             return known.clone();
         }
-        // One that could not be read is tried again a while later (it may not have been drawable yet).
-        if let Some(at) = FAILED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(name)
+        // One that could not be read is tried again a while later (it may not have been drawable yet); a thing drawn
+        // again as it changes (a projectile as it tilts) is tried each time.
+        if !fresh
+            && let Some(at) = FAILED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(name)
             && now - at < 100
         {
             return None;
@@ -2196,10 +2207,11 @@ impl super::Game<'_> {
             (!layers.is_empty()).then(|| Arc::new(MobModel { layers }))
         })();
         match &made {
-            Some(_) if !fresh => {
+            Some(_) => {
                 MODELS.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string(), made.clone());
             }
-            Some(_) => {}
+            // A thing not drawn this time (its client copy not there yet, a bolt just shot) is shown as the last of its kind.
+            None if fresh => return MODELS.lock().unwrap_or_else(|e| e.into_inner()).get(name).cloned().flatten(),
             None => {
                 FAILED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(name.to_string(), now);
             }
