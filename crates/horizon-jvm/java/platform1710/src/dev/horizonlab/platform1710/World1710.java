@@ -2709,6 +2709,36 @@ final class World1710 {
             // Every id the viewer goes by: the one it logged in with, the server's for its name (an offline server makes
             // one from it), and its client player's (the session's): LOTR keys its data by whichever it has at hand.
             java.util.Set<java.util.UUID> ids = viewerIds(viewer);
+            // The first time in this server's run: of the copies saved under each id (a run where they were apart left
+            // the quest in one, the faction in another), the newest is the one kept for all of them.
+            if (sharedOn != server) {
+                sharedOn = server;
+                try {
+                    Method fileOf = levelData.getDeclaredMethod("getLOTRPlayerDat", java.util.UUID.class);
+                    fileOf.setAccessible(true);
+                    java.util.UUID newest = own;
+                    long best = -1;
+                    java.util.Set<java.util.UUID> all = new java.util.HashSet<>(ids);
+                    all.add(own);
+                    for (java.util.UUID id : all) {
+                        java.io.File file = (java.io.File) fileOf.invoke(null, id);
+                        if (file != null && file.exists() && file.lastModified() > best) {
+                            best = file.lastModified();
+                            newest = id;
+                        }
+                    }
+                    if (!newest.equals(own)) {
+                        Object latest = Content1710.named(levelData, "getData", java.util.UUID.class).invoke(null, newest);
+                        if (latest != null) {
+                            map.put(own, latest);
+                            data = latest;
+                        }
+                        System.err.println("[horizon] the player's mod data taken from " + newest + " (saved last)");
+                    }
+                } catch (Throwable t) {
+                    System.err.println("[horizon] the newest player data: " + t);
+                }
+            }
             if (!ids.equals(sharedIds)) {
                 sharedIds = ids;
                 System.err.println("[horizon] the viewer's ids " + ids + " share the data of " + own);
@@ -2805,6 +2835,8 @@ final class World1710 {
 
     private static boolean viewerMoveFailed;
     private static java.util.Set<java.util.UUID> sharedIds;
+    /** The server the player data was last joined on (each run joins it once). */
+    private static Object sharedOn;
     private static java.lang.reflect.Field dataMap;
     private static boolean sharingFailed, sharingNone;
 
