@@ -43,6 +43,9 @@ final class Runtime1710 implements RemoteRuntime {
                 waitLoaded();
                 World1710.init();
                 return new Object[] {"ok"};
+            case "grounds":
+                World1710.grounds(String.valueOf(args[0]));
+                return new Object[] {"true"};
             case "ground":
                 World1710.ground(i(args, 0), i(args, 1), i(args, 2), i(args, 3) != 0, args.length > 4 ? String.valueOf(args[4]) : "");
                 return new Object[] {"true"};

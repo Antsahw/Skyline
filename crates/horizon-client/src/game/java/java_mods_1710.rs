@@ -46,7 +46,7 @@ static TILES: Mutex<Option<HashMap<[i32; 3], String>>> = Mutex::new(None);
 /// The runtime's vanilla creatures already made Horizon's own (by their ids there).
 static NATIVE: std::sync::LazyLock<Mutex<std::collections::HashSet<i32>>> = std::sync::LazyLock::new(Default::default);
 /// Positions where the runtime has a stone standing in for one of Horizon's solid blocks (so its mobs stand on the ground).
-static GROUND: std::sync::LazyLock<Mutex<std::collections::HashSet<[i32; 3]>>> = std::sync::LazyLock::new(Default::default);
+static GROUND: std::sync::LazyLock<Mutex<std::collections::HashMap<[i32; 3], bool>>> = std::sync::LazyLock::new(Default::default);
 /// The runtime's mob id to the Horizon mob standing in for it.
 /// A mob's own model: its texture (the name it was stored under as an image) and its quads, `x, y, z, u, v, nx, ny, nz`
 /// per vertex in render space (facing south, feet at 0).
@@ -1205,8 +1205,14 @@ impl super::Game<'_> {
     /// Mirrors Horizon's solid blocks around a runtime mob as stone into the runtime, so it walks on the ground
     /// Horizon has (the runtime knows only the mods' blocks); what is not solid there any more is air again.
     fn java1710_ground(&mut self, runtime: &mut forge1710::Runtime1710, link: &Link, at: [i32; 3]) {
-        use horizon_jvm_remote::wire::Value::{I32, Str};
+        use horizon_jvm_remote::wire::Value::Str;
         let mut ground = GROUND.lock().unwrap_or_else(|e| e.into_inner());
+        // What the runtime was told of each place (solid or open), so only changes are sent; forgotten when too many.
+        if ground.len() > 400_000 {
+            ground.clear();
+        }
+        let mut told: Vec<([i32; 3], bool)> = Vec::new();
+        let mut entries = String::new();
         for x in at[0] - 2..=at[0] + 2 {
             for z in at[2] - 2..=at[2] + 2 {
                 if !self.world.loaded(x, z) {
@@ -1229,8 +1235,7 @@ impl super::Game<'_> {
                         "button", "lever", "carpet", "mushroom", "seagrass", "kelp", "bush", "web", "pressure_plate", "crop",
                     ];
                     let solid = state != link.air && !SOFT.contains(&name) && !SOFT_PARTS.iter().any(|n| name.contains(n));
-                    let here = ground.contains(&[x, y, z]);
-                    if solid != here {
+                    if ground.get(&[x, y, z]) != Some(&solid) {
                         // The runtime keeps what it has there (its own grass under its plants): only open ground is filled.
                         // As the 1.7.10 block it is where that matters (a plant is placed only on grass or dirt).
                         let as_old = match name {
@@ -1238,16 +1243,14 @@ impl super::Game<'_> {
                             "dirt" | "coarse_dirt" | "podzol" | "farmland" | "sand" | "gravel" => full.as_str(),
                             _ => "minecraft:stone",
                         };
-                        if runtime.call_with("ground", &[I32(x), I32(y), I32(z), I32(solid as i32), Str(as_old.into())]).is_ok() {
-                            if solid {
-                                ground.insert([x, y, z]);
-                            } else {
-                                ground.remove(&[x, y, z]);
-                            }
-                        }
+                        entries.push_str(&format!("{x},{y},{z},{},{as_old};", solid as i32));
+                        told.push(([x, y, z], solid));
                     }
                 }
             }
+        }
+        if !entries.is_empty() && runtime.call_with("grounds", &[Str(entries)]).is_ok() {
+            ground.extend(told);
         }
     }
 

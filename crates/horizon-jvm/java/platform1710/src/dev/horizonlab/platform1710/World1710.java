@@ -805,7 +805,10 @@ final class World1710 {
                     GROUND_PUT.add(k);
                     LAST.put(k, at(x, y, z));
                 }
-            } else if (GROUND_PUT.remove(k) && !"minecraft:air".equals(name) && name.startsWith("minecraft:")) {
+            } else if ((GROUND_PUT.remove(k) || solidHere(here)) && !"minecraft:air".equals(name) && name.startsWith("minecraft:")) {
+                // Open in Horizon (a block broken there, a cave Horizon's terrain has and this one does not): open here too,
+                // or a mob in it suffocates and paths around it. Only this world's own vanilla blocks: the mods' are kept in
+                // step by themselves, and water, plants and the like are no wall.
                 groundWriting = true;
                 try {
                     setBlock.invoke(here(), x, y, z, blockByName.invoke(null, "minecraft:air"), 0, 2);
@@ -816,6 +819,21 @@ final class World1710 {
             }
             return null;
         });
+    }
+
+    /** Many `ground` at once: `x,y,z,solid,as` entries split by `;` (a mob's surroundings in one call). */
+    static void grounds(String entries) throws Exception {
+        for (String entry : entries.split(";")) {
+            String[] p = entry.split(",", 5);
+            if (p.length < 4) continue;
+            ground(Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2]), "1".equals(p[3]), p.length > 4 ? p[4] : "");
+        }
+    }
+
+    /** Whether `block` is a wall to a mob (its material is solid: not air, a fluid or a plant). */
+    private static boolean solidHere(Object block) throws Exception {
+        Object material = Content1710.named(type("net.minecraft.block.Block"), "func_149688_o").invoke(block);
+        return Boolean.TRUE.equals(Content1710.named(type("net.minecraft.block.material.Material"), "func_76220_a").invoke(material));
     }
 
     static void set(int x, int y, int z, String name, int meta) throws Exception {
