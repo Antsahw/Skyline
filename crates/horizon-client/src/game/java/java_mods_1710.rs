@@ -62,6 +62,8 @@ static IMAGES: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
 /// The models by what the mob is called (none: its renderer or texture could not be read), and which stand-in wears which.
 static MODELS: std::sync::LazyLock<Mutex<HashMap<String, Option<Arc<MobModel>>>>> = std::sync::LazyLock::new(Default::default);
 static WEARING: std::sync::LazyLock<Mutex<HashMap<u32, Arc<MobModel>>>> = std::sync::LazyLock::new(Default::default);
+/// Horizon's other players for the next turn (`others`): `uuid,name,dim,x,y,z,yaw,pitch;...`.
+static OTHERS: Mutex<Option<String>> = Mutex::new(None);
 /// The look each stand-in's model was read for (`lookOf`: the mob's own skin, what it wears and holds).
 static LOOKS: std::sync::LazyLock<Mutex<HashMap<u32, String>>> = std::sync::LazyLock::new(Default::default);
 
@@ -593,6 +595,32 @@ impl super::Game<'_> {
         }
         // A server (single player's integrated one too) has no player of its own: its players are guests. The turn is
         // the first player's, in their level, with their state in place (where they stand, their items, their level).
+        // The other players (all but the one whose turn it is): ghosts in the mods' world, sent on the turn.
+        if self.world.game_time % 5 == 0 {
+            let turn = if self.player.is_none() {
+                self.lan.as_ref().and_then(|h| h.hub.guests.iter().find(|g| g.placed).map(|g| g.conn))
+            } else {
+                None
+            };
+            let list: String = self
+                .lan
+                .as_ref()
+                .map(|h| {
+                    h.hub
+                        .guests
+                        .iter()
+                        .filter(|g| g.placed && Some(g.conn) != turn)
+                        .filter_map(|g| {
+                            let dim = self.java1710_dimension_of(&g.dimension);
+                            let ([x, y, z], [yaw, pitch]) = g.last_reported;
+                            let name: String = g.name.chars().filter(|c| *c != ',' && *c != ';').collect();
+                            (dim != i32::MIN).then(|| format!("{:032x},{name},{dim},{x:.3},{y:.3},{z:.3},{yaw:.1},{pitch:.1};", g.uuid))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            *OTHERS.lock().unwrap_or_else(|e| e.into_inner()) = Some(list);
+        }
         if self.player.is_none()
             && let Some(conn) = self.lan.as_ref().and_then(|h| h.hub.guests.iter().find(|g| g.placed).map(|g| g.conn))
         {
@@ -630,6 +658,12 @@ impl super::Game<'_> {
         // Each Horizon world is a world of its own to the mods: the runtime plays a save of its own for it.
         if !self.java1710_open_world(runtime) {
             return;
+        }
+        // Horizon's other players, as ghosts there (their mobs see them).
+        if let Some(list) = OTHERS.lock().unwrap_or_else(|e| e.into_inner()).take()
+            && let Err(e) = runtime.call_with("others", &[horizon_jvm_remote::wire::Value::Str(list)])
+        {
+            log::warn!("1.7.10 mods: the other players not shown to them: {e}");
         }
         // Horizon's dropped items in the mods' world (their code may look for them, or take them).
         self.java1710_items(runtime);
@@ -1499,6 +1533,16 @@ impl super::Game<'_> {
         if let Some(d) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(root, level, _)| *root == self.world_root && *level == here).map(|(_, _, d)| *d) {
             return d;
         }
+        let dim = self.java1710_dimension_of(&here);
+        if !self.world_root.as_os_str().is_empty() {
+            *SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some((self.world_root.clone(), here, dim));
+        }
+        dim
+    }
+
+    /// The 1.7.10 dimension of Horizon's level `here` (a mod's, by its id or its generator; the overworld 0); MIN_VALUE for
+    /// none of theirs.
+    fn java1710_dimension_of(&self, here: &str) -> i32 {
         let ours = dimensions();
         let from_generator = || -> Option<i32> {
             let settings = horizon_client::save::world_gen_settings(&self.world_root)?;
@@ -1511,11 +1555,7 @@ impl super::Game<'_> {
             .find(|(level, _)| *level == here)
             .map(|(_, d)| *d)
             .or_else(from_generator)
-            .unwrap_or(if here == "minecraft:overworld" { 0 } else { i32::MIN });
-        if !self.world_root.as_os_str().is_empty() {
-            *SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some((self.world_root.clone(), here, dim));
-        }
-        dim
+            .unwrap_or(if here == "minecraft:overworld" { 0 } else { i32::MIN })
     }
 
     /// Natural spawning: now and then a mob their biome spawns (animals by day, monsters in the dark) a little way from the

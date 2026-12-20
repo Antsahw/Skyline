@@ -2509,6 +2509,140 @@ final class World1710 {
         });
     }
 
+    // ---- Horizon's other players: ghosts in the mods' world, so their code sees them. ----
+
+    /** The ghost of each other player (by Horizon's UUID as 32 hex digits) and its channel that goes nowhere. */
+    private static final Map<String, Object> GHOSTS = new HashMap<>();
+    private static final Map<String, io.netty.channel.embedded.EmbeddedChannel> GHOST_CHANNELS = new HashMap<>();
+    /** The server the ghosts are players of (another world's server has none of them). */
+    private static Object ghostServer;
+
+    /**
+     * Horizon's other players, `uuid,name,dim,x,y,z,yaw,pitch;...`: each is a player of the server (its own UUID and name,
+     * so a mod keeps its own data for it: LOTR's alignment), where it stands; one not listed any more logs out. Their mobs
+     * see them, chase them, trade with them; nothing they do there is sent anywhere. The number of ghosts.
+     */
+    static String others(String list) throws Exception {
+        init();
+        if (server == null) return "0";
+        return (String) onServer(() -> {
+            if (ghostServer != server) {
+                GHOSTS.clear();
+                for (io.netty.channel.embedded.EmbeddedChannel c : GHOST_CHANNELS.values()) c.close();
+                GHOST_CHANNELS.clear();
+                ghostServer = server;
+            }
+            Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+            Object players = Content1710.named(serverClass, "func_71203_ab").invoke(server);
+            Set<String> seen = new HashSet<>();
+            for (String entry : list.split(";")) {
+                String[] f = entry.split(",");
+                if (f.length != 8 || f[0].length() != 32) continue;
+                try {
+                    String hex = f[0];
+                    int dim = Integer.parseInt(f[2]);
+                    double x = Double.parseDouble(f[3]), y = Double.parseDouble(f[4]), z = Double.parseDouble(f[5]);
+                    float yaw = Float.parseFloat(f[6]), pitch = Float.parseFloat(f[7]);
+                    seen.add(hex);
+                    Object ghost = GHOSTS.get(hex);
+                    if (ghost == null) {
+                        java.util.UUID id = new java.util.UUID(Long.parseUnsignedLong(hex.substring(0, 16), 16), Long.parseUnsignedLong(hex.substring(16), 16));
+                        ghost = newGhost(hex, id, f[1], x, y, z, yaw, pitch);
+                        GHOSTS.put(hex, ghost);
+                    }
+                    placeGhost(players, ghost, dim, x, y, z, yaw, pitch);
+                } catch (Throwable t) {
+                    System.err.println("[horizon] other player " + f[1] + ": " + t);
+                }
+            }
+            for (java.util.Iterator<Map.Entry<String, Object>> it = GHOSTS.entrySet().iterator(); it.hasNext();) {
+                Map.Entry<String, Object> e = it.next();
+                if (seen.contains(e.getKey())) continue;
+                try {
+                    Content1710.named(players.getClass(), "func_72367_e", type("net.minecraft.entity.player.EntityPlayerMP")).invoke(players, e.getValue());
+                } catch (Throwable t) {
+                    System.err.println("[horizon] other player left: " + t);
+                }
+                io.netty.channel.embedded.EmbeddedChannel c = GHOST_CHANNELS.remove(e.getKey());
+                if (c != null) c.close();
+                it.remove();
+            }
+            // What the server sent them goes nowhere (and is not kept).
+            for (io.netty.channel.embedded.EmbeddedChannel c : GHOST_CHANNELS.values()) c.releaseOutbound();
+            return String.valueOf(GHOSTS.size());
+        });
+    }
+
+    /** A player of the server for one of Horizon's other players, as the bridge's own is made (a connection to nowhere). */
+    private static Object newGhost(String key, java.util.UUID id, String name, double x, double y, double z, float yaw, float pitch) throws Exception {
+        Class<?> w = type("net.minecraft.world.World");
+        Class<?> profile = Class.forName("com.mojang.authlib.GameProfile", true, w.getClassLoader());
+        Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+        Class<?> serverWorld = type("net.minecraft.world.WorldServer");
+        Class<?> manager = type("net.minecraft.server.management.ItemInWorldManager");
+        Class<?> playerClass = type("net.minecraft.entity.player.EntityPlayerMP");
+        Constructor<?> mc = manager.getDeclaredConstructor(w);
+        mc.setAccessible(true);
+        Constructor<?> pc = playerClass.getDeclaredConstructor(serverClass, serverWorld, profile, manager);
+        pc.setAccessible(true);
+        Object gameProfile = profile.getConstructor(java.util.UUID.class, String.class).newInstance(id, name.isEmpty() ? "Player" : name);
+        Object ghost = pc.newInstance(server, world, gameProfile, mc.newInstance(world));
+        Class<?> network = type("net.minecraft.network.NetworkManager");
+        Constructor<?> nc = network.getDeclaredConstructor(boolean.class);
+        nc.setAccessible(true);
+        Object connection = nc.newInstance(false);
+        io.netty.channel.embedded.EmbeddedChannel channel = new io.netty.channel.embedded.EmbeddedChannel(new io.netty.channel.ChannelDuplexHandler());
+        Field channelField = network.getDeclaredField("field_150746_k");
+        channelField.setAccessible(true);
+        channelField.set(connection, channel);
+        GHOST_CHANNELS.put(key, channel);
+        Class<?> dispatcher = type("cpw.mods.fml.common.network.handshake.NetworkDispatcher");
+        Constructor<?> dc = dispatcher.getDeclaredConstructor(network);
+        dc.setAccessible(true);
+        Field fmlKey = dispatcher.getDeclaredField("FML_DISPATCHER");
+        @SuppressWarnings("unchecked")
+        io.netty.util.AttributeKey<Object> attribute = (io.netty.util.AttributeKey<Object>) fmlKey.get(null);
+        channel.attr(attribute).set(dc.newInstance(connection));
+        Class<?> handler = type("net.minecraft.network.NetHandlerPlayServer");
+        Constructor<?> hc = handler.getDeclaredConstructor(serverClass, network, playerClass);
+        hc.setAccessible(true);
+        Object handlerInstance = hc.newInstance(server, connection, ghost);
+        Field playerHandler = playerClass.getDeclaredField("field_71135_a");
+        playerHandler.setAccessible(true);
+        if (playerHandler.get(ghost) == null) playerHandler.set(ghost, handlerInstance);
+        Content1710.named(type("net.minecraft.entity.Entity"), "func_70012_b", double.class, double.class, double.class, float.class, float.class)
+                .invoke(ghost, x, y, z, yaw, pitch);
+        Object players = Content1710.named(serverClass, "func_71203_ab").invoke(server);
+        Content1710.named(players.getClass(), "func_72377_c", playerClass).invoke(players, ghost);
+        return ghost;
+    }
+
+    /** A ghost to its player's dimension, place and look; never hurt to death (Horizon's player is the one hurt). */
+    private static void placeGhost(Object players, Object ghost, int dim, double x, double y, double z, float yaw, float pitch) throws Exception {
+        Class<?> entity = type("net.minecraft.entity.Entity");
+        int now = ((Number) Content1710.field(ghost, "field_71093_bK")).intValue();
+        if (now != dim) {
+            Object target = Content1710.named(type("net.minecraft.server.MinecraftServer"), "func_71218_a", int.class).invoke(server, dim);
+            if (target == null) return;
+            Hooks1710.quietTeleport = true;
+            try {
+                Content1710.named(players.getClass(), "func_72356_a", ghost.getClass(), int.class).invoke(players, ghost, dim);
+            } finally {
+                Hooks1710.quietTeleport = false;
+            }
+        }
+        Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class).invoke(ghost, x, y, z, yaw, pitch);
+        try {
+            Object level = Content1710.field(ghost, "field_70170_p");
+            Object chunks = Content1710.named(level.getClass(), "func_73040_p").invoke(level);
+            Content1710.named(chunks.getClass(), "func_72685_d", ghost.getClass()).invoke(chunks, ghost);
+        } catch (Throwable t) {
+            // the next move tries again
+        }
+        Content1710.named(type("net.minecraft.entity.EntityLivingBase"), "func_70606_j", float.class).invoke(ghost, 20f);
+        setField(ghost, "field_70143_R", 0f);
+    }
+
     /** Horizon's player's place and look, told every tick (`look`): x, y, z, yaw, pitch. */
     static volatile double[] look;
 
