@@ -1985,7 +1985,12 @@ impl super::Game<'_> {
                 && damage > 0.0
                 && near_mob
             {
-                self.hurt_player_by("minecraft:mob_attack", damage);
+                // By the mob that hit it there (its stand-in here): "slain by" it.
+                let by = f.get(6).and_then(|b| b.parse::<i32>().ok()).and_then(|b| PROXIES.lock().unwrap_or_else(|e| e.into_inner()).get(&b).copied());
+                match by {
+                    Some(mob) => self.hurt_player_by_mob("minecraft:mob_attack", damage, mob),
+                    None => self.hurt_player_by("minecraft:mob_attack", damage),
+                }
             }
             // A mod's code took the player to another dimension (a portal): Horizon's player goes there too.
             if f.len() >= 6 && f[5] == "1"

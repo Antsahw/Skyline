@@ -2517,8 +2517,10 @@ final class World1710 {
             Content1710.named(living, "func_70606_j", float.class).invoke(player, 20f);
             setField(player, "field_70143_R", 0f);
             shareWithViewer();
-            return String.format(java.util.Locale.ROOT, "%.1f|%d|%.3f|%.3f|%.3f|%d", damage, now,
-                    f(player, "field_70165_t"), f(player, "field_70163_u"), f(player, "field_70161_v"), moved ? 1 : 0);
+            int by = lastAttacker;
+            lastAttacker = -1;
+            return String.format(java.util.Locale.ROOT, "%.1f|%d|%.3f|%.3f|%.3f|%d|%d", damage, now,
+                    f(player, "field_70165_t"), f(player, "field_70163_u"), f(player, "field_70161_v"), moved ? 1 : 0, by);
         });
     }
 
@@ -2662,6 +2664,19 @@ final class World1710 {
     static String look(double x, double y, double z, float yaw, float pitch) {
         look = new double[] {x, y, z, yaw, pitch};
         return "ok";
+    }
+
+    /** The runtime id of what last attacked the bridge's player (-1: nothing since it was told), for Horizon to name. */
+    private static volatile int lastAttacker = -1;
+
+    static void attackedBy(Object attacker) {
+        Object id = Content1710.field(attacker, "field_145783_c");
+        if (id instanceof Number n) lastAttacker = n.intValue();
+    }
+
+    /** One of Horizon's other players' ghosts (never hurt there). */
+    static boolean isPlayerGhost(Object entity) {
+        return entity != null && PLAYER_GHOSTS.containsValue(entity);
     }
 
     /** The bridge's player (Horizon's), for the screens' client to stand where it stands. */

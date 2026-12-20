@@ -4360,6 +4360,18 @@ impl Game<'_> {
         }
         self.give_player_effect("minecraft:wither", 40, 0);
     }
+    /// [`Self::hurt_player_by`] with the mob that did it (`mob`, its id): the death message names it.
+    pub(in crate::game) fn hurt_player_by_mob(&mut self, damage_type: &str, amount: f32, mob: u32) {
+        let mut canceled = false;
+        let attack = self.current_attack();
+        if self.player.is_some()
+            && let Some(id) = self.health_resources.damage.id(damage_type)
+            && let Ok(o) = self.hurt_player_equipment(id, amount, None, true, mob as i32, false, &attack, None)
+        {
+            canceled = o.canceled;
+        }
+        self.combat.forget_noted(canceled);
+    }
     pub(in crate::game) fn hurt_player_by(&mut self, damage_type: &str, amount: f32) {
         let mut canceled = false;
         let attack = self.current_attack();

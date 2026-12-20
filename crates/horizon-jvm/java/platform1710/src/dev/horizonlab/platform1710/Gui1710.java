@@ -256,6 +256,17 @@ final class Gui1710 {
             try {
                 Object source = event.source;
                 Object attacker = Content1710.named(World1710.type("net.minecraft.util.DamageSource"), "func_76346_g").invoke(source);
+                // Horizon's player there is hurt only by what attacks it (a mob, its arrow): their world's own ground,
+                // water and fire are not Horizon's (it stands in Horizon's, where there may be none).
+                if (event.entityLiving == World1710.bridgePlayer()) {
+                    if (attacker == null) event.setCanceled(true);
+                    else World1710.attackedBy(attacker);
+                    return;
+                }
+                if (World1710.isPlayerGhost(event.entityLiving)) {
+                    event.setCanceled(true);
+                    return;
+                }
                 if (World1710.ghostAttacked(event.entityLiving, attacker, event.ammount)) event.setCanceled(true);
                 else if (World1710.GHOST_SET.contains(event.entityLiving)) event.setCanceled(true);
             } catch (Throwable t) {
