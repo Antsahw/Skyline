@@ -1385,6 +1385,38 @@ final class World1710 {
 
     private static volatile boolean renderStalled;
 
+    /**
+     * Saves now what the 1.7.10 server keeps (its players' data, every world's chunks; `WorldEvent.Save`, on which LOTR writes
+     * its alignment, fast travel and quests), as Horizon saves its own world: a quit or crash right after loses nothing.
+     */
+    static String saveNow() throws Exception {
+        init();
+        if (server == null) return "none";
+        return (String) onServer(() -> {
+            Object players = Content1710.call(Content1710.named(server.getClass(), "func_71203_ab"), server);
+            if (players != null) Content1710.call(Content1710.named(players.getClass(), "func_72389_g"), players);
+            java.util.Set<Object> worlds = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            Object[] vanilla = (Object[]) Content1710.field(server, "field_71305_c");
+            if (vanilla != null) for (Object w : vanilla) if (w != null) worlds.add(w);
+            try {
+                for (Object w : (Object[]) type("net.minecraftforge.common.DimensionManager").getMethod("getWorlds").invoke(null)) if (w != null) worlds.add(w);
+            } catch (Throwable t) {
+                // the vanilla three
+            }
+            Class<?> progress = type("net.minecraft.util.IProgressUpdate");
+            int saved = 0;
+            for (Object w : worlds) {
+                try {
+                    Content1710.named(w.getClass(), "func_73044_a", boolean.class, progress).invoke(w, true, null);
+                    saved++;
+                } catch (Throwable t) {
+                    System.err.println("[horizon] saving a world: " + t);
+                }
+            }
+            return "saved " + saved;
+        });
+    }
+
     /** Entity `id` in any of the server's worlds. */
     static Object entityById(int id) throws Exception {
         Object[] worlds = (Object[]) Content1710.field(server, "field_71305_c");

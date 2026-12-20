@@ -463,6 +463,11 @@ impl Game<'_> {
         self.save_java121_ticks();
         #[cfg(feature = "java-mods-121")]
         self.save_java121_mobs();
+        // The 1.7.10 mods' server saves with it (LOTR's player data is kept there).
+        #[cfg(feature = "java-mods-1710")]
+        if durable {
+            crate::game::java_mods_1710::save_now();
+        }
         if durable {
             self.save.flush()?;
         }

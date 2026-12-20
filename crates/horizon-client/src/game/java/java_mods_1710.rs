@@ -2546,6 +2546,30 @@ fn runtime_item(id: &str) -> Option<(String, i32)> {
 }
 
 /// The 1.7.10 stack back as a Horizon stack.
+/// Horizon saved its world for good (save-all, closing): the 1.7.10 server saves too (its players' data and worlds, LOTR's
+/// alignment, fast travel and quests with them), at most once every few seconds (a save goes through each level).
+pub(crate) fn save_now() {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    let Some(mut guard) = lock_interactive() else {
+        log::warn!("1.7.10 mods: busy, their world not saved with this one");
+        return;
+    };
+    let Some(runtime) = guard.as_mut() else {
+        return;
+    };
+    match runtime.call_with("saveNow", &[]) {
+        Ok(said) => log::info!("1.7.10 mods: their world {said}"),
+        Err(e) => log::warn!("1.7.10 mods: their world not saved: {e}"),
+    }
+}
+
 /// A mod block's drops as the 1.7.10 game rolls them now (`Block.getDrops`, with the tool's fortune): random drops (a
 /// leaf's sapling or fruit, a crop's seeds by its age) come out as in 1.7.10, which a loot table sampled once at export
 /// can't do. `None` (Horizon's loot table decides): not one of the runtime's mod blocks, one with a drops path of its own
