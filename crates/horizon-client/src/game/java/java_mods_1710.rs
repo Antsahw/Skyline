@@ -1319,9 +1319,12 @@ impl super::Game<'_> {
             // The ground under it, kept in the runtime: every few ticks only (it is many block lookups a mob). A thing flying
             // (a bolt, an arrow) has it every tick, where it is and where it goes next, or it flies through Horizon's ground
             // (the runtime's own terrain is not Horizon's) and never sticks in it.
-            let flying = f.get(10).is_some_and(|l| *l == "0")
-                && proxies.get(&id).and_then(|mob| self.mobs.iter().find(|m| m.id == *mob)).map(|m| Vec3::new(v[0], v[1], v[2]).subtract(m.position));
-            let flying = flying.filter(|d| d.length() > 0.05);
+            let flying = f
+                .get(10)
+                .is_some_and(|l| *l == "0")
+                .then(|| proxies.get(&id).and_then(|mob| self.mobs.iter().find(|m| m.id == *mob)).map(|m| Vec3::new(v[0], v[1], v[2]).subtract(m.position)))
+                .flatten()
+                .filter(|d| d.length() > 0.05);
             if (self.world.game_time + i64::from(id)) % 6 == 0 || !proxies.contains_key(&id) || flying.is_some() {
                 self.java1710_ground(runtime, link, [v[0].floor() as i32, v[1].floor() as i32, v[2].floor() as i32]);
             }
