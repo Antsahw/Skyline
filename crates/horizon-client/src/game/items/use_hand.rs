@@ -537,7 +537,7 @@ impl Game<'_> {
             self.use_instrument(&stack);
             return Ok(true);
         }
-        if !on_block && &*stack.item == "minecraft:bow" {
+        if !on_block && horizon_items::mod_bows::kind(&stack.item) == "minecraft:bow" {
             // BowItem.use: ArrowNockEvent, then FAIL without ammunition.
             let found_projectile = self.get_projectile(&stack).is_some();
             let has_ammo = found_projectile || self.creative;
@@ -820,6 +820,8 @@ impl Game<'_> {
     pub(super) fn release_bow(&mut self, stack: &ItemStack, ticks: u32) {
         let ammo = self.get_projectile(stack);
         let mut charge = i32::try_from(ticks).unwrap_or(i32::MAX);
+        // A mod's bow drawn in its own time: as far drawn as the vanilla bow would be.
+        charge = horizon_items::mod_bows::vanilla_ticks(&stack.item, charge);
         let mut canceled = false;
         self.native_arrow_loose(stack, ammo.is_some(), &mut charge, &mut canceled);
         let power = item_use::bow_release_power(ammo.is_some(), charge, canceled);
@@ -839,7 +841,7 @@ impl Game<'_> {
             (&*ammo.item == "minecraft:spectral_arrow").then_some(("minecraft:glowing", 200))
         });
         let kind = horizon_client::projectiles::ProjectileKind::Arrow {
-            base_damage: 2.0 + power_bonus,
+            base_damage: (2.0 + power_bonus) * f64::from(horizon_items::mod_bows::damage(&stack.item)),
             critical: power >= 1.0,
             effect,
         };

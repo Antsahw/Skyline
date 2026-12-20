@@ -57,7 +57,7 @@ impl Game<'_> {
         let info = self.items().get(&stack.item);
         let kinetic =
             horizon_client::spear::UseTiming::of_stack(stack, info.and_then(|i| i.kinetic_timing));
-        let fixed = match &*stack.item {
+        let fixed = match horizon_items::mod_bows::kind(&stack.item) {
             "minecraft:bow" => Some(UseAnimation::Bow),
             "minecraft:crossbow" => Some(UseAnimation::Crossbow),
             "minecraft:trident" => Some(UseAnimation::Trident),
@@ -132,7 +132,7 @@ impl Game<'_> {
     pub(super) fn use_duration(&self, stack: &ItemStack) -> i32 {
         let info = self.items().get(&stack.item);
         let (patched_ticks, patched_blocks) = horizon_client::item_sync::patched_use(stack);
-        let mut duration = match &*stack.item {
+        let mut duration = match horizon_items::mod_bows::kind(&stack.item) {
             "minecraft:bow" | "minecraft:crossbow" | "minecraft:trident" => 72_000,
             "minecraft:spyglass" => 1200,
             "minecraft:brush" => 200,
@@ -349,7 +349,7 @@ impl Game<'_> {
             });
             if let Some((uuid, name)) = &player
                 && !hand_changed
-                && &*stack.item == "minecraft:bow"
+                && horizon_items::mod_bows::kind(&stack.item) == "minecraft:bow"
                 && let Some(arrow) = game
                     .projectile_slot("minecraft:bow")
                     .and_then(|slot| game.stack_in(slot).map(|s| s.item.clone()))

@@ -1889,7 +1889,7 @@ fn use_ends_click(info: &horizon_client::items::ItemInfo, fall_flying: bool) -> 
 /// spyglass, shield and goat horn, and the ender eye's SUCCESS_SERVER (the
 /// server's swing source, not this client's).
 fn remote_use_swings(held: &ItemStack, consumable: bool) -> bool {
-    let id = &*held.item;
+    let id = horizon_items::mod_bows::kind(&held.item);
     !matches!(
         id,
         "minecraft:bow"

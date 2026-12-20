@@ -145,7 +145,7 @@ impl Game<'_> {
         if self.tick_drinking(slot, ticks, &stack) {
             return;
         }
-        if &*stack.item == "minecraft:bow" {
+        if horizon_items::mod_bows::kind(&stack.item) == "minecraft:bow" {
             self.using = Some((slot, ticks + 1));
             return;
         }
@@ -250,7 +250,7 @@ impl Game<'_> {
     pub(super) fn release_used_item(&mut self, stack: &ItemStack, ticks: u32, hand_changed: bool) {
         let canceled = !hand_changed && !self.use_item_stopped(stack, ticks);
         let (release, spyglass) = item_use::release_parts(canceled, hand_changed);
-        match &*stack.item {
+        match horizon_items::mod_bows::kind(&stack.item) {
             "minecraft:bow" if release => self.release_bow(stack, self.ticks_held(stack, ticks)),
             "minecraft:trident" if release => self.release_trident(self.ticks_held(stack, ticks)),
             "minecraft:spyglass" if spyglass => self.stop_spyglass(),

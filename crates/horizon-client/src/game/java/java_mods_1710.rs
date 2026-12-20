@@ -379,6 +379,12 @@ fn make_content(_base: &Path) -> Vec<PathBuf> {
         Ok((folders, runtime)) => {
             log::info!("1.7.10 mods: {} content mod(s)", folders.len());
             *MAPPING.lock().unwrap_or_else(|e| e.into_inner()) = content1710::Mapping::read(&cache);
+            // Their bows are the game's own bows to its bow code, each with its draw time and arrow damage.
+            if let Some(m) = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                for (id, (draw, damage)) in &m.bows {
+                    horizon_items::mod_bows::register(id, horizon_items::mod_bows::Bow { draw_ticks: *draw as f32, damage: *damage as f32 });
+                }
+            }
             // The blocks the biome colours (leaves, grass, flowers), for the mesher.
             if let Some(m) = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
                 && !m.tints.is_empty()
@@ -2450,6 +2456,10 @@ impl super::Game<'_> {
         }
         let hand = if off_hand { super::Hand::Off } else { super::Hand::Main };
         let held = self.with_hand(hand, |g| g.held().cloned())?;
+        // A mod's bow is the game's own bow: drawn and fired by the game's bow code.
+        if horizon_items::mod_bows::get(&held.item).is_some() {
+            return None;
+        }
         let (name, meta) = runtime_item(&held.item).filter(|(n, _)| !n.starts_with("minecraft:"))?;
         let count = held.count as i32;
         // The use key held: the client repeats the use every few ticks, and the item in use (a bow drawn) goes on.
@@ -2610,6 +2620,10 @@ impl super::Game<'_> {
         // uses it, as the player looks (stairs and logs face by it) and where the click was.
         let hand = if off_hand { super::Hand::Off } else { super::Hand::Main };
         let held = self.with_hand(hand, |g| g.held().cloned())?;
+        // A mod's bow is the game's own bow: its use is the game's.
+        if horizon_items::mod_bows::get(&held.item).is_some() {
+            return None;
+        }
         let (name, meta) = runtime_item(&held.item).filter(|(n, _)| !n.starts_with("minecraft:"))?;
         // The ground round the click, as Horizon has it: a bed's head, a banner or a door wants solid ground under its
         // other half too (the runtime knows only the mods' blocks and its own terrain).

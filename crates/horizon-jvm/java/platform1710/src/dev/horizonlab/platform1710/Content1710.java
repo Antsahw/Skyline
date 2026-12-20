@@ -103,6 +103,38 @@ final class Content1710 {
                 kind = new String[] {"helmet", "chestplate", "leggings", "boots"}[((Number) slot).intValue() & 3];
                 g.append(",\"armor\":").append(field(it, "field_77879_b"));
             }
+            // A bow (LOTR's mallorn bow): its draw time, arrow damage factor and the icons it is drawn with.
+            Class<?> bowType = type("net.minecraft.item.ItemBow");
+            if (kind == null && bowType.isInstance(it)) {
+                kind = "bow";
+                int draw = 20;
+                double damage = 1.0;
+                List<String> pulls = new ArrayList<>();
+                Method iconName = named(type("net.minecraft.util.IIcon"), "func_94215_i");
+                for (Class<?> c = it.getClass(); c != null && c != bowType; c = c.getSuperclass()) {
+                    for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                        if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                        try {
+                            f.setAccessible(true);
+                            String n = f.getName().toLowerCase(java.util.Locale.ROOT);
+                            if (f.getType() == int.class && (n.contains("pull") || n.contains("draw"))) draw = f.getInt(it);
+                            if ((f.getType() == double.class || f.getType() == float.class) && n.contains("damage")) damage = ((Number) f.get(it)).doubleValue();
+                            if (f.getType().isArray() && f.getType().getComponentType().getName().equals("net.minecraft.util.IIcon")) {
+                                Object[] icons = (Object[]) f.get(it);
+                                if (icons != null) for (Object i : icons) if (i != null) pulls.add(String.valueOf(call(iconName, i)));
+                            }
+                        } catch (Throwable t) {
+                            // left at the vanilla bow's
+                        }
+                    }
+                }
+                g.append(",\"draw\":").append(draw > 0 ? draw : 20).append(",\"damage\":").append(damage);
+                if (!pulls.isEmpty()) {
+                    g.append(",\"pulls\":[");
+                    for (int i = 0; i < pulls.size(); i++) g.append(i > 0 ? "," : "").append(Runtime1710.quote(pulls.get(i)));
+                    g.append(']');
+                }
+            }
             if (kind == null) return;
             Object mods = call(named(type("net.minecraft.item.Item"), "func_111205_h"), it);
             if (mods != null) {

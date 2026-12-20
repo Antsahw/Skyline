@@ -460,7 +460,7 @@ pub fn one_handed_map_pose(left: bool, inverse_height: f32, attack: f32) -> glam
 /// being drawn hides the other hand, and a charged crossbow in the main hand
 /// hides the off hand unless the off hand is the one in use.
 pub fn hands_to_render(held: [Option<(&str, bool)>; 2], using: Option<(Hand, &str)>) -> [bool; 2] {
-    let bow_like = |id: &str| matches!(id, "minecraft:bow" | "minecraft:crossbow");
+    let bow_like = |id: &str| matches!(horizon_items::mod_bows::kind(id), "minecraft:bow" | "minecraft:crossbow");
     let charged_crossbow =
         |h: Option<(&str, bool)>| h.is_some_and(|(id, c)| c && id == "minecraft:crossbow");
     if !held.iter().flatten().any(|&(id, _)| bow_like(id)) {

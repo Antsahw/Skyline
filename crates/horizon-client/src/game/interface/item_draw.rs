@@ -403,7 +403,7 @@ fn use_duration(components: ComponentsView<'_>) -> i32 {
         .get("minecraft:item_model")
         .and_then(Value::as_str)
         .unwrap_or("");
-    match item_model {
+    match horizon_items::mod_bows::kind(item_model) {
         "minecraft:bow"
         | "minecraft:crossbow"
         | "minecraft:trident"

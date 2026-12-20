@@ -53,6 +53,8 @@ pub struct Built {
     pub waters: std::collections::BTreeMap<String, String>,
     /// A reed's block to its block for the top of a stack (nothing of its kind above it: the cattail heads).
     pub tops: std::collections::BTreeMap<String, String>,
+    /// A bow's item to its draw ticks and arrow damage factor.
+    pub bows: std::collections::BTreeMap<String, (f64, f64)>,
 }
 
 /// What a running game needs of a build to map blocks between Horizon's names and 1.7.10's.
@@ -83,6 +85,8 @@ pub struct Mapping {
     pub waters: std::collections::HashMap<String, String>,
     /// A reed's block to its block for the top of a stack.
     pub tops: std::collections::HashMap<String, String>,
+    /// A bow's item to its draw ticks and arrow damage factor.
+    pub bows: std::collections::HashMap<String, (f64, f64)>,
 }
 
 impl Mapping {
@@ -129,12 +133,20 @@ impl Mapping {
         let beds = v["beds"].as_object().map(|o| o.iter().filter_map(|(k, e)| e.as_str().map(|e| (k.clone(), e.to_string()))).collect()).unwrap_or_default();
         let waters = v["waters"].as_object().map(|o| o.iter().filter_map(|(k, e)| e.as_str().map(|e| (k.clone(), e.to_string()))).collect()).unwrap_or_default();
         let tops = v["tops"].as_object().map(|o| o.iter().filter_map(|(k, e)| e.as_str().map(|e| (k.clone(), e.to_string()))).collect()).unwrap_or_default();
-        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids, tiled, doors, beds, waters, tops })
+        let bows = v["bows"]
+            .as_object()
+            .map(|o| {
+                o.iter()
+                    .filter_map(|(k, e)| Some((k.clone(), (e.get(0)?.as_f64()?, e.get(1)?.as_f64()?))))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids, tiled, doors, beds, waters, tops, bows })
     }
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 58;
+const FORMAT: u32 = 59;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -242,7 +254,7 @@ pub fn make(
                 }
             }
         }
-        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids, "tiled": built.tiled, "doors": built.doors, "beds": built.beds, "waters": built.waters, "tops": built.tops});
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids, "tiled": built.tiled, "doors": built.doors, "beds": built.beds, "waters": built.waters, "tops": built.tops, "bows": built.bows});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)
@@ -1307,7 +1319,33 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 components.insert("minecraft:consumable".into(), json!({}));
             }
             let mut template = "minecraft:stick".to_string();
-            if let Some(kind) = item["gear"]["kind"].as_str() {
+            // A bow: the game's own bow (drawn, fired, held as one), its draw time and damage the mod's, drawn with its
+            // own pulling icons as the draw goes on.
+            if item["gear"]["kind"].as_str() == Some("bow") {
+                let gear = &item["gear"];
+                template = "minecraft:bow".to_string();
+                let draw = gear["draw"].as_f64().filter(|d| *d > 0.0).unwrap_or(20.0);
+                built.bows.insert(format!("{ns}:{path}"), (draw, gear["damage"].as_f64().unwrap_or(1.0)));
+                m.write(&format!("assets/{ns}/models/item/{path}.json"), &json!({"parent": "minecraft:item/bow", "textures": {"layer0": reference}}));
+                let pulls: Vec<String> = gear["pulls"].as_array().into_iter().flatten().filter_map(Value::as_str).take(3).enumerate().map(|(i, p)| {
+                    let (pns, ppath) = icon(p);
+                    let texture = m.texture(&mut jars, &pns, &ppath, "item", &mut built);
+                    let model = format!("{path}_pulling_{i}");
+                    m.write(&format!("assets/{ns}/models/item/{model}.json"), &json!({"parent": "minecraft:item/bow", "textures": {"layer0": texture}}));
+                    format!("{ns}:item/{model}")
+                }).collect();
+                let still = json!({"type": "minecraft:model", "model": format!("{ns}:item/{path}")});
+                let item_model = if pulls.is_empty() {
+                    still
+                } else {
+                    let one = |m: &String| json!({"type": "minecraft:model", "model": m});
+                    let entries: Vec<Value> = pulls.iter().enumerate().skip(1).map(|(i, m)| json!({"threshold": if i == 1 { 0.65 } else { 0.9 }, "model": one(m)})).collect();
+                    json!({"type": "minecraft:condition", "property": "minecraft:using_item", "on_false": still,
+                        "on_true": {"type": "minecraft:range_dispatch", "property": "minecraft:use_duration", "scale": 1.0 / draw,
+                            "fallback": one(&pulls[0]), "entries": entries}})
+                };
+                m.write(&format!("assets/{ns}/items/{path}.json"), &json!({"model": item_model}));
+            } else if let Some(kind) = item["gear"]["kind"].as_str() {
                 let gear = &item["gear"];
                 template = format!("minecraft:iron_{kind}");
                 let slot = match kind {
