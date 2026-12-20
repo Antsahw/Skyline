@@ -2666,11 +2666,6 @@ pub(crate) fn save_now() {
     }
 }
 
-/// Whether Horizon's mob `id` stands in for one of the 1.7.10 mods' (its look and ways are the runtime's).
-pub(crate) fn is_stand_in(id: u32) -> bool {
-    PROXIES.try_lock().is_ok_and(|p| p.values().any(|m| *m == id))
-}
-
 /// A mod block's drops as the 1.7.10 game rolls them now (`Block.getDrops`, with the tool's fortune): random drops (a
 /// leaf's sapling or fruit, a crop's seeds by its age) come out as in 1.7.10, which a loot table sampled once at export
 /// can't do. `None` (Horizon's loot table decides): not one of the runtime's mod blocks, one with a drops path of its own
