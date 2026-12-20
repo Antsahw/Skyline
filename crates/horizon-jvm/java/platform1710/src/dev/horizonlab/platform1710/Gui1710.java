@@ -274,10 +274,32 @@ final class Gui1710 {
             }
         }
 
-        /** A dead mob's drops are Horizon's (`World1710.drops`). */
+        /** A dead mob's drops are Horizon's (`World1710.drops`). A player there is a stand-in (Horizon's, the screens'
+         *  viewer, another player's ghost): what it carries is a copy of Horizon's, never dropped. */
         @SubscribeEvent
         public void died(net.minecraftforge.event.entity.living.LivingDropsEvent event) {
+            try {
+                if (World1710.type("net.minecraft.entity.player.EntityPlayer").isInstance(event.entityLiving)) {
+                    event.setCanceled(true);
+                    return;
+                }
+            } catch (Throwable t) {
+                // as a mob's
+            }
             if (event.drops != null) World1710.FELL.addAll(event.drops);
+        }
+
+        /** A stand-in player does not die there (LOTR's Gandalf smiting the one who hit him): Horizon's player takes the
+         *  blow in Horizon (where creative mode or armour decides), and the stand-in stays, whole. */
+        @SubscribeEvent
+        public void dying(net.minecraftforge.event.entity.living.LivingDeathEvent event) {
+            try {
+                if (!World1710.type("net.minecraft.entity.player.EntityPlayer").isInstance(event.entityLiving)) return;
+                event.setCanceled(true);
+                World1710.standInSurvived(event.entityLiving);
+            } catch (Throwable t) {
+                // as it was
+            }
         }
 
         /** An item fallen just after the player did something (a block it broke, one thrown from a screen). */

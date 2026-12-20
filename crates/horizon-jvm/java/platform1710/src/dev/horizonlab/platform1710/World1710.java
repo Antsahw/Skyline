@@ -2950,6 +2950,14 @@ final class World1710 {
         return player;
     }
 
+    /** A stand-in player its world would have killed: whole again; Horizon's player takes a lethal blow if it was its own. */
+    static void standInSurvived(Object who) throws Exception {
+        Class<?> living = type("net.minecraft.entity.EntityLivingBase");
+        if (who == player) pendingDamage += 20;
+        Content1710.named(living, "func_70606_j", float.class).invoke(who, 20f);
+        setField(who, "field_70128_L", false);
+    }
+
     /**
      * The screens' client's player (HorizonView, a viewer of its own) has the bridge player's mods' data: a mod's player
      * data kept by UUID in a map (LOTR's alignment, fast travel, titles) is the same object under the viewer's UUID, so its
