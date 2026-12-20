@@ -68,6 +68,8 @@ static OPENED: Mutex<Option<PathBuf>> = Mutex::new(None);
 static START: std::sync::OnceLock<fn() -> forge1710::Forge1710> = std::sync::OnceLock::new();
 /// Restarts after a crash: how many, and when the last one began.
 static RESTARTS: Mutex<(u32, Option<std::time::Instant>)> = Mutex::new((0, None));
+/// A mod screen the window closed while the runtime was busy: its own close waits for the next turn.
+static CLOSE_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Horizon's other players for the next turn (`others`): `uuid,name,dim,x,y,z,yaw,pitch;...`.
 static OTHERS: Mutex<Option<String>> = Mutex::new(None);
 /// The look each stand-in's model was read for (`lookOf`: the mob's own skin, what it wears and holds).
@@ -693,6 +695,10 @@ impl super::Game<'_> {
         if !self.java1710_open_world(runtime) {
             return;
         }
+        // A screen closed while the runtime was busy: closed there now.
+        if CLOSE_PENDING.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.java1710_gui_closed(runtime);
+        }
         // Horizon's other players, as ghosts there (their mobs see them).
         if let Some(list) = OTHERS.lock().unwrap_or_else(|e| e.into_inner()).take()
             && let Err(e) = runtime.call_with("others", &[horizon_jvm_remote::wire::Value::Str(list)])
@@ -1232,6 +1238,10 @@ impl super::Game<'_> {
             };
             let v: Vec<f64> = f[2..].iter().filter_map(|n| n.parse().ok()).collect();
             if v.len() < 8 {
+                continue;
+            }
+            // A falling block (sand, gravel): not shown; where it lands comes back as a block of theirs.
+            if f[1] == "FallingSand" {
                 continue;
             }
             // An item frame or a painting (a structure's): Horizon's own, with what it shows; the runtime's is let go.
@@ -2986,6 +2996,21 @@ impl super::Game<'_> {
         let at = |key: &str| input.get(key).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
         static DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let button = if input.get("button").and_then(serde_json::Value::as_i64) == Some(3) { 1 } else { 0 };
+        // Closing always closes the window: with the runtime busy, its own screen is closed on its next turn.
+        if kind == "close"
+            && let Ok(mut guard) = RUNTIME.try_lock()
+            && let Some(runtime) = guard.as_mut()
+        {
+            self.java1710_gui_closed(runtime);
+            drop(guard);
+            self.java1710_frame_out(serde_json::json!({"window": super::java_screen::CLIENT_WINDOW, "close": true}).to_string().as_bytes());
+            return;
+        } else if kind == "close" {
+            CLIENT_GUI.store(false, std::sync::atomic::Ordering::Relaxed);
+            CLOSE_PENDING.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.java1710_frame_out(serde_json::json!({"window": super::java_screen::CLIENT_WINDOW, "close": true}).to_string().as_bytes());
+            return;
+        }
         let Some(mut guard) = lock_interactive() else {
             return;
         };
