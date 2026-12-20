@@ -2487,6 +2487,13 @@ final class World1710 {
                     : sources.getField("field_76377_j").get(null);
             Content1710.named(type("net.minecraft.entity.Entity"), "func_70097_a", sources, float.class).invoke(e, source, kill ? Float.MAX_VALUE : (float) amount);
             Class<?> living = type("net.minecraft.entity.EntityLivingBase");
+            // `/kill` gets past what refuses all damage (26.3's generic_kill bypasses invulnerability; LOTR's Gandalf
+            // turns every hit away): still standing after it, it is taken out of the world.
+            if (kill && !((Boolean) Content1710.field(e, "field_70128_L"))
+                    && (!living.isInstance(e) || ((Number) Content1710.named(living, "func_110143_aJ").invoke(e)).floatValue() > 0)) {
+                Content1710.named(type("net.minecraft.entity.Entity"), "func_70106_y").invoke(e);
+                return "0.0";
+            }
             return living.isInstance(e) ? String.valueOf(Content1710.named(living, "func_110143_aJ").invoke(e)) : "";
         });
     }
