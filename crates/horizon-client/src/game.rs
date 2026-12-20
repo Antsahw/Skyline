@@ -7677,6 +7677,7 @@ impl Game<'_> {
                 // `Monster.class` entities that `isPreventingPlayerRest`: a
                 // zombified piglin only while it is angry.
                 horizon_client::mobs::ai::is_monster(m.species())
+                    && !crate::game::is_java1710_stand_in(m.id)
                     && (m.species() != horizon_client::mobs::Species::ZombifiedPiglin
                         || (m.extra.anger > 0 && m.ai.target.is_some()))
                     && m.alive()
@@ -12050,4 +12051,18 @@ fn block_entity_reach(resources: &Resources) -> Arc<[u8]> {
 /// [`horizon_client::mem_log::mark`].
 pub(crate) fn mem_mark(stage: &str) {
     horizon_client::mem_log::mark(stage);
+}
+
+/// Whether Horizon's mob `id` stands in for one of the 1.7.10 mods' (not a monster of Horizon's: its ways are the
+/// runtime's, and 1.7.10 lets the player rest beside its NPCs).
+pub(crate) fn is_java1710_stand_in(id: u32) -> bool {
+    #[cfg(feature = "java-mods-1710")]
+    {
+        crate::game::java_mods_1710::is_stand_in(id)
+    }
+    #[cfg(not(feature = "java-mods-1710"))]
+    {
+        let _ = id;
+        false
+    }
 }
