@@ -70,6 +70,9 @@ static START: std::sync::OnceLock<fn() -> forge1710::Forge1710> = std::sync::Onc
 static RESTARTS: Mutex<(u32, Option<std::time::Instant>)> = Mutex::new((0, None));
 /// A mod screen the window closed while the runtime was busy: its own close waits for the next turn.
 static CLOSE_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// What the player wears, as the runtime's items (`name|meta`, boots first as 1.7.10 keeps armour; empty for none):
+/// told on each turn, for a hit to be put to the mods' armour (`hurt_player`).
+static ARMOR: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Horizon's other players for the next turn (`others`): `uuid,name,dim,x,y,z,yaw,pitch;...`.
 static OTHERS: Mutex<Option<String>> = Mutex::new(None);
 /// The look each stand-in's model was read for (`lookOf`: the mob's own skin, what it wears and holds).
@@ -698,6 +701,21 @@ impl super::Game<'_> {
         // A screen closed while the runtime was busy: closed there now.
         if CLOSE_PENDING.swap(false, std::sync::atomic::Ordering::Relaxed) {
             self.java1710_gui_closed(runtime);
+        }
+        // What the player wears, for the mods' armour to have its say on a hit (`hurt_player`).
+        {
+            let worn: Vec<String> = self
+                .armor
+                .iter()
+                .rev()
+                .map(|s| {
+                    s.as_ref()
+                        .filter(|s| s.count > 0)
+                        .and_then(|s| runtime_item(&s.item))
+                        .map_or_else(String::new, |(n, m)| format!("{n}|{m}"))
+                })
+                .collect();
+            *ARMOR.lock().unwrap_or_else(|e| e.into_inner()) = worn;
         }
         // Horizon's other players, as ghosts there (their mobs see them).
         if let Some(list) = OTHERS.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -2663,6 +2681,34 @@ pub(crate) fn save_now() {
     match runtime.call_with("saveNow", &[]) {
         Ok(said) => log::info!("1.7.10 mods: their world {said}"),
         Err(e) => log::warn!("1.7.10 mods: their world not saved: {e}"),
+    }
+}
+
+/// Horizon's player is about to be hurt: wearing a mod's armour, the 1.7.10 game's `LivingAttackEvent` is fired for it
+/// (that armour put on their player, the hit's kind as theirs), and a mod that cancels it (LOTR's galvorn against
+/// projectiles) cancels the hit here. Never waits for a busy runtime (then the hit goes on).
+pub(crate) fn hurt_player(hurting: &horizon_client::health::Hurting<'_>, amount: f32) -> bool {
+    use horizon_jvm_remote::wire::Value::{F64, Str};
+    let horizon_client::health::Hurting::Player(_, source) = hurting else {
+        return false;
+    };
+    let worn = ARMOR.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if !worn.iter().any(|w| !w.is_empty() && !w.starts_with("minecraft:")) {
+        return false;
+    }
+    let Ok(mut guard) = RUNTIME.try_lock() else {
+        return false;
+    };
+    let Some(runtime) = guard.as_mut() else {
+        return false;
+    };
+    let kind = source.damage_type.strip_prefix("minecraft:").unwrap_or(source.damage_type);
+    match runtime.call_with("armorAttack", &[Str(kind.to_string()), F64(f64::from(amount)), Str(worn.join(";"))]) {
+        Ok(answer) => answer == "canceled",
+        Err(e) => {
+            log::warn!("1.7.10 mods: a hit put to their armour: {e}");
+            false
+        }
     }
 }
 

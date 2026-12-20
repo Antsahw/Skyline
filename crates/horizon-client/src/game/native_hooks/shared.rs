@@ -1373,6 +1373,11 @@ pub(super) fn incoming_damage(
     if Game::java120_hurt_player(&hurting, amount) || Game::java120_hurt_mob(&hurting, amount) {
         return true;
     }
+    // The 1.7.10 mods' armour (java_mods_1710.rs): LOTR's galvorn against projectiles and the like.
+    #[cfg(feature = "java-mods-1710")]
+    if crate::game::java_mods_1710::hurt_player(&hurting, amount) {
+        return true;
+    }
     // The 1.21.1 mods' LivingIncomingDamageEvent (java_mods_121/events.rs).
     #[cfg(feature = "java-mods-121")]
     if let Some(answer) = crate::game::java_mods_121::events::hurt_event(

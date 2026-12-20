@@ -1430,6 +1430,98 @@ final class World1710 {
         });
     }
 
+    /**
+     * Whether the mods cancel a hit of kind `kind` (Horizon's damage type, `arrow`, `in_fire`...) on Horizon's player
+     * wearing `worn` (`name|meta` per armour slot, boots first; empty for none): that armour is put on the bridge's
+     * player for the moment, and Forge's `LivingAttackEvent` is fired with the hit as 1.7.10 has it. Nothing is hurt.
+     * "canceled" or "".
+     */
+    static String armorAttack(String kind, double amount, String worn) throws Exception {
+        init();
+        if (player == null) return "";
+        return (String) onServer(() -> {
+            Class<?> stackType = type("net.minecraft.item.ItemStack");
+            Class<?> itemType = type("net.minecraft.item.Item");
+            Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+            Method byName = Content1710.named(items.getClass(), "func_82594_a", String.class);
+            Object inventory = Content1710.field(player, "field_71071_by");
+            Object[] armor = (Object[]) Content1710.field(inventory, "field_70460_b");
+            Object[] was = armor.clone();
+            String[] slots = worn.split(";", -1);
+            try {
+                for (int i = 0; i < armor.length; i++) {
+                    armor[i] = null;
+                    if (i >= slots.length || slots[i].isEmpty()) continue;
+                    int bar = slots[i].lastIndexOf('|');
+                    Object item = byName.invoke(items, bar < 0 ? slots[i] : slots[i].substring(0, bar));
+                    int meta = bar < 0 ? 0 : Integer.parseInt(slots[i].substring(bar + 1));
+                    if (item != null) armor[i] = stackType.getConstructor(itemType, int.class, int.class).newInstance(item, 1, meta);
+                }
+                Object source = damageSource(kind);
+                Class<?> living = type("net.minecraft.entity.EntityLivingBase");
+                Class<?> event = type("net.minecraftforge.event.entity.living.LivingAttackEvent");
+                Object fired = event.getConstructor(living, type("net.minecraft.util.DamageSource"), float.class).newInstance(player, source, (float) amount);
+                Object bus = type("net.minecraftforge.common.MinecraftForge").getField("EVENT_BUS").get(null);
+                boolean canceled = (Boolean) bus.getClass().getMethod("post", type("cpw.mods.fml.common.eventhandler.Event")).invoke(bus, fired);
+                return canceled ? "canceled" : "";
+            } finally {
+                System.arraycopy(was, 0, armor, 0, armor.length);
+            }
+        });
+    }
+
+    /** Horizon's damage type as a 1.7.10 `DamageSource` (a projectile's with an arrow as what hit, an attack's, fire...). */
+    private static Object damageSource(String kind) throws Exception {
+        Class<?> sourceType = type("net.minecraft.util.DamageSource");
+        java.util.function.Function<String, Object> named = f -> {
+            try {
+                return sourceType.getField(f).get(null);
+            } catch (Exception e) {
+                return null;
+            }
+        };
+        Object fixed = switch (kind) {
+            case "in_fire", "campfire" -> named.apply("field_76372_a");
+            case "on_fire" -> named.apply("field_76370_b");
+            case "lava", "hot_floor" -> named.apply("field_76371_c");
+            case "in_wall" -> named.apply("field_76368_d");
+            case "drown" -> named.apply("field_76369_e");
+            case "starve" -> named.apply("field_76366_f");
+            case "cactus", "sweet_berry_bush" -> named.apply("field_76367_g");
+            case "fall", "fly_into_wall", "stalagmite" -> named.apply("field_76379_h");
+            case "out_of_world", "outside_border" -> named.apply("field_76380_i");
+            case "magic", "indirect_magic" -> named.apply("field_76376_m");
+            case "wither" -> named.apply("field_82727_n");
+            case "falling_anvil", "falling_block" -> named.apply("field_82728_o");
+            default -> null;
+        };
+        if (fixed != null) return fixed;
+        Class<?> entity = type("net.minecraft.entity.Entity");
+        boolean projectile = switch (kind) {
+            case "arrow", "trident", "thrown", "mob_projectile", "fireball", "unattributed_fireball", "wither_skull", "spit", "wind_charge" -> true;
+            default -> false;
+        };
+        if (projectile) {
+            // What hit is an arrow (not in a world), who shot it not known: an indirect, projectile source as 1.7.10's arrows make.
+            Object world = Content1710.field(player, "field_70170_p");
+            Object arrow = type("net.minecraft.entity.projectile.EntityArrow").getConstructor(type("net.minecraft.world.World")).newInstance(world);
+            Object source = type("net.minecraft.util.EntityDamageSourceIndirect").getConstructor(String.class, entity, entity)
+                    .newInstance(kind.contains("fireball") ? "fireball" : "arrow", arrow, null);
+            Content1710.named(sourceType, "func_76349_b").invoke(source);
+            if (kind.contains("fireball")) Content1710.named(sourceType, "func_76361_j").invoke(source);
+            return source;
+        }
+        if (kind.contains("explosion")) {
+            Object source = sourceType.getConstructor(String.class).newInstance("explosion");
+            Content1710.named(sourceType, "func_94540_d").invoke(source);
+            return source;
+        }
+        if (kind.endsWith("_attack") || kind.equals("sting")) {
+            return type("net.minecraft.util.EntityDamageSource").getConstructor(String.class, entity).newInstance("mob", null);
+        }
+        return named.apply("field_76377_j");
+    }
+
     /** Entity `id` in any of the server's worlds. */
     static Object entityById(int id) throws Exception {
         Object[] worlds = (Object[]) Content1710.field(server, "field_71305_c");
