@@ -70,6 +70,7 @@ final class World1710 {
     static Object takePlayer(Object next) {
         Object was = player;
         player = next;
+        gameMode = -1;
         return was;
     }
 
@@ -472,6 +473,7 @@ final class World1710 {
         }
         world = null;
         player = null;
+        gameMode = -1;
         outbound = null;
         serverTicks = 0;
         expectedDim = 0;
@@ -608,6 +610,7 @@ final class World1710 {
             Object gameProfile = profile.getConstructor(java.util.UUID.class, String.class)
                     .newInstance(java.util.UUID.nameUUIDFromBytes("horizon".getBytes()), "Horizon");
             player = pc.newInstance(server, world, gameProfile, mc.newInstance(world));
+            gameMode = -1;
             Class<?> network = type("net.minecraft.network.NetworkManager");
             Constructor<?> nc = network.getDeclaredConstructor(boolean.class);
             nc.setAccessible(true);
@@ -2948,6 +2951,22 @@ final class World1710 {
     /** The bridge's player (Horizon's), for the screens' client to stand where it stands. */
     static Object bridgePlayer() {
         return player;
+    }
+
+    /** The game mode Horizon's player is in, as the runtime's player has it (0 survival, 1 creative): -1 not set yet. */
+    private static int gameMode = -1;
+
+    /** The runtime's player takes Horizon's game mode: in creative their mobs let it alone and nothing hurts it. */
+    static void gameMode(int mode) throws Exception {
+        if (mode == gameMode || player == null) return;
+        onServer(() -> {
+            if (player == null) return null;
+            Class<?> gameType = type("net.minecraft.world.WorldSettings$GameType");
+            Object type = Content1710.named(gameType, "func_77146_a", int.class).invoke(null, mode);
+            Content1710.named(player.getClass(), "func_71033_a", gameType).invoke(player, type);
+            gameMode = mode;
+            return null;
+        });
     }
 
     /** A stand-in player its world would have killed: whole again; Horizon's player takes a lethal blow if it was its own. */

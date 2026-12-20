@@ -99,6 +99,7 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.look(d(args, 0), d(args, 1), d(args, 2), (float) d(args, 3), (float) d(args, 4))};
             case "player":
                 Hooks1710.horizonTick = System.nanoTime();
+                if (args.length > 6) World1710.gameMode(i(args, 6));
                 return new Object[] {args.length > 5
                         ? World1710.player(d(args, 0), d(args, 1), d(args, 2), (float) d(args, 3), (float) d(args, 4), i(args, 5))
                         : World1710.player(d(args, 0), d(args, 1), d(args, 2), (float) d(args, 3), (float) d(args, 4))};

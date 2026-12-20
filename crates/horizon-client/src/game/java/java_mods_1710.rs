@@ -2034,7 +2034,9 @@ impl super::Game<'_> {
         if dim != i32::MIN && self.world.game_time % 4 == 0 {
             self.java1710_ghosts(runtime, [x, y, z]);
         }
-        if let Ok(answer) = runtime.call_with("player", &[F64(x), F64(y), F64(z), F64(f64::from(yaw)), F64(f64::from(pitch)), I32(dim)]) {
+        // Its game mode: creative (and spectator, which 1.7.10 has not) is let alone by their mobs and takes no harm.
+        let mode = i32::from(self.creative || self.spectator());
+        if let Ok(answer) = runtime.call_with("player", &[F64(x), F64(y), F64(z), F64(f64::from(yaw)), F64(f64::from(pitch)), I32(dim), I32(mode)]) {
             let f: Vec<&str> = answer.split('|').collect();
             if let Some(Ok(damage)) = f.first().map(|d| d.parse::<f32>())
                 && damage > 0.0
