@@ -51,6 +51,8 @@ pub struct Built {
     pub beds: std::collections::BTreeMap<String, String>,
     /// A block that is drawn on down into the water under it (a reed) to its block for over water.
     pub waters: std::collections::BTreeMap<String, String>,
+    /// A reed's block to its block for the top of a stack (nothing of its kind above it: the cattail heads).
+    pub tops: std::collections::BTreeMap<String, String>,
 }
 
 /// What a running game needs of a build to map blocks between Horizon's names and 1.7.10's.
@@ -79,6 +81,8 @@ pub struct Mapping {
     pub beds: std::collections::HashMap<String, String>,
     /// A reed's block to its block for over water (its stalk drawn on down into the water).
     pub waters: std::collections::HashMap<String, String>,
+    /// A reed's block to its block for the top of a stack.
+    pub tops: std::collections::HashMap<String, String>,
 }
 
 impl Mapping {
@@ -124,12 +128,13 @@ impl Mapping {
         let doors = v["doors"].as_object().map(|o| o.iter().filter_map(|(k, e)| e.as_str().map(|e| (k.clone(), e.to_string()))).collect()).unwrap_or_default();
         let beds = v["beds"].as_object().map(|o| o.iter().filter_map(|(k, e)| e.as_str().map(|e| (k.clone(), e.to_string()))).collect()).unwrap_or_default();
         let waters = v["waters"].as_object().map(|o| o.iter().filter_map(|(k, e)| e.as_str().map(|e| (k.clone(), e.to_string()))).collect()).unwrap_or_default();
-        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids, tiled, doors, beds, waters })
+        let tops = v["tops"].as_object().map(|o| o.iter().filter_map(|(k, e)| e.as_str().map(|e| (k.clone(), e.to_string()))).collect()).unwrap_or_default();
+        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids, tiled, doors, beds, waters, tops })
     }
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 53;
+const FORMAT: u32 = 54;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -237,7 +242,7 @@ pub fn make(
                 }
             }
         }
-        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids, "tiled": built.tiled, "doors": built.doors, "beds": built.beds, "waters": built.waters});
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids, "tiled": built.tiled, "doors": built.doors, "beds": built.beds, "waters": built.waters, "tops": built.tops});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)
@@ -1040,6 +1045,24 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 }
                 built.forward.insert(format!("{ns}:{water}"), (id.to_string(), meta_n));
                 built.waters.insert(format!("{ns}:{path}"), format!("{ns}:{water}"));
+                // The top of a stack of reeds (nothing of its kind above): LOTR's upper icon, with the cattail heads.
+                let upper_icon = faces.first().cloned().flatten().map(|f| format!("{}:{}", f.0, f.1)).unwrap_or_default().replace("_mid", "_upper");
+                let (uns, upath) = icon(&upper_icon);
+                let upper = m.texture(&mut jars, &uns, &upath, "block", &mut built);
+                let top = format!("{path}_top");
+                let top_parent = if tint.is_some() { "minecraft:block/tinted_cross" } else { "minecraft:block/cross" };
+                m.write(&format!("assets/{ns}/models/block/{top}.json"), &json!({"parent": top_parent, "textures": {"cross": upper, "particle": upper}}));
+                m.write(&format!("assets/{ns}/blockstates/{top}.json"), &json!({"variants": {"": {"model": format!("{ns}:block/{top}")}}}));
+                let mut top_declaration = declaration.clone();
+                top_declaration["item"] = json!(false);
+                m.write(&format!("data/{ns}/horizon/block/{top}.json"), &top_declaration);
+                pending_loot.push((ns.clone(), top.clone(), meta.get("drop").cloned()));
+                m.names.insert(format!("block.{ns}.{top}"), title(&path));
+                if let Some(t) = &tint {
+                    built.tints.insert(format!("{ns}:{top}"), vec![t.clone()]);
+                }
+                built.forward.insert(format!("{ns}:{top}"), (id.to_string(), meta_n));
+                built.tops.insert(format!("{ns}:{path}"), format!("{ns}:{top}"));
             }
             // The loot table is written once the items are known (a drop is often an item of the mod's).
             // A block with no item that drops "itself" (a mug, a goblet): its drops are the runtime's, from its tile.

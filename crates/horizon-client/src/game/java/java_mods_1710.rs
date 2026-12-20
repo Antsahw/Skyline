@@ -504,16 +504,51 @@ impl super::Game<'_> {
         self.spawn_entity_from_nbt(tag).is_some()
     }
 
-    /// A reed at `pos` over water: its block that draws the stalk on down into the water; else `state` as it is.
+    /// A reed at `pos`: over water, its block that draws the stalk on down into the water; the top of a stack (no reed
+    /// above), its block with the heads (LOTR's upper icon); else `state` as it is.
     fn java1710_over_water(&self, pos: [i32; 3], state: BlockStateId) -> BlockStateId {
         let facts = self.res.facts();
-        let below = facts.get(self.world.block(pos[0], pos[1] - 1, pos[2])).name.to_string();
-        if below != "minecraft:water" {
-            return state;
-        }
         let name = facts.get(state).name.to_string();
-        let water = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.waters.get(&name).cloned());
-        water.and_then(|w| super::render_control::parse_state(self.pack.assets.registry, &w).ok()).unwrap_or(state)
+        let guard = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mapping) = guard.as_ref() else {
+            return state;
+        };
+        let below = facts.get(self.world.block(pos[0], pos[1] - 1, pos[2])).name.to_string();
+        let parse = |n: &str| super::render_control::parse_state(self.pack.assets.registry, n).ok();
+        if below == "minecraft:water"
+            && let Some(water) = mapping.waters.get(&name).and_then(|w| parse(w))
+        {
+            return water;
+        }
+        if let Some(top) = mapping.tops.get(&name) {
+            let above = facts.get(self.world.block(pos[0], pos[1] + 1, pos[2])).name.to_string();
+            let reed_above = above == name || above == *top || mapping.waters.get(&name).is_some_and(|w| *w == above);
+            if !reed_above && let Some(top) = parse(top) {
+                return top;
+            }
+        }
+        state
+    }
+
+    /// After a block was set at `pos`: the reed under it takes its look for what is now above it (a reed that grew
+    /// there stops being the top; the top taken away leaves the one under it the top). The state to set there, if it
+    /// changes.
+    fn java1710_reed_below(&self, pos: [i32; 3]) -> Option<BlockStateId> {
+        let facts = self.res.facts();
+        let name = facts.get(self.world.block(pos[0], pos[1] - 1, pos[2])).name.to_string();
+        let guard = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
+        let mapping = guard.as_ref()?;
+        let (mid, top) = match mapping.tops.get(&name) {
+            Some(top) => (name.clone(), top.clone()),
+            None => mapping.tops.iter().find(|(_, t)| **t == name).map(|(m, t)| (m.clone(), t.clone()))?,
+        };
+        let above = facts.get(self.world.block(pos[0], pos[1], pos[2])).name.to_string();
+        let reed_above = above == mid || above == top || mapping.waters.get(&mid).is_some_and(|w| *w == above);
+        let want = if reed_above { &mid } else { &top };
+        if *want == name {
+            return None;
+        }
+        super::render_control::parse_state(self.pack.assets.registry, want).ok()
     }
 
     fn java1710_put(runtime: &mut forge1710::Runtime1710, link: &Link, pos: [i32; 3], state: BlockStateId) {
@@ -914,6 +949,12 @@ impl super::Game<'_> {
             // Horizon's own blocks stay: only the mods' blocks and air are the runtime's to change.
             if here != want && (want == link.air && link.to_runtime.contains_key(&here) || link.to_runtime.contains_key(&want)) {
                 let _ = self.world.set(x, y, z, want);
+                // A reed under it takes its look for what is above it now (top or not).
+                if let Some(fix) = self.java1710_reed_below([x, y, z]) {
+                    let _ = self.world.set(x, y - 1, z, fix);
+                    known.retain(|(q, _)| *q != [x, y - 1, z]);
+                    known.push(([x, y - 1, z], fix));
+                }
                 if want == link.air && let Some(t) = TILES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                     t.remove(&[x, y, z]);
                 }
@@ -1706,6 +1747,13 @@ impl super::Game<'_> {
                     // UPDATE_CLIENTS without UPDATE_KNOWN_SHAPE: the neighbours' shapes are updated.
                     b.set_block(level, ticks, at, state, 2);
                 });
+                // A reed under it takes its look for what is above it now (top or not).
+                if let Some(fix) = self.java1710_reed_below([x, y, z]) {
+                    let below = horizon_core::position::BlockPos::new(x, y - 1, z);
+                    self.with_level(|b, level, ticks| {
+                        b.set_block(level, ticks, below, fix, 2);
+                    });
+                }
             }
         }
     }
@@ -3678,6 +3726,7 @@ impl ModChunkGenerator for Dimension1710 {
             m.as_ref().map(|m| (m.joins.clone(), m.solids.clone())).unwrap_or_default()
         };
         let waters = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.waters.clone()).unwrap_or_default();
+        let tops = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.tops.clone()).unwrap_or_default();
         let any_joins = blocks.iter().any(|b| join_kind(b, &joins).is_some());
         let height = chunk.height().max(0) as usize;
         let mut grid: Vec<u16> = if any_joins { vec![0; 16 * 16 * height] } else { Vec::new() };
@@ -3686,7 +3735,8 @@ impl ModChunkGenerator for Dimension1710 {
             let (x, z) = ((column / 16) as i32, (column % 16) as i32);
             let mut y = 0;
             let mut below: Option<usize> = None;
-            for run in runs.split(',') {
+            let run_list: Vec<&str> = runs.split(',').collect();
+            for (run_at, run) in run_list.iter().copied().enumerate() {
                 let Some((index, count)) = run.split_once(':') else {
                     continue;
                 };
@@ -3727,7 +3777,22 @@ impl ModChunkGenerator for Dimension1710 {
                     && blocks.get(index).and_then(|n| waters.get(n)).is_some();
                 if let Some(state) = state {
                     for dy in 0..count {
-                        let state = if dy == 0 && over_water { blocks.get(index).and_then(|n| waters.get(n)).map(|w| chunk.state(w)).unwrap_or(state) } else { state };
+                        let state = if dy == 0 && over_water {
+                            blocks.get(index).and_then(|n| waters.get(n)).map(|w| chunk.state(w)).unwrap_or(state)
+                        } else if dy == count - 1
+                            && let Some(top) = blocks.get(index).and_then(|n| tops.get(n))
+                            && run_list
+                                .get(run_at + 1)
+                                .and_then(|r| r.split_once(':'))
+                                .and_then(|(i, _)| i.parse::<usize>().ok())
+                                .and_then(|i| blocks.get(i))
+                                != blocks.get(index)
+                        {
+                            // The top of a stack of reeds: the heads.
+                            chunk.state(top)
+                        } else {
+                            state
+                        };
                         chunk.set_block([pos.x * 16 + x, min_y + y + dy, pos.z * 16 + z], state);
                         if any_joins && ((y + dy) as usize) < height {
                             grid[cell(x, y + dy, z)] = index as u16 + 1;
