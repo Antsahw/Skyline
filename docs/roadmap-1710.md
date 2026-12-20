@@ -1,6 +1,6 @@
 # 1.7.10 Forge bridge: roadmap
 
-State on 2026-12-19. Target: LOTR (v36.15) first, then Electrical Age and CoFH-based mods.
+State on 2026-12-20. Target: LOTR (v36.15) first, then Electrical Age and CoFH-based mods.
 "Untested" means written but not yet run in the real game.
 
 ## Done (some untested)
@@ -12,8 +12,13 @@ State on 2026-12-19. Target: LOTR (v36.15) first, then Electrical Age and CoFH-b
 - Support: a block of theirs whose neighbour went has the runtime told, and its own rule breaks it (untested).
 - Crash guards: slot update before the window is open, closing a screen without a runtime.
 
+Tested in the game on 2026-12-20 and working: mod screens (oven, barrel, chest, map), mod leaves by hand, litter
+breaking with the block under it, banner hits, Middle-earth worlds opening with no experimental-settings warning,
+mobs no longer hopping over mod plants (clover), LOTR's alignment bar, its faction cycling (keys), the on-screen
+compass, and the mods' key bindings on Horizon's Controls page.
+
 ## Next, in this order
-1. **Test what is untested**: oven/barrel/chest/map screens, mod leaves by hand, litter under a broken block, banner hit.
+1. **Keys held down**: only presses reach the mods' bindings, not holds.
 2. **Banners** (entities, not blocks):
    - standing banner sits one block too low on bare ground (top block at the aim, bottom clipped into the ground). LOTR puts the entity at the block above the clicked one, so the runtime's place is right; the offset is in how Horizon shows the stand-in (a bat, positioned by the entity's feet) or the captured model. Needs a run with a log of the entity's y and the model's lowest point.
    - wall banner is refused on full blocks of Horizon's walls (the runtime lacks those blocks; widen the grounded area)
