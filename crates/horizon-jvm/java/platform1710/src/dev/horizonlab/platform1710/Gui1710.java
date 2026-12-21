@@ -349,7 +349,12 @@ final class Gui1710 {
 
     /** Runs `job` on the render thread before its next frame, not waited for (its failure is logged). */
     static void renderLater(java.util.concurrent.Callable<Object> job) {
-        register();
+        try {
+            register();
+        } catch (Exception e) {
+            System.err.println("[horizon] render hooks: " + e);
+            return;
+        }
         TASKS.add(() -> {
             try {
                 job.call();
