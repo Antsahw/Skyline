@@ -63,6 +63,9 @@ otherwise.
 - [x] **O3** Flying things' models by kind and tilt (10° steps): a bolt's model drawn once a tilt, not each arrow.
 - [x] **O4** `batch`: several calls in one round trip (`Runtime1710.call_many`); the player's look goes with their tick's call.
 
+- [x] **O1b** Horizon's item id to theirs by a map made once (`runtime_item` searched the mapping's thousands of
+  items for each dropped item and worn piece, each tick).
+
 ### Phase 2b: the mobs' part (from the first slow-turn logs: 30–300 ms a turn in "mobs")
 - [x] **M1** A slow turn's line says its calls to the runtime and where the mobs' part went (entities, ground,
   stand-ins, looks and models, moves, hurts).

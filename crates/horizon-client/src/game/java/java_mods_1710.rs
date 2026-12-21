@@ -2915,12 +2915,24 @@ impl super::Game<'_> {
 }
 
 fn runtime_item(id: &str) -> Option<(String, i32)> {
+    // Horizon's item id to their `name|meta`, made once from the mapping (a search of its thousands of items each time
+    // was a search for each dropped item and worn piece each tick); again when the mapping is another.
+    static BY_ID: Mutex<Option<(usize, HashMap<String, String>)>> = Mutex::new(None);
     let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(m) = mapping.as_ref()
-        && let Some((key, _)) = m.items.iter().find(|(_, v)| v.as_str() == id)
-    {
-        let (name, meta) = key.rsplit_once('|')?;
-        return Some((name.to_string(), meta.parse().ok()?));
+    if let Some(m) = mapping.as_ref() {
+        let mut by_id = BY_ID.lock().unwrap_or_else(|e| e.into_inner());
+        if by_id.as_ref().is_none_or(|(n, _)| *n != m.items.len()) {
+            let mut made = HashMap::with_capacity(m.items.len());
+            // The first key for an id, as the search found it.
+            for (key, v) in &m.items {
+                made.entry(v.clone()).or_insert_with(|| key.clone());
+            }
+            *by_id = Some((m.items.len(), made));
+        }
+        if let Some(key) = by_id.as_ref().and_then(|(_, map)| map.get(id)) {
+            let (name, meta) = key.rsplit_once('|')?;
+            return Some((name.to_string(), meta.parse().ok()?));
+        }
     }
     id.starts_with("minecraft:").then(|| (id.to_string(), 0))
 }
