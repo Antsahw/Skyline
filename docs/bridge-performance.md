@@ -58,11 +58,11 @@ otherwise.
   map looked at each tick, far ones let go every 5 s. (Middle-earth: up to 100k places rehashed every tick.)
 - [x] **O2** Ground for a mob sent again only when it moved to another block (or every 3 s), not every 6 ticks.
 - [x] **O3** Flying things' models by kind and tilt (10° steps): a bolt's model drawn once a tilt, not each arrow.
-- [ ] **O4** One round trip for a turn's fire-and-forget calls (`batch`): look, items, others, hud.
+- [x] **O4** `batch`: several calls in one round trip (`Runtime1710.call_many`); the player's look goes with their tick's call.
 
 ### Phase 3: memory and start-up
-- [ ] **O5** A class-data archive per runtime (`-XX:+AutoCreateSharedArchive`), keyed by its class path.
-- [ ] **O6** Fewer JIT compiler threads per runtime (five JVMs each sized for the whole machine).
+- [x] **O5** A class-data archive per runtime (`-XX:+AutoCreateSharedArchive`), keyed by its class path.
+- [ ] **O6** Fewer JIT compiler threads per runtime: left as it is (fewer compilers make every runtime slow to warm up; to try by measuring).
 
 ### Phase 4: structural (needs measuring first)
 - [ ] **O7** The 1.7.10 turn off the game thread: the game hands it a snapshot, applies its answer next tick.

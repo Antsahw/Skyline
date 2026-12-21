@@ -965,12 +965,15 @@ impl super::Game<'_> {
         if self.world.game_time % 5 == 2 {
             self.java1710_player(runtime);
         }
-        // Its look every tick, for what is drawn as it looks (LOTR's compass turns with it).
-        else if let Some(([x, y, z], yaw, pitch)) =
-            self.player.as_ref().map(|p| ([p.position.x, p.position.y, p.position.z], self.yaw, self.pitch))
+        // Its look every tick, for what is drawn as it looks (LOTR's compass turns with it): sent with their tick's call
+        // at the turn's end, one round trip for both.
+        let mut look: Option<Vec<horizon_jvm_remote::wire::Value>> = None;
+        if self.world.game_time % 5 != 2
+            && let Some(([x, y, z], yaw, pitch)) =
+                self.player.as_ref().map(|p| ([p.position.x, p.position.y, p.position.z], self.yaw, self.pitch))
         {
             use horizon_jvm_remote::wire::Value::F64;
-            let _ = runtime.call_with("look", &[F64(x), F64(y), F64(z), F64(f64::from(yaw)), F64(f64::from(pitch))]);
+            look = Some(vec![F64(x), F64(y), F64(z), F64(f64::from(yaw)), F64(f64::from(pitch))]);
         }
         spans.mark("player");
         // A journey their code took the player on from one of its screens (LOTR's map's fast travel): Horizon's player
@@ -1101,7 +1104,12 @@ impl super::Game<'_> {
         }
         spans.mark("changes");
         // Their code's turn, and what it changed.
-        let dirty = runtime.call_with("tick", &[I32(1)]);
+        let dirty = match look {
+            Some(look) => runtime
+                .call_many(&[("look", look), ("tick", vec![I32(1)])])
+                .and_then(|mut answers| answers.pop().unwrap_or_else(|| Err("no answer to tick".into()))),
+            None => runtime.call_with("tick", &[I32(1)]),
+        };
         spans.mark("their tick");
         let dirty = match dirty {
             Ok(d) => d,

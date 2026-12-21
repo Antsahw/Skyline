@@ -260,6 +260,31 @@ impl Runtime1710 {
             .ok_or_else(|| format!("{command}: no text in the answer"))
     }
 
+    /// Several calls in one round trip (`batch`): each one's text, or its failure, in order.
+    pub fn call_many(&mut self, calls: &[(&str, Vec<Value>)]) -> Result<Vec<Result<String, String>>, String> {
+        let mut args = Vec::new();
+        for (name, own) in calls {
+            args.push(Value::Str((*name).to_string()));
+            args.push(Value::I32(own.len() as i32));
+            args.extend(own.iter().cloned());
+        }
+        let mut handler = Logged {
+            log: self.log.clone(),
+        };
+        let answer = self
+            .child
+            .call("batch", &args, &mut handler)
+            .map_err(|e| format!("batch: {e}; its last lines:\n{}", self.child.last_lines().join("\n")))?;
+        Ok(answer
+            .iter()
+            .map(|v| match v.as_str() {
+                Some(t) if t.starts_with('!') => Err(t[1..].to_string()),
+                Some(t) => Ok(t.to_string()),
+                None => Err("no text in the answer".into()),
+            })
+            .collect())
+    }
+
     pub fn stop(&mut self) {
         self.child.stop(Duration::from_secs(5));
     }

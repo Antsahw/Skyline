@@ -30,6 +30,24 @@ final class Runtime1710 implements RemoteRuntime {
             default -> { }
         }
         switch (method) {
+            // Several calls in one round trip: `name, count, args..., name, count, args...`; each one's first answer (its
+            // failure as "!" and the message), in order.
+            case "batch": {
+                java.util.List<Object> answers = new java.util.ArrayList<>();
+                for (int at = 0; at + 1 < args.length; ) {
+                    String name = String.valueOf(args[at]);
+                    int count = ((Number) args[at + 1]).intValue();
+                    Object[] own = java.util.Arrays.copyOfRange(args, at + 2, at + 2 + count);
+                    at += 2 + count;
+                    try {
+                        Object[] r = call(peer, name, own);
+                        answers.add(r != null && r.length > 0 && r[0] != null ? r[0] : "");
+                    } catch (Throwable t) {
+                        answers.add("!" + t);
+                    }
+                }
+                return answers.toArray();
+            }
             case "ping":
                 return new Object[] {"pong"};
             case "start":

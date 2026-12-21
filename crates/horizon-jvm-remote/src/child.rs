@@ -224,7 +224,12 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
     let class_path =
         std::env::join_paths(&config.class_path).map_err(|e| format!("class path: {e}"))?;
     let mut command = Command::new(&config.java);
-    command.args(pause_options(&config.jvm_args)).args(&config.jvm_args).arg("-cp").arg(&class_path);
+    command
+        .args(pause_options(&config.jvm_args))
+        .args(class_data_options(config))
+        .args(&config.jvm_args)
+        .arg("-cp")
+        .arg(&class_path);
     match &config.main {
         None => {
             command
@@ -537,5 +542,29 @@ fn half_of(size: &str) -> Option<String> {
             _ => return None,
         };
     Some(format!("{}M", mb / 2))
+}
+
+/// The runtime's classes as a shared archive (`-XX:+AutoCreateSharedArchive`, JDK 19+), written at its first clean
+/// exit and mapped from the file after: the classes' data read-only and shared with the page cache, not built again
+/// in each run's memory, and a faster start. Named by the JVM and class path, so other mods (another archive) never
+/// meet a stale one. `HORIZON_RUNTIME_CDS=0` leaves it out.
+fn class_data_options(config: &Config) -> Vec<String> {
+    use std::hash::{Hash, Hasher};
+    if std::env::var("HORIZON_RUNTIME_CDS").as_deref() == Ok("0")
+        || config.jvm_args.iter().any(|a| a.starts_with("-XX:SharedArchiveFile") || a.starts_with("-Xshare"))
+    {
+        return Vec::new();
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    config.java.hash(&mut h);
+    config.class_path.hash(&mut h);
+    let archive = config.dir.join(format!("{}-{:016x}.jsa", config.name, h.finish()));
+    vec![
+        "-XX:+IgnoreUnrecognizedVMOptions".into(),
+        "-XX:+AutoCreateSharedArchive".into(),
+        format!("-XX:SharedArchiveFile={}", archive.display()),
+        // A missing or unusable archive is no reason not to start.
+        "-Xshare:auto".into(),
+    ]
 }
 
