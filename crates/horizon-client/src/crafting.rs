@@ -1603,6 +1603,23 @@ impl PropertyAdditions {
         self.get(key).is_some_and(|set| set.contains(item))
     }
 }
+/// Whether every data file `error` names is a mod's (`data/<namespace>/`, not `minecraft`).
+fn only_mod_files(error: &str) -> bool {
+    let mut any = false;
+    for (i, _) in error.match_indices("data/") {
+        if i > 0 && !error[..i].ends_with([' ', '/', '[', '(']) && !error[..i].ends_with("; ") {
+            continue;
+        }
+        let Some(namespace) = error[i + 5..].split('/').next() else {
+            continue;
+        };
+        if namespace == "minecraft" {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
 fn check_recipe_types<'a>(
     entries: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
 ) -> Result<Vec<Option<mod_kinds::Reading>>> {
@@ -2318,6 +2335,18 @@ impl Recipes {
                 crafting.push((name.clone(), recipe));
             }
         }
+        // A mod's own recipe that doesn't read (an item of a mod that isn't here, a condition
+        // of a loader that isn't this one) is left out with a warning, as the mod loaders'
+        // `RecipeManager` does: a world with mods made for other versions still opens. The
+        // game's own (`data/minecraft/`) stay refused.
+        errors.retain(|error| {
+            if only_mod_files(error) {
+                log::warn!("recipes: left out: {error}");
+                false
+            } else {
+                true
+            }
+        });
         if !errors.is_empty() {
             return Err(errors.join("\n").into());
         }
