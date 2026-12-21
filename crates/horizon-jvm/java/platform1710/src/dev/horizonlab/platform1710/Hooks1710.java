@@ -227,4 +227,11 @@ public final class Hooks1710 {
         }
         return true;
     }
+
+    /** `EntityRenderer.renderWorld`, which the hidden client skips: what it told the renderers each frame (the world, the
+     *  viewer, the font) is told them still, or a screen's 3D model (an NPC's head in LOTR's talk screen, the player in
+     *  its shields screen) drew nothing: `RenderManager` draws no entity without them. */
+    public static void renderInfo() {
+        World1710.renderInfo();
+    }
 }

@@ -1948,6 +1948,62 @@ final class World1710 {
         Content1710.setField(on, name, value);
     }
 
+    private static boolean renderInfoFailed;
+
+    /**
+     * What `EntityRenderer.renderWorld` tells the entity and block entity renderers each frame (render thread), the
+     * client's world, viewer, textures, font and options: that method is skipped in the hidden client (it draws no world),
+     * and without them `RenderManager` drew no entity at all in a screen (LOTR's NPC talk screen, its shields screen) and
+     * a renderer's name tag failed on the missing font.
+     */
+    static void renderInfo() {
+        try {
+            Class<?> mcType = type("net.minecraft.client.Minecraft");
+            Object mc = Content1710.named(mcType, "func_71410_x").invoke(null);
+            if (mc == null) return;
+            Object world = Content1710.field(mc, "field_71441_e");
+            Object viewer = Content1710.field(mc, "field_71451_h");
+            if (viewer == null) viewer = Content1710.field(mc, "field_71439_g");
+            Object textures = Content1710.call(Content1710.named(mcType, "func_110434_K"), mc);
+            Object font = Content1710.field(mc, "field_71466_p");
+            Object options = Content1710.field(mc, "field_71474_y");
+            Object pointed = Content1710.field(mc, "field_147125_j");
+            Object timer = Content1710.field(mc, "field_71428_T");
+            float partial = timer == null ? 0f : ((Number) Content1710.field(timer, "field_74281_c")).floatValue();
+            Class<?> managerType = type("net.minecraft.client.renderer.entity.RenderManager");
+            Field instance = managerType.getDeclaredField("field_78727_a");
+            instance.setAccessible(true);
+            Object manager = instance.get(null);
+            if (manager == null) return;
+            Class<?> worldType = type("net.minecraft.world.World");
+            Class<?> texturesType = type("net.minecraft.client.renderer.texture.TextureManager");
+            Class<?> fontType = type("net.minecraft.client.gui.FontRenderer");
+            Class<?> livingType = type("net.minecraft.entity.EntityLivingBase");
+            Class<?> optionsType = type("net.minecraft.client.settings.GameSettings");
+            Method cache = world == null || viewer == null ? null
+                    : Content1710.named(managerType, "func_147938_a", worldType, texturesType, fontType, livingType, type("net.minecraft.entity.Entity"), optionsType, float.class);
+            if (cache != null) {
+                cache.invoke(manager, world, textures, font, viewer, pointed, options, partial);
+                Class<?> tileType = type("net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher");
+                Object tiles = tileType.getField("field_147556_a").get(null);
+                Method tileCache = Content1710.named(tileType, "func_147542_a", worldType, texturesType, fontType, livingType, float.class);
+                if (tiles != null && tileCache != null) tileCache.invoke(tiles, world, textures, font, viewer, partial);
+                return;
+            }
+            // No world on their client yet (or no such method): what can be told is.
+            if (textures != null) setField(manager, "field_78724_e", textures);
+            if (font != null) setField(manager, "field_78736_p", font);
+            if (options != null) setField(manager, "field_78733_k", options);
+            if (world != null) setField(manager, "field_78722_g", world);
+            if (viewer != null) setField(manager, "field_78734_h", viewer);
+        } catch (Throwable t) {
+            if (!renderInfoFailed) {
+                renderInfoFailed = true;
+                System.err.println("[horizon] the renderers' frame info was not set: " + t);
+            }
+        }
+    }
+
     /**
      * The entity drawn by its renderer at the origin (render thread): every model part it renders is recorded under the
      * renderer's own transforms (Hooks1710.part), in render space facing south. 9 frames: at rest, then a walk's stride.
@@ -1960,6 +2016,9 @@ final class World1710 {
         Object manager = instance.get(null);
         if (manager == null) return "";
         Object mc = Content1710.named(type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+        // The client's world, viewer and font, as a frame of theirs has them (a name tag needs the font).
+        renderInfo();
+        if (Content1710.field(manager, "field_78736_p") == null) setField(manager, "field_78736_p", Content1710.field(mc, "field_71466_p"));
         if (Content1710.field(manager, "field_78724_e") == null) setField(manager, "field_78724_e", Content1710.call(Content1710.named(mc.getClass(), "func_110434_K"), mc));
         if (Content1710.field(manager, "field_78733_k") == null) setField(manager, "field_78733_k", Content1710.field(mc, "field_71474_y"));
         if (Content1710.field(manager, "field_78722_g") == null) setField(manager, "field_78722_g", Content1710.field(target, "field_70170_p"));

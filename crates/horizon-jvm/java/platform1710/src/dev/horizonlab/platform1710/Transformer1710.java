@@ -36,7 +36,7 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             if ("net.minecraft.entity.player.EntityPlayerMP".equals(transformedName)) return playerChat(bytes);
             if ("net.minecraft.inventory.Container".equals(transformedName)) return container(bytes);
             if ("net.minecraft.network.NetHandlerPlayServer".equals(transformedName)) return quietMoves(bytes);
-            if ("net.minecraft.client.renderer.EntityRenderer".equals(transformedName)) return skip(bytes, "func_78471_a", "(FJ)V", null);
+            if ("net.minecraft.client.renderer.EntityRenderer".equals(transformedName)) return skip(bytes, "func_78471_a", "(FJ)V", "renderInfo");
             if ("net.minecraft.client.gui.GuiIngame".equals(transformedName)
                     || "net.minecraftforge.client.GuiIngameForge".equals(transformedName)) return skipUnlessHud(bytes, "func_73830_a", "(FZII)V", "overlay");
             if (transformedName != null && !transformedName.startsWith("org.lwjgl") && !transformedName.startsWith("dev.horizonlab")
