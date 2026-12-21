@@ -123,6 +123,8 @@ Done (`child.rs` `pause_options`, for every remote runtime):
 - ZGC kept near half its allowed heap (`SoftMaxHeapSize`), free heap given back after 30 s idle.
 - `HORIZON_RUNTIME_GC=g1`: G1 that gives free heap back (the least memory, longer pauses).
 
+- The in-game 26.3 JVM has compact object headers too (`horizon-jvm`).
+
 Next:
 1. Start a runtime only when its mods are there, and stop it when no world uses them (one with no mods of
    its own still loads a whole game).

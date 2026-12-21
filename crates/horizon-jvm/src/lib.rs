@@ -617,6 +617,14 @@ fn create_vm(
         // Mods' identifiers and the mirror's names repeat: ~1.3M strings in a big pack.
         "-XX:+UseStringDeduplication".into(),
     ];
+    // Objects 8 bytes smaller (JDK 25's compact headers: a tenth or more of a heap of game objects). A JVM that has not
+    // the option goes on without it; `HORIZON_RUNTIME_COMPACT=0` leaves it out, as for the runtimes.
+    if std::env::var("HORIZON_RUNTIME_COMPACT").as_deref() != Ok("0") {
+        options.extend(
+            ["-XX:+IgnoreUnrecognizedVMOptions", "-XX:+UnlockExperimentalVMOptions", "-XX:+UseCompactObjectHeaders"]
+                .map(String::from),
+        );
+    }
     if let Some(archive) = archive {
         options.push("-XX:+AutoCreateSharedArchive".into());
         // It may not exist yet, and only what exists has a short name: its folder does.
