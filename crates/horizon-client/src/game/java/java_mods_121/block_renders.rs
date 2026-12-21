@@ -5,7 +5,7 @@
 //! window draws those quads on their blocks.
 
 use super::super::java_mods_120::mobs::{Mesh, parse_meshes, push_meshes};
-use super::{Level121, RUNTIME, owns, tick_failed_once};
+use super::{Level121, RUNTIME, tick_failed_once};
 use crate::game::Game;
 use horizon_client::mesher::Vertex;
 use horizon_protocol::packets::configuration::CustomPayload;

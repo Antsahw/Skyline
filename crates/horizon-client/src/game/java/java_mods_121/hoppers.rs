@@ -6,7 +6,7 @@
 //! Asked only where a 1.21.1 mod's block is; a face that turns out to hold no items is not
 //! asked again for two seconds (a hopper tries every 8 ticks).
 
-use super::{Level121, lock_runtime_for, owns, stack_from_121};
+use super::{Level121, lock_runtime_for, stack_from_121};
 use horizon_client::items::ItemStack;
 use horizon_core::geometry::Direction;
 use horizon_jvm_remote::mirror120::Hopper;
