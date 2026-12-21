@@ -3,7 +3,7 @@
 //! asks where they are and how their renderers draw them, and the entries join the 1.20.1 mobs'
 //! message ([`super::super::java_mods_120::mobs`]), which the window already draws.
 
-use super::super::java_mods_120::mobs::{MobEntry, split_looks};
+use super::super::java_mods_120::mobs::{MobEntry, looks_from_json, split_looks, stale_platform};
 use super::{Level121, RUNTIME, tick_failed_once};
 use crate::game::Game;
 use std::sync::Mutex;
@@ -75,12 +75,27 @@ impl Game<'_> {
             runtime
                 .tick_entities_in_world(&world, &dimension, &players)
                 .and_then(|(entities, out)| {
-                    let looks = if entities.is_empty() {
-                        Vec::new()
-                    } else {
-                        runtime.render_entities_bin_in_world(&world, &dimension)?
-                    };
-                    Ok((entities, out, looks))
+                    if entities.is_empty() {
+                        return Ok((entities, out, std::collections::HashMap::new()));
+                    }
+                    // A platform jar older than the binary call (not rebuilt since: build121.sh,
+                    // build121neo.sh) is asked for JSON.
+                    static OLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    if !OLD.load(std::sync::atomic::Ordering::Relaxed) {
+                        match runtime.render_entities_bin_in_world(&world, &dimension) {
+                            Ok(bytes) => return Ok((entities, out, split_looks(&bytes))),
+                            Err(e) if stale_platform(&e) => {
+                                OLD.store(true, std::sync::atomic::Ordering::Relaxed);
+                                log::warn!(
+                                    "1.21.1 mods: the runtime's platform jar is older than this Horizon (asked the old, \
+                                     slower way); rebuild it: tools/java_bridge/build121.sh and build121neo.sh"
+                                );
+                            }
+                            Err(e) => return Err(e),
+                        }
+                    }
+                    let json = runtime.render_entities_in_world(&world, &dimension)?;
+                    Ok((entities, out, looks_from_json(&json)))
                 })
         };
         let (entities, out, looks) = match answer {
@@ -101,7 +116,6 @@ impl Game<'_> {
             last.clear();
             return (Vec::new(), false);
         }
-        let looks = split_looks(&looks);
         *last = entities
             .iter()
             .map(|e| {

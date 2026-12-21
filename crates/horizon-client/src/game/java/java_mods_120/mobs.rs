@@ -75,6 +75,74 @@ pub(in crate::game) fn split_looks(bytes: &[u8]) -> HashMap<i32, Arc<[u8]>> {
     out
 }
 
+/// Each runtime's platform jar, when older than the calls Horizon makes now: 1 has no
+/// `tickEntitiesAndLooks`, 2 no `renderEntitiesBin` either (JSON looks, made binary here).
+static OLD_PLATFORM: [std::sync::atomic::AtomicU8; 2] =
+    [std::sync::atomic::AtomicU8::new(0), std::sync::atomic::AtomicU8::new(0)];
+
+/// Whether a call failed because the runtime's platform jar doesn't have it yet.
+pub(in crate::game) fn stale_platform(error: &str) -> bool {
+    error.contains("UnsupportedOperationException")
+}
+
+fn old_platform_said(index: usize, level: u8) {
+    if OLD_PLATFORM[index].fetch_max(level, std::sync::atomic::Ordering::Relaxed) < level {
+        log::warn!(
+            "1.20.1 mods: the runtime's platform jar is older than this Horizon (asked the old, slower way); \
+             rebuild it: tools/java_bridge/build120.sh and build120forge.sh"
+        );
+    }
+}
+
+/// Looks as the JSON `renderEntities` answers (`{id: [{"tex", "o", "v"}...]}`), in
+/// `renderEntitiesBin`'s form: for a runtime's platform jar older than the binary call.
+pub(in crate::game) fn looks_from_json(json: &str) -> HashMap<i32, Arc<[u8]>> {
+    let parsed: HashMap<String, Vec<MeshIn>> = serde_json::from_str(json).unwrap_or_default();
+    parsed
+        .into_iter()
+        .filter_map(|(id, meshes)| Some((id.parse::<i32>().ok()?, Arc::from(encode_meshes(&meshes)))))
+        .collect()
+}
+
+/// Meshes in `Capture.bin`'s form ([`decode_meshes`]).
+fn encode_meshes(meshes: &[MeshIn]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let kept: Vec<&MeshIn> = meshes.iter().filter(|m| m.v.len() >= 9).collect();
+    out.extend_from_slice(&(kept.len() as u16).to_le_bytes());
+    for mesh in kept {
+        let tex = mesh.tex.as_bytes();
+        out.extend_from_slice(&(tex.len() as u16).to_le_bytes());
+        out.extend_from_slice(tex);
+        out.extend_from_slice(&(mesh.o as u32).to_le_bytes());
+        let vertices = mesh.v.len() / 9;
+        out.extend_from_slice(&(vertices as u32).to_le_bytes());
+        let (mut place, mut uv) = (0f32, 0f32);
+        for v in mesh.v.chunks_exact(9) {
+            place = place.max(v[0].abs()).max(v[1].abs()).max(v[2].abs());
+            uv = uv.max(v[3].abs()).max(v[4].abs());
+        }
+        let place = if place > 0.0 { place / 32767.0 } else { 1.0 };
+        let uv = if uv > 0.0 { uv / 32767.0 } else { 1.0 };
+        out.extend_from_slice(&place.to_le_bytes());
+        out.extend_from_slice(&uv.to_le_bytes());
+        let step = |value: f32, size: f32| ((value / size).round().clamp(-32767.0, 32767.0) as i16).to_le_bytes();
+        for v in mesh.v.chunks_exact(9) {
+            for i in 0..3 {
+                out.extend_from_slice(&step(v[i], place));
+            }
+            for i in 3..5 {
+                out.extend_from_slice(&step(v[i], uv));
+            }
+            for i in 5..8 {
+                out.push(((v[i].clamp(-1.0, 1.0) * 127.0).round() as i8) as u8);
+            }
+            out.push(0);
+            out.extend_from_slice(&(v[8] as u32).to_le_bytes());
+        }
+    }
+    out
+}
+
 /// A vertex in `Capture.bin`'s meshes: x y z, u v (i16 steps), nx ny nz (i8), a pad byte, ARGB (u32).
 const VERTEX_BYTES: usize = 18;
 
@@ -611,8 +679,38 @@ impl Game<'_> {
             if idle && !self.ticks.is_multiple_of(IDLE_EVERY) {
                 return None;
             }
-            // Ticked and drawn in one round trip.
-            runtime.tick_entities_and_looks(&level, &dimension, &self.java120_players_here())
+            // Ticked and drawn in one round trip; a platform jar older than that call (not rebuilt since:
+            // tools/java_bridge/build120.sh, build120forge.sh) is asked the old way.
+            let players = self.java120_players_here();
+            let combined = OLD_PLATFORM[super::current().index()].load(std::sync::atomic::Ordering::Relaxed) == 0;
+            let first = if combined {
+                runtime.tick_entities_and_looks(&level, &dimension, &players).map(|(t, l)| (t, split_looks(&l)))
+            } else {
+                Err(String::new())
+            };
+            match first {
+                Err(e) if !combined || stale_platform(&e) => {
+                    if combined {
+                        old_platform_said(super::current().index(), 1);
+                    }
+                    runtime.tick_entities(&level, &dimension, &players).and_then(|ticked| {
+                        if ticked.entities.is_empty() {
+                            return Ok((ticked, HashMap::new()));
+                        }
+                        let index = super::current().index();
+                        if OLD_PLATFORM[index].load(std::sync::atomic::Ordering::Relaxed) < 2 {
+                            match runtime.render_entities_bin(&level, &dimension) {
+                                Ok(bytes) => return Ok((ticked, split_looks(&bytes))),
+                                Err(e) if stale_platform(&e) => old_platform_said(index, 2),
+                                Err(e) => return Err(e),
+                            }
+                        }
+                        let json = runtime.render_entities(&level, &dimension)?;
+                        Ok((ticked, looks_from_json(&json)))
+                    })
+                }
+                other => other,
+            }
         };
         let (ticked, looks) = match answer {
             Ok(answer) => answer,
@@ -652,8 +750,6 @@ impl Game<'_> {
         if ticked.entities.is_empty() && was == 0 {
             return Some((Vec::new(), false));
         }
-        // Each mob's meshes kept as the runtime wrote them: only split by entity.
-        let looks = split_looks(&looks);
         // A far mob is drawn every few ticks (Render120): between, its last look.
         let mut guard = LOOKS[super::current().index()]
             .lock()

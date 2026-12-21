@@ -153,8 +153,16 @@ def main():
                 # patched classes shadow Forge's.
                 path = os.path.join(lib_dir, "lwjgl3ify", os.path.basename(name))
                 os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path, "wb") as f:
-                    f.write(z.read(name))
+                # Written only when it differs: a jar rewritten each run (a new time stamp) made the runtime's class
+                # archive (-XX:SharedArchiveFile) unusable every start, and dumped again at every exit.
+                data = z.read(name)
+                old = None
+                if os.path.exists(path):
+                    with open(path, "rb") as f:
+                        old = f.read()
+                if old != data:
+                    with open(path, "wb") as f:
+                        f.write(data)
                 class_path.insert(0, path)
         patches = [json.loads(z.read(n)) for n in z.namelist() if n.startswith("patches/") and n.endswith(".json")]
         # Applied as the launcher applies components: by their order, the highest last (its

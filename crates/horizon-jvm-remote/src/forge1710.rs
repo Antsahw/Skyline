@@ -210,8 +210,11 @@ fn use_packs(game_dir: &Path, jars: &[PathBuf]) {
     let options = game_dir.join("options.txt");
     let old = std::fs::read_to_string(&options).unwrap_or_default();
     // The hidden game draws only screens and models (docs/bridge-performance.md R8): its block and item atlas without
-    // mipmaps (a third of its memory, in the heap and the driver), and silent.
-    const HIDDEN: [&str; 3] = ["mipmapLevels:0", "anisotropicFiltering:1", "soundCategory_master:0.0"];
+    // mipmaps (a third of its memory, in the heap and the driver), and silent. Its render distance is its integrated
+    // server's view distance: the chunks kept loaded, and made, around their player (12, 1.7.10's default, is 625 chunks
+    // and a row of 25 made at once each time the player crosses a chunk: seconds a row in Middle-earth). 8 is vanilla's
+    // mob-spawning reach; Horizon asks for the chunks it shows on its own (chunkAsk).
+    const HIDDEN: [&str; 4] = ["mipmapLevels:0", "anisotropicFiltering:1", "soundCategory_master:0.0", "renderDistance:8"];
     let keys: Vec<&str> = HIDDEN.iter().filter_map(|o| o.split_once(':').map(|(k, _)| k)).collect();
     let mut lines: Vec<String> = old
         .lines()

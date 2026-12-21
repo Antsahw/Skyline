@@ -27,7 +27,22 @@ final class Runtime1710 implements RemoteRuntime {
     });
 
     @Override
+    /** Polls Horizon makes every few ticks, answered "busy" while their server thread is in a long tick (World1710.MAY_SKIP). */
+    private static final java.util.Set<String> SKIPPABLE = java.util.Set.of(
+            "grounds", "spawnable", "contents", "changes", "tiles", "chat", "drops", "hanging");
+
     public Object[] call(Peer peer, String method, Object[] args) throws Exception {
+        if (!SKIPPABLE.contains(method)) return call0(peer, method, args);
+        Boolean before = World1710.MAY_SKIP.get();
+        World1710.MAY_SKIP.set(Boolean.TRUE);
+        try {
+            return call0(peer, method, args);
+        } finally {
+            World1710.MAY_SKIP.set(before);
+        }
+    }
+
+    private Object[] call0(Peer peer, String method, Object[] args) throws Exception {
         // What the player does in their world: the items it lets fall (a broken block's, one thrown from a screen) are
         // Horizon's to drop.
         switch (method) {

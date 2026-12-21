@@ -2583,7 +2583,16 @@ impl super::Game<'_> {
                     self.world.modified.insert((at[0] >> 4, at[2] >> 4));
                 }
             }
-            let Ok(list) = runtime.call_with("contents", &[I32(dim), I32(at[0]), I32(at[1]), I32(at[2])]) else { continue };
+            let list = match runtime.call_with("contents", &[I32(dim), I32(at[0]), I32(at[1]), I32(at[2])]) {
+                Ok(list) => list,
+                Err(e) => {
+                    // Their server thread busy (a long tick): this chest is filled at a later turn.
+                    if e.contains("busy") {
+                        FILLED.lock().unwrap_or_else(|e| e.into_inner()).remove(&(dim, at));
+                    }
+                    continue;
+                }
+            };
             if let Some(lines) = list.strip_prefix("sign:") {
                 let quoted: Vec<String> = lines
                     .split('\u{1f}')

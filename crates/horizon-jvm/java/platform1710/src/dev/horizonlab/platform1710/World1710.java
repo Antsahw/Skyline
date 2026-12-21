@@ -54,9 +54,13 @@ final class World1710 {
         @SubscribeEvent
         public void tick(TickEvent.ServerTickEvent event) {
             if (event.phase == TickEvent.Phase.START) {
+                tickStartedAt = System.nanoTime();
                 serverTicks++;
                 for (FutureTask<Object> task; (task = QUEUE.poll()) != null; ) task.run();
-            } else if (world != null) {
+            } else if (world == null) {
+                tickStartedAt = 0;
+            } else {
+                tickStartedAt = 0;
                 // What came during the tick is answered now, not after the next one's start.
                 for (FutureTask<Object> task; (task = QUEUE.poll()) != null; ) task.run();
                 tickPlayer();
@@ -695,11 +699,42 @@ final class World1710 {
         onServer(() -> Content1710.named(w, "func_72954_a", access).invoke(world, listener));
     }
 
+    /** When their server thread's tick began (0 between ticks). */
+    static volatile long tickStartedAt;
+
+    /**
+     * Calls Horizon makes every few ticks to poll (their drops, chat, spawns, changes, the ground under their mobs):
+     * when their server thread is in a long tick (a row of Middle-earth chunks made as their player walks: seconds),
+     * they are not waited for but answered "busy", and asked again at their next turn. Each waited on that tick, and
+     * Horizon's turn with it (the slow turns' "spawning 8577 ms", "chat, drops, loot 929 ms").
+     */
+    static final ThreadLocal<Boolean> MAY_SKIP = new ThreadLocal<>();
+
+    /** Their server thread is in a long tick: the call was not made. */
+    static final class Busy extends RuntimeException {
+        Busy() {
+            super("busy: their server thread is in a long tick", null, false, false);
+        }
+    }
+
     /** Runs `job` on the server thread (before its next tick) and waits for it; its answer. */
     static Object onServer(Callable<Object> job) throws Exception {
+        boolean skippable = Boolean.TRUE.equals(MAY_SKIP.get());
+        if (skippable) {
+            long started = tickStartedAt;
+            if (started != 0 && System.nanoTime() - started > 30_000_000L) throw new Busy();
+        }
         FutureTask<Object> task = new FutureTask<>(job);
         QUEUE.add(task);
         try {
+            if (skippable) {
+                try {
+                    return task.get(40, TimeUnit.MILLISECONDS);
+                } catch (java.util.concurrent.TimeoutException e) {
+                    // Not begun: taken back (the queue skips a cancelled task). Begun: its answer, as any call's.
+                    if (task.cancel(false)) throw new Busy();
+                }
+            }
             return task.get(20, TimeUnit.SECONDS);
         } catch (java.util.concurrent.ExecutionException e) {
             Throwable cause = e.getCause();
