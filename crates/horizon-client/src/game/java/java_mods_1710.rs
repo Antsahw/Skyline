@@ -776,58 +776,83 @@ impl super::Game<'_> {
         };
         let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
         Self::java1710_tiles_load((!self.world_root.as_os_str().is_empty()).then(|| self.world_root.join("horizon_1710_tiles.txt")).as_deref());
-        // What is not there any more.
-        let mut kept = HashMap::with_capacity(known.len());
+        // What is not there any more. Looked at in place (the map is not built again each tick: in Middle-earth it holds
+        // every block of theirs around the player), a quarter of it a tick, and every player's break at once.
         let mut removed: Vec<[i32; 3]> = Vec::new();
-        // Far from the player, a block of theirs is let go (it is found again when the player comes back near it): the
-        // map stays the size of the land around the player, not of all the land walked.
         let near = self.player.as_ref().map(|p| [p.position.x as i32, p.position.z as i32]);
         // In a dimension of theirs, Horizon's copy follows the runtime's world: a block of theirs changed or gone there
         // was changed by their code (a sapling grown, leaves fallen), only a player's break is Horizon's to tell.
         let own_dim = !matches!(self.java1710_dimension(), 0 | i32::MIN);
         let broken: std::collections::HashSet<[i32; 3]> = std::mem::take(&mut *BROKEN.lock().unwrap_or_else(|e| e.into_inner()));
-        for (pos, state) in known.drain() {
-            if near.is_some_and(|[px, pz]| (pos[0] - px).abs() > 96 || (pos[2] - pz).abs() > 96) {
+        let tick = self.world.game_time;
+        // Far from the player, a block of theirs is let go now and then (found again when the player comes back near it):
+        // the map stays the size of the land around the player, not of all the land walked.
+        let prune = tick % 100 == 0;
+        let mut updates: Vec<([i32; 3], Option<BlockStateId>)> = Vec::new();
+        let mut gone: Vec<([i32; 3], BlockStateId)> = Vec::new();
+        for (pos, state) in known.iter() {
+            let (pos, state) = (*pos, *state);
+            if prune && near.is_some_and(|[px, pz]| (pos[0] - px).abs() > 96 || (pos[2] - pz).abs() > 96) {
+                updates.push((pos, None));
                 continue;
             }
-            if own_dim && !broken.contains(&pos) {
-                let now = self.world.block(pos[0], pos[1], pos[2]);
-                if link.to_runtime.contains_key(&now) {
-                    kept.insert(pos, now);
-                }
+            let by_player = broken.contains(&pos);
+            if !by_player && i64::from((pos[0] ^ pos[2]).rem_euclid(4)) != tick.rem_euclid(4) {
+                continue;
+            }
+            // (Its chunk not there now: kept as it was.)
+            if !self.world.loaded(pos[0], pos[2]) {
                 continue;
             }
             let now = self.world.block(pos[0], pos[1], pos[2]);
+            if now == state {
+                continue;
+            }
+            if own_dim && !by_player {
+                updates.push((pos, link.to_runtime.contains_key(&now).then_some(now)));
+                continue;
+            }
             // The same block in another state (a bed lain in, a fence joined to its neighbour) is still there.
-            if now == state || self.res.facts().get(now).name == self.res.facts().get(state).name {
-                kept.insert(pos, now);
-            } else if self.world.loaded(pos[0], pos[2]) {
-                if let Some(t) = TILES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                    t.remove(&pos);
-                }
-                let [x, y, z] = ints(pos);
-                // A block with no item of its own (a mug): what its code makes of it (the drink in it), at its place.
-                let tiled = link.to_runtime.get(&state).is_some_and(|(n, _)| MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.tiled.contains(n)));
-                if tiled
-                    && let Ok(list) = runtime.call_with("breakBlock", &[x.clone(), y.clone(), z.clone()])
-                {
-                    for entry in list.split(';').filter(|e| !e.is_empty()) {
-                        let f: Vec<&str> = entry.split(',').collect();
-                        let [name, meta, count] = f[..] else { continue };
-                        if let (Ok(meta), Ok(count)) = (meta.parse::<i64>(), count.parse::<i64>())
-                            && let Some(stack) = horizon_stack(name, meta, count)
-                        {
-                            let _ = self.spawn_item_own(stack, [f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 0.3, f64::from(pos[2]) + 0.5], 10);
-                        }
-                    }
-                }
-                let _ = runtime.call_with("set", &[x, y, z, horizon_jvm_remote::wire::Value::Str("minecraft:air".into()), I32(0)]);
-                removed.push(pos);
+            if self.res.facts().get(now).name == self.res.facts().get(state).name {
+                updates.push((pos, Some(now)));
             } else {
-                kept.insert(pos, state);
+                gone.push((pos, state));
             }
         }
-        *known = kept;
+        for (pos, now) in updates {
+            match now {
+                Some(now) => {
+                    known.insert(pos, now);
+                }
+                None => {
+                    known.remove(&pos);
+                }
+            }
+        }
+        for (pos, state) in gone {
+            known.remove(&pos);
+            if let Some(t) = TILES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                t.remove(&pos);
+            }
+            let [x, y, z] = ints(pos);
+            // A block with no item of its own (a mug): what its code makes of it (the drink in it), at its place.
+            let tiled = link.to_runtime.get(&state).is_some_and(|(n, _)| MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.tiled.contains(n)));
+            if tiled
+                && let Ok(list) = runtime.call_with("breakBlock", &[x.clone(), y.clone(), z.clone()])
+            {
+                for entry in list.split(';').filter(|e| !e.is_empty()) {
+                    let f: Vec<&str> = entry.split(',').collect();
+                    let [name, meta, count] = f[..] else { continue };
+                    if let (Ok(meta), Ok(count)) = (meta.parse::<i64>(), count.parse::<i64>())
+                        && let Some(stack) = horizon_stack(name, meta, count)
+                    {
+                        let _ = self.spawn_item_own(stack, [f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 0.3, f64::from(pos[2]) + 0.5], 10);
+                    }
+                }
+            }
+            let _ = runtime.call_with("set", &[x, y, z, horizon_jvm_remote::wire::Value::Str("minecraft:air".into()), I32(0)]);
+            removed.push(pos);
+        }
         // A player's break of a block of the game's own in a dimension of theirs (the dirt under their grass, an oak log of
         // their tree): their world has it gone too.
         if own_dim {
@@ -1386,7 +1411,22 @@ impl super::Game<'_> {
                 .then(|| proxies.get(&id).and_then(|mob| self.mobs.iter().find(|m| m.id == *mob)).map(|m| Vec3::new(v[0], v[1], v[2]).subtract(m.position)))
                 .flatten()
                 .filter(|d| d.length() > 0.05);
-            if (self.world.game_time + i64::from(id)) % 6 == 0 || !proxies.contains_key(&id) || flying.is_some() {
+            // A mob standing where it stood has the ground it had (sent again now and then, for blocks changed around it).
+            static GROUNDED: std::sync::LazyLock<Mutex<HashMap<i32, ([i32; 3], i64)>>> = std::sync::LazyLock::new(Default::default);
+            let block = [v[0].floor() as i32, v[1].floor() as i32, v[2].floor() as i32];
+            let due = {
+                let mut grounded = GROUNDED.lock().unwrap_or_else(|e| e.into_inner());
+                if grounded.len() > 4096 {
+                    grounded.clear();
+                }
+                let now = self.world.game_time;
+                let due = grounded.get(&id).is_none_or(|(at, when)| *at != block || now - when >= 60);
+                if due {
+                    grounded.insert(id, (block, now));
+                }
+                due
+            };
+            if due || !proxies.contains_key(&id) || flying.is_some() {
                 self.java1710_ground(runtime, link, [v[0].floor() as i32, v[1].floor() as i32, v[2].floor() as i32]);
             }
             if let Some(d) = flying {
@@ -1471,8 +1511,11 @@ impl super::Game<'_> {
                 .filter(|k| !k.is_empty());
             let changed = look.as_ref().is_some_and(|k| LOOKS.lock().unwrap_or_else(|e| e.into_inner()).get(&mine) != Some(k));
             let cached_as = look.as_ref().map_or_else(|| f[1].to_string(), |k| format!("{}|{k}", f[1]));
+            // A flying thing turned: its model at that tilt, by kind and tilt in 10° steps (each bolt of a kind drawn once a
+            // tilt, not each one each time it turns).
+            let tilt_key = (tilted && flying.is_some()).then(|| format!("{}@{}", f[1], (v[4] / 10.0).round() as i32));
             if (refresh || !wearing || changed)
-                && let Some(model) = self.java1710_model(runtime, id, &cached_as, !living)
+                && let Some(model) = self.java1710_model(runtime, id, tilt_key.as_deref().unwrap_or(&cached_as), !living && tilt_key.is_none())
             {
                 if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mine) {
                     m.invisible = true;

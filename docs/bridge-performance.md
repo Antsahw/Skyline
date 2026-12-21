@@ -43,28 +43,32 @@ Horizon's game thread runs the 1.7.10 turn inside its own tick and waits on ever
 | Mob and thing models drawn off the call (a helper thread waits for their render thread's frame; Horizon asks again until ready). The "mobs" spikes of 100–400 ms | `modelAsk` |
 | Mobs' looks, drops and dimension changes made at their tick's end; the player's move and the ghosts' moves sent without waiting (their answers a call late) | `lookOf`, `drops`, `changes`, `playerLater`, `ghostsLater` |
 
-## Next, in order of what they should win
+## Roadmap
 
-1. **The calls still waited for:** `breakBlock`, `get`, `spawn`, `riding`, `generate`, `loot`, `tiles`, and the
-   clicks' and screens' calls (rare, or every 20–100 ticks).
-2. **Batch a turn's calls into one round trip:** a `batch` call taking `name(args)...` and answering each. A
-   turn makes about 10–20 calls; each is a pipe round trip plus a hop onto their server thread.
-3. **The 1.7.10 turn off the game thread.** The turn reads and writes `Game` (mobs, blocks, items), so it would
-   be split: the game thread hands it a snapshot (player, blocks changed, new items) and applies what came back
-   on the next tick. Horizon's tick then never waits on the runtime at all. Largest change, largest win.
-4. **Terrain and the turn on separate connections.** Chunk generation in Middle-earth holds the one connection;
-   the turn skips (mobs freeze) while a run of chunks is made, and a click can wait up to 2 s
-   (`lock_interactive`). A second connection for terrain lets both go at once.
-5. **Ground sync by change, not by scan.** Each mob reads 150 blocks every 6 ticks (`java1710_ground`) and
-   builds a name string for each; a flying thing does it every tick. Keeping it from Horizon's block-change
-   events (or a per-chunk version counter) would make it nearly free.
-6. **Models for things** (smoke rings, bolts) are captured on their render thread every 40 ticks and on each
-   tilt: cache by the thing's kind and pitch bucket.
-7. **1.20.1 and 1.21.1:** each tick lists every mod block entity of the level (`tick_java120_block_entities`,
-   `tick_java121`) and sends their positions; keeping the list as block entities are added and removed would
-   save the walk over all of them.
+Each objective: what it saves, and its state. Done ones are built blind (not compiled here) until a build says
+otherwise.
 
-Not checked here: the 26.3 in-process bridge (it has its own profiler), and the renderer.
+### Phase 1: nothing in a turn waits for their tick (done)
+- [x] Blocking request queue, requests served at tick end too.
+- [x] Snapshots at their tick's end: entities, looks, drops, dimension changes.
+- [x] Not waited for: player and ghost moves, models (helper thread).
+
+### Phase 2: the turn's own work (Horizon's side)
+- [x] **O1** Their-blocks check without rebuilding the map each tick: only changed places touched, a quarter of the
+  map looked at each tick, far ones let go every 5 s. (Middle-earth: up to 100k places rehashed every tick.)
+- [x] **O2** Ground for a mob sent again only when it moved to another block (or every 3 s), not every 6 ticks.
+- [x] **O3** Flying things' models by kind and tilt (10° steps): a bolt's model drawn once a tilt, not each arrow.
+- [ ] **O4** One round trip for a turn's fire-and-forget calls (`batch`): look, items, others, hud.
+
+### Phase 3: memory and start-up
+- [ ] **O5** A class-data archive per runtime (`-XX:+AutoCreateSharedArchive`), keyed by its class path.
+- [ ] **O6** Fewer JIT compiler threads per runtime (five JVMs each sized for the whole machine).
+
+### Phase 4: structural (needs measuring first)
+- [ ] **O7** The 1.7.10 turn off the game thread: the game hands it a snapshot, applies its answer next tick.
+- [ ] **O8** Terrain (chunk generation in their dimensions) on its own connection, so the turn never skips.
+- [ ] **O9** Start a runtime only when its mods are there; heap sized by its mods.
+- [ ] **O10** 1.20.1/1.21.1: their block entities kept as a list as they come and go, not found by a walk each tick.
 
 ## Memory
 
