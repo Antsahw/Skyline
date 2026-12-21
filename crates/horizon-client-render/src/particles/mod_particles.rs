@@ -33,7 +33,6 @@ impl ParticleEngine {
         } else {
             q.sprite = Sprite::Index(sprites[0]);
         }
-        *self.made.entry("mod").or_default() += 1;
         self.pending.push(PendingParticle::Ordinary(q));
     }
 }

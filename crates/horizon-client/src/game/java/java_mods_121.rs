@@ -814,6 +814,7 @@ impl super::Game<'_> {
                         count: used.count as u32,
                         damage,
                         extra: if used.item == item { extra } else { None },
+                        stack_id: horizon_core::provenance::StackId::NONE,
                     }
                 });
             });
@@ -1710,6 +1711,7 @@ impl super::Game<'_> {
                     count: used.count as u32,
                     damage: held.damage,
                     extra: if used.item == item { held.extra.clone() } else { None },
+                    stack_id: horizon_core::provenance::StackId::NONE,
                 }))
             };
             if let Some(after) = after {

@@ -171,7 +171,7 @@ impl Game<'_> {
             x: g.position[0],
             y: g.position[1],
             z: g.position[2],
-            dimension: g.dimension.clone(),
+            dimension: g.dimension.as_str().to_owned(),
             game_mode: g.game_mode,
             health: g.health,
         }));

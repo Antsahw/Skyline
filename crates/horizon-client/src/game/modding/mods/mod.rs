@@ -1203,7 +1203,7 @@ fn with_java_content(root: &std::path::Path, sources: &ModsState) -> Option<Mods
             let package = horizon_mod_package::Package::read(&s.path).ok()?;
             Some(horizon_mod_package::selection::SelectedPackage {
                 path: s.path.clone(),
-                package,
+                package: std::sync::Arc::new(package),
             })
         })
         .collect();
@@ -1224,7 +1224,7 @@ fn with_java_content(root: &std::path::Path, sources: &ModsState) -> Option<Mods
                 }
                 selected.push(horizon_mod_package::selection::SelectedPackage {
                     path: path.clone(),
-                    package,
+                    package: std::sync::Arc::new(package),
                 })
             }
             Err(e) => log::warn!("Java mods: their content {} is left out: {e}", path.display()),

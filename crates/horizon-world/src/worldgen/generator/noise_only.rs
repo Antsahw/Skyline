@@ -32,7 +32,7 @@ impl ProtoChunk {
     /// The proto chunk `generate_with_context` returns with `noise_only`.
     pub(super) fn at_noise(
         terrain: TerrainChunk<'static, GenBlockStates>,
-        biomes: BiomeChunk<BiomeId>,
+        biomes: Arc<BiomeChunk<BiomeId>>,
         data: Arc<GeneratorData>,
         structure_starts: Vec<Arc<super::super::structure::start::StructureStart>>,
         own_starts: Starts,

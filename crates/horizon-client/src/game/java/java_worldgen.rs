@@ -102,7 +102,11 @@ impl NoiseLand {
         let w = &self.world;
         let packs = horizon_client::datapack::discover_with_features(&w.world_root, &w.resources);
         let enabled =
-            horizon_client::datapack::enabled_ids(&w.world_root, &packs, &w.enabled_features);
+            horizon_client::datapack::enabled_ids(
+                horizon_client::save::data_pack_selection(&w.world_root).as_ref(),
+                &packs,
+                &w.enabled_features,
+            );
         let ours = horizon_client::datapack::DataPack::folder("horizon/java_noise", &dir);
         let mut list: Vec<&horizon_client::datapack::DataPack> = enabled
             .iter()

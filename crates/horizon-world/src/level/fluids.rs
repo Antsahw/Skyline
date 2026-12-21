@@ -794,7 +794,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     pub(crate) fn fluid_tick(&mut self, pos: BlockPos) -> bool {
         let mut state = self.state(pos);
         if self.level.foreign_fluid(state) {
-            return;
+            return false;
         }
         // Asked before the fluid tick hook as well as after it, as in `tick_due_block`: the hook
         // is dispatched and may cancel either way.

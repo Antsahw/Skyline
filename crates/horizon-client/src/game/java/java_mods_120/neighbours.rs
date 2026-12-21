@@ -165,7 +165,7 @@ impl super::super::Game<'_> {
             let rotation = Some([teleport.yaw, teleport.pitch]);
             let target = super::super::commands::Target::Player;
             if teleport.dimension == self.dim.id() {
-                self.teleport_to_in_level(target, teleport.pos, rotation, [false; 3], false);
+                self.teleport_to_in_level(target, teleport.pos, rotation, [false; 3], false, false);
             } else {
                 let level = super::super::Dim::from_id(&teleport.dimension);
                 if let Err(e) = self.teleport_across(

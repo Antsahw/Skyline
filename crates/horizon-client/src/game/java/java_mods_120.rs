@@ -1055,6 +1055,7 @@ impl super::Game<'_> {
                         count: used.count as u32,
                         damage: used.damage.max(0) as u32,
                         extra: if used.item == before.0 { extra } else { None },
+                        stack_id: horizon_core::provenance::StackId::NONE,
                     }
                 });
             });

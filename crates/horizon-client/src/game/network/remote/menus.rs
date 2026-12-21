@@ -407,7 +407,7 @@ impl Game<'_> {
         }
         self.close_chat_interrupted();
         match before {
-            Screen::Inventory | Screen::Creative => self.mod_browser_closed(),
+            Screen::Inventory | Screen::Creative | Screen::JavaMod => self.mod_browser_closed(),
             Screen::Paused => self.pause_focus = None,
             Screen::Options => {
                 // OptionsSubScreen.removed: `Options.save`.

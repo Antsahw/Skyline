@@ -6735,8 +6735,8 @@ impl Game<'_> {
             last_attempt: None,
         });
         let wg = self.level.world_gen(&save_root);
-        self.world_flat = wg.is_some_and(|w| w.preset == horizon_client::save::WorldPreset::Flat);
-        self.world_debug = wg.is_some_and(|w| w.preset == horizon_client::save::WorldPreset::Debug);
+        self.world_flat = wg.as_ref().is_some_and(|w| w.preset == horizon_client::save::WorldPreset::Flat);
+        self.world_debug = wg.as_ref().is_some_and(|w| w.preset == horizon_client::save::WorldPreset::Debug);
         self.block_ticks = self.levels.new_ticks(self.level.seed as i32);
         // The level's alias reaches its ticks at once, before a level-load handler schedules any.
         self.block_ticks

@@ -206,6 +206,9 @@ name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
+dependencies = [
+ "derive_arbitrary",
+]
 
 [[package]]
 name = "arboard"
@@ -767,7 +770,7 @@ dependencies = [
  "wasm-encoder 0.261.0",
  "wasmparser 0.261.0",
  "wat",
- "zip",
+ "zip 9.9.0",
 ]
 
 [[package]]
@@ -1501,6 +1504,17 @@ name = "derive-where"
 version = "1.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e2b94854e8576378ccda7c8de8a66ed8b4e8acbd2c50ec3418ea6c8aaf4b567"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "derive_arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2359,7 +2373,7 @@ dependencies = [
  "png",
  "serde",
  "serde_json",
- "zip",
+ "zip 9.9.0",
 ]
 
 [[package]]
@@ -2466,6 +2480,8 @@ dependencies = [
  "horizon-hooks",
  "horizon-items",
  "horizon-java-properties",
+ "horizon-jvm",
+ "horizon-jvm-remote",
  "horizon-mod-api",
  "horizon-mod-api-gen",
  "horizon-mod-api-macros",
@@ -2506,7 +2522,7 @@ dependencies = [
  "wgpu",
  "winit",
  "winresource",
- "zip",
+ "zip 9.9.0",
 ]
 
 [[package]]
@@ -2622,7 +2638,7 @@ dependencies = [
  "windows-sys 0.61.2",
  "winit",
  "xxhash-rust",
- "zip",
+ "zip 9.9.0",
 ]
 
 [[package]]
@@ -2685,7 +2701,7 @@ dependencies = [
  "ureq",
  "wgpu",
  "winit",
- "zip",
+ "zip 9.9.0",
  "zune-jpeg",
 ]
 
@@ -2920,6 +2936,39 @@ name = "horizon-java-properties"
 version = "0.1.0"
 
 [[package]]
+name = "horizon-jvm"
+version = "0.1.0"
+dependencies = [
+ "horizon-port-pack",
+ "horizon-prepare",
+ "jni 0.21.1",
+ "libloading",
+ "log",
+ "naga",
+ "pollster",
+ "rustls",
+ "rustls-pki-types",
+ "serde_json",
+ "sha2 0.10.9",
+ "ureq",
+ "webpki-roots 0.26.11",
+ "wgpu",
+ "windows-sys 0.61.2",
+ "zip 2.6.1",
+]
+
+[[package]]
+name = "horizon-jvm-remote"
+version = "0.1.0"
+dependencies = [
+ "horizon-mod-package",
+ "horizon-port-pack",
+ "png",
+ "serde_json",
+ "zip 2.6.1",
+]
+
+[[package]]
 name = "horizon-mcp"
 version = "0.1.0"
 dependencies = [
@@ -3073,7 +3122,7 @@ dependencies = [
  "wat",
  "windows-sys 0.61.2",
  "xz4rust",
- "zip",
+ "zip 9.9.0",
 ]
 
 [[package]]
@@ -3249,7 +3298,7 @@ dependencies = [
  "horizon-system",
  "log",
  "regex",
- "zip",
+ "zip 9.9.0",
 ]
 
 [[package]]
@@ -3347,7 +3396,7 @@ dependencies = [
  "toml",
  "ureq",
  "url",
- "zip",
+ "zip 9.9.0",
 ]
 
 [[package]]
@@ -3375,7 +3424,7 @@ dependencies = [
  "regex",
  "sha1 0.10.7",
  "sha2 0.10.9",
- "zip",
+ "zip 9.9.0",
 ]
 
 [[package]]
@@ -3453,7 +3502,7 @@ dependencies = [
  "toml",
  "ureq",
  "windows-sys 0.61.2",
- "zip",
+ "zip 9.9.0",
 ]
 
 [[package]]
@@ -3504,7 +3553,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "toml",
- "zip",
+ "zip 9.9.0",
 ]
 
 [[package]]
@@ -3515,7 +3564,7 @@ dependencies = [
  "horizon-core",
  "naga",
  "png",
- "zip",
+ "zip 9.9.0",
 ]
 
 [[package]]
@@ -4627,6 +4676,7 @@ dependencies = [
  "naga-types",
  "num-traits",
  "once_cell",
+ "petgraph",
  "pp-rs",
  "rustc-hash 1.1.0",
  "spirv",
@@ -8993,6 +9043,21 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "zip"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1dcb24d0152526ae49b9b96c1dcf71850ca1e0b882e4e28ed898a93c41334744"
+dependencies = [
+ "arbitrary",
+ "crc32fast",
+ "crossbeam-utils",
+ "flate2",
+ "indexmap",
+ "memchr",
+ "zopfli",
 ]
 
 [[package]]

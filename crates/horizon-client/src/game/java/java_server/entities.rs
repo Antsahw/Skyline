@@ -20,7 +20,7 @@ impl Game<'_> {
             .player
             .as_ref()
             .map(|p| [p.position.x, p.position.y, p.position.z]);
-        self.combat.last_hurt_mob = Some((self.mobs[index].id, self.world.game_time));
+        self.combat.last_hurt_mob = self.own_tick_count().map(|t| (self.mobs[index].id, t));
         let old_health = self.mobs[index].health;
         let source = match from {
             Some(f) => self.attack_source(f),
@@ -74,6 +74,7 @@ impl Game<'_> {
                 speed: [0.2; 3],
                 count: (actual * 0.5) as u32 as i32,
                 randomization: 0,
+                force: false,
             });
         }
         let victim_id = self.mobs[index].id;
@@ -415,6 +416,8 @@ impl Game<'_> {
             attacker: by.and_then(|b| u32::try_from(b).ok()).map(Who::Mob),
             from,
             attacker_species: None,
+            direct: false,
+            direct_on_fire: false,
         };
         let hurt = |m: &mut horizon_client::mobs::Mob,
                     level: &mut horizon_client::health::DamageLevel<'_>| {

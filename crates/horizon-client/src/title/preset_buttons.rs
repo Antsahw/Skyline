@@ -13,6 +13,7 @@ impl Title {
                     y,
                     w: 20.0,
                     label: String::new(),
+                    label_key: None,
                     enabled: true,
                     id: mod_menu::BUTTON_ID,
                     agent_id: None,

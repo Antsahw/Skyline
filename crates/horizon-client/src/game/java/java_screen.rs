@@ -759,7 +759,7 @@ impl Game<'_> {
         }
         let size = (batch.width as i32, batch.height as i32);
         let scale = batch.scale;
-        let mouse = (self.cursor.0 as i32, self.cursor.1 as i32);
+        let mouse = (self.cursor.input().0 as i32, self.cursor.input().1 as i32);
         let overlay = &mut self.java.overlay;
         let open = !overlay.open;
         let send_size = !open && overlay.sent_size != Some((size.0, size.1, scale as i32));
@@ -794,11 +794,11 @@ impl Game<'_> {
         let (tooltip, lines_tooltip) = self.draw_java_ops(batch, &ops);
         self.java.overlay.ops = ops;
         if let Some(stack) = tooltip {
-            let (x, y) = self.cursor;
+            let (x, y) = self.cursor.input();
             self.draw_stack_tooltip(batch, &stack, x, y);
         }
         if let Some(lines) = lines_tooltip {
-            horizon_client::ui::tooltip(batch, &self.gui.atlas, &lines, self.cursor);
+            horizon_client::ui::tooltip(batch, &self.gui.atlas, &lines, self.cursor.input());
         }
     }
 
@@ -940,7 +940,7 @@ impl Game<'_> {
         // The screen lays out in this GUI size, and hovers where the mouse is.
         let size = (batch.width as i32, batch.height as i32);
         let scale = batch.scale;
-        let mouse = (self.cursor.0 as i32, self.cursor.1 as i32);
+        let mouse = (self.cursor.input().0 as i32, self.cursor.input().1 as i32);
         // The mods' 1.7.10 client draws its screens at this window's size and scale.
         #[cfg(feature = "java-mods-1710")]
         Game::java1710_window_seen(size, scale);
@@ -972,11 +972,11 @@ impl Game<'_> {
             .unwrap_or_default();
         let (tooltip, lines_tooltip) = self.draw_java_ops(batch, &ops);
         if let Some(stack) = tooltip {
-            let (x, y) = self.cursor;
+            let (x, y) = self.cursor.input();
             self.draw_stack_tooltip(batch, &stack, x, y);
         }
         if let Some(lines) = lines_tooltip {
-            horizon_client::ui::tooltip(batch, &self.gui.atlas, &lines, self.cursor);
+            horizon_client::ui::tooltip(batch, &self.gui.atlas, &lines, self.cursor.input());
         }
         true
     }
@@ -1174,14 +1174,14 @@ impl Game<'_> {
                 }
                 "item" => {
                     if let Some(stack) = stack(o) {
-                        let (x, y) = carried_at(o, (self.cursor.0 as f32, self.cursor.1 as f32)).unwrap_or((int(o, "x") + dx, int(o, "y") + dy));
+                        let (x, y) = carried_at(o, (self.cursor.input().0 as f32, self.cursor.input().1 as f32)).unwrap_or((int(o, "x") + dx, int(o, "y") + dy));
                         self.draw_item_model(batch, &stack, x, y);
                     }
                 }
                 "decorations" => {
                     if let Some(stack) = stack(o) {
                         let count = o.get("count").and_then(Value::as_str).map(str::to_owned);
-                        let (x, y) = carried_at(o, (self.cursor.0 as f32, self.cursor.1 as f32)).unwrap_or((int(o, "x") + dx, int(o, "y") + dy));
+                        let (x, y) = carried_at(o, (self.cursor.input().0 as f32, self.cursor.input().1 as f32)).unwrap_or((int(o, "x") + dx, int(o, "y") + dy));
                         self.draw_item_decorations(batch, &stack, x, y, count);
                     }
                 }
@@ -1399,7 +1399,7 @@ impl Game<'_> {
 
     /// Mouse and keys over the open mod screen go to it: false when none is open.
     pub(super) fn java_screen_mouse(&mut self, kind: &str, right: bool) -> bool {
-        let (x, y) = self.cursor;
+        let (x, y) = self.cursor.input();
         let mods = if self.has_shift_down() { SHIFT } else { 0 };
         let Some(window) = self.java_mouse_window(kind) else {
             // A press the inventory takes itself (its slots): the mods' overlay hears it too, as
@@ -1431,7 +1431,7 @@ impl Game<'_> {
         let Some(window) = self.java_mouse_window("scroll") else {
             return false;
         };
-        let (x, y) = self.cursor;
+        let (x, y) = self.cursor.input();
         self.send_java_screen_input(
             window,
             json!({"kind": "scroll", "x": x, "y": y, "h": h, "v": v}),

@@ -232,6 +232,7 @@ impl Game<'_> {
                 speed: [p.speed; 3],
                 count: p.count,
                 randomization: 0,
+                force: false,
             });
         }
     }

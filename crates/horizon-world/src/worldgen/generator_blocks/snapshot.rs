@@ -25,7 +25,7 @@ use std::{
 };
 
 const MAGIC: &[u8; 8] = b"HZWGBLK\0";
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 const FILE_NAME: &str = "worldgen-blocks-v2.bin";
 /// The files the tables are read from, under the bundle's `blocks/`.
 const SOURCES: [&str; 3] = [
@@ -62,6 +62,8 @@ struct Collision {
     outline_edges: Vec<(u32, Vec<[f64; 6]>)>,
     scaffolding_collision: Vec<u32>,
     block_entity_shapes: Vec<u32>,
+    /// Mod blocks by the vanilla template they copy (`CachedCollisionRegistry::templates`).
+    templates: Vec<(String, String)>,
 }
 
 /// A table's shape, with the identity `CachedCollisionRegistry::from_table` gave
@@ -194,6 +196,9 @@ impl Collision {
             .map(|state| state.0)
             .collect();
         block_entity_shapes.sort_unstable();
+        let mut templates: Vec<(String, String)> =
+            table.templates.iter().map(|(a, b)| (a.clone(), b.clone())).collect();
+        templates.sort_unstable();
         Self {
             shapes,
             state_shapes: table.state_shapes.clone(),
@@ -203,6 +208,7 @@ impl Collision {
             outline_edges,
             scaffolding_collision,
             block_entity_shapes,
+            templates,
         }
     }
 
@@ -271,6 +277,7 @@ impl Collision {
             outline_edges,
             scaffolding_collision,
             block_entity_shapes,
+            templates: self.templates.into_iter().collect(),
         })
     }
 }

@@ -433,6 +433,7 @@ impl Gpu {
             format,
             usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         self.add(Object::Texture(Texture {
             texture,

@@ -113,7 +113,8 @@ PATH_UP = re.compile(r'^#\[path\s*=\s*"((?:\.\./)+[^"]+)"\]', re.M)
 def fix_up_paths(source):
     """horizon-mixins refuses `#[path]`s with `..`: each such file of the client's source is
     copied under `__up__/` beside the module that names it, and the path points there."""
-    src = (source / "crates" / "horizon-client" / "src").resolve()
+    # The whole crate: its examples name the game's files with `#[path = "../src/..."]` too.
+    src = (source / "crates" / "horizon-client").resolve()
     root = source.resolve()
     for f in [p for p in src.rglob("*.rs") if "__up__" not in p.parts]:
         text = f.read_text(encoding="utf-8")

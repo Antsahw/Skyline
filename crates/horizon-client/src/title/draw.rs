@@ -355,6 +355,7 @@ impl Title {
             hide_splash,
             hide_server_address,
             phases,
+            decorate_server_row,
         );
         if !matches!(self.mode, Mode::Main) || self.rules.borrow().is_some() {
             return;
@@ -394,6 +395,7 @@ impl Title {
         hide_splash: bool,
         hide_server_address: bool,
         phases: &mut dyn FnMut(crate::screen_draw::RenderPhase, &mut HudBatch),
+        decorate_server_row: Option<&mut crate::multiplayer::DecorateServerRow<'_>>,
     ) {
         let (w, h) = (batch.width.ceil(), batch.height.ceil());
         if self.rules.borrow().is_some() {

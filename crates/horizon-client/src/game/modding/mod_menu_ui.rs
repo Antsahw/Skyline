@@ -169,7 +169,7 @@ pub fn options_mouse(game: &mut Game<'_>, pressed: bool, right: bool) -> Option<
         && matches!(game.ui.options.page(), Page::NativeMod(_))
     {
         let (w, h) = game.gui_size();
-        let (x, y) = game.cursor;
+        let (x, y) = game.cursor.input();
         // The page's Done button.
         let done = m::Rect::new(w / 2.0 + 4.0, h - 27.0, 150.0, 20.0);
         if done.contains(x, y) {
@@ -391,7 +391,7 @@ pub fn draw(game: &mut Game<'_>, batch: &mut HudBatch) {
         .list_scroll
         .clamp(0.0, m::max_scroll(shown.len(), l.list.h));
     let atlas = &game.gui.atlas;
-    let cursor = game.cursor;
+    let cursor = game.cursor.input();
     let in_world = game.title.is_none();
     let measure = |s: &str| HudBatch::text_width(atlas, s);
 
@@ -650,7 +650,7 @@ pub fn mouse(game: &mut Game<'_>, pressed: bool, right: bool) -> Result<()> {
     }
     let (w, h) = game.gui_size();
     let l = m::layout(w, h);
-    let (x, y) = game.cursor;
+    let (x, y) = game.cursor.input();
     let entries = entries(game);
     let mut events: Vec<Event> = Vec::new();
     let mut leave = false;
@@ -717,7 +717,7 @@ pub fn mouse(game: &mut Game<'_>, pressed: bool, right: bool) -> Result<()> {
 pub fn scroll(game: &mut Game<'_>, amount: f32) -> Result<()> {
     let (w, h) = game.gui_size();
     let l = m::layout(w, h);
-    let (x, y) = game.cursor;
+    let (x, y) = game.cursor.input();
     let entries = entries(game);
     let mut st = state();
     if l.detail.contains(x, y) {

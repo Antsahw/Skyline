@@ -430,7 +430,7 @@ impl WorldGen {
             .and_then(|o| o.get("generator"));
         Self {
             preset: generator.map_or(WorldPreset::Normal, WorldPreset::of_generator),
-            mod_preset: text(settings.get(super::PRESET_KEY)).filter(|p| !p.is_empty()),
+            mod_preset: text(settings.get(crate::save::PRESET_KEY)).filter(|p| !p.is_empty()),
             structures: flag("generate_structures", true),
             bonus_chest: flag("bonus_chest", false),
         }

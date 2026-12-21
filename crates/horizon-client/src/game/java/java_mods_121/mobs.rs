@@ -413,6 +413,7 @@ impl Game<'_> {
                         count: done.count as u32,
                         damage,
                         extra: None,
+                        stack_id: horizon_core::provenance::StackId::NONE,
                     }
                 });
             });

@@ -438,10 +438,6 @@ impl Game<'_> {
             let cause = host.play.get_mut(&conn).and_then(|p| p.death_cause.take());
             #[cfg(feature = "java-mods-120")]
             let dimension = host.hub.guests[gi].dimension.clone();
-            // Java mods first (java_server.rs), then native ones.
-            self.java_player_died(uuid, cause.as_deref(), Some(conn));
-            #[cfg(feature = "java-mods-120")]
-            self.java120_player_died(uuid, &name, &dimension, cause.as_deref());
             // Where in its life the guest died (horizon-rust/horizon#16273): the deaths around a join, a
             // hand-off or a chunk still loading are told from the rest by this line and the death message that
             // follows it.
@@ -467,6 +463,10 @@ impl Game<'_> {
                     g.sent_chunks.contains(&chunk),
                 );
             }
+            // Java mods first (java_server.rs), then native ones.
+            self.java_player_died(uuid, cause.as_deref(), Some(conn));
+            #[cfg(feature = "java-mods-120")]
+            self.java120_player_died(uuid, &name, &dimension, cause.as_deref());
             // ServerPlayer.die opens with `gameEvent(ENTITY_DIE)` at the player:
             // sculk sensors and wardens hear the death.
             if here {

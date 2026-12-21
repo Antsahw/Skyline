@@ -107,16 +107,16 @@ impl Game<'_> {
         // A 1.20.1 mod's command, run as the player at their level (java_mods_120/commands.rs).
         #[cfg(feature = "java-mods-120")]
         if self.guest_java120_command(conn, command.trim_start_matches('/')) {
-            return;
+            return true;
         }
         // And a 1.21.1 mod's (java_mods_121.rs).
         #[cfg(feature = "java-mods-121")]
         if self.guest_java121_command(conn, command.trim_start_matches('/')) {
-            return;
+            return true;
         }
         // A Java mod's command, for every player whatever their level (game/java_server.rs).
         if self.guest_java_command(conn, command.trim_start_matches('/')) {
-            return;
+            return true;
         }
         let allowed = self.is_logical_server() || self.allow_commands();
         let Some(host) = self.lan.as_mut() else {

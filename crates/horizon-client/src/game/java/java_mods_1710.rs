@@ -1504,7 +1504,6 @@ impl super::Game<'_> {
                         // A stand-in is not the mob: it does not burn in the sun (an orc's look is a zombie's) nor take fire's damage.
                         let kind = std::sync::Arc::make_mut(&mut m.kind);
                         kind.flags.fire_immune = true;
-                        kind.flags.burns_in_day = false;
                     }
                     proxies.insert(id, mob);
                     mob
@@ -1731,6 +1730,8 @@ impl super::Game<'_> {
                             attacker: Some(horizon_client::mobs::Who::Player),
                             from: None,
                             attacker_species: None,
+                            direct: false,
+                            direct_on_fire: false,
                         },
                         now,
                     ));
@@ -2239,7 +2240,7 @@ impl super::Game<'_> {
                         let to = super::Dim::from_id(&level);
                         let target = super::commands::Target::Player;
                         let moved = if to == self.dim {
-                            self.teleport_to_in_level(target, [tx, ty, tz], None, [false; 3], false);
+                            self.teleport_to_in_level(target, [tx, ty, tz], None, [false; 3], false, false);
                             Ok(true)
                         } else {
                             self.teleport_across(target, to, [tx, ty, tz], None, false, crate::game::vehicle_teleport::TeleportMotion::Stop)
@@ -3454,6 +3455,8 @@ impl super::Game<'_> {
                 attacker: None,
                 from: Some([x, y, z]),
                 attacker_species: None,
+                direct: false,
+                direct_on_fire: false,
             };
             self.command_damage_mob(id, amount, damage);
         }

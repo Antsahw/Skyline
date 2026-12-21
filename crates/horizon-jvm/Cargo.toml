@@ -40,7 +40,7 @@ horizon-prepare = { path = "../horizon-prepare" }
 # The headless client's GPU (src/gpu/): renderpearl's device carried out on wgpu, the
 # game's version; its SPIR-V (shaderc's, from the pipelines' GLSL) read by naga.
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "metal", "naga-ir"] }
-naga = { version = "30.0.1", features = ["spv-in"] }
+naga = { version = "31.0.1", features = ["spv-in"] }
 pollster = "0.4"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]

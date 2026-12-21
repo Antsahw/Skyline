@@ -23,6 +23,8 @@ impl Game<'_> {
                 ),
                 discrete: false,
                 marks: Marks::default(),
+                faded_alpha: None,
+                exact_light: false,
             });
         }
     }

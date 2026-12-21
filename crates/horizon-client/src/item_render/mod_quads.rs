@@ -39,6 +39,7 @@ impl ItemRenderer {
                 uses_block_light: baked.uses_block_light,
                 particle: sprite_name(&baked.particle.sprite).to_owned(),
                 extents: Arc::new(corners(&baked)),
+                nested: false,
             });
         }
         layers

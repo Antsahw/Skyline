@@ -241,7 +241,7 @@ pub(super) fn check(
                         // would not load the pack at all; for a mod, one file Horizon can't
                         // read is left out with a warning so the world still starts.
                         if pack.id.starts_with("mod/")
-                            && let Err(problems) = fields::references(&value, registry)
+                            && let Err(problems) = fields::references(&value, registry, &mut graph.fields)
                         {
                             log::warn!(
                                 "Java mods: {} of {} not used: {}",

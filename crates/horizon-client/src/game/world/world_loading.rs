@@ -1189,7 +1189,10 @@ fn mod_terrain(
             .and_then(|s| s.get("dimensions")?.get(dim.id()).cloned())
             .map(|stem| horizon_client::scoreboard::tag_to_json(&stem))
             .filter(|stem: &serde_json::Value| {
-                stem["generator"]["type"].as_str().is_some_and(|id| generators.contains_key(id))
+                stem["generator"]["type"].as_str().is_some_and(|id| {
+                    horizon_core::identifier::Identifier::parse(id)
+                        .is_ok_and(|id| generators.contains_key(&id))
+                })
             })
     };
     let stem = runtime_stem.cloned().or_else(saved_mod_stem).or_else(|| {
