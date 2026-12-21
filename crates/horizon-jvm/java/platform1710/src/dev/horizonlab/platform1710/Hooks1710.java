@@ -113,6 +113,11 @@ public final class Hooks1710 {
             int w = ((Number) Content1710.field(mc, "field_71443_c")).intValue();
             int h = ((Number) Content1710.field(mc, "field_71440_d")).intValue();
             org.lwjgl.opengl.GL11.glViewport(0, 0, w, h);
+            // As the world's drawing (skipped here) leaves it: without the depth test a model's far sides went over its near
+            // ones (LOTR's shields screen: a player seen through, as if from below).
+            org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_DEPTH_TEST);
+            org.lwjgl.opengl.GL11.glDepthFunc(org.lwjgl.opengl.GL11.GL_LEQUAL);
+            org.lwjgl.opengl.GL11.glDepthMask(true);
             Object renderer = Content1710.field(mc, "field_71460_t");
             Content1710.named(renderer.getClass(), "func_78478_c").invoke(renderer);
         } catch (Throwable t) {
