@@ -64,3 +64,24 @@ Horizon's game thread runs the 1.7.10 turn inside its own tick and waits on ever
    save the walk over all of them.
 
 Not checked here: the 26.3 in-process bridge (it has its own profiler), and the renderer.
+
+## Memory
+
+Up to five JVMs run besides the game (1.7.10, 1.20.1 Forge and Fabric, 1.21.1 Fabric and NeoForge), each
+allowed 3 GB.
+
+Done (`child.rs` `pause_options`, for every remote runtime):
+- Compact object headers (JDK 25): every object 8 bytes smaller; off with `HORIZON_RUNTIME_COMPACT=0`.
+- String deduplication.
+- ZGC kept near half its allowed heap (`SoftMaxHeapSize`), free heap given back after 30 s idle.
+- `HORIZON_RUNTIME_GC=g1`: G1 that gives free heap back (the least memory, longer pauses).
+
+Next:
+1. Start a runtime only when its mods are there, and stop it when no world uses them (one with no mods of
+   its own still loads a whole game).
+2. Heaps sized by the mods loaded, not 3 GB each.
+3. A class-data archive per runtime (`-XX:+AutoCreateSharedArchive`, as the 26.3 JVM has): class data mapped
+   from a file instead of built in each process's memory, and faster starts.
+4. Fewer JIT and GC threads per runtime (`-XX:CICompilerCount`, `-XX:ConcGCThreads`): five JVMs each sized
+   for the whole machine.
+5. One runtime for both 1.21.1 loaders, or 1.20.1's Forge and Fabric in one.
