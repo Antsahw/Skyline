@@ -76,9 +76,9 @@ otherwise.
 - [x] **C2** Made a chunk at a time between their ticks (each chunk and each neighbour a task of its own), not 120 ms
   of chunks in one go on their server thread (their tick held up).
 - [x] **C3** The mapping's names copied once for all chunks, not for each chunk (thousands of names a chunk).
-- [x] **C4** Chunks made ahead in the direction away from the player (with the four around each). (Several chunks in one ask: not needed, each ask is short now.) Was: several chunks in one ask, and chunks made ahead in the direction the
-  player goes.
-- [ ] **C5** The chunk's text (`palette#columns`) as bytes: no string building on their side, no parsing on Horizon's.
+- [x] **C4** Chunks made ahead away from the player (two beyond, with the four around each). Several chunks in one
+  ask is not needed: each ask is short now.
+- [ ] **C5** The chunk's text (`palette#columns`) as bytes. Small: it is already run-length coded, a column a run.
 - [ ] **C6** Their chunk made on more than their server thread (1.7.10's generation is not thread-safe: only by a
   second world, or by `IChunkProvider` calls for chunks far from any other being made; to look into).
 
