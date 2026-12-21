@@ -159,6 +159,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.useStop()};
             case "saveNow":
                 return new Object[] {World1710.saveNow()};
+            case "openWorldAsk":
+                return new Object[] {World1710.openWorldAsk(String.valueOf(args[0]))};
             case "openWorld":
                 return new Object[] {World1710.openWorld(String.valueOf(args[0]))};
             case "changes":

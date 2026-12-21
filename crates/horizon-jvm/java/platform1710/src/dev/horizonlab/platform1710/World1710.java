@@ -3488,6 +3488,35 @@ final class World1710 {
         });
     }
 
+    /** `openWorld` being made off the call: the save's name and its answer once there ("!" and the failure). */
+    private static final Map<String, String> OPENED_READY = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Set<String> OPENING = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final java.util.concurrent.ExecutorService OPENER = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "Horizon world opening");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** `openWorld`, not waited for: "?" while their save opens (seconds), then its answer once. */
+    static String openWorldAsk(String name) {
+        String ready = OPENED_READY.remove(name);
+        if (ready != null) {
+            OPENING.remove(name);
+            return ready;
+        }
+        if (!OPENING.add(name)) return "?";
+        OPENER.execute(() -> {
+            String answer;
+            try {
+                answer = openWorld(name);
+            } catch (Throwable t) {
+                answer = "!" + t;
+            }
+            OPENED_READY.put(name, answer == null ? "" : answer);
+        });
+        return "?";
+    }
+
     /** Chunks asked for with `chunkAsk` and being made. */
     private static final java.util.Set<String> CHUNKS_ASKED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -3498,6 +3527,8 @@ final class World1710 {
      */
     static String chunkAsk(int dim, int cx, int cz) throws Exception {
         init();
+        // Their save being opened (another world's, `openWorldAsk`): asked again once it is.
+        if (!OPENING.isEmpty()) return "?";
         String key = dim + ":" + cx + "," + cz;
         String ready = PREFETCHED.remove(key);
         if (ready != null) {

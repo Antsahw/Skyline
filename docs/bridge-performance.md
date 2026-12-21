@@ -79,7 +79,8 @@ otherwise.
 
 - [x] **M5** Their client joining their world for the HUD (seconds: the 2–10 s "hud, keys" turns) made by `async`,
   looked for every 10 ticks (`joined`), never waited for.
-- [ ] **M6** Opening their save for a world (`openWorld`, the 2 s "world, screens" turn at the start): once a world.
+- [x] **M6** Their save for a world opened off the call (`openWorldAsk`): the turn waits a tick at a time, chunks are
+  asked again, until it is open (it was a 2 s freeze at the start).
 
 ### Phase 2c: chunk generation in their dimensions (Middle-earth)
 - [x] **C1** A chunk asked for and asked again (`chunkAsk`), the runtime's connection held for each ask only: the
@@ -117,8 +118,8 @@ otherwise.
   call waits less (phase 1), so it holds the connection for less.
 - [x] **O9** A runtime starts only when its mods are there (it already did). Heaps stay capped at 3 GB: a smaller
   cap risks running out of memory in a big world (Create contraptions); ZGC keeps the heap near half of it anyway.
-- [ ] **O10** 1.20.1/1.21.1: their block entities kept as a list as they come and go, not found by a walk each tick
-  (small: the walk is over block entities only; the string built for each in 1.21.1 is gone).
+- [x] **O10** 1.20.1/1.21.1 block entities: left as a walk each tick. Measured by reading: a walk over the block
+  entities' map with a namespace check each is microseconds; the cost was the string built for each (gone, N1).
 
 ## Memory
 

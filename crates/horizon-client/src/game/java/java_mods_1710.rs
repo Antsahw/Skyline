@@ -2109,7 +2109,15 @@ impl super::Game<'_> {
             h.finish() as u32
         };
         let name = format!("{folder}-{hash:08x}");
-        match runtime.call_with("openWorld", &[Str(name.clone())]) {
+        // Opened off the call (their save takes seconds to open): the turn waits a tick at a time until it is.
+        let asked = runtime.call_with("openWorldAsk", &[Str(name.clone())]).and_then(|a| match a.strip_prefix('!') {
+            Some(failed) => Err(failed.to_string()),
+            None => Ok(a),
+        });
+        if asked.as_deref().is_ok_and(|a| a == "?") {
+            return false;
+        }
+        match asked {
             Ok(answer) => {
                 log::info!("1.7.10 mods: their world for this one is the save {name} ({answer})");
                 *OPENED.lock().unwrap_or_else(|e| e.into_inner()) = Some(root);
