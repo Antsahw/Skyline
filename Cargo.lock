@@ -3567,6 +3567,8 @@ dependencies = [
  "naga",
  "png",
  "zip 9.9.0",
+ "spirv",
+ "zip",
 ]
 
 [[package]]
