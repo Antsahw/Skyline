@@ -209,8 +209,17 @@ fn use_packs(game_dir: &Path, jars: &[PathBuf]) {
     let list = order.iter().map(|n| format!("\"{}\"", n.replace('"', "\\\""))).collect::<Vec<_>>().join(",");
     let options = game_dir.join("options.txt");
     let old = std::fs::read_to_string(&options).unwrap_or_default();
-    let mut lines: Vec<String> = old.lines().filter(|l| !l.starts_with("resourcePacks:")).map(str::to_string).collect();
+    // The hidden game draws only screens and models (docs/bridge-performance.md R8): its block and item atlas without
+    // mipmaps (a third of its memory, in the heap and the driver), and silent.
+    const HIDDEN: [&str; 3] = ["mipmapLevels:0", "anisotropicFiltering:1", "soundCategory_master:0.0"];
+    let keys: Vec<&str> = HIDDEN.iter().filter_map(|o| o.split_once(':').map(|(k, _)| k)).collect();
+    let mut lines: Vec<String> = old
+        .lines()
+        .filter(|l| !l.starts_with("resourcePacks:") && !keys.iter().any(|k| l.split_once(':').is_some_and(|(key, _)| key == *k)))
+        .map(str::to_string)
+        .collect();
     lines.push(format!("resourcePacks:[{list}]"));
+    lines.extend(HIDDEN.iter().map(|o| o.to_string()));
     let _ = std::fs::write(&options, lines.join("\n") + "\n");
 }
 

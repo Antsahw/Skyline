@@ -12,6 +12,7 @@ public final class Host {
 
     static void attach(Peer p) {
         peer = p;
+        Memory.watch();
     }
 
     public static boolean attached() {

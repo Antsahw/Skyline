@@ -157,38 +157,47 @@ Counted from the code, not measured yet (R1 is for that):
 
 ### Phase 5: RAM with every runtime up
 
-- [ ] **R1** Measure first. With `HORIZON_MEM=1`, every 30 s log each runtime's RSS and PSS (from
+- [x] **R1** Measure first. With `HORIZON_MEM=1`, every 30 s log each runtime's RSS and PSS (from
   `/proc/<pid>/smaps_rollup`; PSS shows what the shared class archives save). Also log heap used and
   committed, metaspace and code cache, from a `memory` call: `MemoryMXBean` and the memory pools. Once per
   run, write a class histogram (`jcmd <pid> GC.class_histogram`) of the largest runtime, to find mods'
   caches.
-- [ ] **R2** One RAM budget instead of 3 GB each. The budget is the machine's total RAM minus the game and
+  Done: `Memory.java` in each runtime (`[horizon-mem]` lines with `HORIZON_MEM=1`, the live heap to a file), and `child.rs` `watch_resident` (RSS/PSS/swap every 30 s). The class histogram: by hand, `jcmd <pid> GC.class_histogram`.
+- [x] **R2** One RAM budget instead of 3 GB each. The budget is the machine's total RAM minus the game and
   2 GB of headroom, split by need. Keep each runtime's measured peak heap (R1) next to its cache and start
   it with about 1.5× that next time; before any measurement, size by its mod count. A small `-Xms`.
   `HORIZON_RUNTIME_HEAP` overrides it.
-- [ ] **R3** Choose the GC by the budget: G1 that gives memory back (already there as `g1`) when RAM is
+  Done: `child.rs` `sized_heap`: 3x the live heap measured last run (at least 1.5 GB), at most half of the RAM beside 4 GB for the game; the given 3 GB until a first measurement.
+- [x] **R3** Choose the GC by the budget: G1 that gives memory back (already there as `g1`) when RAM is
   tight, ZGC when there is room. ZGC needs more headroom to keep its pauses short, so five ZGC heaps cost
   the most.
-- [ ] **R4** `MALLOC_ARENA_MAX=2` in each child's environment. glibc gives each thread up to 8× cores
+  Done: G1 by default under 16 GB of RAM (`HORIZON_RUNTIME_GC` still chooses).
+- [x] **R4** `MALLOC_ARENA_MAX=2` in each child's environment. glibc gives each thread up to 8× cores
   arenas, which in a JVM with many threads is RSS that nothing uses. This is a well-known JVM RSS fix and
   is free.
-- [ ] **R5** Size each child for its share of the machine: `-XX:ActiveProcessorCount` (for example
+  Done (`child.rs`).
+- [x] **R5** Size each child for its share of the machine: `-XX:ActiveProcessorCount` (for example
   cores / number of runtimes, at least 2). That limits GC workers, JIT threads and the common pool at once,
   so there are fewer stacks and less GC data, and the five JVMs stop fighting over the cores. Also
   `-XX:ReservedCodeCacheSize=128m` (a runtime runs far less code than a client that draws).
-- [ ] **R6** One JDK for every child (`find_java` per loader can pick different ones). The JDK's own
+  Done: `-XX:ActiveProcessorCount` = half the cores, 2 to 4 (`HORIZON_RUNTIME_CPUS`). The code cache is left: its 240 MB is only reserved, what is used is what counts.
+- [-] **R6** One JDK for every child (`find_java` per loader can pick different ones). The JDK's own
   class archive is then mapped once and shared across all of them; with different JDKs each maps its own.
+  Not done: the loaders need different Javas (Forge 1.20.1 17-21, 1.7.10 the newest for compact headers); the `HORIZON_*JAVA_HOME` variables set to one JDK do it by hand where the mods allow.
 - [ ] **R7** Start late. When 1.7.10's content cache is current, open the 1.7.10 runtime with the world
   that uses it, not at the game's start. The same goes for 1.20.1/1.21.1 when the opened world has none of
   their content. Stop a runtime when the world closes and the next one doesn't need it.
-- [ ] **R8** 1.7.10's hidden game: `mipmapLevels:0` and the smallest settings in its `options.txt` (the
+- [x] **R8** 1.7.10's hidden game: `mipmapLevels:0` and the smallest settings in its `options.txt` (the
   atlas about a third smaller, nothing drawn needs mipmaps). Also check whether its sound system and music
   are loaded (heap and threads for nothing).
-- [ ] **R9** If the kernel runs out of memory, let it kill a runtime rather than the game: write
+  Done: `mipmapLevels:0`, no anisotropic filtering, sound at 0 in its `options.txt` (`forge1710.rs`); its sound engine was already silenced (`Transformer1710.silent`).
+- [x] **R9** If the kernel runs out of memory, let it kill a runtime rather than the game: write
   `oom_score_adj` (for example 500) for each child. The bridge then reports the runtime lost instead of
   the whole game vanishing.
-- [ ] **R10** The game's own 26.3 JVM gets its share of the budget too (an `-Xmx` from R2, not a quarter
+  Done: `oom_score_adj` 500 (`HORIZON_RUNTIME_OOM_SCORE`).
+- [-] **R10** The game's own 26.3 JVM gets its share of the budget too (an `-Xmx` from R2, not a quarter
   of RAM).
+  Not done: that JVM is in the game's process (no environment of its own), and its G1 already gives back what it doesn't use; a cap would only risk the 26.3 mods running out.
 - [ ] **R11** (large, last) Fewer runtimes: both 1.21.1 loaders in one, or 1.20.1 Forge and Fabric in one
   (as Sinytra Connector does). Each runtime saved is a whole game less, but it is risky for mod
   compatibility.

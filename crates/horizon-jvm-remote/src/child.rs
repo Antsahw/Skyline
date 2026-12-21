@@ -224,10 +224,14 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
     let class_path =
         std::env::join_paths(&config.class_path).map_err(|e| format!("class path: {e}"))?;
     let mut command = Command::new(&config.java);
+    // Its heap sized by what it needed last time (R2), and the file its memory watch writes that to.
+    let peak_file = config.dir.join(format!("{}-heap-peak", config.name));
+    let jvm_args = sized_heap(&config.jvm_args, &peak_file, &config.log, &config.name);
     command
-        .args(pause_options(&config.jvm_args))
+        .args(pause_options(&jvm_args))
+        .args(share_options(&jvm_args))
         .args(class_data_options(config))
-        .args(&config.jvm_args)
+        .args(&jvm_args)
         .arg("-cp")
         .arg(&class_path);
     match &config.main {
@@ -257,6 +261,12 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
             command.env_remove(name);
         }
     }
+    // glibc's malloc keeps up to eight arenas a core for a process with many threads: in a JVM, hundreds of MB that
+    // nothing uses (R4). A player's own setting wins.
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        command.env("MALLOC_ARENA_MAX", "2");
+    }
+    command.env("HORIZON_REMOTE_HEAP_PEAK", &peak_file);
     command.envs(config.env.iter().map(|(k, v)| (k, v)));
     command
         .current_dir(&config.dir)
@@ -267,6 +277,8 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
     let mut process = command
         .spawn()
         .map_err(|e| format!("{}: {e}", config.java.display()))?;
+    out_of_memory_first(process.id());
+    watch_resident(process.id(), &config.name, &config.log);
     let tail = Arc::new(Mutex::new(VecDeque::with_capacity(TAIL)));
     // What a game that gave up said (gives_up), and whether it did.
     let gave_up = Arc::new(Mutex::new((false, Vec::<String>::new())));
@@ -498,7 +510,12 @@ fn pause_options(given: &[String]) -> Vec<String> {
     if given.iter().any(|a| a.starts_with("-XX:+Use") && a.ends_with("GC")) {
         return Vec::new();
     }
-    let wanted = std::env::var("HORIZON_RUNTIME_GC").unwrap_or_default().to_ascii_lowercase();
+    let mut wanted = std::env::var("HORIZON_RUNTIME_GC").unwrap_or_default().to_ascii_lowercase();
+    // On a machine of under 16 GB, G1 that gives memory back (R3): ZGC needs headroom on top of what the mods use
+    // to keep its pauses short, and several runtimes' headroom is what such a machine hasn't.
+    if wanted.is_empty() && machine_megabytes().is_some_and(|mb| mb < 15 * 1024) {
+        wanted = "g1".into();
+    }
     let mut options: Vec<String> = match wanted.as_str() {
         "default" => Vec::new(),
         // G1 giving its free heap back to the system: the least memory, longer pauses.
@@ -530,6 +547,133 @@ fn pause_options(given: &[String]) -> Vec<String> {
         );
     }
     options
+}
+
+/// A heap size as `-Xmx` writes it, in MB (`3G` → 3072).
+fn megabytes(size: &str) -> Option<u64> {
+    let (number, unit) = size.split_at(size.find(|c: char| !c.is_ascii_digit()).unwrap_or(size.len()));
+    let n = number.parse::<u64>().ok()?;
+    Some(match unit.to_ascii_lowercase().as_str() {
+        "g" => n * 1024,
+        "m" => n,
+        "k" => n / 1024,
+        "" => n >> 20,
+        _ => return None,
+    })
+}
+
+/// The machine's memory in MB (`/proc/meminfo`), when known.
+fn machine_megabytes() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = text.lines().find(|l| l.starts_with("MemTotal:"))?;
+    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb / 1024)
+}
+
+/// The runtime's options with its `-Xmx` sized by need (docs/bridge-performance.md R2): three times the most live heap
+/// it had in an earlier run (its memory watch, `Memory.java`, writes it to `peak_file`), at least 1.5 GB; before a
+/// first run, as given. Never more than half of what the machine has beside the game (4 GB kept for it), nor under
+/// 1 GB. `HORIZON_RUNTIME_HEAP=4G` sets every runtime's instead; `HORIZON_RUNTIME_HEAP=given` keeps the given.
+fn sized_heap(given: &[String], peak_file: &Path, log: &Log, name: &str) -> Vec<String> {
+    let mut args = given.to_vec();
+    let Some(at) = args.iter().rposition(|a| a.starts_with("-Xmx")) else {
+        return args;
+    };
+    let wanted = std::env::var("HORIZON_RUNTIME_HEAP").unwrap_or_default();
+    if wanted.eq_ignore_ascii_case("given") {
+        return args;
+    }
+    if megabytes(&wanted).is_some() {
+        args[at] = format!("-Xmx{wanted}");
+        return args;
+    }
+    let Some(given_mb) = megabytes(&args[at][4..]) else {
+        return args;
+    };
+    let live = std::fs::read_to_string(peak_file)
+        .ok()
+        .and_then(|t| t.trim().parse::<u64>().ok())
+        .filter(|&mb| mb > 0);
+    let mut mb = match live {
+        Some(live) => (live * 3).max(1536).div_ceil(256) * 256,
+        None => given_mb,
+    };
+    if let Some(machine) = machine_megabytes() {
+        mb = mb.min((machine.saturating_sub(4096) / 2).max(1024));
+    }
+    let mb = mb.max(1024);
+    if mb != given_mb {
+        log(&format!(
+            "{name}: heap {mb} MB (live heap last time: {}; HORIZON_RUNTIME_HEAP sets it)",
+            live.map_or("unknown".to_owned(), |l| format!("{l} MB"))
+        ));
+        args[at] = format!("-Xmx{mb}M");
+    }
+    args
+}
+
+/// Each runtime sized for its share of the machine (R5): the processors it believes it has (its GC workers, JIT
+/// threads, mods' pools and the common pool all follow from it) a half of the machine's, 2 to 4. Several runtimes,
+/// each sized for the whole machine, fought over its cores and kept threads and GC data for nothing.
+/// `HORIZON_RUNTIME_CPUS=n` sets it; `0` leaves it out.
+fn share_options(given: &[String]) -> Vec<String> {
+    if given.iter().any(|a| a.starts_with("-XX:ActiveProcessorCount")) {
+        return Vec::new();
+    }
+    let cpus = match std::env::var("HORIZON_RUNTIME_CPUS").ok().and_then(|v| v.parse::<usize>().ok()) {
+        Some(0) => return Vec::new(),
+        Some(n) => n,
+        None => {
+            let all = std::thread::available_parallelism().map_or(4, |n| n.get());
+            (all / 2).clamp(2, 4)
+        }
+    };
+    vec![format!("-XX:ActiveProcessorCount={cpus}")]
+}
+
+/// When the machine runs out of memory, the kernel ends a runtime before the game (R9): the bridge says the runtime
+/// is gone, rather than the whole game vanishing. Linux only; raising one's own score needs no rights.
+fn out_of_memory_first(pid: u32) {
+    #[cfg(target_os = "linux")]
+    {
+        let score = std::env::var("HORIZON_RUNTIME_OOM_SCORE").unwrap_or_else(|_| "500".into());
+        let _ = std::fs::write(format!("/proc/{pid}/oom_score_adj"), score);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = pid;
+}
+
+/// `HORIZON_MEM=1`: the runtime's resident and proportional memory (`/proc/<pid>/smaps_rollup`, PSS counting shared
+/// pages, the class archives, once among those sharing them) logged every 30 s, beside its own `[horizon-mem]` lines
+/// about its heap (R1). Ends with the process.
+fn watch_resident(pid: u32, name: &str, log: &Log) {
+    if std::env::var("HORIZON_MEM").as_deref() != Ok("1") {
+        return;
+    }
+    let (name, log) = (name.to_owned(), log.clone());
+    let _ = std::thread::Builder::new()
+        .name(format!("{name} memory"))
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(30));
+                let Ok(text) = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")) else {
+                    return;
+                };
+                let field = |key: &str| {
+                    text.lines()
+                        .find(|l| l.starts_with(key))
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .and_then(|kb| kb.parse::<u64>().ok())
+                        .map_or(0, |kb| kb / 1024)
+                };
+                log(&format!(
+                    "[{name}] memory: RSS {} MB, PSS {} MB, swapped {} MB",
+                    field("Rss:"),
+                    field("Pss:"),
+                    field("Swap:")
+                ));
+            }
+        });
 }
 
 /// Half of a heap size as `-Xmx` writes it (`3G` → `1536M`).
