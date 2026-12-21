@@ -494,13 +494,48 @@ fn pause_options(given: &[String]) -> Vec<String> {
         return Vec::new();
     }
     let wanted = std::env::var("HORIZON_RUNTIME_GC").unwrap_or_default().to_ascii_lowercase();
-    match wanted.as_str() {
+    let mut options: Vec<String> = match wanted.as_str() {
         "default" => Vec::new(),
-        "g1" => vec!["-XX:+UseG1GC".into(), "-XX:MaxGCPauseMillis=15".into()],
+        // G1 giving its free heap back to the system: the least memory, longer pauses.
+        "g1" => vec![
+            "-XX:+UseG1GC".into(),
+            "-XX:MaxGCPauseMillis=15".into(),
+            "-XX:MinHeapFreeRatio=10".into(),
+            "-XX:MaxHeapFreeRatio=30".into(),
+            "-XX:G1PeriodicGCInterval=30000".into(),
+        ],
         "parallel" => vec!["-XX:+UseParallelGC".into()],
         "serial" => vec!["-XX:+UseSerialGC".into()],
-        // The heap given up again when idle, as G1's periodic collection does (four runtimes on one machine).
-        _ => vec!["-XX:+UseZGC".into(), "-XX:ZUncommitDelay=60".into()],
+        // The heap given back when idle (several runtimes on one machine), and kept near half the most it may have:
+        // ZGC collects sooner rather than growing to its limit (it still may, when the mods need it).
+        _ => {
+            let mut z = vec!["-XX:+UseZGC".into(), "-XX:ZUncommitDelay=30".into()];
+            if let Some(soft) = given.iter().rev().find_map(|a| a.strip_prefix("-Xmx")).and_then(half_of) {
+                z.push(format!("-XX:SoftMaxHeapSize={soft}"));
+            }
+            z
+        }
+    };
+    // Smaller objects (JDK 25's compact headers: 8 bytes less an object, a tenth or more of a heap of game objects),
+    // and strings kept once. An older JVM that has not the option goes on without it.
+    if std::env::var("HORIZON_RUNTIME_COMPACT").as_deref() != Ok("0") {
+        options.extend(
+            ["-XX:+IgnoreUnrecognizedVMOptions", "-XX:+UnlockExperimentalVMOptions", "-XX:+UseCompactObjectHeaders", "-XX:+UseStringDeduplication"]
+                .map(String::from),
+        );
     }
+    options
+}
+
+/// Half of a heap size as `-Xmx` writes it (`3G` → `1536M`).
+fn half_of(size: &str) -> Option<String> {
+    let (number, unit) = size.split_at(size.find(|c: char| !c.is_ascii_digit())?);
+    let mb = number.parse::<u64>().ok()?
+        * match unit.to_ascii_lowercase().as_str() {
+            "g" => 1024,
+            "m" => 1,
+            _ => return None,
+        };
+    Some(format!("{}M", mb / 2))
 }
 
