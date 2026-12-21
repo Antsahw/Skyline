@@ -57,10 +57,15 @@ public final class Recorder1710 {
         ops.clear();
         cropsThisFrame.clear();
         shadowPending = false;
+        if (!inHud) {
+            modelBox = null;
+            modelImages = 0;
+        }
     }
 
     /** This frame's operations (a JSON array's items), or null when it must be pixels. */
     static String end() {
+        if (on && !inHud && modelBox != null) modelsAsPixels();
         on = false;
         if (failed || ops.isEmpty()) return null;
         return String.join(",", ops);
@@ -101,6 +106,8 @@ public final class Recorder1710 {
     /** From here until `hudClose` what the client draws is the HUD's (the mods' draw it at the end of a frame). */
     static void hudOpen() {
         if (inHud) hudClose();
+        // A model drawn last on the screen under it: its pixels, before the HUD's go over them.
+        if (on && modelBox != null) modelsAsPixels();
         swapHud();
         lenient = true;
         begin();
@@ -145,11 +152,12 @@ public final class Recorder1710 {
     private static final FloatBuffer projection = org.lwjgl.BufferUtils.createFloatBuffer(16);
 
     /**
-     * A model part drawn while the HUD is recorded (LOTR's compass): drawn from display lists, nothing of it is recorded,
-     * so the square its parts can reach on the screen is read back as pixels when the HUD ends ({@link #modelsAsPixels}).
+     * A model part drawn while the HUD or a screen is recorded (LOTR's compass, the player in its shields screen, an NPC's
+     * head): drawn from display lists, nothing of it is recorded, so the square its parts can reach on the screen is read
+     * back as pixels before what is drawn over it ({@link #modelsAsPixels}).
      */
     public static void hudModel(Object part, float scale) {
-        if (!inHud || !on) return;
+        if (!on || !inHud && (failed || inside > 0)) return;
         try {
             float reach = reach(part, 0) * scale;
             if (reach <= 0) return;
@@ -165,32 +173,82 @@ public final class Recorder1710 {
             matrix.get(mv);
             projection.get(pr);
             float[] o = project(mv, pr, 0, 0, 0);
-            float r = 0;
+            float r = 0, sum = 0;
             for (float[] axis : new float[][] {{reach, 0, 0}, {0, reach, 0}, {0, 0, reach}}) {
                 float[] e = project(mv, pr, axis[0], axis[1], axis[2]);
-                r = Math.max(r, (float) Math.hypot((e[0] - o[0]) * vw / 2, (e[1] - o[1]) * vh / 2));
+                float d = (float) Math.hypot((e[0] - o[0]) * vw / 2, (e[1] - o[1]) * vh / 2);
+                r = Math.max(r, d);
+                sum += d * d;
             }
+            // Seen askew no axis is seen whole: the reach itself is.
+            r = Math.max(r, (float) Math.sqrt(sum / 2)) + 1;
             float cx = vx + (o[0] + 1) * vw / 2, cy = vy + (o[1] + 1) * vh / 2;
             int x0 = Math.max(vx, (int) Math.floor(cx - r)), y0 = Math.max(vy, (int) Math.floor(cy - r));
             int x1 = Math.min(vx + vw, (int) Math.ceil(cx + r)), y1 = Math.min(vy + vh, (int) Math.ceil(cy + r));
-            if (x1 <= x0 || y1 <= y0) return;
-            if (modelBox == null) {
-                // What the HUD drew there before is recorded already: the square starts see-through, so only the model is read.
-                boolean scissor = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
-                org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
-                org.lwjgl.opengl.GL11.glScissor(x0, y0, x1 - x0, y1 - y0);
-                org.lwjgl.opengl.GL11.glClearColor(0f, 0f, 0f, 0f);
-                org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT);
-                if (!scissor) org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
-            }
-            modelBox = modelBox == null ? new int[] {x0, y0, x1, y1}
-                    : new int[] {Math.min(modelBox[0], x0), Math.min(modelBox[1], y0), Math.max(modelBox[2], x1), Math.max(modelBox[3], y1)};
-            // GUI units per pixel from the HUD's orthographic projection (2 / GUI width).
-            if (pr[0] > 0 && pr[15] == 1) modelScale = vw * pr[0] / 2;
-            modelViewH = vh + vy;
+            grow(x0, y0, x1, y1, pr, vw, vh + vy);
         } catch (Throwable t) {
             // left out
         }
+    }
+
+    /** The square models are drawn in this time reaches x0..x1, y0..y1 (pixels, from the bottom) too. */
+    private static void grow(int x0, int y0, int x1, int y1, float[] pr, int vw, int viewH) throws Exception {
+        if (x1 <= x0 || y1 <= y0) return;
+        // What the screen drew where the model goes is recorded already: the square starts see-through, so only the model is read.
+        int[][] fresh = modelBox == null ? new int[][] {{x0, y0, x1, y1}} : new int[0][];
+        // The box stays a rectangle: what it takes in beside this part starts see-through as well.
+        int[] all = modelBox == null ? new int[] {x0, y0, x1, y1}
+                : new int[] {Math.min(modelBox[0], x0), Math.min(modelBox[1], y0), Math.max(modelBox[2], x1), Math.max(modelBox[3], y1)};
+        if (modelBox != null && !inHud) {
+            int[] m = modelBox;
+            fresh = new int[][] {{all[0], all[1], all[2], m[1]}, {all[0], m[3], all[2], all[3]}, {all[0], m[1], m[0], m[3]}, {m[2], m[1], all[2], m[3]}};
+        }
+        if (fresh.length > 0) {
+            boolean scissor = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
+            FloatBuffer was = org.lwjgl.BufferUtils.createFloatBuffer(16);
+            Hooks1710.getMatrix().invoke(null, org.lwjgl.opengl.GL11.GL_SCISSOR_BOX, was);
+            org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
+            org.lwjgl.opengl.GL11.glClearColor(0f, 0f, 0f, 0f);
+            for (int[] f : fresh) {
+                if (f[2] <= f[0] || f[3] <= f[1]) continue;
+                org.lwjgl.opengl.GL11.glScissor(f[0], f[1], f[2] - f[0], f[3] - f[1]);
+                org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT);
+            }
+            org.lwjgl.opengl.GL11.glScissor((int) was.get(0), (int) was.get(1), (int) was.get(2), (int) was.get(3));
+            if (!scissor) org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
+        }
+        modelBox = all;
+        // GUI units per pixel from the screen's orthographic projection (2 / GUI width).
+        if (pr[0] > 0 && pr[15] == 1) modelScale = vw * pr[0] / 2;
+        modelViewH = viewH;
+    }
+
+    /** What the Tessellator draws turned out of the screen's plane (the shield on that player's arm): part of the model there,
+     *  its depth with it. Whether it was. */
+    private static boolean solid(int[] buffer, int n) throws Exception {
+        matrix.clear();
+        Hooks1710.getMatrix().invoke(null, org.lwjgl.opengl.GL11.GL_MODELVIEW_MATRIX, matrix);
+        float[] mv = new float[16], pr = new float[16];
+        matrix.get(mv);
+        if (Math.abs(mv[2]) + Math.abs(mv[6]) + Math.abs(mv[8]) + Math.abs(mv[9]) < 1e-3f) return false;
+        projection.clear();
+        Hooks1710.getMatrix().invoke(null, org.lwjgl.opengl.GL11.GL_PROJECTION_MATRIX, projection);
+        projection.get(pr);
+        colour.clear();
+        Hooks1710.getMatrix().invoke(null, org.lwjgl.opengl.GL11.GL_VIEWPORT, colour);
+        int vx = (int) colour.get(0), vy = (int) colour.get(1), vw = (int) colour.get(2), vh = (int) colour.get(3);
+        float x0 = Float.MAX_VALUE, y0 = Float.MAX_VALUE, x1 = -Float.MAX_VALUE, y1 = -Float.MAX_VALUE;
+        for (int v = 0; v < n; v++) {
+            float[] e = project(mv, pr, Float.intBitsToFloat(buffer[v * 8]), Float.intBitsToFloat(buffer[v * 8 + 1]), Float.intBitsToFloat(buffer[v * 8 + 2]));
+            float x = vx + (e[0] + 1) * vw / 2, y = vy + (e[1] + 1) * vh / 2;
+            x0 = Math.min(x0, x);
+            x1 = Math.max(x1, x);
+            y0 = Math.min(y0, y);
+            y1 = Math.max(y1, y);
+        }
+        grow(Math.max(vx, (int) Math.floor(x0)), Math.max(vy, (int) Math.floor(y0)), Math.min(vx + vw, (int) Math.ceil(x1)),
+                Math.min(vy + vh, (int) Math.ceil(y1)), pr, vw, vh + vy);
+        return true;
     }
 
     private static int modelViewH;
@@ -240,7 +298,7 @@ public final class Recorder1710 {
         if (box == null) return;
         try {
             int w = box[2] - box[0], h = box[3] - box[1];
-            if (w <= 0 || h <= 0 || w > 512 || h > 512) return;
+            if (w <= 0 || h <= 0 || inHud && (w > 512 || h > 512)) return;
             ByteBuffer read = org.lwjgl.BufferUtils.createByteBuffer(w * h * 4);
             org.lwjgl.opengl.GL11.glReadPixels(box[0], box[1], w, h, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, read);
             byte[] rgba = new byte[w * h * 4];
@@ -256,6 +314,10 @@ public final class Recorder1710 {
                     rgba[to + 3] = (byte) a;
                 }
             }
+            if (!inHud) {
+                screenModel(box, w, h, rgba);
+                return;
+            }
             String name = "horizon:dynamic/t1710_hudmodel" + (modelImages++ == 0 ? "" : String.valueOf(modelImages - 1));
             images.put(name, "{\"op\":\"image\",\"name\":\"" + name + "\",\"width\":" + w + ",\"height\":" + h + ",\"rgba\":\""
                     + Base64.getEncoder().encodeToString(rgba) + "\"}");
@@ -266,6 +328,41 @@ public final class Recorder1710 {
         } catch (Throwable t) {
             // left out
         }
+    }
+
+    /** A screen's model: only what is drawn of its square, half as sharp while bigger than an image may be, sent when it changed. */
+    private static void screenModel(int[] box, int w, int h, byte[] rgba) {
+        int minX = w, minY = h, maxX = -1, maxY = -1;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                if (rgba[(y * w + x) * 4 + 3] == 0) continue;
+                minX = Math.min(minX, x);
+                maxX = Math.max(maxX, x);
+                minY = Math.min(minY, y);
+                maxY = y;
+            }
+        }
+        if (maxX < 0) return;
+        int cw = maxX - minX + 1, ch = maxY - minY + 1, step = 1;
+        while (cw / step > 512 || ch / step > 512) step++;
+        int ow = cw / step, oh = ch / step;
+        if (ow <= 0 || oh <= 0) return;
+        byte[] out = new byte[ow * oh * 4];
+        for (int y = 0; y < oh; y++) {
+            for (int x = 0; x < ow; x++) System.arraycopy(rgba, ((minY + y * step) * w + minX + x * step) * 4, out, (y * ow + x) * 4, 4);
+        }
+        String name = "horizon:dynamic/t1710_model" + modelImages++;
+        int hash = java.util.Arrays.hashCode(out) * 31 + ow;
+        if (!String.valueOf(hash).equals(parts.get(name))) {
+            images.put(name, "{\"op\":\"image\",\"name\":\"" + name + "\",\"width\":" + ow + ",\"height\":" + oh + ",\"rgba\":\""
+                    + Base64.getEncoder().encodeToString(out) + "\"}");
+            parts.put(name, String.valueOf(hash));
+        }
+        float k = modelScale <= 0 ? 1 : modelScale;
+        float x0 = (box[0] + minX) / k, y0 = (modelViewH - box[3] + minY) / k;
+        ops.add("{\"op\":\"blit\",\"texture\":\"" + name + "\",\"u0\":0,\"v0\":0,\"u1\":1,\"v1\":1,\"color\":4294967295,\"x0\":" + x0
+                + ",\"y0\":" + y0 + ",\"x1\":" + (x0 + ow * step / k) + ",\"y1\":" + (y0 + oh * step / k)
+                + ",\"pose\":[1.0,0.0,0.0,1.0,0.0,0.0],\"model\":" + (hash & 0x7fffffff) + "}");
     }
 
     /** The images of textures not sent yet (a JSON array's items, "" for none): taken by the frame that is sent. */
@@ -303,10 +400,10 @@ public final class Recorder1710 {
 
     /** `Tessellator.draw()` while recording: its quads as fills, gradients or blits. */
     static void tess(Object t) {
-        // A model drawn before it: its pixels read now, before this draws over them.
-        if (inHud && modelBox != null) modelsAsPixels();
         if (!on || inside > 0 || failed) return;
         try {
+            // A model part writing its display list, not drawn here.
+            if (org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_LIST_INDEX) != 0) return;
             Class<?> c = t.getClass();
             if (raw == null) {
                 raw = field(c, "field_78405_h");
@@ -319,6 +416,9 @@ public final class Recorder1710 {
             int n = count.getInt(t);
             int how = mode.getInt(t);
             if (n == 0) return;
+            if (!inHud && solid(buffer, n)) return;
+            // A model drawn before it: its pixels read now, before this draws over them.
+            if (modelBox != null) modelsAsPixels();
             if (how != 7) {
                 // Lines and triangles (a graph, a compass needle): not a screen's usual shapes.
                 fail();
@@ -474,7 +574,7 @@ public final class Recorder1710 {
     /** `FontRenderer.renderString(text, x, y, colour, shadow)`: a shadow's pass marks the text after it as shadowed. */
     public static void text(Object text, int x, int y, int colour, boolean shadow) {
         // A model drawn before it: its pixels read now, before this draws over them.
-        if (inHud && modelBox != null) modelsAsPixels();
+        if (on && modelBox != null) modelsAsPixels();
         inside++;
         if (!on || inside > 1 || failed || text == null) return;
         if (shadow) {
@@ -493,7 +593,7 @@ public final class Recorder1710 {
     /** `RenderItem`'s item in a GUI at x, y (the outermost of its calls). */
     public static void item(Object stack, int x, int y) {
         // A model drawn before it: its pixels read now, before this draws over them.
-        if (inHud && modelBox != null) modelsAsPixels();
+        if (on && modelBox != null) modelsAsPixels();
         inside++;
         if (!on || inside > 1 || failed || stack == null) return;
         try {
@@ -508,7 +608,7 @@ public final class Recorder1710 {
     /** `RenderItem`'s count and damage bar over an item at x, y. */
     public static void decorations(Object stack, int x, int y, Object text) {
         // A model drawn before it: its pixels read now, before this draws over them.
-        if (inHud && modelBox != null) modelsAsPixels();
+        if (on && modelBox != null) modelsAsPixels();
         inside++;
         if (!on || inside > 1 || failed || stack == null) return;
         try {
