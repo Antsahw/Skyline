@@ -103,7 +103,7 @@ def copy_source(to, revision):
 def materialize(source):
     """The game's generated module lists (`include!(concat!(env!("OUT_DIR"), …))`) written out
     as plain `mod` items, since horizon-mixins does not follow includes."""
-    run(["cargo", "run", "-q", "-p", "horizon-mod-api-gen", "--bin", "horizon-stage",
+    run(["cargo", "run", "-q", "-p", "horizon-stage", "--bin", "horizon-stage",
          "--target-dir", ROOT / "target", "--", "materialize", source], cwd=ROOT)
 
 
