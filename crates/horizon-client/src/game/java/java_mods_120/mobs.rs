@@ -376,7 +376,15 @@ impl Game<'_> {
         // Each runtime ticks its own mobs; the players' games get them all in one message.
         // Each entry is its JSON already (the meshes as the runtime wrote them, never parsed
         // here: megabytes a tick).
-        let mut entries: Vec<String> = Vec::new();
+        // Written straight into the message (the entries are kept for the next tick: copied out of them and joined
+        // after, the megabytes were copied twice a tick).
+        let mut body = String::new();
+        let push = |body: &mut String, entry: &str| {
+            if !body.is_empty() {
+                body.push(',');
+            }
+            body.push_str(entry);
+        };
         let mut any = false;
         for loader in super::loaders() {
             let _route = super::route(loader);
@@ -392,18 +400,22 @@ impl Game<'_> {
                 // from a message the other runtime's mobs make.
                 None => any |= !last.is_empty(),
             }
-            entries.extend(last.iter().cloned());
+            for entry in last.iter() {
+                push(&mut body, entry);
+            }
         }
         #[cfg(feature = "java-mods-121")]
         {
             let (theirs, had) = self.tick_java121_mob_entries();
             any |= had;
-            entries.extend(theirs);
+            for entry in &theirs {
+                push(&mut body, entry);
+            }
         }
         if !any {
             return;
         }
-        let data = format!("{{\"e\":[{}]}}", entries.join(",")).into_bytes();
+        let data = format!("{{\"e\":[{body}]}}").into_bytes();
         let Some(host) = self.lan.as_mut() else {
             return;
         };

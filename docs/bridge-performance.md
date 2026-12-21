@@ -86,6 +86,15 @@ otherwise.
 - [ ] **C6** Their chunk made on more than their server thread (1.7.10's generation is not thread-safe: only by a
   second world, or by `IChunkProvider` calls for chunks far from any other being made; to look into).
 
+### Phase 2d: 1.20.1 and 1.21.1
+- [x] **N1** Mod-block checks by the block's name, not a state string written out for each (random ticks: 72 a tick,
+  hoppers, owners, block renders, block entities).
+- [x] **N2** The mobs' message written straight from the kept entries (megabytes a tick were copied twice).
+- [ ] **N3** The mobs' meshes: every mod mob is drawn by its runtime each tick and sent as JSON (megabytes a tick, over
+  the pipe, then to the players' games). Meshes once per look, and each tick only the parts' poses (or the mesh only
+  when it changed: a hash of it).
+- [ ] **N4** Far mobs drawn every other tick (the players' games smooth between).
+
 ### Phase 3: memory and start-up
 - [x] **O5** A class-data archive per runtime (`-XX:+AutoCreateSharedArchive`), keyed by its class path.
 - [ ] **O6** Fewer JIT compiler threads per runtime: left as it is (fewer compilers make every runtime slow to warm up; to try by measuring).
