@@ -1657,8 +1657,8 @@ impl Runtime120 {
 
     /// [`Self::render_entities`], binary (`Render120.renderBinary`, little endian): per entity
     /// its id (i32) and its meshes' length (i32), then the meshes: count (u16), and each its
-    /// texture (u16 length, UTF-8), overlay (i32), vertex count (i32), and per vertex x y z u v
-    /// nx ny nz (f32) and ARGB (u32).
+    /// texture (u16 length, UTF-8), overlay (i32), vertex count (i32), a place's and a UV's step
+    /// (f32), and per vertex x y z u v (i16 steps), nx ny nz (i8), a pad byte and ARGB (u32).
     pub fn render_entities_bin(
         &mut self,
         world: &dyn World120,

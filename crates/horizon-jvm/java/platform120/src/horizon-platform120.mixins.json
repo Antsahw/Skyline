@@ -3,6 +3,7 @@
   "package": "dev.horizonlab.platform120.mixin",
   "compatibilityLevel": "JAVA_17",
   "mixins": [
+    "BlockEntityChangedMixin",
     "LevelAccess",
     "ServerLevelAccess",
     "MinecraftServerAccess",

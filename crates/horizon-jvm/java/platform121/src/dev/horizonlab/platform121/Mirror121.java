@@ -630,10 +630,16 @@ public final class Mirror121 {
      */
     public static synchronized void finish() {
         HorizonEntities121.flush();
+        // Only those that said they changed (setChanged), and those Horizon has no copy from this side of yet; all
+        // of them every 20th call, for a mod that changes one without saying so.
+        boolean all = ++finishes % 20 == 0;
         for (var level : ENTITIES.entrySet()) {
             String dimension = dimension(level.getKey());
             for (var made : level.getValue().entrySet()) {
                 BlockEntity entity = made.getValue();
+                // (Kept for the next call already, as it is now, when another runtime may hold the world.)
+                if (!all && !CHANGED.contains(entity) && ENTITY_NBT.containsKey(entity)
+                        && (standalone || KEPT.getOrDefault(level.getKey(), Map.of()).get(made.getKey()) == entity)) continue;
                 String now;
                 try {
                     var tag = entity.saveWithFullMetadata(Registries121.provider());
@@ -649,6 +655,16 @@ public final class Mirror121 {
                 ENTITY_NBT.put(entity, now);
             }
         }
+        CHANGED.clear();
+    }
+
+    /** Block entities that said they changed since the last call's end (BlockEntityChangedMixin). */
+    private static final java.util.Set<BlockEntity> CHANGED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static long finishes;
+
+    /** A block entity said it changed (its setChanged). */
+    public static void changed(BlockEntity entity) {
+        CHANGED.add(entity);
     }
 
     static String dimension(Level level) {

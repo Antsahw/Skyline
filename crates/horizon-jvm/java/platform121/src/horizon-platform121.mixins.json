@@ -3,6 +3,7 @@
   "package": "dev.horizonlab.platform121.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "BlockEntityChangedMixin",
     "LevelAccess",
     "ServerLevelAccess",
     "ServerChunkCacheAccess",

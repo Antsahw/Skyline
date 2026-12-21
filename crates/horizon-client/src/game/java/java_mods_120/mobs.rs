@@ -75,9 +75,12 @@ pub(in crate::game) fn split_looks(bytes: &[u8]) -> HashMap<i32, Arc<[u8]>> {
     out
 }
 
+/// A vertex in `Capture.bin`'s meshes: x y z, u v (i16 steps), nx ny nz (i8), a pad byte, ARGB (u32).
+const VERTEX_BYTES: usize = 18;
+
 /// One mob's meshes as `Capture.bin` writes them (little endian): count (u16), and each its
-/// texture (u16 length, UTF-8), overlay (i32), vertex count (i32), and per vertex x y z u v nx
-/// ny nz (f32) and ARGB (u32). None when cut short.
+/// texture (u16 length, UTF-8), overlay (i32), vertex count (i32), the size of a place's step and
+/// a UV's (f32 each), and the vertices ([`VERTEX_BYTES`] each). None when cut short.
 fn decode_meshes(mut b: &[u8]) -> Option<Vec<Mesh>> {
     fn take<'a>(b: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
         if b.len() < n {
@@ -100,16 +103,30 @@ fn decode_meshes(mut b: &[u8]) -> Option<Vec<Mesh>> {
         let tex = std::str::from_utf8(take(&mut b, len)?).ok()?;
         let overlay = u32_(&mut b)?;
         let vertices = u32_(&mut b)? as usize;
-        let raw = take(&mut b, vertices.checked_mul(36)?)?;
+        let place = f32::from_bits(u32_(&mut b)?);
+        let uv = f32::from_bits(u32_(&mut b)?);
+        let raw = take(&mut b, vertices.checked_mul(VERTEX_BYTES)?)?;
         meshes.push(Mesh {
             sprite: sprite_key(tex),
             overlay,
             vertices: raw
-                .chunks_exact(36)
+                .chunks_exact(VERTEX_BYTES)
                 .map(|v| {
-                    let word = |i: usize| u32::from_le_bytes([v[i * 4], v[i * 4 + 1], v[i * 4 + 2], v[i * 4 + 3]]);
-                    // The colour as the JSON path has it (a whole number in an f32).
-                    std::array::from_fn(|i| if i == 8 { word(8) as f32 } else { f32::from_bits(word(i)) })
+                    let short = |i: usize| f32::from(i16::from_le_bytes([v[i], v[i + 1]]));
+                    let normal = |i: usize| f32::from(v[i] as i8) / 127.0;
+                    let colour = u32::from_le_bytes([v[14], v[15], v[16], v[17]]);
+                    [
+                        short(0) * place,
+                        short(2) * place,
+                        short(4) * place,
+                        short(6) * uv,
+                        short(8) * uv,
+                        normal(10),
+                        normal(11),
+                        normal(12),
+                        // The colour as the JSON path has it (a whole number in an f32).
+                        colour as f32,
+                    ]
                 })
                 .collect(),
         });
@@ -1192,9 +1209,13 @@ mod tests {
         meshes.extend_from_slice(tex);
         meshes.extend_from_slice(&655360u32.to_le_bytes());
         meshes.extend_from_slice(&1u32.to_le_bytes());
-        for v in [0.0f32, 1.0, 2.0, 0.5, 0.25, 0.0, 1.0, 0.0] {
-            meshes.extend_from_slice(&v.to_le_bytes());
+        // Steps: a place's 2/32767, a UV's 0.5/32767.
+        meshes.extend_from_slice(&(2.0f32 / 32767.0).to_le_bytes());
+        meshes.extend_from_slice(&(0.5f32 / 32767.0).to_le_bytes());
+        for q in [0i16, 16384, 32767, 32767, 16384] {
+            meshes.extend_from_slice(&q.to_le_bytes());
         }
+        meshes.extend_from_slice(&[0, 127, 0, 0]);
         meshes.extend_from_slice(&0xFF00_0000u32.to_le_bytes());
         let mut answer = Vec::new();
         answer.extend_from_slice(&7i32.to_le_bytes());
@@ -1205,7 +1226,9 @@ mod tests {
         assert_eq!(read.len(), 1);
         assert_eq!(read[0].sprite, "alexsmobs:entity/seal");
         assert_eq!(read[0].overlay, 655360);
-        assert_eq!(read[0].vertices[0][4], 0.25);
+        assert!((read[0].vertices[0][2] - 2.0).abs() < 1e-4);
+        assert!((read[0].vertices[0][4] - 0.25).abs() < 1e-4);
+        assert!((read[0].vertices[0][6] - 1.0).abs() < 1e-6);
         assert_eq!(read[0].vertices[0][8] as u32, 0xFF00_0000);
         assert!(decode_meshes(&meshes[..meshes.len() - 1]).is_none());
     }

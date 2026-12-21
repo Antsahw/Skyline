@@ -248,8 +248,8 @@ final class Render120 {
      * What a level's mod entities look like this tick, as {@link #render} but binary (little
      * endian, read by Horizon's mobs.rs): per entity its id (i32) and its meshes' length in
      * bytes (i32), then the meshes: their count (u16), and each its texture (u16 length, UTF-8),
-     * its overlay (i32), its vertex count (i32) and per vertex x y z u v nx ny nz (f32) and ARGB
-     * (u32). A tenth of the JSON's size, and nothing to format or parse.
+     * its overlay (i32), its vertex count (i32), a place's and a UV's step (f32), and per vertex
+     * x y z u v (i16 steps), nx ny nz (i8), a pad byte and ARGB (u32). Nothing to format or parse.
      */
     static byte[] renderBinary(Level level) {
         Bin out = new Bin();
@@ -378,9 +378,23 @@ final class Render120 {
                 out.str(e.getKey());
                 out.i32(mesh.overlay);
                 out.i32(mesh.size / 9);
-                for (int i = 0; i < mesh.size; i++) {
-                    if (i % 9 == 8) out.i32((int) (long) mesh.v[i]);
-                    else out.f32((float) mesh.v[i]);
+                // Quantized (docs/bridge-performance.md S4): places and UVs as 16-bit steps of the mesh's own largest
+                // (a 2-block mob: steps of 1/16000 block), normals as bytes. 18 bytes a vertex, not 36.
+                double place = 0, uv = 0;
+                for (int i = 0; i < mesh.size; i += 9) {
+                    place = Math.max(place, Math.max(Math.abs(mesh.v[i]), Math.max(Math.abs(mesh.v[i + 1]), Math.abs(mesh.v[i + 2]))));
+                    uv = Math.max(uv, Math.max(Math.abs(mesh.v[i + 3]), Math.abs(mesh.v[i + 4])));
+                }
+                float placeStep = place > 0 ? (float) (place / 32767.0) : 1f;
+                float uvStep = uv > 0 ? (float) (uv / 32767.0) : 1f;
+                out.f32(placeStep);
+                out.f32(uvStep);
+                for (int i = 0; i < mesh.size; i += 9) {
+                    for (int k = 0; k < 3; k++) out.i16((int) Math.round(mesh.v[i + k] / placeStep));
+                    for (int k = 3; k < 5; k++) out.i16((int) Math.round(mesh.v[i + k] / uvStep));
+                    for (int k = 5; k < 8; k++) out.i8((int) Math.round(Math.max(-1.0, Math.min(1.0, mesh.v[i + k])) * 127.0));
+                    out.i8(0);
+                    out.i32((int) (long) mesh.v[i + 8]);
                 }
             }
         }
@@ -452,6 +466,8 @@ final class Render120 {
         void i32(int v) { room(4); buf.putInt(v); }
         void f32(float v) { room(4); buf.putFloat(v); }
         void u16(int v) { room(2); buf.putShort((short) v); }
+        void i16(int v) { room(2); buf.putShort((short) Math.max(-32767, Math.min(32767, v))); }
+        void i8(int v) { room(1); buf.put((byte) v); }
 
         void str(String s) {
             byte[] b = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);

@@ -575,10 +575,14 @@ public final class Mirror120 {
      * the mod's change and not another serializer's spelling.
      */
     static void finish() {
+        // Only those that said they changed (setChanged), and those Horizon has no copy from this side of yet; all
+        // of them every 20th call, for a mod that changes one without saying so.
+        boolean all = ++finishes % 20 == 0;
         for (Map.Entry<Level, Map<Long, BlockEntity>> level : ENTITIES.entrySet()) {
             String dimension = dimension(level.getKey());
             for (Map.Entry<Long, BlockEntity> made : level.getValue().entrySet()) {
                 BlockEntity entity = made.getValue();
+                if (!all && !CHANGED.contains(entity) && ENTITY_NBT.containsKey(entity)) continue;
                 String now;
                 try {
                     now = entity.saveWithFullMetadata().toString();
@@ -594,6 +598,16 @@ public final class Mirror120 {
                 ENTITY_NBT.put(entity, now);
             }
         }
+        CHANGED.clear();
+    }
+
+    /** Block entities that said they changed since the last call's end (BlockEntityChangedMixin). */
+    private static final Set<BlockEntity> CHANGED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static long finishes;
+
+    /** A block entity said it changed (its setChanged). */
+    public static void changed(BlockEntity entity) {
+        CHANGED.add(entity);
     }
 
     /**
