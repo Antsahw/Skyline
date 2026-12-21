@@ -174,20 +174,40 @@ final class World1710 {
         }
     }
 
-    /** A journey of the screens' player's (a map's fast travel, a waypoint): Horizon's player is to make it. */
+    /** Where the last journey reported went (x, z, dim): told once, not again while Horizon's player gets there. */
+    private static volatile double[] travelled;
+
+    /**
+     * A journey of the screens' player's (a map's fast travel, a waypoint): Horizon's player is to make it. The viewer
+     * follows Horizon's player (its client stands where that player stands, each frame), so a journey is the viewer
+     * far from Horizon's player, not far from where it was last put: walking 32 blocks was taken for one, and the
+     * player sent back to the viewer's place a few ticks behind (rubber-banding).
+     */
     private static void watchViewer() {
         Object v = Gui1710.viewer;
-        double[] at = viewerPlaced;
-        if (v == null || at == null) return;
+        Object p = player;
+        if (v == null || p == null || viewerPlaced == null) return;
         try {
             double x = ((Number) Content1710.field(v, "field_70165_t")).doubleValue();
             double y = ((Number) Content1710.field(v, "field_70163_u")).doubleValue();
             double z = ((Number) Content1710.field(v, "field_70161_v")).doubleValue();
             int dim = ((Number) Content1710.field(v, "field_71093_bK")).intValue();
-            if (dim != (int) at[3] || Math.abs(x - at[0]) + Math.abs(z - at[2]) > 32) {
-                travel = dim + "|" + x + "|" + y + "|" + z;
-                viewerPlaced(v);
+            double px = ((Number) Content1710.field(p, "field_70165_t")).doubleValue();
+            double pz = ((Number) Content1710.field(p, "field_70161_v")).doubleValue();
+            int pdim = ((Number) Content1710.field(p, "field_71093_bK")).intValue();
+            double[] look = World1710.look;
+            if (look != null) {
+                px = look[0];
+                pz = look[2];
             }
+            if (dim == pdim && Math.abs(x - px) + Math.abs(z - pz) <= 64) {
+                travelled = null;
+                return;
+            }
+            double[] last = travelled;
+            if (last != null && (int) last[2] == dim && Math.abs(x - last[0]) + Math.abs(z - last[1]) <= 8) return;
+            travel = dim + "|" + x + "|" + y + "|" + z;
+            travelled = new double[] {x, z, dim};
         } catch (Throwable t) {
             // as it was
         }
