@@ -32,13 +32,8 @@ pub struct EntityType {
     /// when the content root builds.
     #[serde(default)]
     pub attributes: BTreeMap<String, f64>,
-    /// a living type's own hitbox width and height and eye height, in blocks
-    /// (a bridged mob's, read from its own game): each omitted one is its
-    /// template's.
-    #[serde(default)]
-    pub width: Option<f32>,
-    #[serde(default)]
-    pub height: Option<f32>,
+    /// a living type's own eye height, in blocks (a bridged mob's, read from its own game):
+    /// omitted, vanilla's default for its box (or its template's).
     #[serde(default)]
     pub eye_height: Option<f32>,
     /// a living type's own spawn category ([`MOB_CATEGORIES`]), its
