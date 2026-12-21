@@ -298,6 +298,44 @@ final class Content1710 {
         return out;
     }
 
+    /**
+     * Whether the game shows this block's item as a flat icon (a ladder, a pane, a vine, a rail), not as the block:
+     * `RenderItem`'s own question (`RenderBlocks.renderItemIn3d`, which asks a mod's renderer for its render id). Not
+     * for one with an item renderer of its own or a colour; plants and torches are made flat already.
+     */
+    private static boolean flatItem(Object asItem, int render, Object b, Constructor<?> newStack, java.util.Set<Integer> metas) {
+        if (render == 0 || render == 1 || render == 2 || render == 6 || render == 61) return false;
+        try {
+            if (isPlant(b)) return false;
+            Class<?> item = type("net.minecraft.item.Item"), stack = type("net.minecraft.item.ItemStack");
+            Object s = newStack.newInstance(asItem, 1, 0);
+            if (Boolean.TRUE.equals(named(type("net.minecraft.client.renderer.RenderBlocks"), "func_147739_a", int.class).invoke(null, render))) return false;
+            for (int meta : metas) {
+                Object colour = named(item, "func_82790_a", stack, int.class).invoke(asItem, newStack.newInstance(asItem, 1, meta), 0);
+                if (colour instanceof Integer c && (c & 0xffffff) != 0xffffff) return false;
+            }
+            Class<?> kind = type("net.minecraftforge.client.IItemRenderer$ItemRenderType");
+            Object inventory = kind.getField("INVENTORY").get(null);
+            return type("net.minecraftforge.client.MinecraftForgeClient").getMethod("getItemRenderer", stack, kind).invoke(null, s, inventory) == null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** The metadata values the item's own list (`Item.getSubItems`, the creative tab's) gives; empty when it gives none. */
+    private static java.util.Set<Integer> listedMetas(Object it) {
+        java.util.Set<Integer> out = new java.util.HashSet<>();
+        try {
+            List<Object> subs = new ArrayList<>();
+            named(type("net.minecraft.item.Item"), "func_150895_a", type("net.minecraft.item.Item"), type("net.minecraft.creativetab.CreativeTabs"), List.class)
+                    .invoke(it, it, null, subs);
+            for (Object sub : subs) if (call(named(sub.getClass(), "func_77960_j"), sub) instanceof Integer m) out.add(m);
+        } catch (Throwable t) {
+            out.clear();
+        }
+        return out;
+    }
+
     static String content() throws Exception {
         Class<?> block = type("net.minecraft.block.Block");
         Class<?> item = type("net.minecraft.item.Item");
@@ -387,6 +425,8 @@ final class Content1710 {
                 looks.computeIfAbsent(lookKey, k -> new ArrayList<>()).add(meta);
             }
             for (List<Integer> metas : looks.values()) for (int mm : metas) blockMetas.add(id + "|" + mm);
+            java.util.Set<Integer> listedMetas = asItem == null || tabOf(asItem) == null ? java.util.Set.of() : listedMetas(asItem);
+            boolean flatItem = !listedMetas.isEmpty() && r instanceof Integer kind && flatItem(asItem, kind, b, newStack, listedMetas);
             boolean firstMeta = true;
             for (java.util.Map.Entry<String, List<Integer>> look : looks.entrySet()) {
                 int meta = look.getValue().get(0);
@@ -417,7 +457,9 @@ final class Content1710 {
                 // Its item with an icon of its own (LOTR's reeds: a bundle, not the stalk the block draws).
                 if (asItem != null) {
                     String own = iconName(iconName, call(itemIcon, asItem, meta));
-                    if (own != null && !parts[0].contains(Runtime1710.quote(own))) out.append(",\"itemIcon\":").append(Runtime1710.quote(own));
+                    if (own != null && (flatItem || !parts[0].contains(Runtime1710.quote(own)))) out.append(",\"itemIcon\":").append(Runtime1710.quote(own));
+                    // A look its item's own list doesn't give (a ladder on each wall, a log lying): not one of the creative tab's.
+                    if (!listedMetas.isEmpty() && look.getValue().stream().noneMatch(listedMetas::contains)) out.append(",\"listed\":false");
                 }
                 // What breaking it drops: Block.func_149650_a (the item), func_149692_a (its damage), func_149745_a (the count).
                 try {

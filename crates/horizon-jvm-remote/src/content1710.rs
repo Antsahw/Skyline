@@ -1194,7 +1194,9 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 built.reverse.insert(format!("{id}|{also}"), format!("{ns}:{path}"));
                 ids.entry((id.to_string(), also)).or_insert_with(|| format!("{ns}:{path}"));
             }
-            if let Some(tab) = block["tab"].as_str().filter(|_| !(synthetic > 0 && i > 0) && up_of.is_none()) {
+            // One item for each its own list gives (a ladder once, not once per wall it hangs on).
+            let listed = meta["listed"].as_bool().unwrap_or(true);
+            if let Some(tab) = block["tab"].as_str().filter(|_| listed && !(synthetic > 0 && i > 0) && up_of.is_none()) {
                 tabs.entry((ns.clone(), tab.to_string())).or_default().push(format!("{ns}:{path}"));
             }
             // A mod's own door (LOTR's, a wood each): also a door of this game's own kind (both halves, a hinge, opening as one),
