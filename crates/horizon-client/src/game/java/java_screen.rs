@@ -242,9 +242,7 @@ impl JavaImages {
     fn store_own_op(&mut self, o: &Value) {
         let (Some(name), Some(rgba)) = (
             o.get("name").and_then(Value::as_str),
-            o.get("rgba")
-                .and_then(Value::as_str)
-                .and_then(horizon_client::skins::base64_decode),
+            image_pixels(o),
         ) else {
             return;
         };
@@ -1271,9 +1269,7 @@ impl Game<'_> {
     pub(super) fn store_java_image(&mut self, o: &Value) {
         let (Some(name), Some(rgba)) = (
             o.get("name").and_then(Value::as_str),
-            o.get("rgba")
-                .and_then(Value::as_str)
-                .and_then(horizon_client::skins::base64_decode),
+            image_pixels(o),
         ) else {
             return;
         };
@@ -1288,7 +1284,8 @@ impl Game<'_> {
         // Bigger than a big slot: a texture of its own, as sent. A GPU target or dynamic
         // texture is only blitted (drawn from there); anything else (a model's texture) keeps
         // a slot as well, shrunk, for what draws from the atlas.
-        if w > JAVA_BIG_IMAGE_SIZE || h > JAVA_BIG_IMAGE_SIZE {
+        // The 1.7.10 client's screen, at its gui pixels now (a quarter of the window or less), is blitted whole as well.
+        if w > JAVA_BIG_IMAGE_SIZE || h > JAVA_BIG_IMAGE_SIZE || name == "horizon:dynamic/forge1710_screen" {
             let only_blitted = name.starts_with("horizon:dynamic/");
             let pixels = rgba[..(w * h * 4) as usize].to_vec();
             self.java.images.store_own(name, w, h, pixels);
@@ -1731,4 +1728,18 @@ mod tests {
             t0 + Duration::from_secs(5)
         ));
     }
+}
+
+/// An image op's pixels: `"rgba"` (base64), or `"rgbaz"` (base64 of their zlib: the 1.7.10 client's screens).
+fn image_pixels(o: &Value) -> Option<Vec<u8>> {
+    if let Some(packed) = o.get("rgbaz").and_then(Value::as_str) {
+        use std::io::Read as _;
+        let bytes = horizon_client::skins::base64_decode(packed)?;
+        let mut out = Vec::new();
+        flate2::read::ZlibDecoder::new(&bytes[..]).read_to_end(&mut out).ok()?;
+        return Some(out);
+    }
+    o.get("rgba")
+        .and_then(Value::as_str)
+        .and_then(horizon_client::skins::base64_decode)
 }

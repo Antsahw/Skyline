@@ -347,6 +347,18 @@ final class Gui1710 {
         registered = true;
     }
 
+    /** Runs `job` on the render thread before its next frame, not waited for (its failure is logged). */
+    static void renderLater(java.util.concurrent.Callable<Object> job) {
+        register();
+        TASKS.add(() -> {
+            try {
+                job.call();
+            } catch (Throwable t) {
+                System.err.println("[horizon] on the render thread: " + t);
+            }
+        });
+    }
+
     /** Runs `job` on the render thread (before its next frame) and waits for its answer. */
     static Object onRender(java.util.concurrent.Callable<Object> job) throws Exception {
         register();
@@ -417,6 +429,21 @@ final class Gui1710 {
         return rows;
     }
 
+    private static final boolean FULL_GUI = "1".equals(System.getenv("HORIZON_1710_FULL_GUI"));
+
+    /** Pixels as "z:" and base64 of their zlib (fastest level): a screen is mostly see-through or flat colours, a tenth
+     *  of the size or less. */
+    private static String packed(byte[] rgba) {
+        java.util.zip.Deflater deflater = new java.util.zip.Deflater(java.util.zip.Deflater.BEST_SPEED);
+        deflater.setInput(rgba);
+        deflater.finish();
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(rgba.length / 8 + 64);
+        byte[] buffer = new byte[65536];
+        while (!deflater.finished()) out.write(buffer, 0, deflater.deflate(buffer));
+        deflater.end();
+        return "z:" + Base64.getEncoder().encodeToString(out.toByteArray());
+    }
+
     /** `w,h,scale,base64(RGBA, top row first)` of the window's last frame. */
     /** The screen whose drawing was last recorded, and this frame's operations (null: pixels). */
     private static Object recorded;
@@ -476,7 +503,11 @@ final class Gui1710 {
         Object sr = resolution.getConstructor(mcType, int.class, int.class).newInstance(game, w, h);
         int scale = ((Number) Content1710.named(resolution, "func_78325_e").invoke(sr)).intValue();
         int hash = java.util.Arrays.hashCode(rows);
-        boolean small = scale > 1 && System.currentTimeMillis() - draggedAt < 400;
+        // A pixel of each gui pixel by default (docs/bridge-performance.md G1): what screens draw is pixel art at the gui
+        // scale, so nothing of it is lost, and the frame is a quarter or a ninth of the full window's (a 1080p frame was
+        // 8 MB a change, base64 in JSON, through two pipes: every screen lagged). HORIZON_1710_FULL_GUI=1: full size,
+        // but for while dragged.
+        boolean small = scale > 1 && (!FULL_GUI || System.currentTimeMillis() - draggedAt < 400);
         if (onlyChanged && hash == shownHash && (small || !shownSmall)) return null;
         shownHash = hash;
         shownSmall = small;
@@ -487,9 +518,9 @@ final class Gui1710 {
             for (int y = 0; y < sh; y++) {
                 for (int x = 0; x < sw; x++) System.arraycopy(rows, ((y * scale) * w + x * scale) * 4, less, (y * sw + x) * 4, 4);
             }
-            return sw + "," + sh + ",1," + Base64.getEncoder().encodeToString(less);
+            return sw + "," + sh + ",1," + packed(less);
         }
-        return w + "," + h + "," + scale + "," + Base64.getEncoder().encodeToString(rows);
+        return w + "," + h + "," + scale + "," + packed(rows);
     }
 
     /** The player the screens belong to: the client's own, joined to the runtime's server like in a game of one. */
@@ -861,8 +892,11 @@ final class Gui1710 {
             // back and forth here lost the client every window after). The inventory goes back to Horizon's player.
             Object owner = World1710.playerObject();
             String done = closeScreenOnly();
-            World1710.onServer(() -> {
-                lendInventory(viewer, owner);
+            // Not waited for: their server thread in a long tick (a row of chunks made) held the close for seconds, and
+            // Horizon's turn with it. Queued, it is done before anything asked of the server after it.
+            Object lent = viewer;
+            World1710.later(() -> {
+                lendInventory(lent, owner);
                 return null;
             });
             return done;
@@ -871,7 +905,9 @@ final class Gui1710 {
     }
 
     private static String closeScreenOnly() throws Exception {
-        onRender(() -> {
+        // On the render thread before its next frame, not waited for (a slow frame of theirs timed the close out, and
+        // the screen stayed open there to be shown again).
+        renderLater(() -> {
             Class<?> game = World1710.type("net.minecraft.client.Minecraft");
             Object mc = Content1710.named(game, "func_71410_x").invoke(null);
             Content1710.named(game, "func_147108_a", World1710.type("net.minecraft.client.gui.GuiScreen")).invoke(mc, (Object) null);
@@ -883,8 +919,8 @@ final class Gui1710 {
     private static String closeNow() throws Exception {
         // Done before the next screen is opened (a close left queued would shut that one as the client got to it).
         // The client's player closes it as the Esc key does (`closeScreen`): the server hears it from the client, so no
-        // close comes back from the server later to shut the next screen.
-        onRender(() -> {
+        // close comes back from the server later to shut the next screen. Not waited for (see closeScreenOnly).
+        renderLater(() -> {
             Class<?> game = World1710.type("net.minecraft.client.Minecraft");
             Object mc = Content1710.named(game, "func_71410_x").invoke(null);
             Object me = Content1710.field(mc, "field_71439_g");

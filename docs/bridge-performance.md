@@ -252,3 +252,9 @@ Counted from the code, not measured yet (R1 is for that):
   archives none of its classes), which was only dumped again at every exit.
 - [x] **F5** A platform jar older than `tickEntitiesAndLooks`/`renderEntitiesBin` (the run command rebuilds only
   1.7.10's): asked the old way, JSON made binary in Horizon, with a warning to rebuild.
+- [x] **G1** 1.7.10 screens lagged: each changed frame was the whole window's pixels (1080p: 8 MB, base64 in JSON,
+  through the runtime's pipe and the window's channel). Now at the gui scale's pixels (what screens draw is pixel art
+  at that scale; `HORIZON_1710_FULL_GUI=1` for full size) and zlib'd (`"rgbaz"`): a few hundred KB or less.
+- [x] **G2** Closing a screen waited for their render thread (3 s at most) and, for a block's or a mob's screen, for
+  their server thread (20 s at most; seconds while it made chunks): a close that timed out left the screen open there
+  (Gandalf's could not be left). Both are queued now, not waited for.

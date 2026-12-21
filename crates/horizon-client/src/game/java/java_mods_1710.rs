@@ -3314,8 +3314,14 @@ impl super::Game<'_> {
             let (gw, gh) = self.gui_size();
             (gw as i32, gh as i32)
         });
+        // Zlib'd pixels ("z:"): passed on as they are, unpacked by the window (`java_screen::image_pixels`).
+        let mut image = json!({"op": "image", "name": "horizon:dynamic/forge1710_screen", "width": w.parse::<i64>().unwrap_or(0), "height": h.parse::<i64>().unwrap_or(0)});
+        match rgba.strip_prefix("z:") {
+            Some(packed) => image["rgbaz"] = json!(packed),
+            None => image["rgba"] = json!(rgba),
+        }
         let ops = vec![
-            json!({"op": "image", "name": "horizon:dynamic/forge1710_screen", "width": w.parse::<i64>().unwrap_or(0), "height": h.parse::<i64>().unwrap_or(0), "rgba": rgba}),
+            image,
             json!({"op": "blit", "texture": "horizon:dynamic/forge1710_screen", "x0": 0, "y0": 0, "x1": gw, "y1": gh}),
         ];
         CLIENT_GUI.store(true, std::sync::atomic::Ordering::Relaxed);
