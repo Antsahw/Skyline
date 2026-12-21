@@ -61,6 +61,9 @@ final class World1710 {
                 for (FutureTask<Object> task; (task = QUEUE.poll()) != null; ) task.run();
                 tickPlayer();
                 entitiesAtTickEnd();
+                looksAtTickEnd();
+                dropsAtTickEnd();
+                changesAtTickEnd();
                 sight();
                 try {
                     gather();
@@ -247,36 +250,62 @@ final class World1710 {
     }
 
     /** What changed in the other dimensions' worlds since the last call: "dim:x,y,z=name|meta;..." (server thread). */
+    /** What changed in the dimensions of theirs (`changes`). Made at each tick's end of theirs while Horizon reads it, and kept until read: read at once, never
+     *  waiting for their tick (a call to the server thread mid-tick waited for its end). */
+    private static final StringBuilder CHANGES_READY = new StringBuilder();
+    private static volatile long changesWanted;
+
     static String changes() throws Exception {
         init();
-        return (String) onServer(() -> {
-            List<Object[]> marked;
-            synchronized (OTHER_DIRTY) {
-                marked = new ArrayList<>(OTHER_DIRTY);
-                OTHER_DIRTY.clear();
+        boolean kept = System.nanoTime() - changesWanted < 2_000_000_000L;
+        changesWanted = System.nanoTime();
+        if (!kept) return (String) onServer(World1710::changesNow);
+        synchronized (CHANGES_READY) {
+            String out = CHANGES_READY.toString();
+            CHANGES_READY.setLength(0);
+            return out;
+        }
+    }
+
+    private static void changesAtTickEnd() {
+        if (System.nanoTime() - changesWanted > 2_000_000_000L) return;
+        try {
+            String now = changesNow();
+            synchronized (CHANGES_READY) {
+                CHANGES_READY.append(now);
             }
-            StringBuilder out = new StringBuilder();
-            Set<String> done = new HashSet<>();
-            for (Object[] d : marked) {
-                int x = (Integer) d[2], y = (Integer) d[3], z = (Integer) d[4];
-                String k = d[1] + ":" + key(x, y, z);
-                if (!done.add(k)) continue;
-                Object block = getBlock.invoke(d[0], x, y, z);
-                if ("minecraft:air".equals(String.valueOf(nameOf.invoke(blockRegistry, block))) && y >= 55 && diagged < 300 && diagged++ >= 0) {
-                    // Said for a log: what a mod's code took away, and what was under it and how bright it was.
-                    try {
-                        Object under = getBlock.invoke(d[0], x, y - 1, z);
-                        Object light = Content1710.named(type("net.minecraft.world.World"), "func_72957_l", int.class, int.class, int.class).invoke(d[0], x, y, z);
-                        Object sky = Content1710.named(type("net.minecraft.world.World"), "func_72937_j", int.class, int.class, int.class).invoke(d[0], x, y, z);
-                        System.err.println("[bridge] block removed in dim " + d[1] + " at " + x + "," + y + "," + z + ": below " + nameOf.invoke(blockRegistry, under) + ", light " + light + ", sky " + sky);
-                    } catch (Throwable t) {
-                        // not said
-                    }
+        } catch (Throwable t) {
+            // the next tick's
+        }
+    }
+
+    private static String changesNow() throws Exception {
+        List<Object[]> marked;
+        synchronized (OTHER_DIRTY) {
+            marked = new ArrayList<>(OTHER_DIRTY);
+            OTHER_DIRTY.clear();
+        }
+        StringBuilder out = new StringBuilder();
+        Set<String> done = new HashSet<>();
+        for (Object[] d : marked) {
+            int x = (Integer) d[2], y = (Integer) d[3], z = (Integer) d[4];
+            String k = d[1] + ":" + key(x, y, z);
+            if (!done.add(k)) continue;
+            Object block = getBlock.invoke(d[0], x, y, z);
+            if ("minecraft:air".equals(String.valueOf(nameOf.invoke(blockRegistry, block))) && y >= 55 && diagged < 300 && diagged++ >= 0) {
+                // Said for a log: what a mod's code took away, and what was under it and how bright it was.
+                try {
+                    Object under = getBlock.invoke(d[0], x, y - 1, z);
+                    Object light = Content1710.named(type("net.minecraft.world.World"), "func_72957_l", int.class, int.class, int.class).invoke(d[0], x, y, z);
+                    Object sky = Content1710.named(type("net.minecraft.world.World"), "func_72937_j", int.class, int.class, int.class).invoke(d[0], x, y, z);
+                    System.err.println("[bridge] block removed in dim " + d[1] + " at " + x + "," + y + "," + z + ": below " + nameOf.invoke(blockRegistry, under) + ", light " + light + ", sky " + sky);
+                } catch (Throwable t) {
+                    // not said
                 }
-                out.append(k).append('=').append(nameOf.invoke(blockRegistry, block)).append('|').append(getMeta.invoke(d[0], x, y, z)).append(';');
             }
-            return out.toString();
-        });
+            out.append(k).append('=').append(nameOf.invoke(blockRegistry, block)).append('|').append(getMeta.invoke(d[0], x, y, z)).append(';');
+        }
+        return out.toString();
     }
 
     // ---- Horizon's dropped items in the mods' world: their code sees them (and may take them). ----
@@ -1552,6 +1581,43 @@ final class World1710 {
 
     private static volatile boolean renderStalled;
 
+    /** Models drawn off the call (`modelAsk`): their game's render thread draws at its next frame, which a caller would
+     *  wait for (a frame of the hidden client, and the server's tick before it: tens of milliseconds, more when it is
+     *  busy); Horizon's tick asked for it and waited, one model at a time. */
+    private static final Map<Integer, String> MODELS_READY = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Set<Integer> MODELS_ASKED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final java.util.concurrent.ExecutorService MODELLER = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "Horizon models");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** Entity `id`'s model as `model` answers it, once drawn; "?" while it is being drawn (ask again later). */
+    static String modelAsk(int id) {
+        String ready = MODELS_READY.remove(id);
+        if (ready != null) {
+            MODELS_ASKED.remove(id);
+            return ready;
+        }
+        if (!MODELS_ASKED.add(id)) return "?";
+        // Asked for and never collected (the entity went): forgotten.
+        if (MODELS_ASKED.size() > 1024) {
+            MODELS_ASKED.clear();
+            MODELS_READY.clear();
+            MODELS_ASKED.add(id);
+        }
+        MODELLER.execute(() -> {
+            String made;
+            try {
+                made = model(id);
+            } catch (Throwable t) {
+                made = "";
+            }
+            MODELS_READY.put(id, made == null ? "" : made);
+        });
+        return "?";
+    }
+
     /**
      * Saves now what the 1.7.10 server keeps (its players' data, every world's chunks; `WorldEvent.Save`, on which LOTR writes
      * its alignment, fast travel and quests), as Horizon saves its own world: a quit or crash right after loses nothing.
@@ -2117,43 +2183,70 @@ final class World1710 {
      * What a mob looks like now, as a key: its renderer's texture (a hobbit's own skin of the several) and what it wears
      * and holds. Two mobs of a kind with the same key look the same; a new key is a new model to read.
      */
+    /** Each mob's look as the last tick of theirs left it, for those Horizon asks of (`lookOf`): read at once, made again
+     *  at each tick's end, not each time on the server thread (a wait for its tick, each a mob's look). */
+    private static final Map<Integer, String> LOOKS_SEEN = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Set<Integer> LOOKS_WANTED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     static String lookOf(int id) throws Exception {
         init();
-        return (String) onServer(() -> {
-            Object target = entityById(id);
-            if (target == null) return "";
-            StringBuilder key = new StringBuilder();
+        LOOKS_WANTED.add(id);
+        String seen = LOOKS_SEEN.get(id);
+        if (seen != null) return seen;
+        String now = (String) onServer(() -> lookNow(id));
+        LOOKS_SEEN.put(id, now);
+        return now;
+    }
+
+    /** The looks asked of since the last tick, made again (server thread, at a tick's end). */
+    private static void looksAtTickEnd() {
+        if (LOOKS_WANTED.isEmpty()) return;
+        List<Integer> ids = new ArrayList<>(LOOKS_WANTED);
+        LOOKS_WANTED.clear();
+        if (LOOKS_SEEN.size() > 2048) LOOKS_SEEN.clear();
+        for (Integer id : ids) {
             try {
-                Class<?> managerType = type("net.minecraft.client.renderer.entity.RenderManager");
-                Field instance = managerType.getDeclaredField("field_78727_a");
-                instance.setAccessible(true);
-                Object manager = instance.get(null);
-                Class<?> entity = type("net.minecraft.entity.Entity");
-                Object renderer = manager == null ? null : Content1710.bySignature(managerType, type("net.minecraft.client.renderer.entity.Render"), entity).invoke(manager, target);
-                Method textureOf = renderer == null ? null : Content1710.named(renderer.getClass(), "func_110775_a", entity);
-                Object location = textureOf == null ? null : textureOf.invoke(renderer, target);
-                if (location != null) key.append(Content1710.field(location, "field_110626_a")).append(':').append(Content1710.field(location, "field_110625_b"));
+                LOOKS_SEEN.put(id, lookNow(id));
             } catch (Throwable t) {
-                // its kind's look
+                LOOKS_SEEN.remove(id);
             }
-            key.append('/').append(clientStateKey(id));
-            Class<?> living = type("net.minecraft.entity.EntityLivingBase");
-            if (living.isInstance(target)) {
-                Method slot = Content1710.named(living, "func_71124_b", int.class);
-                Class<?> stack = type("net.minecraft.item.ItemStack");
-                Method itemOf = Content1710.bySignature(stack, type("net.minecraft.item.Item"));
-                Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
-                Method itemName = Content1710.named(items.getClass(), "func_148750_c", Object.class);
-                for (int i = 0; i < 5; i++) {
-                    Object s = slot == null ? null : slot.invoke(target, i);
-                    key.append('/');
-                    if (s == null) continue;
-                    Object it = Content1710.call(itemOf, s);
-                    if (it != null) key.append(itemName.invoke(items, it)).append('@').append(Content1710.call(Content1710.named(stack, "func_77960_j"), s));
-                }
+        }
+    }
+
+    private static String lookNow(int id) throws Exception {
+        Object target = entityById(id);
+        if (target == null) return "";
+        StringBuilder key = new StringBuilder();
+        try {
+            Class<?> managerType = type("net.minecraft.client.renderer.entity.RenderManager");
+            Field instance = managerType.getDeclaredField("field_78727_a");
+            instance.setAccessible(true);
+            Object manager = instance.get(null);
+            Class<?> entity = type("net.minecraft.entity.Entity");
+            Object renderer = manager == null ? null : Content1710.bySignature(managerType, type("net.minecraft.client.renderer.entity.Render"), entity).invoke(manager, target);
+            Method textureOf = renderer == null ? null : Content1710.named(renderer.getClass(), "func_110775_a", entity);
+            Object location = textureOf == null ? null : textureOf.invoke(renderer, target);
+            if (location != null) key.append(Content1710.field(location, "field_110626_a")).append(':').append(Content1710.field(location, "field_110625_b"));
+        } catch (Throwable t) {
+            // its kind's look
+        }
+        key.append('/').append(clientStateKey(id));
+        Class<?> living = type("net.minecraft.entity.EntityLivingBase");
+        if (living.isInstance(target)) {
+            Method slot = Content1710.named(living, "func_71124_b", int.class);
+            Class<?> stack = type("net.minecraft.item.ItemStack");
+            Method itemOf = Content1710.bySignature(stack, type("net.minecraft.item.Item"));
+            Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+            Method itemName = Content1710.named(items.getClass(), "func_148750_c", Object.class);
+            for (int i = 0; i < 5; i++) {
+                Object s = slot == null ? null : slot.invoke(target, i);
+                key.append('/');
+                if (s == null) continue;
+                Object it = Content1710.call(itemOf, s);
+                if (it != null) key.append(itemName.invoke(items, it)).append('@').append(Content1710.call(Content1710.named(stack, "func_77960_j"), s));
             }
-            return key.toString();
-        });
+        }
+        return key.toString();
     }
 
     /**
@@ -2167,42 +2260,68 @@ final class World1710 {
      *  a structure's leftovers): those stay there. */
     static final java.util.Set<Object> FELL = java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
 
+    /** The items lying there that their code dropped (`drops`). Made at each tick's end of theirs while Horizon reads it, and kept until read: read at once, never
+     *  waiting for their tick (a call to the server thread mid-tick waited for its end). */
+    private static final StringBuilder DROPS_READY = new StringBuilder();
+    private static volatile long dropsWanted;
+
     static String drops() throws Exception {
         init();
-        return (String) onServer(() -> {
-            Class<?> entityItem = type("net.minecraft.entity.item.EntityItem");
-            Class<?> stack = type("net.minecraft.item.ItemStack");
-            Class<?> item = type("net.minecraft.item.Item");
-            Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
-            Method itemName = null;
-            for (Method m : items.getClass().getMethods()) {
-                if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) itemName = m;
+        boolean kept = System.nanoTime() - dropsWanted < 2_000_000_000L;
+        dropsWanted = System.nanoTime();
+        if (!kept) return (String) onServer(World1710::dropsNow);
+        synchronized (DROPS_READY) {
+            String out = DROPS_READY.toString();
+            DROPS_READY.setLength(0);
+            return out;
+        }
+    }
+
+    private static void dropsAtTickEnd() {
+        if (System.nanoTime() - dropsWanted > 2_000_000_000L) return;
+        try {
+            String now = dropsNow();
+            synchronized (DROPS_READY) {
+                DROPS_READY.append(now);
             }
-            Method stackOf = Content1710.bySignature(entityItem, stack);
-            java.lang.reflect.Field dead = type("net.minecraft.entity.Entity").getDeclaredField("field_70128_L");
-            dead.setAccessible(true);
-            List<?> all = (List<?>) Content1710.field(here(), "field_72996_f");
-            StringBuilder out = new StringBuilder();
-            for (Object e : new ArrayList<>(all)) {
-                if (!entityItem.isInstance(e) || Boolean.TRUE.equals(Content1710.field(e, "field_70128_L"))) continue;
-                // Horizon's own items shown to the mods are Horizon's already.
-                if (ITEMS.containsValue(e)) continue;
-                if (!FELL.contains(e)) continue;
-                Object s = stackOf.invoke(e);
-                if (s == null) continue;
-                Object it = Content1710.call(Content1710.bySignature(stack, item), s);
-                if (it == null) continue;
-                out.append(itemName.invoke(items, it)).append(',')
-                        .append(Content1710.call(Content1710.named(stack, "func_77960_j"), s)).append(',')
-                        .append(Content1710.field(s, "field_77994_a"));
-                for (String f : new String[] {"field_70165_t", "field_70163_u", "field_70161_v"}) {
-                    out.append(',').append(String.format(java.util.Locale.ROOT, "%.3f", ((Number) Content1710.field(e, f)).doubleValue()));
-                }
-                out.append(';');
-                dead.set(e, true);
+        } catch (Throwable t) {
+            // the next tick's
+        }
+    }
+
+    private static String dropsNow() throws Exception {
+        Class<?> entityItem = type("net.minecraft.entity.item.EntityItem");
+        Class<?> stack = type("net.minecraft.item.ItemStack");
+        Class<?> item = type("net.minecraft.item.Item");
+        Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+        Method itemName = null;
+        for (Method m : items.getClass().getMethods()) {
+            if (m.getName().equals("func_148750_c") && m.getParameterTypes().length == 1) itemName = m;
+        }
+        Method stackOf = Content1710.bySignature(entityItem, stack);
+        java.lang.reflect.Field dead = type("net.minecraft.entity.Entity").getDeclaredField("field_70128_L");
+        dead.setAccessible(true);
+        List<?> all = (List<?>) Content1710.field(here(), "field_72996_f");
+        StringBuilder out = new StringBuilder();
+        for (Object e : new ArrayList<>(all)) {
+            if (!entityItem.isInstance(e) || Boolean.TRUE.equals(Content1710.field(e, "field_70128_L"))) continue;
+            // Horizon's own items shown to the mods are Horizon's already.
+            if (ITEMS.containsValue(e)) continue;
+            if (!FELL.contains(e)) continue;
+            Object s = stackOf.invoke(e);
+            if (s == null) continue;
+            Object it = Content1710.call(Content1710.bySignature(stack, item), s);
+            if (it == null) continue;
+            out.append(itemName.invoke(items, it)).append(',')
+                    .append(Content1710.call(Content1710.named(stack, "func_77960_j"), s)).append(',')
+                    .append(Content1710.field(s, "field_77994_a"));
+            for (String f : new String[] {"field_70165_t", "field_70163_u", "field_70161_v"}) {
+                out.append(',').append(String.format(java.util.Locale.ROOT, "%.3f", ((Number) Content1710.field(e, f)).doubleValue()));
             }
-            return out.toString();
-        });
+            out.append(';');
+            dead.set(e, true);
+        }
+        return out.toString();
     }
 
     /** Spawns the entity `name` at a position; its id, or "" when no mod knows the name. */
@@ -2383,69 +2502,87 @@ final class World1710 {
     static String ghosts(String spec) throws Exception {
         init();
         return (String) onServer(() -> {
-            Object level = playerLevel();
-            Class<?> entity = type("net.minecraft.entity.Entity");
-            Class<?> living = type("net.minecraft.entity.EntityLiving");
-            java.util.Set<Integer> listed = new java.util.HashSet<>();
-            for (String entry : spec.split(";")) {
-                String[] f = entry.split(",");
-                if (f.length < 7 || level == null) continue;
-                int hid = Integer.parseInt(f[0]);
-                double x = Double.parseDouble(f[2]), y = Double.parseDouble(f[3]), z = Double.parseDouble(f[4]);
-                float yaw = Float.parseFloat(f[5]), health = Float.parseFloat(f[6]);
-                listed.add(hid);
-                Object g = GHOSTS.get(hid);
-                if (g != null && (Boolean.TRUE.equals(Content1710.field(g, "field_70128_L")) || Content1710.field(g, "field_70170_p") != level)) {
-                    Content1710.named(entity, "func_70106_y").invoke(g);
-                    GHOST_SET.remove(g);
-                    GHOSTS.remove(hid);
-                    g = null;
+            ghostsApply(spec);
+            return ghostHurts();
+        });
+    }
+
+    /** `ghosts`, not waited for: the ghosts are moved when the server thread next serves; the answer is the hits they took
+     *  until now. */
+    static String ghostsLater(String spec) throws Exception {
+        init();
+        later(() -> {
+            ghostsApply(spec);
+            return null;
+        });
+        return ghostHurts();
+    }
+
+    private static String ghostHurts() {
+        synchronized (GHOST_HURTS) {
+            String hurts = String.join(";", GHOST_HURTS);
+            GHOST_HURTS.clear();
+            return hurts;
+        }
+    }
+
+    private static void ghostsApply(String spec) throws Exception {
+        Object level = playerLevel();
+        Class<?> entity = type("net.minecraft.entity.Entity");
+        Class<?> living = type("net.minecraft.entity.EntityLiving");
+        java.util.Set<Integer> listed = new java.util.HashSet<>();
+        for (String entry : spec.split(";")) {
+            String[] f = entry.split(",");
+            if (f.length < 7 || level == null) continue;
+            int hid = Integer.parseInt(f[0]);
+            double x = Double.parseDouble(f[2]), y = Double.parseDouble(f[3]), z = Double.parseDouble(f[4]);
+            float yaw = Float.parseFloat(f[5]), health = Float.parseFloat(f[6]);
+            listed.add(hid);
+            Object g = GHOSTS.get(hid);
+            if (g != null && (Boolean.TRUE.equals(Content1710.field(g, "field_70128_L")) || Content1710.field(g, "field_70170_p") != level)) {
+                Content1710.named(entity, "func_70106_y").invoke(g);
+                GHOST_SET.remove(g);
+                GHOSTS.remove(hid);
+                g = null;
+            }
+            if (g == null) {
+                g = Content1710.named(type("net.minecraft.entity.EntityList"), "func_75620_a", String.class, type("net.minecraft.world.World"))
+                        .invoke(null, f[1], level);
+                if (g == null || !living.isInstance(g)) continue;
+                // No ways of its own: Horizon's mob is the one that moves; this one only is where it is.
+                for (String tasks : new String[] {"field_70714_bg", "field_70715_bh"}) {
+                    Object t = Content1710.field(g, tasks);
+                    Object entries = t == null ? null : Content1710.field(t, "field_75782_a");
+                    if (entries instanceof List<?> l) l.clear();
                 }
-                if (g == null) {
-                    g = Content1710.named(type("net.minecraft.entity.EntityList"), "func_75620_a", String.class, type("net.minecraft.world.World"))
-                            .invoke(null, f[1], level);
-                    if (g == null || !living.isInstance(g)) continue;
-                    // No ways of its own: Horizon's mob is the one that moves; this one only is where it is.
-                    for (String tasks : new String[] {"field_70714_bg", "field_70715_bh"}) {
-                        Object t = Content1710.field(g, tasks);
-                        Object entries = t == null ? null : Content1710.field(t, "field_75782_a");
-                        if (entries instanceof List<?> l) l.clear();
-                    }
-                    try {
-                        Content1710.named(living, "func_110163_bv").invoke(g);
-                    } catch (Throwable t) {
-                        // despawns as its kind does
-                    }
-                    Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class).invoke(g, x, y, z, yaw, 0f);
-                    GHOST_SET.add(g);
-                    GHOSTS.put(hid, g);
-                    Content1710.named(type("net.minecraft.world.World"), "func_72838_d", entity).invoke(level, g);
+                try {
+                    Content1710.named(living, "func_110163_bv").invoke(g);
+                } catch (Throwable t) {
+                    // despawns as its kind does
                 }
                 Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class).invoke(g, x, y, z, yaw, 0f);
-                setField(g, "field_70159_w", 0.0);
-                setField(g, "field_70181_x", 0.0);
-                setField(g, "field_70179_y", 0.0);
-                try {
-                    Content1710.named(type("net.minecraft.entity.EntityLivingBase"), "func_70606_j", float.class).invoke(g, Math.max(0.5f, health));
-                } catch (Throwable t) {
-                    // its own health
-                }
+                GHOST_SET.add(g);
+                GHOSTS.put(hid, g);
+                Content1710.named(type("net.minecraft.world.World"), "func_72838_d", entity).invoke(level, g);
             }
-            for (java.util.Iterator<Map.Entry<Integer, Object>> it = GHOSTS.entrySet().iterator(); it.hasNext(); ) {
-                Map.Entry<Integer, Object> e = it.next();
-                if (!listed.contains(e.getKey())) {
-                    Content1710.named(entity, "func_70106_y").invoke(e.getValue());
-                    GHOST_SET.remove(e.getValue());
-                    it.remove();
-                }
+            Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class).invoke(g, x, y, z, yaw, 0f);
+            setField(g, "field_70159_w", 0.0);
+            setField(g, "field_70181_x", 0.0);
+            setField(g, "field_70179_y", 0.0);
+            try {
+                Content1710.named(type("net.minecraft.entity.EntityLivingBase"), "func_70606_j", float.class).invoke(g, Math.max(0.5f, health));
+            } catch (Throwable t) {
+                // its own health
             }
-            String hurts;
-            synchronized (GHOST_HURTS) {
-                hurts = String.join(";", GHOST_HURTS);
-                GHOST_HURTS.clear();
+        }
+        for (java.util.Iterator<Map.Entry<Integer, Object>> it = GHOSTS.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<Integer, Object> e = it.next();
+            if (!listed.contains(e.getKey())) {
+                Content1710.named(entity, "func_70106_y").invoke(e.getValue());
+                GHOST_SET.remove(e.getValue());
+                it.remove();
             }
-            return hurts;
-        });
+        }
     }
 
     /** A ghost is attacked by an entity of their world: told to Horizon's mob, and not taken by the ghost. */
@@ -2824,55 +2961,89 @@ final class World1710 {
      */
     static String player(double x, double y, double z, float yaw, float pitch, int dim) throws Exception {
         init();
-        return (String) onServer(() -> {
-            if (player == null) return "0|0|0|0|0|0";
-            Class<?> living = type("net.minecraft.entity.EntityLivingBase");
-            Class<?> entity = type("net.minecraft.entity.Entity");
-            int now = ((Number) Content1710.field(player, "field_71093_bK")).intValue();
-            boolean moved = false;
-            if (now != expectedDim) {
-                moved = true;
-                expectedDim = now;
-            } else if (dim != Integer.MIN_VALUE && dim != now) {
-                Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
-                Object target = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
-                if (target != null) {
-                    Object list = Content1710.named(serverClass, "func_71203_ab").invoke(server);
-                    Hooks1710.quietTeleport = true;
-                    try {
-                        Content1710.named(list.getClass(), "func_72356_a", player.getClass(), int.class).invoke(list, player, dim);
-                    } finally {
-                        Hooks1710.quietTeleport = false;
-                    }
-                    now = ((Number) Content1710.field(player, "field_71093_bK")).intValue();
-                    expectedDim = now;
-                }
+        return (String) onServer(() -> playerNow(x, y, z, yaw, pitch, dim));
+    }
+
+    /** What `playerLater`'s moves came to, merged until Horizon reads it: the damage summed, the place the last. */
+    private static double laterDamage;
+    private static String laterRest = "0|0|0|0|-1";
+    private static boolean laterMoved;
+
+    /**
+     * `player`, not waited for: the move is made on the server thread when it next serves (at once between its ticks),
+     * and the answer is what the moves made since the last call came to. Horizon's tick never waits for theirs here.
+     */
+    static String playerLater(double x, double y, double z, float yaw, float pitch, int dim) throws Exception {
+        init();
+        later(() -> {
+            String[] f = playerNow(x, y, z, yaw, pitch, dim).split("\\|");
+            if (f.length < 7) return null;
+            synchronized (World1710.class) {
+                laterDamage += Double.parseDouble(f[0]);
+                laterMoved |= f[5].equals("1");
+                String by = f[6].equals("-1") && laterRest.split("\\|").length > 4 ? laterRest.split("\\|")[4] : f[6];
+                laterRest = f[1] + "|" + f[2] + "|" + f[3] + "|" + f[4] + "|" + by;
             }
-            double hp = ((Number) Content1710.named(living, "func_110143_aJ").invoke(player)).doubleValue();
-            double damage = Math.max(0, 20 - hp) + pendingDamage;
-            pendingDamage = 0;
-            // Riding their mob (a horse): the mount carries it; Horizon's player sits on the mob's stand-in.
-            boolean riding = Content1710.field(player, "field_70154_o") != null;
-            if (!moved && !riding) {
-                Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class)
-                        .invoke(player, x, y, z, yaw, pitch);
-                // The chunks around it load as they would around a player walking there.
-                try {
-                    Object level = Content1710.field(player, "field_70170_p");
-                    Object chunks = Content1710.named(level.getClass(), "func_73040_p").invoke(level);
-                    Content1710.named(chunks.getClass(), "func_72685_d", player.getClass()).invoke(chunks, player);
-                } catch (Throwable t) {
-                    // the next move tries again
-                }
-            }
-            Content1710.named(living, "func_70606_j", float.class).invoke(player, 20f);
-            setField(player, "field_70143_R", 0f);
-            shareWithViewer();
-            int by = lastAttacker;
-            lastAttacker = -1;
-            return String.format(java.util.Locale.ROOT, "%.1f|%d|%.3f|%.3f|%.3f|%d|%d", damage, now,
-                    f(player, "field_70165_t"), f(player, "field_70163_u"), f(player, "field_70161_v"), moved ? 1 : 0, by);
+            return null;
         });
+        synchronized (World1710.class) {
+            String[] r = laterRest.split("\\|");
+            String out = String.format(java.util.Locale.ROOT, "%.1f|%s|%s|%s|%s|%d|%s", laterDamage, r[0], r[1], r[2], r[3], laterMoved ? 1 : 0, r[4]);
+            laterDamage = 0;
+            laterMoved = false;
+            laterRest = r[0] + "|" + r[1] + "|" + r[2] + "|" + r[3] + "|-1";
+            return out;
+        }
+    }
+
+    private static String playerNow(double x, double y, double z, float yaw, float pitch, int dim) throws Exception {
+        if (player == null) return "0|0|0|0|0|0";
+        Class<?> living = type("net.minecraft.entity.EntityLivingBase");
+        Class<?> entity = type("net.minecraft.entity.Entity");
+        int now = ((Number) Content1710.field(player, "field_71093_bK")).intValue();
+        boolean moved = false;
+        if (now != expectedDim) {
+            moved = true;
+            expectedDim = now;
+        } else if (dim != Integer.MIN_VALUE && dim != now) {
+            Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+            Object target = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
+            if (target != null) {
+                Object list = Content1710.named(serverClass, "func_71203_ab").invoke(server);
+                Hooks1710.quietTeleport = true;
+                try {
+                    Content1710.named(list.getClass(), "func_72356_a", player.getClass(), int.class).invoke(list, player, dim);
+                } finally {
+                    Hooks1710.quietTeleport = false;
+                }
+                now = ((Number) Content1710.field(player, "field_71093_bK")).intValue();
+                expectedDim = now;
+            }
+        }
+        double hp = ((Number) Content1710.named(living, "func_110143_aJ").invoke(player)).doubleValue();
+        double damage = Math.max(0, 20 - hp) + pendingDamage;
+        pendingDamage = 0;
+        // Riding their mob (a horse): the mount carries it; Horizon's player sits on the mob's stand-in.
+        boolean riding = Content1710.field(player, "field_70154_o") != null;
+        if (!moved && !riding) {
+            Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class)
+                    .invoke(player, x, y, z, yaw, pitch);
+            // The chunks around it load as they would around a player walking there.
+            try {
+                Object level = Content1710.field(player, "field_70170_p");
+                Object chunks = Content1710.named(level.getClass(), "func_73040_p").invoke(level);
+                Content1710.named(chunks.getClass(), "func_72685_d", player.getClass()).invoke(chunks, player);
+            } catch (Throwable t) {
+                // the next move tries again
+            }
+        }
+        Content1710.named(living, "func_70606_j", float.class).invoke(player, 20f);
+        setField(player, "field_70143_R", 0f);
+        shareWithViewer();
+        int by = lastAttacker;
+        lastAttacker = -1;
+        return String.format(java.util.Locale.ROOT, "%.1f|%d|%.3f|%.3f|%.3f|%d|%d", damage, now,
+                f(player, "field_70165_t"), f(player, "field_70163_u"), f(player, "field_70161_v"), moved ? 1 : 0, by);
     }
 
     // ---- Horizon's other players: ghosts in the mods' world, so their code sees them. ----

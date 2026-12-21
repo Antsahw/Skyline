@@ -99,6 +99,10 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.sounds()};
             case "look":
                 return new Object[] {World1710.look(d(args, 0), d(args, 1), d(args, 2), (float) d(args, 3), (float) d(args, 4))};
+            case "playerLater":
+                Hooks1710.horizonTick = System.nanoTime();
+                if (args.length > 6) World1710.gameMode(i(args, 6));
+                return new Object[] {World1710.playerLater(d(args, 0), d(args, 1), d(args, 2), (float) d(args, 3), (float) d(args, 4), i(args, 5))};
             case "player":
                 Hooks1710.horizonTick = System.nanoTime();
                 if (args.length > 6) World1710.gameMode(i(args, 6));
@@ -158,6 +162,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {Gui1710.close()};
             case "guiFrame":
                 return new Object[] {Gui1710.capture()};
+            case "modelAsk":
+                return new Object[] {World1710.modelAsk(i(args, 0))};
             case "model":
                 return new Object[] {World1710.model(i(args, 0))};
             case "lookOf":
@@ -196,6 +202,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.spawn((String) args[0], d(args, 1), d(args, 2), d(args, 3))};
             case "interact":
                 return new Object[] {World1710.interact(i(args, 0))};
+            case "ghostsLater":
+                return new Object[] {World1710.ghostsLater(String.valueOf(args[0]))};
             case "ghosts":
                 return new Object[] {World1710.ghosts(String.valueOf(args[0]))};
             case "leash":

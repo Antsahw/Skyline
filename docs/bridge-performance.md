@@ -40,12 +40,13 @@ Horizon's game thread runs the 1.7.10 turn inside its own tick and waits on ever
 | All remote runtimes (1.7.10, 1.20.1 Forge/Fabric, 1.21.1 Fabric/NeoForge) run ZGC (pauses of about 1 ms) | `child.rs` `pause_options` |
 | 1.21.1: block entities' owner read from the block's name, not a full state string built for each one every tick | `tick_java121` |
 | A slow turn's breakdown in the log | `Spans` in `java_mods_1710.rs` |
+| Mob and thing models drawn off the call (a helper thread waits for their render thread's frame; Horizon asks again until ready). The "mobs" spikes of 100–400 ms | `modelAsk` |
+| Mobs' looks, drops and dimension changes made at their tick's end; the player's move and the ghosts' moves sent without waiting (their answers a call late) | `lookOf`, `drops`, `changes`, `playerLater`, `ghostsLater` |
 
 ## Next, in order of what they should win
 
-1. **Snapshots for the other per-tick reads** (`player` every 5 ticks, `drops`, `changes`, `chat`): made at their
-   tick's end like `entities`, so a turn's reads never wait. Writes (`set`, `ground`, `look`) are already
-   fire-and-forget (`later`).
+1. **The calls still waited for:** `breakBlock`, `get`, `spawn`, `riding`, `generate`, `loot`, `tiles`, and the
+   clicks' and screens' calls (rare, or every 20–100 ticks).
 2. **Batch a turn's calls into one round trip:** a `batch` call taking `name(args)...` and answering each. A
    turn makes about 10–20 calls; each is a pipe round trip plus a hop onto their server thread.
 3. **The 1.7.10 turn off the game thread.** The turn reads and writes `Game` (mobs, blocks, items), so it would

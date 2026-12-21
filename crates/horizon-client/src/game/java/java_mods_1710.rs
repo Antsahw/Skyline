@@ -2122,7 +2122,7 @@ impl super::Game<'_> {
         }
         // Its game mode: creative (and spectator, which 1.7.10 has not) is let alone by their mobs and takes no harm.
         let mode = i32::from(self.creative || self.spectator());
-        if let Ok(answer) = runtime.call_with("player", &[F64(x), F64(y), F64(z), F64(f64::from(yaw)), F64(f64::from(pitch)), I32(dim), I32(mode)]) {
+        if let Ok(answer) = runtime.call_with("playerLater", &[F64(x), F64(y), F64(z), F64(f64::from(yaw)), F64(f64::from(pitch)), I32(dim), I32(mode)]) {
             let f: Vec<&str> = answer.split('|').collect();
             if let Some(Ok(damage)) = f.first().map(|d| d.parse::<f32>())
                 && damage > 0.0
@@ -2223,9 +2223,15 @@ impl super::Game<'_> {
         {
             return None;
         }
+        // Drawn by their game off this call (its render thread's next frame): "?" until it is, and asked again then; a
+        // thing meanwhile shows as the last of its kind.
+        let asked = runtime.call_with("modelAsk", &[I32(id)]).unwrap_or_default();
+        if asked == "?" {
+            return if fresh { MODELS.lock().unwrap_or_else(|e| e.into_inner()).get(name).cloned().flatten() } else { None };
+        }
         let made = (|| {
             static STORED: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
-            let text = runtime.call_with("model", &[I32(id)]).ok()?;
+            let text = asked;
             let mut layers = Vec::new();
             for layer in text.split('\u{1e}').filter(|l| !l.is_empty()) {
                 let Some((texture, quads)) = layer.split_once('|') else {
@@ -3317,7 +3323,7 @@ impl super::Game<'_> {
             };
             let _ = write!(spec, "{},{},{:.3},{:.3},{:.3},{:.1},{:.1};", m.id, name, m.position.x, m.position.y, m.position.z, m.yaw, m.health);
         }
-        let Ok(hurts) = runtime.call_with("ghosts", &[Str(spec)]) else {
+        let Ok(hurts) = runtime.call_with("ghostsLater", &[Str(spec)]) else {
             return;
         };
         for entry in hurts.split(';').filter(|e| !e.is_empty()) {
