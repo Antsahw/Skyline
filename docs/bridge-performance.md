@@ -90,10 +90,11 @@ otherwise.
 - [x] **N1** Mod-block checks by the block's name, not a state string written out for each (random ticks: 72 a tick,
   hoppers, owners, block renders, block entities).
 - [x] **N2** The mobs' message written straight from the kept entries (megabytes a tick were copied twice).
-- [ ] **N3** The mobs' meshes: every mod mob is drawn by its runtime each tick and sent as JSON (megabytes a tick, over
-  the pipe, then to the players' games). Meshes once per look, and each tick only the parts' poses (or the mesh only
-  when it changed: a hash of it).
-- [ ] **N4** Far mobs drawn every other tick (the players' games smooth between).
+- [x] **N3** A mob's meshes sent to the players' games only when they changed (a hash of them; `"k":1` keeps the
+  last), not every tick for every mob (megabytes a tick, parsed by each game).
+- [ ] **N3b** Their runtimes still draw every mod mob each tick and send it over the pipe as JSON: meshes once per look
+  and the parts' poses each tick (a format of its own, binary) would cut that too.
+- [x] **N4** Far mobs drawn every few ticks (it was so already: `Render120`).
 
 ### Phase 3: memory and start-up
 - [x] **O5** A class-data archive per runtime (`-XX:+AutoCreateSharedArchive`), keyed by its class path.

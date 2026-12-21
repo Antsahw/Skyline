@@ -167,6 +167,9 @@ struct MobsIn {
     e: Vec<MobIn>,
 }
 
+/// The hash of each mob's meshes as last sent to the players' games (`tick_java120_mobs`).
+static SENT_MESHES: Mutex<HashMap<i64, u64>> = Mutex::new(HashMap::new());
+
 #[derive(serde::Deserialize)]
 struct MobIn {
     id: i64,
@@ -180,6 +183,9 @@ struct MobIn {
     h: Option<f64>,
     #[serde(default)]
     m: Option<Vec<MeshIn>>,
+    /// Its meshes are the ones it had (not sent again).
+    #[serde(default)]
+    k: u8,
 }
 
 #[derive(serde::Deserialize)]
@@ -206,11 +212,21 @@ fn read_mobs() {
         let Ok(read) = serde_json::from_slice::<MobsIn>(&data) else {
             continue;
         };
+        // The meshes a mob keeps (`"k":1`): those it has now.
+        let had: HashMap<i32, Vec<Mesh>> = {
+            let mut window = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+            let keep: HashSet<i32> = read.e.iter().filter(|e| e.k == 1).map(|e| e.id as i32).collect();
+            window
+                .as_mut()
+                .map(|w| w.now.iter_mut().filter(|(id, _)| keep.contains(id)).map(|(id, m)| (*id, m.meshes.clone())).collect())
+                .unwrap_or_default()
+        };
         let now: HashMap<i32, Mob> = read
             .e
             .into_iter()
             .map(|e| {
-                let meshes =
+                let kept = (e.k == 1).then(|| had.get(&(e.id as i32)).cloned()).flatten();
+                let meshes = kept.unwrap_or_else(|| {
                     e.m.unwrap_or_default()
                         .into_iter()
                         .map(|m| Mesh {
@@ -222,7 +238,8 @@ fn read_mobs() {
                                 .map(|c| std::array::from_fn(|i| c[i]))
                                 .collect(),
                         })
-                        .collect();
+                        .collect()
+                });
                 (
                     e.id as i32,
                     Mob {
@@ -379,9 +396,29 @@ impl Game<'_> {
         // Written straight into the message (the entries are kept for the next tick: copied out of them and joined
         // after, the megabytes were copied twice a tick).
         let mut body = String::new();
-        let push = |body: &mut String, entry: &str| {
+        // A mob whose meshes are the ones sent last (standing still, a far one between its draws) is sent without them,
+        // `"k":1`: the players' games keep what they have (`read_mobs`).
+        let mut sent = SENT_MESHES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut still: HashSet<i64> = HashSet::new();
+        let mut push = |body: &mut String, entry: &str| {
             if !body.is_empty() {
                 body.push(',');
+            }
+            let id = entry
+                .strip_prefix("{\"id\":")
+                .and_then(|r| r.split(|c: char| !c.is_ascii_digit() && c != '-').next())
+                .and_then(|n| n.parse::<i64>().ok());
+            if let (Some(id), Some(at)) = (id, entry.rfind(",\"m\":")) {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                entry[at..].hash(&mut h);
+                let h = h.finish();
+                still.insert(id);
+                if sent.insert(id, h) == Some(h) {
+                    body.push_str(&entry[..at]);
+                    body.push_str(",\"k\":1}");
+                    return;
+                }
             }
             body.push_str(entry);
         };
@@ -415,6 +452,9 @@ impl Game<'_> {
         if !any {
             return;
         }
+        drop(push);
+        sent.retain(|id, _| still.contains(id));
+        drop(sent);
         let data = format!("{{\"e\":[{body}]}}").into_bytes();
         let Some(host) = self.lan.as_mut() else {
             return;
