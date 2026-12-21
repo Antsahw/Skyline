@@ -842,11 +842,12 @@ impl super::Game<'_> {
         // the 1.21.1 mods' own.
         let mut positions: Vec<[i32; 3]> = Vec::new();
         for ((x, y, z), entity) in &self.world.block_entities {
+            // Only the block's namespace matters: its name, not the full state written out
+            // (properties and all) for each of the world's block entities every tick.
             if matches!(entity, horizon_client::containers::BlockEntity::Mod(_))
-                && owns(&super::java_mods_120::state_name(
-                    registry,
-                    self.world.block(*x, *y, *z),
-                ))
+                && registry
+                    .state(self.world.block(*x, *y, *z))
+                    .is_some_and(|s| owns(&s.name))
             {
                 positions.push([*x, *y, *z]);
             }
