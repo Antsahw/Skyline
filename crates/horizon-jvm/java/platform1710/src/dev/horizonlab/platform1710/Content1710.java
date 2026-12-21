@@ -15,8 +15,15 @@ import java.util.Map;
 final class Content1710 {
     private Content1710() {}
 
+    /** Classes by name, each found once (asked for many times a tick: `type("...EntityLivingBase")` in each call). */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Class<?>> TYPES = new java.util.concurrent.ConcurrentHashMap<>();
+
     static Class<?> type(String name) throws ClassNotFoundException {
-        return Class.forName(name, false, Runtime1710.class.getClassLoader());
+        Class<?> known = TYPES.get(name);
+        if (known != null) return known;
+        Class<?> found = Class.forName(name, false, Runtime1710.class.getClassLoader());
+        TYPES.put(name, found);
+        return found;
     }
 
     /**
