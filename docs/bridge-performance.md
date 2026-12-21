@@ -65,10 +65,16 @@ otherwise.
 - [ ] **O6** Fewer JIT compiler threads per runtime: left as it is (fewer compilers make every runtime slow to warm up; to try by measuring).
 
 ### Phase 4: structural (needs measuring first)
-- [ ] **O7** The 1.7.10 turn off the game thread: the game hands it a snapshot, applies its answer next tick.
-- [ ] **O8** Terrain (chunk generation in their dimensions) on its own connection, so the turn never skips.
-- [ ] **O9** Start a runtime only when its mods are there; heap sized by its mods.
-- [ ] **O10** 1.20.1/1.21.1: their block entities kept as a list as they come and go, not found by a walk each tick.
+- [ ] **O7** The 1.7.10 turn off the game thread: the game hands it a snapshot, applies its answer next tick. With
+  phase 1, little of the turn waits on the runtime any more; worth it only if the slow-turn log still shows "their
+  tick" or the mobs' calls. Not to be done blind: it moves every part of the turn.
+- [ ] **O8** Terrain (chunk generation in their dimensions) on its own connection, so the turn never skips. Needs the
+  child to take a second connection (the launcher's protocol): to do with a build at hand. Meanwhile a chunk's
+  call waits less (phase 1), so it holds the connection for less.
+- [x] **O9** A runtime starts only when its mods are there (it already did). Heaps stay capped at 3 GB: a smaller
+  cap risks running out of memory in a big world (Create contraptions); ZGC keeps the heap near half of it anyway.
+- [ ] **O10** 1.20.1/1.21.1: their block entities kept as a list as they come and go, not found by a walk each tick
+  (small: the walk is over block entities only; the string built for each in 1.21.1 is gone).
 
 ## Memory
 
