@@ -168,7 +168,7 @@ struct MobsIn {
 }
 
 /// The hash of each mob's meshes as last sent to the players' games (`tick_java120_mobs`).
-static SENT_MESHES: Mutex<HashMap<i64, u64>> = Mutex::new(HashMap::new());
+static SENT_MESHES: std::sync::LazyLock<Mutex<HashMap<i64, u64>>> = std::sync::LazyLock::new(Default::default);
 
 #[derive(serde::Deserialize)]
 struct MobIn {

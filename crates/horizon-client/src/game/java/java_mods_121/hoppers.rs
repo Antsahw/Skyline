@@ -49,9 +49,12 @@ impl super::super::Game<'_> {
             return None;
         }
         let registry = self.pack.assets.registry;
-        if !super::owns_state(registry, self.world.block(pos[0], pos[1], pos[2])) {
+        let here = self.world.block(pos[0], pos[1], pos[2]);
+        if !super::owns_state(registry, here) {
             return None;
         }
+        // Its full state, written out only for a block of theirs.
+        let state = super::super::java_mods_120::state_name(registry, here);
         let key = (self.dim.id().to_owned(), pos, face as u8);
         let mut cache = NO_STORAGE.lock().unwrap_or_else(|e| e.into_inner());
         let cache = cache.get_or_insert_with(HashMap::new);
