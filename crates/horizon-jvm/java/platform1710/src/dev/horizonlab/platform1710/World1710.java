@@ -3497,9 +3497,20 @@ final class World1710 {
             } catch (Throwable t) {
                 PREFETCHED.put(key, "");
             }
-            // Its neighbours next, each a task of its own (served between ticks as time allows).
-            int[][] ring = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+            // Its neighbours next, each a task of its own (served between ticks as time allows), and the chunks beyond it away
+            // from the player: the land the player walks towards is asked for next.
+            int ox = 0, oz = 0;
+            try {
+                if (player != null) {
+                    ox = Integer.signum(cx - (((Number) Content1710.field(player, "field_70165_t")).intValue() >> 4));
+                    oz = Integer.signum(cz - (((Number) Content1710.field(player, "field_70161_v")).intValue() >> 4));
+                }
+            } catch (Throwable t) {
+                // the ring only
+            }
+            int[][] ring = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}, {ox, oz}, {2 * ox, 2 * oz}};
             for (int[] d : ring) {
+                if (d[0] == 0 && d[1] == 0) continue;
                 String k = dim + ":" + (cx + d[0]) + "," + (cz + d[1]);
                 if (PREFETCHED.size() > 400 || PREFETCHED.containsKey(k) || SENT_CHUNKS.contains(k) || !CHUNKS_ASKED.add(k)) continue;
                 int nx = cx + d[0], nz = cz + d[1];
