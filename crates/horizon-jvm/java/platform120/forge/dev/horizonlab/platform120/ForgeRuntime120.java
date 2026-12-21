@@ -60,7 +60,7 @@ final class ForgeRuntime120 implements RemoteRuntime {
             Mirror120.event = Host::event;
             hooked = true;
         }
-        for (var m : Mirror120.class.getMethods()) {
+        for (var m : METHODS.get(Mirror120.class)) {
             if (m.getName().equals(method) && m.getParameterCount() == args.length
                     && java.lang.reflect.Modifier.isStatic(m.getModifiers())) {
                 Object[] converted = new Object[args.length];
@@ -88,4 +88,13 @@ final class ForgeRuntime120 implements RemoteRuntime {
         if (type == long.class) return ((Number) v).longValue();
         return v;
     }
+
+    /** A class's public methods, listed once (getMethods copies the whole list each time it is asked; every call
+     *  from Horizon asked: docs/bridge-performance.md S10). */
+    private static final ClassValue<java.lang.reflect.Method[]> METHODS = new ClassValue<>() {
+        @Override
+        protected java.lang.reflect.Method[] computeValue(Class<?> type) {
+            return type.getMethods();
+        }
+    };
 }

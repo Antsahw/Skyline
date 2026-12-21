@@ -1560,19 +1560,23 @@ final class World1710 {
             for (String f : new String[] {"field_70165_t", "field_70163_u", "field_70161_v", "field_70177_z", "field_70125_A"}) {
                 double value = ((Number) Content1710.field(e, f)).doubleValue();
                 if (projectile && f.equals("field_70177_z")) value = -value;
-                out.append(',').append(String.format(java.util.Locale.ROOT, "%.3f", value));
+                out.append(',');
+                fixed(out, value, 1000);
             }
-            out.append(',').append(String.format(java.util.Locale.ROOT, "%.1f", living.isInstance(e) ? ((Number) health.invoke(e)).doubleValue() : 0.0));
+            out.append(',');
+            fixed(out, living.isInstance(e) ? ((Number) health.invoke(e)).doubleValue() : 0.0, 10);
             for (String f : new String[] {"field_70130_N", "field_70131_O"}) {
                 Object v = Content1710.field(e, f);
-                out.append(',').append(String.format(java.util.Locale.ROOT, "%.2f", v == null ? 0.6 : ((Number) v).doubleValue()));
+                out.append(',');
+                fixed(out, v == null ? 0.6 : ((Number) v).doubleValue(), 100);
             }
             out.append(',').append(living.isInstance(e) ? 1 : 0);
             // Its body's and head's turn (`renderYawOffset`, `rotationYawHead`: the body turns slowly after the head).
             if (living.isInstance(e)) {
                 for (String f : new String[] {"field_70761_aq", "field_70759_as"}) {
                     Object v = Content1710.field(e, f);
-                    out.append(',').append(String.format(java.util.Locale.ROOT, "%.2f", v == null ? 0.0 : ((Number) v).doubleValue()));
+                    out.append(',');
+                    fixed(out, v == null ? 0.0 : ((Number) v).doubleValue(), 100);
                 }
             }
             out.append(';');
@@ -1580,6 +1584,24 @@ final class World1710 {
         return out.toString();
     }
 
+
+    /** `value` to the decimals of `scale` (10, 100, 1000), as `%.Nf` writes it but without a Formatter each (the
+     *  entities' snapshot wrote thousands a tick on the server thread; docs/bridge-performance.md S7). */
+    static void fixed(StringBuilder out, double value, int scale) {
+        if (!Double.isFinite(value)) {
+            out.append('0');
+            return;
+        }
+        long r = Math.round(value * scale);
+        if (r < 0) {
+            out.append('-');
+            r = -r;
+        }
+        out.append(r / scale).append('.');
+        long frac = r % scale;
+        for (int digit = scale / 10; digit > 1 && frac < digit; digit /= 10) out.append('0');
+        out.append(frac);
+    }
 
     /**
      * The model a mob's renderer draws, as a static mesh in its default pose: `texture|x,y,z,u,v,nx,ny,nz;...` (four

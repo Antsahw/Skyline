@@ -2082,6 +2082,18 @@ public final class Mirror120 {
         }
     }
 
+    /**
+     * {@link #tickEntities} and then, when there are any, {@link #renderEntitiesBin}'s looks, in one call: the
+     * answers of the first and the looks last (docs/bridge-performance.md S3: a round trip less a tick).
+     */
+    public static Object[] tickEntitiesAndLooks(String dimension, String[] uuids, String[] names, double[] at) {
+        Object[] ticked = tickEntities(dimension, uuids, names, at);
+        Object[] out = java.util.Arrays.copyOf(ticked, ticked.length + 1);
+        boolean none = ticked.length == 0 || !(ticked[0] instanceof double[] numbers) || numbers.length == 0;
+        out[ticked.length] = none ? new byte[0] : renderEntitiesBin(dimension)[0];
+        return out;
+    }
+
     /** As {@link #renderEntities}, binary (Render120.renderBinary): a tenth of the size. */
     public static Object[] renderEntitiesBin(String dimension) {
         begin();

@@ -42,7 +42,7 @@ final class NeoRuntime121 implements RemoteRuntime {
             Mirror121.event = dev.horizonlab.bridge.remote.Host::event;
             hooked = true;
         }
-        for (var m : Mirror121.class.getMethods()) {
+        for (var m : METHODS.get(Mirror121.class)) {
             if (m.getName().equals(method) && m.getParameterCount() == args.length
                     && java.lang.reflect.Modifier.isStatic(m.getModifiers())) {
                 Object[] converted = new Object[args.length];
@@ -125,4 +125,13 @@ final class NeoRuntime121 implements RemoteRuntime {
         }
         return out.append('"').toString();
     }
+
+    /** A class's public methods, listed once (getMethods copies the whole list each time it is asked; every call
+     *  from Horizon asked: docs/bridge-performance.md S10). */
+    private static final ClassValue<java.lang.reflect.Method[]> METHODS = new ClassValue<>() {
+        @Override
+        protected java.lang.reflect.Method[] computeValue(Class<?> type) {
+            return type.getMethods();
+        }
+    };
 }

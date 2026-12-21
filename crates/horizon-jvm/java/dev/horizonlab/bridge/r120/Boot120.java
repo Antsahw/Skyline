@@ -118,6 +118,7 @@ public final class Boot120 implements RemoteRuntime {
             case "tickEntities":
             case "renderEntities":
             case "renderEntitiesBin":
+            case "tickEntitiesAndLooks":
             case "renderBlockEntities":
             case "entityAction":
             case "saveEntities":
@@ -258,7 +259,7 @@ public final class Boot120 implements RemoteRuntime {
                 mirror.getField("event").set(null, event);
                 mirrorHooked = true;
             }
-            for (var m : mirror.getMethods()) {
+            for (var m : METHODS.get(mirror)) {
                 if (m.getName().equals(method) && m.getParameterCount() == args.length) {
                     Object[] converted = new Object[args.length];
                     Class<?>[] types = m.getParameterTypes();
@@ -536,4 +537,13 @@ public final class Boot120 implements RemoteRuntime {
         if (factsOut != null) Host.log("facts for " + boot.facts(factsOut) + " -> " + factsOut);
         System.exit(0);
     }
+
+    /** A class's public methods, listed once (getMethods copies the whole list each time it is asked; every call
+     *  from Horizon asked: docs/bridge-performance.md S10). */
+    private static final ClassValue<java.lang.reflect.Method[]> METHODS = new ClassValue<>() {
+        @Override
+        protected java.lang.reflect.Method[] computeValue(Class<?> type) {
+            return type.getMethods();
+        }
+    };
 }

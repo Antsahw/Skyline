@@ -611,16 +611,8 @@ impl Game<'_> {
             if idle && !self.ticks.is_multiple_of(IDLE_EVERY) {
                 return None;
             }
-            runtime
-                .tick_entities(&level, &dimension, &self.java120_players_here())
-                .and_then(|ticked| {
-                    let looks = if ticked.entities.is_empty() {
-                        Vec::new()
-                    } else {
-                        runtime.render_entities_bin(&level, &dimension)?
-                    };
-                    Ok((ticked, looks))
-                })
+            // Ticked and drawn in one round trip.
+            runtime.tick_entities_and_looks(&level, &dimension, &self.java120_players_here())
         };
         let (ticked, looks) = match answer {
             Ok(answer) => answer,

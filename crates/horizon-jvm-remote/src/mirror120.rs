@@ -1587,6 +1587,27 @@ impl Runtime120 {
         dimension: &str,
         players: &[PlayerHere],
     ) -> Result<EntitiesTicked, String> {
+        self.tick_entities_as("tickEntities", world, dimension, players).map(|(ticked, _)| ticked)
+    }
+
+    /// [`Self::tick_entities`] and then, when there are any, [`Self::render_entities_bin`]'s looks, in
+    /// one round trip (`tickEntitiesAndLooks`).
+    pub fn tick_entities_and_looks(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        players: &[PlayerHere],
+    ) -> Result<(EntitiesTicked, Vec<u8>), String> {
+        self.tick_entities_as("tickEntitiesAndLooks", world, dimension, players)
+    }
+
+    fn tick_entities_as(
+        &mut self,
+        command: &str,
+        world: &dyn World120,
+        dimension: &str,
+        players: &[PlayerHere],
+    ) -> Result<(EntitiesTicked, Vec<u8>), String> {
         let mut handler = InWorld {
             world,
             set: Vec::new(),
@@ -1600,11 +1621,15 @@ impl Runtime120 {
             Value::Strs(players.iter().map(|p| p.name.clone()).collect()),
             Value::F64s(players.iter().flat_map(|p| p.pos).collect()),
         ];
-        let values = self.call_values("tickEntities", &args, &mut handler)?;
+        let mut values = self.call_values(command, &args, &mut handler)?;
+        let looks = match values.get_mut(3) {
+            Some(Value::Bytes(bytes)) => std::mem::take(bytes),
+            _ => Vec::new(),
+        };
         let (Some(Value::F64s(numbers)), Some(Value::Strs(kinds)), Some(Value::Strs(categories))) =
             (values.first(), values.get(1), values.get(2))
         else {
-            return Err(format!("tickEntities: answers {values:?}"));
+            return Err(format!("{command}: answers {values:?}"));
         };
         let entities = numbers
             .chunks_exact(12)
@@ -1622,12 +1647,15 @@ impl Runtime120 {
                 persistent: n[11] > 1.5,
             })
             .collect();
-        Ok(EntitiesTicked {
-            entities,
-            set: handler.set,
-            block_entities: handler.block_entities,
-            spawned: handler.spawned,
-        })
+        Ok((
+            EntitiesTicked {
+                entities,
+                set: handler.set,
+                block_entities: handler.block_entities,
+                spawned: handler.spawned,
+            },
+            looks,
+        ))
     }
 
     /// What the mods' entities in `dimension` look like this tick, as their own renderers draw

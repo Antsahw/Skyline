@@ -184,9 +184,10 @@ Counted from the code, not measured yet (R1 is for that):
 - [-] **R6** One JDK for every child (`find_java` per loader can pick different ones). The JDK's own
   class archive is then mapped once and shared across all of them; with different JDKs each maps its own.
   Not done: the loaders need different Javas (Forge 1.20.1 17-21, 1.7.10 the newest for compact headers); the `HORIZON_*JAVA_HOME` variables set to one JDK do it by hand where the mods allow.
-- [ ] **R7** Start late. When 1.7.10's content cache is current, open the 1.7.10 runtime with the world
+- [-] **R7** Start late. When 1.7.10's content cache is current, open the 1.7.10 runtime with the world
   that uses it, not at the game's start. The same goes for 1.20.1/1.21.1 when the opened world has none of
   their content. Stop a runtime when the world closes and the next one doesn't need it.
+  Not done: the runtimes already start only when their mods are there, beside the game's start (in the background). Starting at a world's open would put their whole load (minutes for a big pack) into joining it; stopping one when no world needs it is left until the RSS lines (R1) show it matters.
 - [x] **R8** 1.7.10's hidden game: `mipmapLevels:0` and the smallest settings in its `options.txt` (the
   atlas about a third smaller, nothing drawn needs mipmaps). Also check whether its sound system and music
   are loaded (heap and threads for nothing).
@@ -198,27 +199,41 @@ Counted from the code, not measured yet (R1 is for that):
 - [-] **R10** The game's own 26.3 JVM gets its share of the budget too (an `-Xmx` from R2, not a quarter
   of RAM).
   Not done: that JVM is in the game's process (no environment of its own), and its G1 already gives back what it doesn't use; a cap would only risk the 26.3 mods running out.
-- [ ] **R11** (large, last) Fewer runtimes: both 1.21.1 loaders in one, or 1.20.1 Forge and Fabric in one
+- [-] **R11** (large, last) Fewer runtimes: both 1.21.1 loaders in one, or 1.20.1 Forge and Fabric in one
   (as Sinytra Connector does). Each runtime saved is a whole game less, but it is risky for mod
   compatibility.
+  Not done: risky for mod compatibility; for when R1 shows a whole runtime is too much.
 
 ### Phase 6: more speed (ideas from what is left)
 
-- [ ] **S1** 1.20.1/1.21.1 mobs still wait in the game's tick: `tickEntities` and `renderEntitiesBin` are
+- [-] **S1** 1.20.1/1.21.1 mobs still wait in the game's tick: `tickEntities` and `renderEntitiesBin` are
   blocking calls under the runtime lock. Pipeline them as 1.7.10's are: ask at the end of a tick, collect at
   the next one (one tick of delay, which the window's interpolation hides).
-- [ ] **S2** Tick the runtimes in parallel. `tick_java120_mobs` goes through the loaders, then 1.21.1, one
+  Not done: during their tick the runtimes read Horizon's blocks through calls back (`World120`), served on the game's thread; a tick that runs while the game moves on would need those reads answered from elsewhere (a block copy on their side). The mob reads are already kept for a few ticks (`MOB_READS`), and S3 takes a round trip off.
+- [-] **S2** Tick the runtimes in parallel. `tick_java120_mobs` goes through the loaders, then 1.21.1, one
   after another; they are separate processes, so the calls can run together and a tick costs the slowest
   one, not the sum.
-- [ ] **S3** `call_many` batching for 1.20.1/1.21.1, as 1.7.10 has (several pipe round trips a tick
+  Not done for the same reason: their calls back read the game's world, which isn't shared between threads.
+- [x] **S3** `call_many` batching for 1.20.1/1.21.1, as 1.7.10 has (several pipe round trips a tick
   become one).
-- [ ] **S4** Mesh vertices as f16 (positions relative to the mob, UVs, normals as bytes): half of N3b's
+  Done for 1.20.1: `tickEntitiesAndLooks` (tick and looks in one call). 1.21.1 is left: with two 1.21.1 runtimes their answers are merged, and the looks' ids would need the second one's offset.
+- [x] **S4** Mesh vertices as f16 (positions relative to the mob, UVs, normals as bytes): half of N3b's
   size again.
-- [ ] **S5** Draw only the mobs in a player's view cone (`Render120`/`Render121`), not every one within
+  Done: places and UVs as 16-bit steps of the mesh's largest, normals as bytes (18 bytes a vertex).
+- [-] **S5** Draw only the mobs in a player's view cone (`Render120`/`Render121`), not every one within
   range: about half of them on average.
-- [ ] **S6** Shared memory (memfd) for bulk answers (meshes, chunks, entity snapshots) instead of copying
+  Not done: Horizon doesn't tell the runtimes where players look (`PlayerHere` is uuid, name, place), so it needs that first; a mob outside the view would then keep its last look, sent with `"k":1`.
+- [-] **S6** Shared memory (memfd) for bulk answers (meshes, chunks, entity snapshots) instead of copying
   them through the pipe: for when R1/the spike reports show pipe time.
-- [ ] **S7** 1.7.10 entity snapshots as changes only (moved, new, gone) instead of every entity every
+  Not done: for when R1/the spike reports show pipe time; S3, S4 and N3b cut the bytes first.
+- [x] **S7** 1.7.10 entity snapshots as changes only (moved, new, gone) instead of every entity every
   tick.
-- [ ] **S8** Start all runtimes at once if they are started one after another today (startup time, check
+  Done another way: the snapshot is still whole (Horizon needs every entity to know which are gone), but written without `String.format` (thousands of Formatters a tick on their server thread, `World1710.fixed`).
+- [x] **S8** Start all runtimes at once if they are started one after another today (startup time, check
   first).
+  Already so: each runtime starts on a thread of its own beside the game, and the two 1.20.1 loaders' content is made side by side.
+- [x] **S9** (found while doing S3) Each call into a 1.20.1/1.21.1 runtime ended by saving every block entity it
+  held to NBT text, to compare with Horizon's copy. Now only those that called `setChanged` (a mixin), and all of
+  them every 20th call for a mod that changes one silently.
+- [x] **S10** (found too) Each call from Horizon listed the runtime's methods again (`getMethods` copies them
+  all): now listed once (`ClassValue`), in Boot120/Boot121 and the Forge/NeoForge runtimes.
