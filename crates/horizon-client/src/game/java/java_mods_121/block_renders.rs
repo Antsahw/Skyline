@@ -56,7 +56,7 @@ impl Game<'_> {
             .iter()
             .filter(|(_, e)| matches!(e, horizon_client::containers::BlockEntity::Mod(_)))
             .filter(|((x, y, z), _)| {
-                owns(&super::super::java_mods_120::state_name(registry, self.world.block(*x, *y, *z)))
+                super::owns_state(registry, self.world.block(*x, *y, *z))
             })
             .filter_map(|(&(x, y, z), _)| {
                 let d = players

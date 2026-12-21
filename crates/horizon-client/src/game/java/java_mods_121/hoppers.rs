@@ -49,8 +49,7 @@ impl super::super::Game<'_> {
             return None;
         }
         let registry = self.pack.assets.registry;
-        let state = super::super::java_mods_120::state_name(registry, self.world.block(pos[0], pos[1], pos[2]));
-        if !owns(&state) {
+        if !super::owns_state(registry, self.world.block(pos[0], pos[1], pos[2])) {
             return None;
         }
         let key = (self.dim.id().to_owned(), pos, face as u8);

@@ -1347,10 +1347,14 @@ impl super::Game<'_> {
 
     /// The loader whose mods own the block at `pos` (its namespace's), if either's.
     pub(in crate::game) fn java120_owner_at(&self, [x, y, z]: [i32; 3]) -> Option<Loader> {
-        owner(&state_name(
-            self.pack.assets.registry,
-            self.world.block(x, y, z),
-        ))
+        // By the block's namespace: its name only, not the state written out (asked for every mod block each tick).
+        owner(
+            self.pack
+                .assets
+                .registry
+                .state(self.world.block(x, y, z))
+                .map_or("minecraft:air", |s| s.name.as_str()),
+        )
     }
 
     /// `positions` by the runtime whose mods own the block at each: a call about them goes to

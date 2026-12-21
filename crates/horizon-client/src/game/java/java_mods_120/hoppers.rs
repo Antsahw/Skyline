@@ -30,7 +30,7 @@ impl super::super::Game<'_> {
             return false;
         }
         let registry = self.pack.assets.registry;
-        let state = super::state_name(registry, self.world.block(pos[0], pos[1], pos[2]));
+        let state = registry.state(self.world.block(pos[0], pos[1], pos[2])).map_or("minecraft:air", |s| s.name.as_str());
         let ours = {
             let namespaces = NAMESPACES.lock().unwrap_or_else(|e| e.into_inner());
             state

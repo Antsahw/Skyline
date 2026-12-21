@@ -226,7 +226,7 @@ pub(in crate::game) fn key_press(game: &mut super::Game<'_>, uuid: &str, name: &
 impl super::Game<'_> {
     /// Whether a block state is one of the 1.21.1 mods' (its runtime's alone to break or use).
     pub(in crate::game) fn java121_owns(&self, state: horizon_world::registry::BlockStateId) -> bool {
-        owns(&super::java_mods_120::state_name(self.pack.assets.registry, state))
+        owns_state(self.pack.assets.registry, state)
     }
 
     /// The scheduled ticks the 1.21.1 mods wait on in this level, written with it.
@@ -316,6 +316,11 @@ pub(in crate::game) fn fluid_changed(pos: horizon_core::position::BlockPos) {
 static NAMESPACES: RwLock<Option<HashSet<String>>> = RwLock::new(None);
 
 /// Whether `id` ("ns:name") belongs to one of the 1.21.1 mods.
+/// Whether a block state is one of the 1.21.1 mods' blocks: by its block's name (no state string written out for it).
+pub(in crate::game) fn owns_state(registry: &horizon_world::registry::BlockRegistry, state: horizon_world::registry::BlockStateId) -> bool {
+    registry.state(state).is_some_and(|s| owns(&s.name))
+}
+
 pub(in crate::game) fn owns(id: &str) -> bool {
     id.split_once(':').is_some_and(|(ns, _)| {
         NAMESPACES
@@ -1438,7 +1443,7 @@ impl super::Game<'_> {
             if !self.world.loaded(x, z) {
                 continue;
             }
-            if owns(&super::java_mods_120::state_name(registry, self.world.block(x, y, z))) {
+            if owns_state(registry, self.world.block(x, y, z)) {
                 positions.push([x, y, z]);
             }
         }
