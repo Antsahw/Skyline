@@ -35,7 +35,9 @@ final class World1710 {
     private static Object player;
     private static String playerError;
     private static volatile int serverTicks;
-    private static final ConcurrentLinkedQueue<FutureTask<Object>> QUEUE = new ConcurrentLinkedQueue<>();
+    /** What Horizon asked of the server thread. Blocking: the thread waiting between ticks wakes the moment a request
+     *  comes (a 1 ms sleep-and-look cost every request a millisecond or more, a dozen and more a Horizon tick). */
+    private static final java.util.concurrent.LinkedBlockingQueue<FutureTask<Object>> QUEUE = new java.util.concurrent.LinkedBlockingQueue<>();
     private static final List<int[]> DIRTY = new ArrayList<>();
     private static final StringBuilder READY = new StringBuilder();
     /** What each position held when the caller last heard of it ("name|meta"; air when never). */
@@ -55,7 +57,10 @@ final class World1710 {
                 serverTicks++;
                 for (FutureTask<Object> task; (task = QUEUE.poll()) != null; ) task.run();
             } else if (world != null) {
+                // What came during the tick is answered now, not after the next one's start.
+                for (FutureTask<Object> task; (task = QUEUE.poll()) != null; ) task.run();
                 tickPlayer();
+                entitiesAtTickEnd();
                 sight();
                 try {
                     gather();
@@ -678,18 +683,15 @@ final class World1710 {
     /** The server thread's wait between two ticks, spent on what is asked of it (the queue), for `ms` at most. */
     static void pump(long ms) {
         long until = System.nanoTime() + ms * 1_000_000L;
-        do {
-            FutureTask<Object> task = QUEUE.poll();
-            if (task != null) {
-                task.run();
-                continue;
-            }
+        for (long left = until - System.nanoTime(); left > 0; left = until - System.nanoTime()) {
+            FutureTask<Object> task;
             try {
-                Thread.sleep(1);
+                task = QUEUE.poll(left, TimeUnit.NANOSECONDS);
             } catch (InterruptedException e) {
                 return;
             }
-        } while (System.nanoTime() < until);
+            if (task != null) task.run();
+        }
     }
 
     /** Runs `job` on the server thread, not waited for. */
@@ -1437,65 +1439,89 @@ final class World1710 {
      * The living entities of the world except the player, as `id,name,x,y,z,yaw,pitch,health,width,height;`
      * (name is FML's entity name: `LOTR.Hobbit`, `Zombie`).
      */
+    /** Their world's entities as each server tick left them, when Horizon asks for them (`entities`): read then at once,
+     *  never waiting for a tick of theirs to end (every call to the server thread waited for its tick, a Horizon tick's
+     *  worth now and then). */
+    private static volatile String entitiesReady;
+    private static volatile long entitiesWanted;
+
     static String entities() throws Exception {
         init();
-        return (String) onServer(() -> {
-            Class<?> living = type("net.minecraft.entity.EntityLivingBase");
-            Class<?> entity = type("net.minecraft.entity.Entity");
-            Class<?> players = type("net.minecraft.entity.player.EntityPlayer");
-            Method nameOf = Content1710.named(type("net.minecraft.entity.EntityList"), "func_75621_b", entity);
-            Method health = Content1710.named(living, "func_110143_aJ");
-            Class<?> items = type("net.minecraft.entity.item.EntityItem");
-            Class<?> orbs = type("net.minecraft.entity.item.EntityXPOrb");
-            Object level = player != null ? Content1710.field(player, "field_70170_p") : world;
-            List<?> all = (List<?>) Content1710.field(level, "field_72996_f");
-            StringBuilder out = new StringBuilder();
-            double px = player != null ? ((Number) Content1710.field(player, "field_70165_t")).doubleValue() : 0;
-            double pz = player != null ? ((Number) Content1710.field(player, "field_70161_v")).doubleValue() : 0;
-            for (Object e : new ArrayList<>(all)) {
-                // Every entity of the mods' world but players and loose items and orbs (Horizon has its own).
-                if (players.isInstance(e) || items.isInstance(e) || orbs.isInstance(e) || GHOST_SET.contains(e)) continue;
-                // Only those near the player: Horizon shows no farther, and hundreds of far ones made every turn slow.
-                if (player != null && (Math.abs(((Number) Content1710.field(e, "field_70165_t")).doubleValue() - px) > 96
-                        || Math.abs(((Number) Content1710.field(e, "field_70161_v")).doubleValue() - pz) > 96)) continue;
-                if (Boolean.TRUE.equals(Content1710.field(e, "field_70128_L"))) continue;
-                Object name = nameOf == null ? null : nameOf.invoke(null, e);
-                if (name == null) continue;
-                // A vanilla horse's kind (donkey, mule, undead): Horizon has a mob for each (a mod's own horse stays the mod's).
-                if ("EntityHorse".equals(String.valueOf(name))) {
-                    try {
-                        Object kind = Content1710.named(e.getClass(), "func_110265_bP").invoke(e);
-                        name = switch (kind instanceof Integer k ? k : 0) { case 1 -> "EntityHorse.Donkey"; case 2 -> "EntityHorse.Mule"; case 3 -> "EntityHorse.Zombie"; case 4 -> "EntityHorse.Skeleton"; default -> name; };
-                    } catch (Throwable t) {
-                        // a plain horse
-                    }
+        entitiesWanted = System.nanoTime();
+        String ready = entitiesReady;
+        if (ready != null) return ready;
+        return (String) onServer(World1710::entitiesNow);
+    }
+
+    /** `entities` made now, on the server thread: kept at a tick's end while Horizon reads them. */
+    private static void entitiesAtTickEnd() {
+        if (System.nanoTime() - entitiesWanted > 2_000_000_000L) {
+            entitiesReady = null;
+            return;
+        }
+        try {
+            entitiesReady = entitiesNow();
+        } catch (Throwable t) {
+            entitiesReady = null;
+        }
+    }
+
+    private static String entitiesNow() throws Exception {
+        Class<?> living = type("net.minecraft.entity.EntityLivingBase");
+        Class<?> entity = type("net.minecraft.entity.Entity");
+        Class<?> players = type("net.minecraft.entity.player.EntityPlayer");
+        Method nameOf = Content1710.named(type("net.minecraft.entity.EntityList"), "func_75621_b", entity);
+        Method health = Content1710.named(living, "func_110143_aJ");
+        Class<?> items = type("net.minecraft.entity.item.EntityItem");
+        Class<?> orbs = type("net.minecraft.entity.item.EntityXPOrb");
+        Object level = player != null ? Content1710.field(player, "field_70170_p") : world;
+        List<?> all = (List<?>) Content1710.field(level, "field_72996_f");
+        StringBuilder out = new StringBuilder();
+        double px = player != null ? ((Number) Content1710.field(player, "field_70165_t")).doubleValue() : 0;
+        double pz = player != null ? ((Number) Content1710.field(player, "field_70161_v")).doubleValue() : 0;
+        for (Object e : new ArrayList<>(all)) {
+            // Every entity of the mods' world but players and loose items and orbs (Horizon has its own).
+            if (players.isInstance(e) || items.isInstance(e) || orbs.isInstance(e) || GHOST_SET.contains(e)) continue;
+            // Only those near the player: Horizon shows no farther, and hundreds of far ones made every turn slow.
+            if (player != null && (Math.abs(((Number) Content1710.field(e, "field_70165_t")).doubleValue() - px) > 96
+                    || Math.abs(((Number) Content1710.field(e, "field_70161_v")).doubleValue() - pz) > 96)) continue;
+            if (Boolean.TRUE.equals(Content1710.field(e, "field_70128_L"))) continue;
+            Object name = nameOf == null ? null : nameOf.invoke(null, e);
+            if (name == null) continue;
+            // A vanilla horse's kind (donkey, mule, undead): Horizon has a mob for each (a mod's own horse stays the mod's).
+            if ("EntityHorse".equals(String.valueOf(name))) {
+                try {
+                    Object kind = Content1710.named(e.getClass(), "func_110265_bP").invoke(e);
+                    name = switch (kind instanceof Integer k ? k : 0) { case 1 -> "EntityHorse.Donkey"; case 2 -> "EntityHorse.Mule"; case 3 -> "EntityHorse.Zombie"; case 4 -> "EntityHorse.Skeleton"; default -> name; };
+                } catch (Throwable t) {
+                    // a plain horse
                 }
-                out.append(Content1710.field(e, "field_145783_c")).append(',').append(name);
-                // A projectile's yaw is its flight's `atan2(x, z)`, the other way round from a mob's facing (its renderer
-                // turns by yaw - 90, a mob's by 180 - yaw): told as a mob's, so its model turns the way it flies.
-                boolean projectile = !living.isInstance(e) && type("net.minecraft.entity.IProjectile").isInstance(e);
-                for (String f : new String[] {"field_70165_t", "field_70163_u", "field_70161_v", "field_70177_z", "field_70125_A"}) {
-                    double value = ((Number) Content1710.field(e, f)).doubleValue();
-                    if (projectile && f.equals("field_70177_z")) value = -value;
-                    out.append(',').append(String.format(java.util.Locale.ROOT, "%.3f", value));
-                }
-                out.append(',').append(String.format(java.util.Locale.ROOT, "%.1f", living.isInstance(e) ? ((Number) health.invoke(e)).doubleValue() : 0.0));
-                for (String f : new String[] {"field_70130_N", "field_70131_O"}) {
-                    Object v = Content1710.field(e, f);
-                    out.append(',').append(String.format(java.util.Locale.ROOT, "%.2f", v == null ? 0.6 : ((Number) v).doubleValue()));
-                }
-                out.append(',').append(living.isInstance(e) ? 1 : 0);
-                // Its body's and head's turn (`renderYawOffset`, `rotationYawHead`: the body turns slowly after the head).
-                if (living.isInstance(e)) {
-                    for (String f : new String[] {"field_70761_aq", "field_70759_as"}) {
-                        Object v = Content1710.field(e, f);
-                        out.append(',').append(String.format(java.util.Locale.ROOT, "%.2f", v == null ? 0.0 : ((Number) v).doubleValue()));
-                    }
-                }
-                out.append(';');
             }
-            return out.toString();
-        });
+            out.append(Content1710.field(e, "field_145783_c")).append(',').append(name);
+            // A projectile's yaw is its flight's `atan2(x, z)`, the other way round from a mob's facing (its renderer
+            // turns by yaw - 90, a mob's by 180 - yaw): told as a mob's, so its model turns the way it flies.
+            boolean projectile = !living.isInstance(e) && type("net.minecraft.entity.IProjectile").isInstance(e);
+            for (String f : new String[] {"field_70165_t", "field_70163_u", "field_70161_v", "field_70177_z", "field_70125_A"}) {
+                double value = ((Number) Content1710.field(e, f)).doubleValue();
+                if (projectile && f.equals("field_70177_z")) value = -value;
+                out.append(',').append(String.format(java.util.Locale.ROOT, "%.3f", value));
+            }
+            out.append(',').append(String.format(java.util.Locale.ROOT, "%.1f", living.isInstance(e) ? ((Number) health.invoke(e)).doubleValue() : 0.0));
+            for (String f : new String[] {"field_70130_N", "field_70131_O"}) {
+                Object v = Content1710.field(e, f);
+                out.append(',').append(String.format(java.util.Locale.ROOT, "%.2f", v == null ? 0.6 : ((Number) v).doubleValue()));
+            }
+            out.append(',').append(living.isInstance(e) ? 1 : 0);
+            // Its body's and head's turn (`renderYawOffset`, `rotationYawHead`: the body turns slowly after the head).
+            if (living.isInstance(e)) {
+                for (String f : new String[] {"field_70761_aq", "field_70759_as"}) {
+                    Object v = Content1710.field(e, f);
+                    out.append(',').append(String.format(java.util.Locale.ROOT, "%.2f", v == null ? 0.0 : ((Number) v).doubleValue()));
+                }
+            }
+            out.append(';');
+        }
+        return out.toString();
     }
 
 

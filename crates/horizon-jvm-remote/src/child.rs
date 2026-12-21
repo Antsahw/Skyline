@@ -224,7 +224,7 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
     let class_path =
         std::env::join_paths(&config.class_path).map_err(|e| format!("class path: {e}"))?;
     let mut command = Command::new(&config.java);
-    command.args(&config.jvm_args).arg("-cp").arg(&class_path);
+    command.args(pause_options(&config.jvm_args)).args(&config.jvm_args).arg("-cp").arg(&class_path);
     match &config.main {
         None => {
             command
@@ -484,3 +484,23 @@ mod tests {
 /// HORIZON_JAVA_SOUND_LOG=1: the child's missing-sound lines are logged too.
 static SOUND_LINES: std::sync::LazyLock<bool> =
     std::sync::LazyLock::new(|| std::env::var("HORIZON_JAVA_SOUND_LOG").is_ok_and(|v| v == "1"));
+
+/// The garbage collector a runtime runs with: one whose pauses stay short (ZGC's: around a millisecond, whatever the
+/// heap's size). Horizon's game waits on each call to a runtime, so a stop-the-world pause there (G1, the default,
+/// aims at 200 ms) is a lag spike in the game. Left out when the runtime's own options name a collector already, and
+/// `HORIZON_RUNTIME_GC` names another (`g1`, `parallel`, `serial`) or `default` for the JVM's own choice.
+fn pause_options(given: &[String]) -> Vec<String> {
+    if given.iter().any(|a| a.starts_with("-XX:+Use") && a.ends_with("GC")) {
+        return Vec::new();
+    }
+    let wanted = std::env::var("HORIZON_RUNTIME_GC").unwrap_or_default().to_ascii_lowercase();
+    match wanted.as_str() {
+        "default" => Vec::new(),
+        "g1" => vec!["-XX:+UseG1GC".into(), "-XX:MaxGCPauseMillis=15".into()],
+        "parallel" => vec!["-XX:+UseParallelGC".into()],
+        "serial" => vec!["-XX:+UseSerialGC".into()],
+        // The heap given up again when idle, as G1's periodic collection does (four runtimes on one machine).
+        _ => vec!["-XX:+UseZGC".into(), "-XX:ZUncommitDelay=60".into()],
+    }
+}
+

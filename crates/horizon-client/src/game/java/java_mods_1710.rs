@@ -84,7 +84,8 @@ static PROXIES: std::sync::LazyLock<Mutex<HashMap<i32, u32>>> = std::sync::LazyL
 /** The stand-ins of things that are not living (a banner, a portal): Horizon's mob id to the runtime's entity id. */
 static THINGS: std::sync::LazyLock<Mutex<HashMap<u32, i32>>> = std::sync::LazyLock::new(Default::default);
 /// The mods' blocks the runtime's world has been told of, by position.
-static KNOWN: Mutex<Vec<([i32; 3], BlockStateId)>> = Mutex::new(Vec::new());
+/// The blocks of theirs Horizon has, by place (a map: the scan near the player asks of thousands of places a time).
+static KNOWN: std::sync::LazyLock<Mutex<HashMap<[i32; 3], BlockStateId>>> = std::sync::LazyLock::new(Default::default);
 
 /// The folder of the 1.7.10 mods, beside `options.txt`.
 pub(in crate::game) const DIR: &str = "mods-java-1.7.10";
@@ -659,6 +660,7 @@ impl super::Game<'_> {
 
     fn tick_java1710_turn(&mut self) {
         use horizon_jvm_remote::wire::Value::I32;
+        let mut spans = Spans::new();
         let travel = TRAVEL.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(command) = travel {
             self.run_command_quietly(&command);
@@ -679,6 +681,7 @@ impl super::Game<'_> {
             return;
         };
         TURN_WANTS.store(false, std::sync::atomic::Ordering::SeqCst);
+        spans.mark("waiting for the runtime");
         // Its process ended (a crash, killed): let go of it and of what was its (its mobs' stand-ins), and start another,
         // which opens this world's save again. A few times a session, not in a loop.
         if guard.as_mut().is_some_and(|r| !r.child.running()) {
@@ -746,8 +749,10 @@ impl super::Game<'_> {
         {
             log::warn!("1.7.10 mods: the other players not shown to them: {e}");
         }
+        spans.mark("world, screens, use, others");
         // Horizon's dropped items in the mods' world (their code may look for them, or take them).
         self.java1710_items(runtime);
+        spans.mark("items");
         let registry = self.pack.assets.registry;
         let mut link_guard = LINK.lock().unwrap_or_else(|e| e.into_inner());
         if link_guard.is_none() {
@@ -759,13 +764,19 @@ impl super::Game<'_> {
         let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
         Self::java1710_tiles_load((!self.world_root.as_os_str().is_empty()).then(|| self.world_root.join("horizon_1710_tiles.txt")).as_deref());
         // What is not there any more.
-        let mut kept = Vec::with_capacity(known.len());
+        let mut kept = HashMap::with_capacity(known.len());
         let mut removed: Vec<[i32; 3]> = Vec::new();
-        for (pos, state) in known.drain(..) {
+        // Far from the player, a block of theirs is let go (it is found again when the player comes back near it): the
+        // map stays the size of the land around the player, not of all the land walked.
+        let near = self.player.as_ref().map(|p| [p.position.x as i32, p.position.z as i32]);
+        for (pos, state) in known.drain() {
+            if near.is_some_and(|[px, pz]| (pos[0] - px).abs() > 96 || (pos[2] - pz).abs() > 96) {
+                continue;
+            }
             let now = self.world.block(pos[0], pos[1], pos[2]);
             // The same block in another state (a bed lain in, a fence joined to its neighbour) is still there.
             if now == state || self.res.facts().get(now).name == self.res.facts().get(state).name {
-                kept.push((pos, now));
+                kept.insert(pos, now);
             } else if self.world.loaded(pos[0], pos[2]) {
                 if let Some(t) = TILES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                     t.remove(&pos);
@@ -789,7 +800,7 @@ impl super::Game<'_> {
                 let _ = runtime.call_with("set", &[x, y, z, horizon_jvm_remote::wire::Value::Str("minecraft:air".into()), I32(0)]);
                 removed.push(pos);
             } else {
-                kept.push((pos, state));
+                kept.insert(pos, state);
             }
         }
         *known = kept;
@@ -805,7 +816,7 @@ impl super::Game<'_> {
             }
             let tick = self.world.game_time as i32;
             let mut changed: Vec<[i32; 3]> = Vec::new();
-            for (pos, _) in known.iter() {
+            for pos in known.keys() {
                 if (pos[0] + pos[2] + tick).rem_euclid(5) != 0 || !self.world.loaded(pos[0], pos[2]) {
                     continue;
                 }
@@ -835,17 +846,18 @@ impl super::Game<'_> {
             for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] {
                 let q = [pos[0] + d[0], pos[1] + d[1], pos[2] + d[2]];
                 let here = self.world.block(q[0], q[1], q[2]);
-                if !known.iter().any(|(k, s)| *k == q && *s == here) {
+                if known.get(&q) != Some(&here) {
                     continue;
                 }
                 let [qx, qy, qz] = ints(q);
                 if runtime.call_with("get", &[qx, qy, qz]).is_ok_and(|g| g.starts_with("minecraft:air"))
                     && self.world.set(q[0], q[1], q[2], link.air).is_ok()
                 {
-                    known.retain(|(k, _)| *k != q);
+                    known.remove(&q);
                 }
             }
         }
+        spans.mark("their blocks kept");
         // What is new, near the player.
         if self.world.game_time % 5 == 0
             && let Some(p) = self.player.as_ref()
@@ -859,7 +871,7 @@ impl super::Game<'_> {
                     }
                     for y in c[1] - 6..=c[1] + 6 {
                         let state = self.world.block(x, y, z);
-                        if link.to_runtime.contains_key(&state) && !known.iter().any(|(q, s)| *q == [x, y, z] && *s == state) {
+                        if link.to_runtime.contains_key(&state) && known.get(&[x, y, z]) != Some(&state) {
                             added.push(([x, y, z], state));
                         }
                     }
@@ -869,10 +881,10 @@ impl super::Game<'_> {
                 // The ground under it first: their code breaks a door or a plant it finds nothing to stand on.
                 self.java1710_ground(runtime, link, pos);
                 Self::java1710_put(runtime, link, pos, state);
-                known.retain(|(q, _)| *q != pos);
-                known.push((pos, state));
+                known.insert(pos, state);
             }
         }
+        spans.mark("their blocks found");
         // Their world generators, a chunk at a time near the player.
         // (Not in the mods' own dimensions: their chunks come populated, ores and all, from the runtime's provider; this
         // one's flat stone base put ores into whatever Horizon had there, lake beds and sea floors.)
@@ -883,10 +895,12 @@ impl super::Game<'_> {
             let here = [(p.position.x.floor() as i32) >> 4, (p.position.z.floor() as i32) >> 4];
             self.java1710_generate(runtime, link, here);
         }
+        spans.mark("generators");
         // Their tile entities' data, kept with the world.
         if self.world.game_time % 100 == 53 {
             self.java1710_tiles(runtime);
         }
+        spans.mark("tiles");
         // Their world's player where Horizon's is: their mobs go for it, and the sounds near it are heard.
         if self.world.game_time % 5 == 2 {
             self.java1710_player(runtime);
@@ -898,6 +912,7 @@ impl super::Game<'_> {
             use horizon_jvm_remote::wire::Value::F64;
             let _ = runtime.call_with("look", &[F64(x), F64(y), F64(z), F64(f64::from(yaw)), F64(f64::from(pitch))]);
         }
+        spans.mark("player");
         // A journey their code took the player on from one of its screens (LOTR's map's fast travel): Horizon's player
         // makes it, into the dimension too.
         // Riding one of their mobs: the rider's keys and look steer their mount (it moves there; the stand-in follows,
@@ -961,6 +976,7 @@ impl super::Game<'_> {
                 *TRAVEL.lock().unwrap_or_else(|e| e.into_inner()) = Some(command);
             }
         }
+        spans.mark("riding, screen, travel");
         // What their code said to the player (a probe's reading, a trader's words): the game's chat.
         if self.world.game_time % 5 == 1
             && let Ok(said) = runtime.call_with("chat", &[])
@@ -996,15 +1012,19 @@ impl super::Game<'_> {
         if self.world.game_time % 20 == 11 && !matches!(self.java1710_dimension(), 0 | i32::MIN) {
             self.java1710_loot(runtime);
         }
+        spans.mark("chat, drops, loot");
         // New mobs where their biomes spawn them.
         if self.world.game_time % 100 == 37 {
             self.java1710_spawn(runtime);
         }
+        spans.mark("spawning");
         // Their mobs: where they are every tick (as a mob of Horizon's moves, the players' games smoothing it between).
         if self.world.game_time % 2 == 0 {
             self.java1710_summoned(runtime);
         }
+        spans.mark("summoned");
         self.java1710_mobs(runtime, link);
+        spans.mark("mobs");
         // What their code draws on the HUD (LOTR's alignment bar), to the players' games.
         // Every tick: the HUD moves with the player (LOTR's compass turns as they look).
         {
@@ -1014,12 +1034,16 @@ impl super::Game<'_> {
         if self.world.game_time % 20 == 7 {
             self.java1710_tell_keys(runtime);
         }
+        spans.mark("hud, keys");
         // In a level of their own dimensions (Middle-earth), what their code changed there since Horizon had the chunk.
         if self.world.game_time % 5 == 4 {
             self.java1710_changes(runtime, link);
         }
+        spans.mark("changes");
         // Their code's turn, and what it changed.
-        let dirty = match runtime.call_with("tick", &[I32(1)]) {
+        let dirty = runtime.call_with("tick", &[I32(1)]);
+        spans.mark("their tick");
+        let dirty = match dirty {
             Ok(d) => d,
             Err(e) => {
                 // Said the first time and then now and again: a runtime that is gone fails every tick, with the same last lines.
@@ -1071,15 +1095,14 @@ impl super::Game<'_> {
                 // A reed under it takes its look for what is above it now (top or not).
                 if let Some(fix) = self.java1710_reed_below([x, y, z]) {
                     let _ = self.world.set(x, y - 1, z, fix);
-                    known.retain(|(q, _)| *q != [x, y - 1, z]);
-                    known.push(([x, y - 1, z], fix));
+                    known.insert([x, y - 1, z], fix);
                 }
                 if want == link.air && let Some(t) = TILES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                     t.remove(&[x, y, z]);
                 }
-                known.retain(|(q, _)| *q != [x, y, z]);
+                known.remove(&[x, y, z]);
                 if want != link.air {
-                    known.push(([x, y, z], want));
+                    known.insert([x, y, z], want);
                 }
                 // A door's lower half changed (turned, opened): its upper half follows.
                 let above = self.world.block(x, y + 1, z);
@@ -1090,8 +1113,7 @@ impl super::Game<'_> {
                     && up != above
                 {
                     let _ = self.world.set(x, y + 1, z, up);
-                    known.retain(|(q, _)| *q != [x, y + 1, z]);
-                    known.push(([x, y + 1, z], up));
+                    known.insert([x, y + 1, z], up);
                 }
             }
         }
@@ -4431,6 +4453,43 @@ static TURN_WANTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 
 /// The runtime for a click of the player's (a gate, a banner, a bed, a screen): the terrain threads hold it while they make
 /// chunks, so it waits its turn (they let it go first) instead of dropping the click.
+/// Where a turn's time went: marked as it goes, said when the whole took long (`HORIZON_1710_SLOW` ms, 30 by default),
+/// so a lag spike names its part (their tick, the mobs, a scan) in the log.
+struct Spans {
+    start: std::time::Instant,
+    last: std::time::Instant,
+    parts: Vec<(&'static str, Duration)>,
+}
+
+impl Spans {
+    fn new() -> Self {
+        let now = std::time::Instant::now();
+        Self { start: now, last: now, parts: Vec::new() }
+    }
+
+    fn mark(&mut self, what: &'static str) {
+        let now = std::time::Instant::now();
+        self.parts.push((what, now - self.last));
+        self.last = now;
+    }
+}
+
+impl Drop for Spans {
+    fn drop(&mut self) {
+        static SLOW: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
+        let slow = *SLOW.get_or_init(|| std::env::var("HORIZON_1710_SLOW").ok().and_then(|v| v.parse().ok()).unwrap_or(30));
+        let total = self.start.elapsed();
+        if total.as_millis() < slow {
+            return;
+        }
+        let mut parts = std::mem::take(&mut self.parts);
+        parts.push(("rest", self.last.elapsed()));
+        parts.sort_by(|a, b| b.1.cmp(&a.1));
+        let said: Vec<String> = parts.iter().filter(|p| p.1.as_micros() >= 500).map(|(w, d)| format!("{w} {:.1}", d.as_secs_f64() * 1000.0)).collect();
+        note(&format!("a slow turn: {:.1} ms ({})", total.as_secs_f64() * 1000.0, said.join(", ")));
+    }
+}
+
 fn lock_interactive() -> Option<std::sync::MutexGuard<'static, Option<forge1710::Runtime1710>>> {
     TURN_WANTS.store(true, std::sync::atomic::Ordering::SeqCst);
     let mut got = None;
