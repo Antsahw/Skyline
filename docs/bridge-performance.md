@@ -142,12 +142,74 @@ Done (`child.rs` `pause_options`, for every remote runtime):
 
 - The in-game 26.3 JVM has compact object headers too (`horizon-jvm`).
 
-Next:
-1. Start a runtime only when its mods are there, and stop it when no world uses them (one with no mods of
-   its own still loads a whole game).
-2. Heaps sized by the mods loaded, not 3 GB each.
-3. A class-data archive per runtime (`-XX:+AutoCreateSharedArchive`, as the 26.3 JVM has): class data mapped
-   from a file instead of built in each process's memory, and faster starts.
-4. Fewer JIT and GC threads per runtime (`-XX:CICompilerCount`, `-XX:ConcGCThreads`): five JVMs each sized
-   for the whole machine.
-5. One runtime for both 1.21.1 loaders, or 1.20.1's Forge and Fabric in one.
+### Where the RAM goes with every runtime up
+
+Counted from the code, not measured yet (R1 is for that):
+- Heaps: five children at `-Xmx3G` each, so up to 15 GB of allowed heap. The 26.3 JVM inside the game has no
+  `-Xmx`, so the JVM's default applies (a quarter of the machine's RAM).
+- Off the heap, per JVM: metaspace (a modded game's classes: 200–600 MB), the code cache (up to 240 MB),
+  thread stacks, GC data (ZGC needs more headroom than G1), and glibc malloc arenas. With many threads, the
+  arenas alone can add hundreds of MB of RSS per process.
+- 1.7.10 also opens a real hidden GL display (its screens draw through it, `Gui1710`). Its stitched texture
+  atlas with mipmaps sits in the heap and in the driver's memory.
+- Every child loads a whole Minecraft client plus its integrated server, even with only a few mods.
+- Each child sizes its JIT, GC and fork-join pools for the whole machine: five JVMs, each acting as if alone.
+
+### Phase 5: RAM with every runtime up
+
+- [ ] **R1** Measure first. With `HORIZON_MEM=1`, every 30 s log each runtime's RSS and PSS (from
+  `/proc/<pid>/smaps_rollup`; PSS shows what the shared class archives save). Also log heap used and
+  committed, metaspace and code cache, from a `memory` call: `MemoryMXBean` and the memory pools. Once per
+  run, write a class histogram (`jcmd <pid> GC.class_histogram`) of the largest runtime, to find mods'
+  caches.
+- [ ] **R2** One RAM budget instead of 3 GB each. The budget is the machine's total RAM minus the game and
+  2 GB of headroom, split by need. Keep each runtime's measured peak heap (R1) next to its cache and start
+  it with about 1.5× that next time; before any measurement, size by its mod count. A small `-Xms`.
+  `HORIZON_RUNTIME_HEAP` overrides it.
+- [ ] **R3** Choose the GC by the budget: G1 that gives memory back (already there as `g1`) when RAM is
+  tight, ZGC when there is room. ZGC needs more headroom to keep its pauses short, so five ZGC heaps cost
+  the most.
+- [ ] **R4** `MALLOC_ARENA_MAX=2` in each child's environment. glibc gives each thread up to 8× cores
+  arenas, which in a JVM with many threads is RSS that nothing uses. This is a well-known JVM RSS fix and
+  is free.
+- [ ] **R5** Size each child for its share of the machine: `-XX:ActiveProcessorCount` (for example
+  cores / number of runtimes, at least 2). That limits GC workers, JIT threads and the common pool at once,
+  so there are fewer stacks and less GC data, and the five JVMs stop fighting over the cores. Also
+  `-XX:ReservedCodeCacheSize=128m` (a runtime runs far less code than a client that draws).
+- [ ] **R6** One JDK for every child (`find_java` per loader can pick different ones). The JDK's own
+  class archive is then mapped once and shared across all of them; with different JDKs each maps its own.
+- [ ] **R7** Start late. When 1.7.10's content cache is current, open the 1.7.10 runtime with the world
+  that uses it, not at the game's start. The same goes for 1.20.1/1.21.1 when the opened world has none of
+  their content. Stop a runtime when the world closes and the next one doesn't need it.
+- [ ] **R8** 1.7.10's hidden game: `mipmapLevels:0` and the smallest settings in its `options.txt` (the
+  atlas about a third smaller, nothing drawn needs mipmaps). Also check whether its sound system and music
+  are loaded (heap and threads for nothing).
+- [ ] **R9** If the kernel runs out of memory, let it kill a runtime rather than the game: write
+  `oom_score_adj` (for example 500) for each child. The bridge then reports the runtime lost instead of
+  the whole game vanishing.
+- [ ] **R10** The game's own 26.3 JVM gets its share of the budget too (an `-Xmx` from R2, not a quarter
+  of RAM).
+- [ ] **R11** (large, last) Fewer runtimes: both 1.21.1 loaders in one, or 1.20.1 Forge and Fabric in one
+  (as Sinytra Connector does). Each runtime saved is a whole game less, but it is risky for mod
+  compatibility.
+
+### Phase 6: more speed (ideas from what is left)
+
+- [ ] **S1** 1.20.1/1.21.1 mobs still wait in the game's tick: `tickEntities` and `renderEntitiesBin` are
+  blocking calls under the runtime lock. Pipeline them as 1.7.10's are: ask at the end of a tick, collect at
+  the next one (one tick of delay, which the window's interpolation hides).
+- [ ] **S2** Tick the runtimes in parallel. `tick_java120_mobs` goes through the loaders, then 1.21.1, one
+  after another; they are separate processes, so the calls can run together and a tick costs the slowest
+  one, not the sum.
+- [ ] **S3** `call_many` batching for 1.20.1/1.21.1, as 1.7.10 has (several pipe round trips a tick
+  become one).
+- [ ] **S4** Mesh vertices as f16 (positions relative to the mob, UVs, normals as bytes): half of N3b's
+  size again.
+- [ ] **S5** Draw only the mobs in a player's view cone (`Render120`/`Render121`), not every one within
+  range: about half of them on average.
+- [ ] **S6** Shared memory (memfd) for bulk answers (meshes, chunks, entity snapshots) instead of copying
+  them through the pipe: for when R1/the spike reports show pipe time.
+- [ ] **S7** 1.7.10 entity snapshots as changes only (moved, new, gone) instead of every entity every
+  tick.
+- [ ] **S8** Start all runtimes at once if they are started one after another today (startup time, check
+  first).
