@@ -28,7 +28,13 @@ impl Game<'_> {
     }
 
     pub(super) fn break_block(&mut self, pos: [i32; 3]) -> Result<()> {
-        self.with_player_block_edit(|g| g.carrier_break_block(pos))
+        let broke = self.with_player_block_edit(|g| g.carrier_break_block(pos));
+        // The 1.7.10 mods' world is told of a player's break (in a dimension of theirs it has the terrain).
+        #[cfg(feature = "java-mods-1710")]
+        if broke.is_ok() {
+            crate::game::java_mods_1710::broken(pos);
+        }
+        broke
     }
 
     /// The window's own player broke a block: the tutorial's counter and the pad's tick. It runs
@@ -47,6 +53,10 @@ impl Game<'_> {
         let outer = self.lan_break_pos.replace(pos);
         let broken = self.with_player_actor(|game| game.break_block_as_player(pos));
         self.lan_break_pos = outer;
+        #[cfg(feature = "java-mods-1710")]
+        if matches!(broken, Ok(true)) {
+            crate::game::java_mods_1710::broken(pos);
+        }
         if matches!(broken, Ok(true))
             && let Some(conn) = self.lan_acting
             && let Some(host) = self.lan.as_mut()

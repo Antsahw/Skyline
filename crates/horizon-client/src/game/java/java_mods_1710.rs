@@ -84,6 +84,19 @@ static PROXIES: std::sync::LazyLock<Mutex<HashMap<i32, u32>>> = std::sync::LazyL
 /** The stand-ins of things that are not living (a banner, a portal): Horizon's mob id to the runtime's entity id. */
 static THINGS: std::sync::LazyLock<Mutex<HashMap<u32, i32>>> = std::sync::LazyLock::new(Default::default);
 /// The mods' blocks the runtime's world has been told of, by position.
+/// Blocks Horizon's players broke since the last turn. In a dimension of theirs (Middle-earth) the terrain is the
+/// runtime's: Horizon tells it only of what its players did, never what its own copy lacks (which may be a tree the
+/// runtime grew that has not reached Horizon yet: taking that away took trees away, log by log).
+static BROKEN: std::sync::LazyLock<Mutex<std::collections::HashSet<[i32; 3]>>> = std::sync::LazyLock::new(Default::default);
+
+/// A player broke the block at `pos` (`Game::break_block`).
+pub(crate) fn broken(pos: [i32; 3]) {
+    let mut b = BROKEN.lock().unwrap_or_else(|e| e.into_inner());
+    if b.len() < 4096 {
+        b.insert(pos);
+    }
+}
+
 /// The blocks of theirs Horizon has, by place (a map: the scan near the player asks of thousands of places a time).
 static KNOWN: std::sync::LazyLock<Mutex<HashMap<[i32; 3], BlockStateId>>> = std::sync::LazyLock::new(Default::default);
 
@@ -769,8 +782,19 @@ impl super::Game<'_> {
         // Far from the player, a block of theirs is let go (it is found again when the player comes back near it): the
         // map stays the size of the land around the player, not of all the land walked.
         let near = self.player.as_ref().map(|p| [p.position.x as i32, p.position.z as i32]);
+        // In a dimension of theirs, Horizon's copy follows the runtime's world: a block of theirs changed or gone there
+        // was changed by their code (a sapling grown, leaves fallen), only a player's break is Horizon's to tell.
+        let own_dim = !matches!(self.java1710_dimension(), 0 | i32::MIN);
+        let broken: std::collections::HashSet<[i32; 3]> = std::mem::take(&mut *BROKEN.lock().unwrap_or_else(|e| e.into_inner()));
         for (pos, state) in known.drain() {
             if near.is_some_and(|[px, pz]| (pos[0] - px).abs() > 96 || (pos[2] - pz).abs() > 96) {
+                continue;
+            }
+            if own_dim && !broken.contains(&pos) {
+                let now = self.world.block(pos[0], pos[1], pos[2]);
+                if link.to_runtime.contains_key(&now) {
+                    kept.insert(pos, now);
+                }
                 continue;
             }
             let now = self.world.block(pos[0], pos[1], pos[2]);
@@ -804,6 +828,16 @@ impl super::Game<'_> {
             }
         }
         *known = kept;
+        // A player's break of a block of the game's own in a dimension of theirs (the dirt under their grass, an oak log of
+        // their tree): their world has it gone too.
+        if own_dim {
+            for pos in &broken {
+                if self.world.loaded(pos[0], pos[2]) && self.world.block(pos[0], pos[1], pos[2]) == link.air {
+                    let [x, y, z] = ints(*pos);
+                    let _ = runtime.call_with("set", &[x, y, z, horizon_jvm_remote::wire::Value::Str("minecraft:air".into()), I32(0)]);
+                }
+            }
+        }
         // What holds a block of theirs (the ground under a litter of leaves, the block a plant stands on) is gone: the runtime's
         // world is told, where it has it still, and its own rule (`onNeighborBlockChange`) breaks what cannot stay; that
         // comes back as the change of theirs below. Every block of theirs looks at its six neighbours every 5th tick.
@@ -816,7 +850,8 @@ impl super::Game<'_> {
             }
             let tick = self.world.game_time as i32;
             let mut changed: Vec<[i32; 3]> = Vec::new();
-            for pos in known.keys() {
+            // (Not in a dimension of theirs: what is air in Horizon's copy there may be what has not reached it yet.)
+            for pos in known.keys().filter(|_| !own_dim) {
                 if (pos[0] + pos[2] + tick).rem_euclid(5) != 0 || !self.world.loaded(pos[0], pos[2]) {
                     continue;
                 }
@@ -1228,6 +1263,10 @@ impl super::Game<'_> {
     /// Horizon has (the runtime knows only the mods' blocks); what is not solid there any more is air again.
     fn java1710_ground(&mut self, runtime: &mut forge1710::Runtime1710, link: &Link, at: [i32; 3]) {
         use horizon_jvm_remote::wire::Value::Str;
+        // A dimension of theirs has their terrain, Horizon's a copy of it (behind it at times): nothing to give it.
+        if !matches!(self.java1710_dimension(), 0 | i32::MIN) {
+            return;
+        }
         let mut ground = GROUND.lock().unwrap_or_else(|e| e.into_inner());
         // What the runtime was told of each place (solid or open), so only changes are sent; forgotten when too many.
         if ground.len() > 400_000 {
