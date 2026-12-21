@@ -1860,18 +1860,8 @@ final class World1710 {
     }
 
     private static void setField(Object on, String name, Object value) {
-        for (Class<?> c = on.getClass(); c != null; c = c.getSuperclass()) {
-            try {
-                Field f = c.getDeclaredField(name);
-                f.setAccessible(true);
-                f.set(on, value);
-                return;
-            } catch (NoSuchFieldException e) {
-                // the superclass
-            } catch (Throwable t) {
-                return;
-            }
-        }
+        // The field found once for its class (`Content1710.fieldOf`), not looked for up the classes each time.
+        Content1710.setField(on, name, value);
     }
 
     /**

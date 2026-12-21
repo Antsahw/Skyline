@@ -19,7 +19,29 @@ final class Content1710 {
         return Class.forName(name, false, Runtime1710.class.getClassLoader());
     }
 
+    /**
+     * The members found by name, by class: each looked for once. Looking walked up the classes with an exception for
+     * each that has it not (an LOTR NPC's position: five), for every field of every entity every tick.
+     */
+    private static final java.util.concurrent.ConcurrentHashMap<Class<?>, java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<Object>>> MEMBERS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static java.util.Optional<Object> member(Class<?> c, String key, java.util.function.Supplier<Object> find) {
+        java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<Object>> own = MEMBERS.computeIfAbsent(c, k -> new java.util.concurrent.ConcurrentHashMap<>());
+        java.util.Optional<Object> known = own.get(key);
+        if (known == null) {
+            known = java.util.Optional.ofNullable(find.get());
+            own.put(key, known);
+        }
+        return known;
+    }
+
     static Method named(Class<?> c, String name, Class<?>... params) {
+        if (c == null) return null;
+        return (Method) member(c, "m:" + name + java.util.Arrays.toString(params), () -> namedNow(c, name, params)).orElse(null);
+    }
+
+    private static Method namedNow(Class<?> c, String name, Class<?>... params) {
         for (Class<?> k = c; k != null; k = k.getSuperclass()) {
             try {
                 Method m = k.getDeclaredMethod(name, params);
@@ -27,12 +49,37 @@ final class Content1710 {
                 return m;
             } catch (NoSuchMethodException e) {
                 // the superclass
+            } catch (Throwable t) {
+                return null;
             }
         }
         return null;
     }
 
+    /** The field `name` of `c` or a class above it, found once. */
+    static java.lang.reflect.Field fieldOf(Class<?> c, String name) {
+        return (java.lang.reflect.Field) member(c, "f:" + name, () -> {
+            for (Class<?> k = c; k != null; k = k.getSuperclass()) {
+                try {
+                    java.lang.reflect.Field f = k.getDeclaredField(name);
+                    f.setAccessible(true);
+                    return f;
+                } catch (NoSuchFieldException e) {
+                    // the superclass
+                } catch (Throwable t) {
+                    return null;
+                }
+            }
+            return null;
+        }).orElse(null);
+    }
+
     static Method bySignature(Class<?> c, Class<?> result, Class<?>... params) {
+        if (c == null) return null;
+        return (Method) member(c, "s:" + result + java.util.Arrays.toString(params), () -> bySignatureNow(c, result, params)).orElse(null);
+    }
+
+    private static Method bySignatureNow(Class<?> c, Class<?> result, Class<?>... params) {
         for (Class<?> k = c; k != null; k = k.getSuperclass()) {
             for (Method m : k.getDeclaredMethods()) {
                 if (m.getReturnType() == result && java.util.Arrays.equals(m.getParameterTypes(), params)
@@ -55,30 +102,26 @@ final class Content1710 {
     }
 
     static boolean setField(Object on, String name, Object value) {
-        for (Class<?> k = on.getClass(); k != null; k = k.getSuperclass()) {
-            try {
-                java.lang.reflect.Field f = k.getDeclaredField(name);
-                f.setAccessible(true);
-                f.set(on, value);
-                return true;
-            } catch (Throwable t) {
-                // the superclass
-            }
+        if (on == null) return false;
+        java.lang.reflect.Field f = fieldOf(on.getClass(), name);
+        if (f == null) return false;
+        try {
+            f.set(on, value);
+            return true;
+        } catch (Throwable t) {
+            return false;
         }
-        return false;
     }
 
     static Object field(Object on, String name) {
-        for (Class<?> k = on.getClass(); k != null; k = k.getSuperclass()) {
-            try {
-                java.lang.reflect.Field f = k.getDeclaredField(name);
-                f.setAccessible(true);
-                return f.get(on);
-            } catch (Throwable t) {
-                // the superclass
-            }
+        if (on == null) return null;
+        java.lang.reflect.Field f = fieldOf(on.getClass(), name);
+        if (f == null) return null;
+        try {
+            return f.get(on);
+        } catch (Throwable t) {
+            return null;
         }
-        return null;
     }
 
     /**

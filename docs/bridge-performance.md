@@ -66,6 +66,10 @@ otherwise.
 - [x] **O1b** Horizon's item id to theirs by a map made once (`runtime_item` searched the mapping's thousands of
   items for each dropped item and worn piece, each tick).
 
+- [x] **J1** Their side: fields and methods found by name once per class (`Content1710.member`). Each look walked up
+  the classes with an exception thrown for each class without it: an LOTR NPC's position was five exceptions, for
+  every field of every entity, every tick, on their server thread.
+
 ### Phase 2b: the mobs' part (from the first slow-turn logs: 30–300 ms a turn in "mobs")
 - [x] **M1** A slow turn's line says its calls to the runtime and where the mobs' part went (entities, ground,
   stand-ins, looks and models, moves, hurts).
