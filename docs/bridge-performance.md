@@ -48,7 +48,7 @@ Horizon's game thread runs the 1.7.10 turn inside its own tick and waits on ever
 
 ## Roadmap
 
-Each objective: what it saves, and its state. Done ones are built blind (not compiled here) until a build says
+Each objective: what it saves, and its state (`[x]` done, `[-]` looked at and left, with why, `[ ]` to do). Done ones are built blind (not compiled here) until a build says
 otherwise.
 
 ### Phase 1: nothing in a turn waits for their tick (done)
@@ -91,9 +91,12 @@ otherwise.
 - [x] **C3** The mapping's names copied once for all chunks, not for each chunk (thousands of names a chunk).
 - [x] **C4** Chunks made ahead away from the player (two beyond, with the four around each). Several chunks in one
   ask is not needed: each ask is short now.
-- [ ] **C5** The chunk's text (`palette#columns`) as bytes. Small: it is already run-length coded, a column a run.
-- [ ] **C6** Their chunk made on more than their server thread (1.7.10's generation is not thread-safe: only by a
-  second world, or by `IChunkProvider` calls for chunks far from any other being made; to look into).
+- [-] **C5** The chunk's text as bytes: not done. It is run-length coded already (a run a column: a few hundred
+  bytes), read on a worker thread; bytes would save microseconds a chunk.
+- [-] **C6** Their chunks made on more than their server thread: not done. 1.7.10's generation and population touch
+  the world's shared state (the chunk map, LOTR's structure and road data, Forge's events) without locks; a second
+  thread would corrupt worlds. What could be done instead: a second runtime process for terrain only (memory: a
+  whole game more).
 
 ### Phase 2d: 1.20.1 and 1.21.1
 - [x] **N1** Mod-block checks by the block's name, not a state string written out for each (random ticks: 72 a tick,
@@ -101,19 +104,23 @@ otherwise.
 - [x] **N2** The mobs' message written straight from the kept entries (megabytes a tick were copied twice).
 - [x] **N3** A mob's meshes sent to the players' games only when they changed (a hash of them; `"k":1` keeps the
   last), not every tick for every mob (megabytes a tick, parsed by each game).
-- [ ] **N3b** Their runtimes still draw every mod mob each tick and send it over the pipe as JSON: meshes once per look
-  and the parts' poses each tick (a format of its own, binary) would cut that too.
+- [ ] **N3b** Their runtimes still draw every mod mob each tick and send it over the pipe as JSON. Mesh-by-change on
+  their side is not enough (idle animations move the parts every tick). The way: each model's parts (boxes and their
+  pivots) once per look, then each tick only each part's rotation and offset, applied in Horizon. A format of its
+  own on both sides and in the players' games: the largest remaining one, for when 1.20.1/1.21.1 mobs show up in
+  the spike reports (`tick_java120_mobs`).
 - [x] **N4** Far mobs drawn every few ticks (it was so already: `Render120`).
 
 ### Phase 3: memory and start-up
 - [x] **O5** A class-data archive per runtime (`-XX:+AutoCreateSharedArchive`), keyed by its class path.
-- [ ] **O6** Fewer JIT compiler threads per runtime: left as it is (fewer compilers make every runtime slow to warm up; to try by measuring).
+- [-] **O6** Fewer JIT compiler threads per runtime: left as it is (fewer compilers make every runtime slow to warm up; to try by measuring).
 
 ### Phase 4: structural (needs measuring first)
-- [ ] **O7** The 1.7.10 turn off the game thread: the game hands it a snapshot, applies its answer next tick. With
+- [-] **O7** The 1.7.10 turn off the game thread: the game hands it a snapshot, applies its answer next tick. With
   phase 1, little of the turn waits on the runtime any more; worth it only if the slow-turn log still shows "their
   tick" or the mobs' calls. Not to be done blind: it moves every part of the turn.
-- [ ] **O8** Terrain (chunk generation in their dimensions) on its own connection, so the turn never skips. Needs the
+- [-] **O8** Terrain (chunk generation in their dimensions) on its own connection, so the turn never skips. Not needed
+  now: a chunk's ask is short (C1), and the turn goes before the terrain's asks (`TURN_WANTS`). Needs the
   child to take a second connection (the launcher's protocol): to do with a build at hand. Meanwhile a chunk's
   call waits less (phase 1), so it holds the connection for less.
 - [x] **O9** A runtime starts only when its mods are there (it already did). Heaps stay capped at 3 GB: a smaller
