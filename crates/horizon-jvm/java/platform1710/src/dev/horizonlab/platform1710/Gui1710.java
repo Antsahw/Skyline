@@ -525,6 +525,11 @@ final class Gui1710 {
     }
 
     /** Joins the client to the integrated server over its local endpoint; the server-side player is `viewer`. */
+    /** Whether the screens' client is in their world (`join` done), asked without waiting for a join under way. */
+    static String joined() {
+        return viewer != null ? "joined" : "";
+    }
+
     static synchronized String join() throws Exception {
         register();
         if (viewer != null) return "joined";

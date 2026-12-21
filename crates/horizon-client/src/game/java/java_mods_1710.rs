@@ -696,7 +696,6 @@ impl super::Game<'_> {
         };
         TURN_WANTS.store(false, std::sync::atomic::Ordering::SeqCst);
         spans.mark("waiting for the runtime");
-        let calls_before = runtime.child.peer.stats.calls_out;
         // Its process ended (a crash, killed): let go of it and of what was its (its mobs' stand-ins), and start another,
         // which opens this world's save again. A few times a session, not in a loop.
         if guard.as_mut().is_some_and(|r| !r.child.running()) {
@@ -724,6 +723,7 @@ impl super::Game<'_> {
         let Some(runtime) = guard.as_mut() else {
             return;
         };
+        let calls_before = runtime.child.peer.stats.calls_out;
         // Each Horizon world is a world of its own to the mods: the runtime plays a save of its own for it.
         if !self.java1710_open_world(runtime) {
             return;
@@ -4744,16 +4744,23 @@ impl super::Game<'_> {
             if self.java1710_dimension() == i32::MIN {
                 return;
             }
-            match runtime.call("join") {
-                Ok(r) if r.starts_with("joined") => {
-                    JOINED.store(true, std::sync::atomic::Ordering::Relaxed);
-                    self.java1710_gui_size(runtime);
+            // Joining takes seconds (their client logs in to their server): made on a thread of the runtime's own
+            // (`async`), and looked for now and then, never waited for by the game's tick.
+            static ASKED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
+            let asked = ASKED.load(std::sync::atomic::Ordering::Relaxed);
+            let now = self.world.game_time;
+            if asked == i64::MIN || now - asked > 600 {
+                ASKED.store(now, std::sync::atomic::Ordering::Relaxed);
+                if let Err(e) = runtime.call_with("async", &[horizon_jvm_remote::wire::Value::Str("join".into())]) {
+                    note(&format!("the client of the mods could not join their world for the HUD: {e}"));
                 }
-                other => {
-                    note(&format!("the client of the mods could not join their world for the HUD: {other:?}"));
-                    return;
-                }
+                return;
             }
+            if now % 10 != 0 || !runtime.call("joined").is_ok_and(|r| r.starts_with("joined")) {
+                return;
+            }
+            JOINED.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.java1710_gui_size(runtime);
         }
         let Ok(frame) = runtime.call_with("hudLatest", &[]) else {
             return;

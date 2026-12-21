@@ -70,6 +70,10 @@ otherwise.
 - [x] **M3** A mob's look never waited for: "?" until their tick's end has made it; its model waits for it.
 - [x] **M4** The other players' ghosts sent by `async` (a call made on a thread of the runtime's own).
 
+- [x] **M5** Their client joining their world for the HUD (seconds: the 2–10 s "hud, keys" turns) made by `async`,
+  looked for every 10 ticks (`joined`), never waited for.
+- [ ] **M6** Opening their save for a world (`openWorld`, the 2 s "world, screens" turn at the start): once a world.
+
 ### Phase 2c: chunk generation in their dimensions (Middle-earth)
 - [x] **C1** A chunk asked for and asked again (`chunkAsk`), the runtime's connection held for each ask only: the
   game's turn no longer skips (mobs freeze) while their server makes a run of chunks.

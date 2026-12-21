@@ -169,6 +169,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.spawnPoint(i(args, 0))};
             case "gui":
                 return new Object[] {Gui1710.open(String.valueOf(args[0]))};
+            case "joined":
+                return new Object[] {Gui1710.joined()};
             case "join":
                 World1710.init();
                 return new Object[] {Gui1710.join()};
