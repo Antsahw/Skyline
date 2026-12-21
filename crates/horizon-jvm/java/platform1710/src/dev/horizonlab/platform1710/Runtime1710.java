@@ -26,11 +26,11 @@ final class Runtime1710 implements RemoteRuntime {
         return t;
     });
 
-    @Override
     /** Polls Horizon makes every few ticks, answered "busy" while their server thread is in a long tick (World1710.MAY_SKIP). */
     private static final java.util.Set<String> SKIPPABLE = java.util.Set.of(
             "grounds", "spawnable", "contents", "changes", "tiles", "chat", "drops", "hanging");
 
+    @Override
     public Object[] call(Peer peer, String method, Object[] args) throws Exception {
         if (!SKIPPABLE.contains(method)) return call0(peer, method, args);
         Boolean before = World1710.MAY_SKIP.get();
