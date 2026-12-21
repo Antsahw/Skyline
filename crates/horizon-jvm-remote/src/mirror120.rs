@@ -1655,6 +1655,33 @@ impl Runtime120 {
         }
     }
 
+    /// [`Self::render_entities`], binary (`Render120.renderBinary`, little endian): per entity
+    /// its id (i32) and its meshes' length (i32), then the meshes: count (u16), and each its
+    /// texture (u16 length, UTF-8), overlay (i32), vertex count (i32), and per vertex x y z u v
+    /// nx ny nz (f32) and ARGB (u32).
+    pub fn render_entities_bin(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+    ) -> Result<Vec<u8>, String> {
+        let mut handler = InWorld {
+            world,
+            set: Vec::new(),
+            block_entities: Vec::new(),
+            spawned: Vec::new(),
+            log: self.log.clone(),
+        };
+        let args = [Value::Str(dimension.to_owned())];
+        match self
+            .call_values("renderEntitiesBin", &args, &mut handler)?
+            .into_iter()
+            .next()
+        {
+            Some(Value::Bytes(bytes)) => Ok(bytes),
+            other => Err(format!("renderEntitiesBin: answer 0 is {other:?}")),
+        }
+    }
+
     /// What the mods' block entities at `positions` (x, y, z each) look like, as their own
     /// block entity renderers draw them (`Render120.renderBlockEntities`): JSON
     /// `{"x,y,z": [{"tex", "o", "v"}...]}`, vertices as [`Self::render_entities`]' but relative

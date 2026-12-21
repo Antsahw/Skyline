@@ -16,7 +16,7 @@ use horizon_protocol::packets::play::Interact;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Server to game, each tick there are mobs: `{"e": [{"id", "kind", "p", "r", "s", "h", "m"}]}`:
 /// position, rotations (yaw, pitch, head, body), box (width, height), health and meshes
@@ -32,11 +32,90 @@ static LAST_COUNTS: [Mutex<usize>; 2] = [Mutex::new(0), Mutex::new(0)];
 
 /// Each runtime's mobs' last looks (`renderEntities`' meshes), by id: a far one is drawn only
 /// every few ticks.
-static LOOKS: [Mutex<Option<HashMap<i32, Box<serde_json::value::RawValue>>>>; 2] =
+static LOOKS: [Mutex<Option<HashMap<i32, Arc<[u8]>>>>; 2] =
     [Mutex::new(None), Mutex::new(None)];
 
 /// Each runtime's mobs as last sent to the players' games.
-static LAST_ENTRIES: [Mutex<Vec<String>>; 2] = [Mutex::new(Vec::new()), Mutex::new(Vec::new())];
+static LAST_ENTRIES: [Mutex<Vec<MobEntry>>; 2] = [Mutex::new(Vec::new()), Mutex::new(Vec::new())];
+
+/// One mob for the players' games: its head as JSON and its meshes as the runtime drew them.
+#[derive(Clone)]
+pub(in crate::game) struct MobEntry {
+    pub(in crate::game) id: i32,
+    /// `{"id", "kind", "p", "r", "s", "h"` without its closing brace.
+    pub(in crate::game) head: String,
+    /// Its meshes, binary (`Capture.bin`: [`decode_meshes`]); None when it has no look yet.
+    pub(in crate::game) meshes: Option<Arc<[u8]>>,
+}
+
+impl MobEntry {
+    /// An entry from its head's fields.
+    pub(in crate::game) fn new(id: i32, head: &serde_json::Value, meshes: Option<Arc<[u8]>>) -> Self {
+        let mut head = head.to_string();
+        head.pop();
+        Self { id, head, meshes }
+    }
+}
+
+/// `renderEntitiesBin`'s answer (per entity: id i32, length i32, its meshes): each entity's
+/// meshes, still binary, by id.
+pub(in crate::game) fn split_looks(bytes: &[u8]) -> HashMap<i32, Arc<[u8]>> {
+    let mut out = HashMap::new();
+    let mut at = 0;
+    while at + 8 <= bytes.len() {
+        let id = i32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+        let len = u32::from_le_bytes([bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]]) as usize;
+        at += 8;
+        let Some(meshes) = bytes.get(at..at + len) else {
+            break;
+        };
+        out.insert(id, Arc::from(meshes));
+        at += len;
+    }
+    out
+}
+
+/// One mob's meshes as `Capture.bin` writes them (little endian): count (u16), and each its
+/// texture (u16 length, UTF-8), overlay (i32), vertex count (i32), and per vertex x y z u v nx
+/// ny nz (f32) and ARGB (u32). None when cut short.
+fn decode_meshes(mut b: &[u8]) -> Option<Vec<Mesh>> {
+    fn take<'a>(b: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        if b.len() < n {
+            return None;
+        }
+        let (head, rest) = b.split_at(n);
+        *b = rest;
+        Some(head)
+    }
+    fn u16_(b: &mut &[u8]) -> Option<u16> {
+        take(b, 2).map(|h| u16::from_le_bytes([h[0], h[1]]))
+    }
+    fn u32_(b: &mut &[u8]) -> Option<u32> {
+        take(b, 4).map(|h| u32::from_le_bytes([h[0], h[1], h[2], h[3]]))
+    }
+    let count = u16_(&mut b)?;
+    let mut meshes = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        let len = u16_(&mut b)? as usize;
+        let tex = std::str::from_utf8(take(&mut b, len)?).ok()?;
+        let overlay = u32_(&mut b)?;
+        let vertices = u32_(&mut b)? as usize;
+        let raw = take(&mut b, vertices.checked_mul(36)?)?;
+        meshes.push(Mesh {
+            sprite: sprite_key(tex),
+            overlay,
+            vertices: raw
+                .chunks_exact(36)
+                .map(|v| {
+                    let word = |i: usize| u32::from_le_bytes([v[i * 4], v[i * 4 + 1], v[i * 4 + 2], v[i * 4 + 3]]);
+                    // The colour as the JSON path has it (a whole number in an f32).
+                    std::array::from_fn(|i| if i == 8 { word(8) as f32 } else { f32::from_bits(word(i)) })
+                })
+                .collect(),
+        });
+    }
+    Some(meshes)
+}
 
 /// The calls' runtime's count in [`LAST_COUNTS`].
 fn last_count() -> &'static Mutex<usize> {
@@ -183,6 +262,9 @@ struct MobIn {
     h: Option<f64>,
     #[serde(default)]
     m: Option<Vec<MeshIn>>,
+    /// Where its meshes are in the binary after the JSON (offset, length): [`decode_meshes`].
+    #[serde(default)]
+    mb: Option<[usize; 2]>,
     /// Its meshes are the ones it had (not sent again).
     #[serde(default)]
     k: u8,
@@ -209,7 +291,12 @@ fn read_mobs() {
                 waiting = ready.wait(waiting).unwrap_or_else(|e| e.into_inner());
             }
         };
-        let Ok(read) = serde_json::from_slice::<MobsIn>(&data) else {
+        // The JSON, then (after a 0) the meshes, binary.
+        let (json, blob) = match data.iter().position(|&b| b == 0) {
+            Some(at) => (&data[..at], &data[at + 1..]),
+            None => (&data[..], &[][..]),
+        };
+        let Ok(read) = serde_json::from_slice::<MobsIn>(json) else {
             continue;
         };
         // The meshes a mob keeps (`"k":1`): those it has now.
@@ -226,7 +313,11 @@ fn read_mobs() {
             .into_iter()
             .map(|e| {
                 let kept = (e.k == 1).then(|| had.get(&(e.id as i32)).cloned()).flatten();
-                let meshes = kept.unwrap_or_else(|| {
+                let binary = || {
+                    let [at, len] = e.mb?;
+                    decode_meshes(blob.get(at..at.checked_add(len)?)?)
+                };
+                let meshes = kept.or_else(binary).unwrap_or_else(|| {
                     e.m.unwrap_or_default()
                         .into_iter()
                         .map(|m| Mesh {
@@ -396,31 +487,34 @@ impl Game<'_> {
         // Written straight into the message (the entries are kept for the next tick: copied out of them and joined
         // after, the megabytes were copied twice a tick).
         let mut body = String::new();
+        // The meshes, binary, after the JSON and a 0 (each entry's "mb" says where its are).
+        let mut blob: Vec<u8> = Vec::new();
         // A mob whose meshes are the ones sent last (standing still, a far one between its draws) is sent without them,
         // `"k":1`: the players' games keep what they have (`read_mobs`).
         let mut sent = SENT_MESHES.lock().unwrap_or_else(|e| e.into_inner());
         let mut still: HashSet<i64> = HashSet::new();
-        let mut push = |body: &mut String, entry: &str| {
+        let mut push = |body: &mut String, blob: &mut Vec<u8>, entry: &MobEntry| {
+            use std::fmt::Write as _;
+            use std::hash::{Hash, Hasher};
             if !body.is_empty() {
                 body.push(',');
             }
-            let id = entry
-                .strip_prefix("{\"id\":")
-                .and_then(|r| r.split(|c: char| !c.is_ascii_digit() && c != '-').next())
-                .and_then(|n| n.parse::<i64>().ok());
-            if let (Some(id), Some(at)) = (id, entry.rfind(",\"m\":")) {
-                use std::hash::{Hash, Hasher};
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                entry[at..].hash(&mut h);
-                let h = h.finish();
-                still.insert(id);
-                if sent.insert(id, h) == Some(h) {
-                    body.push_str(&entry[..at]);
-                    body.push_str(",\"k\":1}");
-                    return;
-                }
+            body.push_str(&entry.head);
+            let Some(meshes) = &entry.meshes else {
+                body.push_str(",\"m\":null}");
+                return;
+            };
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            meshes.hash(&mut h);
+            let h = h.finish();
+            let id = i64::from(entry.id);
+            still.insert(id);
+            if sent.insert(id, h) == Some(h) {
+                body.push_str(",\"k\":1}");
+                return;
             }
-            body.push_str(entry);
+            let _ = write!(body, ",\"mb\":[{},{}]}}", blob.len(), meshes.len());
+            blob.extend_from_slice(meshes);
         };
         let mut any = false;
         for loader in super::loaders() {
@@ -438,7 +532,7 @@ impl Game<'_> {
                 None => any |= !last.is_empty(),
             }
             for entry in last.iter() {
-                push(&mut body, entry);
+                push(&mut body, &mut blob, entry);
             }
         }
         #[cfg(feature = "java-mods-121")]
@@ -446,7 +540,7 @@ impl Game<'_> {
             let (theirs, had) = self.tick_java121_mob_entries();
             any |= had;
             for entry in &theirs {
-                push(&mut body, entry);
+                push(&mut body, &mut blob, entry);
             }
         }
         if !any {
@@ -455,7 +549,12 @@ impl Game<'_> {
         drop(push);
         sent.retain(|id, _| still.contains(id));
         drop(sent);
-        let data = format!("{{\"e\":[{body}]}}").into_bytes();
+        let mut data = format!("{{\"e\":[{body}]}}").into_bytes();
+        if !blob.is_empty() {
+            data.reserve(blob.len() + 1);
+            data.push(0);
+            data.extend_from_slice(&blob);
+        }
         let Some(host) = self.lan.as_mut() else {
             return;
         };
@@ -480,7 +579,7 @@ impl Game<'_> {
 
     /// The calls' runtime's mobs ticked: their entries for the players' games, and whether
     /// there are or were any (else nothing need be sent). None when the tick was skipped.
-    fn tick_java120_mobs_of(&mut self) -> Option<(Vec<String>, bool)> {
+    fn tick_java120_mobs_of(&mut self) -> Option<(Vec<MobEntry>, bool)> {
         let dimension = self.dim.id().to_owned();
         let answer = {
             // A chunk worker placing a feature holds the runtime for a moment: wait for it
@@ -499,9 +598,9 @@ impl Game<'_> {
                 .tick_entities(&level, &dimension, &self.java120_players_here())
                 .and_then(|ticked| {
                     let looks = if ticked.entities.is_empty() {
-                        String::from("{}")
+                        Vec::new()
                     } else {
-                        runtime.render_entities(&level, &dimension)?
+                        runtime.render_entities_bin(&level, &dimension)?
                     };
                     Ok((ticked, looks))
                 })
@@ -544,32 +643,24 @@ impl Game<'_> {
         if ticked.entities.is_empty() && was == 0 {
             return Some((Vec::new(), false));
         }
-        // Each mob's meshes kept as the runtime wrote them: only scanned for where each ends.
-        let looks: HashMap<String, Box<serde_json::value::RawValue>> =
-            serde_json::from_str(&looks).unwrap_or_default();
+        // Each mob's meshes kept as the runtime wrote them: only split by entity.
+        let looks = split_looks(&looks);
         // A far mob is drawn every few ticks (Render120): between, its last look.
         let mut guard = LOOKS[super::current().index()]
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let kept = guard.get_or_insert_with(HashMap::new);
-        for (id, look) in looks {
-            if let Ok(id) = id.parse::<i32>() {
-                kept.insert(id, look);
-            }
-        }
+        kept.extend(looks);
         let alive: HashSet<i32> = ticked.entities.iter().map(|e| e.id).collect();
         kept.retain(|id, _| alive.contains(id));
-        let entries: Vec<String> = ticked
+        let entries: Vec<MobEntry> = ticked
             .entities
             .iter()
             .map(|e| {
                 let head = serde_json::json!({
                     "id": e.id, "kind": e.kind, "p": e.pos, "r": e.rot, "s": e.size, "h": e.health,
-                })
-                .to_string();
-                let meshes = kept.get(&e.id).map_or("null", |m| m.get());
-                // `{...}` and the meshes: the head's closing brace makes way for "m".
-                format!("{},\"m\":{meshes}}}", &head[..head.len() - 1])
+                });
+                MobEntry::new(e.id, &head, kept.get(&e.id).cloned())
             })
             .collect();
         drop(guard);
@@ -1090,6 +1181,33 @@ mod tests {
         assert_eq!(meshes[0].v.len(), 9);
         assert_eq!(meshes[0].o, 655360);
         assert!(read.e[1].m.is_none() && read.e[1].h.is_none());
+    }
+
+    #[test]
+    fn binary_looks_read_as_render120_writes_them() {
+        let tex = b"alexsmobs:textures/entity/seal.png";
+        let mut meshes = Vec::new();
+        meshes.extend_from_slice(&1u16.to_le_bytes());
+        meshes.extend_from_slice(&(tex.len() as u16).to_le_bytes());
+        meshes.extend_from_slice(tex);
+        meshes.extend_from_slice(&655360u32.to_le_bytes());
+        meshes.extend_from_slice(&1u32.to_le_bytes());
+        for v in [0.0f32, 1.0, 2.0, 0.5, 0.25, 0.0, 1.0, 0.0] {
+            meshes.extend_from_slice(&v.to_le_bytes());
+        }
+        meshes.extend_from_slice(&0xFF00_0000u32.to_le_bytes());
+        let mut answer = Vec::new();
+        answer.extend_from_slice(&7i32.to_le_bytes());
+        answer.extend_from_slice(&(meshes.len() as u32).to_le_bytes());
+        answer.extend_from_slice(&meshes);
+        let looks = split_looks(&answer);
+        let read = decode_meshes(&looks[&7]).unwrap();
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].sprite, "alexsmobs:entity/seal");
+        assert_eq!(read[0].overlay, 655360);
+        assert_eq!(read[0].vertices[0][4], 0.25);
+        assert_eq!(read[0].vertices[0][8] as u32, 0xFF00_0000);
+        assert!(decode_meshes(&meshes[..meshes.len() - 1]).is_none());
     }
 
     fn mesh(sprite: &str, x: f32) -> Mesh {

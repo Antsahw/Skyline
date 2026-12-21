@@ -104,11 +104,12 @@ otherwise.
 - [x] **N2** The mobs' message written straight from the kept entries (megabytes a tick were copied twice).
 - [x] **N3** A mob's meshes sent to the players' games only when they changed (a hash of them; `"k":1` keeps the
   last), not every tick for every mob (megabytes a tick, parsed by each game).
-- [ ] **N3b** Their runtimes still draw every mod mob each tick and send it over the pipe as JSON. Mesh-by-change on
-  their side is not enough (idle animations move the parts every tick). The way: each model's parts (boxes and their
-  pivots) once per look, then each tick only each part's rotation and offset, applied in Horizon. A format of its
-  own on both sides and in the players' games: the largest remaining one, for when 1.20.1/1.21.1 mobs show up in
-  the spike reports (`tick_java120_mobs`).
+- [x] **N3b** The mob meshes are binary end to end: `renderEntitiesBin` (`Render120.renderBinary`,
+  `Render121.renderEntitiesBinary`: f32 vertices, no number formatting) instead of JSON; Horizon keeps each mob's
+  bytes untouched (`split_looks`), and the players' games get the JSON heads, a 0, then the changed meshes'
+  bytes (`"mb":[offset,length]`, read by `decode_meshes`). Old JSON (`"m"`) is still read. Still open, if mobs
+  stay in the spike reports: parts once and only their rotations per tick (the renderers would have to be
+  posed generically, which GeckoLib and custom renderers make hard).
 - [x] **N4** Far mobs drawn every few ticks (it was so already: `Render120`).
 
 ### Phase 3: memory and start-up

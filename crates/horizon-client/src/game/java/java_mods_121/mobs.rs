@@ -3,6 +3,7 @@
 //! asks where they are and how their renderers draw them, and the entries join the 1.20.1 mobs'
 //! message ([`super::super::java_mods_120::mobs`]), which the window already draws.
 
+use super::super::java_mods_120::mobs::{MobEntry, split_looks};
 use super::{Level121, RUNTIME, tick_failed_once};
 use crate::game::Game;
 use std::sync::Mutex;
@@ -29,7 +30,7 @@ fn kept_at(root: &std::path::Path, dimension: &str) -> std::path::PathBuf {
     horizon_client::save::dimension_dir(root, dimension).join("data/skyline/entities121.json")
 }
 /// What was last sent, for a tick that is skipped.
-static LAST_ENTRIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static LAST_ENTRIES: Mutex<Vec<MobEntry>> = Mutex::new(Vec::new());
 
 /// A runtime is up: its mods' entity types, for Horizon's commands (beside the 1.20.1 mods').
 pub(super) fn know_types(runtime: &mut horizon_jvm_remote::boot121::Runtime121) {
@@ -54,7 +55,7 @@ impl Game<'_> {
     /// The server half, each tick: the 1.21.1 mods' mobs tick, and their entries for the players'
     /// games (the 1.20.1 mobs' JSON, ids from the runtime's own range) come back, with whether
     /// there are or were any.
-    pub(in crate::game) fn tick_java121_mob_entries(&mut self) -> (Vec<String>, bool) {
+    pub(in crate::game) fn tick_java121_mob_entries(&mut self) -> (Vec<MobEntry>, bool) {
         let mut last = LAST_ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
         let idle = *LAST_COUNT.lock().unwrap_or_else(|e| e.into_inner()) == 0;
         if idle && !self.ticks.is_multiple_of(IDLE_EVERY) {
@@ -75,9 +76,9 @@ impl Game<'_> {
                 .tick_entities_in_world(&world, &dimension, &players)
                 .and_then(|(entities, out)| {
                     let looks = if entities.is_empty() {
-                        String::from("{}")
+                        Vec::new()
                     } else {
-                        runtime.render_entities_in_world(&world, &dimension)?
+                        runtime.render_entities_bin_in_world(&world, &dimension)?
                     };
                     Ok((entities, out, looks))
                 })
@@ -100,17 +101,14 @@ impl Game<'_> {
             last.clear();
             return (Vec::new(), false);
         }
-        let looks: std::collections::HashMap<String, Box<serde_json::value::RawValue>> =
-            serde_json::from_str(&looks).unwrap_or_default();
+        let looks = split_looks(&looks);
         *last = entities
             .iter()
             .map(|e| {
                 let head = serde_json::json!({
                     "id": e.id, "kind": e.kind, "p": e.pos, "r": e.rot, "s": e.size, "h": e.health,
-                })
-                .to_string();
-                let meshes = looks.get(&e.id.to_string()).map_or("null", |m| m.get());
-                format!("{},\"m\":{meshes}}}", &head[..head.len() - 1])
+                });
+                MobEntry::new(e.id, &head, looks.get(&e.id).cloned())
             })
             .collect();
         (last.clone(), true)

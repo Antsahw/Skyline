@@ -120,6 +120,7 @@ public final class Boot121 implements RemoteRuntime {
             case "spawnEntity":
             case "tickEntities":
             case "renderEntities":
+            case "renderEntitiesBin":
             case "hud":
             case "modFluidBlocks":
             case "fluidChanged":

@@ -292,9 +292,32 @@ final class Render121 {
      * the normal, ARGB), "o" its packed overlay.
      */
     static String renderEntities(Level level) {
-        setUp();
         StringBuilder out = new StringBuilder(4096).append('{');
-        boolean first = true;
+        boolean[] first = {true};
+        drawEntities(level, (capture, id) -> {
+            if (!first[0]) out.append(',');
+            first[0] = false;
+            out.append('"').append(id).append("\":");
+            capture.meshes(out);
+        });
+        return out.append('}').toString();
+    }
+
+    /** As {@link #renderEntities}, binary: the format of Render120.renderBinary. */
+    static byte[] renderEntitiesBinary(Level level) {
+        Bin out = new Bin();
+        drawEntities(level, (capture, id) -> {
+            out.i32(id);
+            int at = out.reserve();
+            capture.bin(out);
+            out.patch(at);
+        });
+        return out.bytes();
+    }
+
+    /** Each mod entity of a level drawn into a Capture, with its id. */
+    private static void drawEntities(Level level, java.util.function.ObjIntConsumer<Capture> sink) {
+        setUp();
         for (var entity : Entities121.of(level).getAll()) {
             if (entity.isRemoved() || BROKEN.contains(entity.getType())) continue;
             @SuppressWarnings("unchecked")
@@ -315,12 +338,8 @@ final class Render121 {
                     }
                 }
             }
-            if (!first) out.append(',');
-            first = false;
-            out.append('"').append(entity.getId()).append("\":");
-            capture.meshes(out);
+            sink.accept(capture, entity.getId());
         }
-        return out.append('}').toString();
     }
 
     /** A number as JSON, to four decimals. */
@@ -361,7 +380,30 @@ final class Render121 {
             return com.google.gson.JsonParser.parseString(out.toString()).getAsJsonArray();
         }
 
+        /** Its meshes, binary (Render120.renderBinary's format). */
+        void bin(Bin out) {
+            Map<String, Mesh> split = split();
+            int count = 0;
+            for (Mesh mesh : split.values()) if (mesh.size != 0) count++;
+            out.u16(count);
+            for (var e : split.entrySet()) {
+                Mesh mesh = e.getValue();
+                if (mesh.size == 0) continue;
+                out.str(e.getKey());
+                out.i32(mesh.overlay);
+                out.i32(mesh.size / 9);
+                for (int i = 0; i < mesh.size; i++) {
+                    if (i % 9 == 8) out.i32((int) (long) mesh.v[i]);
+                    else out.f32((float) mesh.v[i]);
+                }
+            }
+        }
+
         void meshes(StringBuilder out) {
+            meshes(out, split());
+        }
+
+        private Map<String, Mesh> split() {
             // Quads written on an atlas (a block drawn in a renderer) go each to its own sprite's
             // mesh: the stand-in sprites are slots of U (Sprites121), so a quad's U says which.
             Map<String, Mesh> split = new LinkedHashMap<>();
@@ -405,6 +447,10 @@ final class Render121 {
                     for (int i = 0; i < 36; i++) mesh.add(i % 9 == 3 ? from.v[q + i] - slot : from.v[q + i]);
                 }
             }
+            return split;
+        }
+
+        private static void meshes(StringBuilder out, Map<String, Mesh> split) {
             out.append('[');
             boolean first = true;
             for (var e : split.entrySet()) {
@@ -423,6 +469,37 @@ final class Render121 {
             }
             out.append(']');
         }
+    }
+
+    /** A growing little-endian byte buffer ({@link #renderEntitiesBinary}). */
+    static final class Bin {
+        private java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocate(1 << 16).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+
+        private void room(int n) {
+            if (buf.remaining() >= n) return;
+            var bigger = java.nio.ByteBuffer.allocate(Math.max(buf.capacity() * 2, buf.position() + n))
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            buf.flip();
+            bigger.put(buf);
+            buf = bigger;
+        }
+
+        void i32(int v) { room(4); buf.putInt(v); }
+        void f32(float v) { room(4); buf.putFloat(v); }
+        void u16(int v) { room(2); buf.putShort((short) v); }
+
+        void str(String s) {
+            byte[] b = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            u16(b.length);
+            room(b.length);
+            buf.put(b);
+        }
+
+        int reserve() { i32(0); return buf.position(); }
+
+        void patch(int at) { buf.putInt(at - 4, buf.position() - at); }
+
+        byte[] bytes() { return java.util.Arrays.copyOf(buf.array(), buf.position()); }
     }
 
     /** One texture's vertices, as written: a vertex ends when the next begins. */

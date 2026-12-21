@@ -431,6 +431,16 @@ public final class Mirror121 {
         }
     }
 
+    /** As {@link #renderEntities}, binary (Render121.renderEntitiesBinary): a tenth of the size. */
+    public static Object[] renderEntitiesBin(String dimension) {
+        begin0();
+        try {
+            return new Object[] {Render121.renderEntitiesBinary(level(dimension))};
+        } finally {
+            finish();
+        }
+    }
+
     /** A tick of the mods' entities in `dimension` and where they are after (Entities121.snapshot). */
     public static Object[] tickEntities(String dimension, String[] uuids, String[] names, double[] at) {
         begin0();

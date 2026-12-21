@@ -731,7 +731,7 @@ impl Runtime121 {
 /// The commands that act on one thing, in the runtime that owns it.
 const OWNED: &[&str] = &[
     "useBlock", "breakBlock", "beforeBreak", "afterBreak", "explodeBlock", "spawnEntity", "summon",
-    "entityAction", "renderBlock", "renderEntities", "receivePacket", "clientPacket", "entityAt",
+    "entityAction", "renderBlock", "renderEntities", "renderEntitiesBin", "receivePacket", "clientPacket", "entityAt",
     "setSlot", "hopperInsert", "hopperExtract", "placeFeature", "placementChunk", "structureStart",
     "structurePlace", "spawnNatural", "spawnGenerated", "dropItem", "blockAt", "place", "command",
     "removed", "useItem",

@@ -1297,6 +1297,19 @@ impl Runtime121 {
         }
     }
 
+    /// [`Self::render_entities_in_world`], binary (`Mirror120::render_entities_bin`'s format).
+    pub fn render_entities_bin_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+    ) -> Result<Vec<u8>, String> {
+        let (values, _) = self.in_world(world, "renderEntitiesBin", &[Value::Str(dimension.into())])?;
+        match values.into_iter().next() {
+            Some(Value::Bytes(bytes)) => Ok(bytes),
+            other => Err(format!("renderEntitiesBin: answer 0 is {other:?}")),
+        }
+    }
+
     /// A payload Horizon's server half sent the player, for the receiver the mods' client half
     /// registered (`ClientPlayNetworking`). Whether one took it.
     pub fn client_packet(

@@ -233,13 +233,42 @@ final class Render120 {
      * the normal, ARGB), "o" its packed overlay (the hurt flash).
      */
     static String render(Level level) {
+        StringBuilder out = new StringBuilder(4096).append('{');
+        boolean[] first = {true};
+        draw(level, (capture, id) -> {
+            if (!first[0]) out.append(',');
+            first[0] = false;
+            out.append('"').append(id).append("\":");
+            capture.meshes(out);
+        });
+        return out.append('}').toString();
+    }
+
+    /**
+     * What a level's mod entities look like this tick, as {@link #render} but binary (little
+     * endian, read by Horizon's mobs.rs): per entity its id (i32) and its meshes' length in
+     * bytes (i32), then the meshes: their count (u16), and each its texture (u16 length, UTF-8),
+     * its overlay (i32), its vertex count (i32) and per vertex x y z u v nx ny nz (f32) and ARGB
+     * (u32). A tenth of the JSON's size, and nothing to format or parse.
+     */
+    static byte[] renderBinary(Level level) {
+        Bin out = new Bin();
+        draw(level, (capture, id) -> {
+            out.i32(id);
+            int at = out.reserve();
+            capture.bin(out);
+            out.patch(at);
+        });
+        return out.bytes();
+    }
+
+    /** Each mod entity of a level a player could see, drawn into a Capture, with its id. */
+    private static void draw(Level level, java.util.function.ObjIntConsumer<Capture> sink) {
         setUp();
         // Only those a player could see: vanilla's Entity.shouldRenderAtSqrDistance (64 times
         // the box's mean edge), from the mirror's players here. Horizon draws no farther, and
         // every mob of a level, drawn each tick, was most of the game's time.
         var players = level.players();
-        StringBuilder out = new StringBuilder(4096).append('{');
-        boolean first = true;
         frame++;
         for (Entity entity : Entities120.of(level).getAll()) {
             if (entity.isRemoved()) continue;
@@ -267,12 +296,8 @@ final class Render120 {
                     for (StackTraceElement at : e.getStackTrace()) Mirror120.log("    at " + at);
                 }
             }
-            if (!first) out.append(',');
-            first = false;
-            out.append('"').append(entity.getId()).append("\":");
-            capture.meshes(out);
+            sink.accept(capture, entity.getId());
         }
-        return out.append('}').toString();
     }
 
     /** Draws counted (render), for the far entities' turns. */
@@ -341,7 +366,31 @@ final class Render120 {
             return com.google.gson.JsonParser.parseString(out.toString()).getAsJsonArray();
         }
 
+        /** Its meshes, binary ({@link Render120#renderBinary}). */
+        void bin(Bin out) {
+            Map<String, Mesh> split = split();
+            int count = 0;
+            for (Mesh mesh : split.values()) if (mesh.size != 0) count++;
+            out.u16(count);
+            for (var e : split.entrySet()) {
+                Mesh mesh = e.getValue();
+                if (mesh.size == 0) continue;
+                out.str(e.getKey());
+                out.i32(mesh.overlay);
+                out.i32(mesh.size / 9);
+                for (int i = 0; i < mesh.size; i++) {
+                    if (i % 9 == 8) out.i32((int) (long) mesh.v[i]);
+                    else out.f32((float) mesh.v[i]);
+                }
+            }
+        }
+
         void meshes(StringBuilder out) {
+            Map<String, Mesh> split = split();
+            meshes(out, split);
+        }
+
+        private Map<String, Mesh> split() {
             // Quads written on an atlas (a block drawn on a mob) go each to its own sprite's
             // mesh: the stand-in sprites are slots of U (Sprites120), so a quad's U says which.
             Map<String, Mesh> split = new LinkedHashMap<>();
@@ -363,6 +412,10 @@ final class Render120 {
                     for (int i = 0; i < 36; i++) mesh.add(i % 9 == 3 ? from.v[q + i] - slot : from.v[q + i]);
                 }
             }
+            return split;
+        }
+
+        private static void meshes(StringBuilder out, Map<String, Mesh> split) {
             out.append('[');
             boolean first = true;
             for (var e : split.entrySet()) {
@@ -381,6 +434,39 @@ final class Render120 {
             }
             out.append(']');
         }
+    }
+
+    /** A growing little-endian byte buffer ({@link #renderBinary}). */
+    static final class Bin {
+        private java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocate(1 << 16).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+
+        private void room(int n) {
+            if (buf.remaining() >= n) return;
+            var bigger = java.nio.ByteBuffer.allocate(Math.max(buf.capacity() * 2, buf.position() + n))
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            buf.flip();
+            bigger.put(buf);
+            buf = bigger;
+        }
+
+        void i32(int v) { room(4); buf.putInt(v); }
+        void f32(float v) { room(4); buf.putFloat(v); }
+        void u16(int v) { room(2); buf.putShort((short) v); }
+
+        void str(String s) {
+            byte[] b = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            u16(b.length);
+            room(b.length);
+            buf.put(b);
+        }
+
+        /** Room for a length, filled by {@link #patch}. */
+        int reserve() { i32(0); return buf.position(); }
+
+        /** The bytes written since {@link #reserve}, into its room. */
+        void patch(int at) { buf.putInt(at - 4, buf.position() - at); }
+
+        byte[] bytes() { return java.util.Arrays.copyOf(buf.array(), buf.position()); }
     }
 
     /** One texture's vertices, as written. */

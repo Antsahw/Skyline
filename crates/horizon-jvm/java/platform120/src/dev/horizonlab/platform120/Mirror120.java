@@ -2068,6 +2068,16 @@ public final class Mirror120 {
         }
     }
 
+    /** As {@link #renderEntities}, binary (Render120.renderBinary): a tenth of the size. */
+    public static Object[] renderEntitiesBin(String dimension) {
+        begin();
+        try {
+            return new Object[] {Render120.renderBinary(level(dimension))};
+        } finally {
+            finish();
+        }
+    }
+
     /** The mods' placed features, which Horizon's generator asks this side to place. */
     public static Object[] modFeatures() {
         setUp();
