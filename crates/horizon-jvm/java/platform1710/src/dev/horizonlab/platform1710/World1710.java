@@ -514,6 +514,8 @@ final class World1710 {
         pendingDamage = 0;
         itemSpec = null;
         for (FutureTask<Object> task; (task = QUEUE.poll()) != null; ) task.cancel(false);
+        for (FutureTask<Object> task; (task = CHUNK_WORK.poll()) != null; ) task.cancel(false);
+        CHUNKS_ASKED.clear();
         synchronized (DIRTY) { DIRTY.clear(); }
         synchronized (READY) { READY.setLength(0); }
         synchronized (TAKEN) { TAKEN.clear(); }
@@ -713,7 +715,20 @@ final class World1710 {
     static void pump(long ms) {
         long until = System.nanoTime() + ms * 1_000_000L;
         for (long left = until - System.nanoTime(); left > 0; left = until - System.nanoTime()) {
-            FutureTask<Object> task;
+            FutureTask<Object> task = QUEUE.poll();
+            if (task != null) {
+                task.run();
+                continue;
+            }
+            // Nothing asked: a chunk of theirs made in the time left (only when there is a fair part of it: a chunk can
+            // take tens of milliseconds, and their next tick waits for it), or one at least every half second.
+            FutureTask<Object> chunk = null;
+            if (left > 15_000_000L || System.nanoTime() - lastChunkRun > 500_000_000L) chunk = CHUNK_WORK.poll();
+            if (chunk != null) {
+                chunk.run();
+                lastChunkRun = System.nanoTime();
+                continue;
+            }
             try {
                 task = QUEUE.poll(left, TimeUnit.NANOSECONDS);
             } catch (InterruptedException e) {
@@ -726,6 +741,18 @@ final class World1710 {
     /** Runs `job` on the server thread, not waited for. */
     static void later(Callable<Object> job) {
         QUEUE.add(new FutureTask<>(job));
+    }
+
+    /**
+     * Their chunks being made (`chunkAsk`), apart from what Horizon asks of the server thread: made only in its time
+     * between ticks, after every request (a run of chunks in the requests' queue held up every request behind it, a
+     * save among them, for seconds).
+     */
+    private static final java.util.concurrent.LinkedBlockingQueue<FutureTask<Object>> CHUNK_WORK = new java.util.concurrent.LinkedBlockingQueue<>();
+    private static volatile long lastChunkRun;
+
+    private static void laterChunk(Callable<Object> job) {
+        CHUNK_WORK.add(new FutureTask<>(job));
     }
 
     private static String key(int x, int y, int z) {
@@ -3479,7 +3506,7 @@ final class World1710 {
             return ready;
         }
         if (!CHUNKS_ASKED.add(key)) return "?";
-        later(() -> {
+        laterChunk(() -> {
             try {
                 Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
                 Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
@@ -3502,9 +3529,9 @@ final class World1710 {
             for (int[] d : ring) {
                 if (d[0] == 0 && d[1] == 0) continue;
                 String k = dim + ":" + (cx + d[0]) + "," + (cz + d[1]);
-                if (PREFETCHED.size() > 400 || PREFETCHED.containsKey(k) || SENT_CHUNKS.contains(k) || !CHUNKS_ASKED.add(k)) continue;
+                if (PREFETCHED.size() > 400 || CHUNK_WORK.size() > 24 || PREFETCHED.containsKey(k) || SENT_CHUNKS.contains(k) || !CHUNKS_ASKED.add(k)) continue;
                 int nx = cx + d[0], nz = cz + d[1];
-                later(() -> {
+                laterChunk(() -> {
                     try {
                         Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
                         Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);

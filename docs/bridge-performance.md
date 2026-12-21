@@ -84,8 +84,9 @@ otherwise.
 ### Phase 2c: chunk generation in their dimensions (Middle-earth)
 - [x] **C1** A chunk asked for and asked again (`chunkAsk`), the runtime's connection held for each ask only: the
   game's turn no longer skips (mobs freeze) while their server makes a run of chunks.
-- [x] **C2** Made a chunk at a time between their ticks (each chunk and each neighbour a task of its own), not 120 ms
-  of chunks in one go on their server thread (their tick held up).
+- [x] **C2** Made a chunk at a time between their ticks, in a queue of their own (`CHUNK_WORK`): after every request,
+  only when 15 ms or more are left before their next tick (or one every half second), at most 24 waiting. (First made
+  in the requests' queue: a run of chunks held every request behind it for seconds, a save among them.)
 - [x] **C3** The mapping's names copied once for all chunks, not for each chunk (thousands of names a chunk).
 - [x] **C4** Chunks made ahead away from the player (two beyond, with the four around each). Several chunks in one
   ask is not needed: each ask is short now.
