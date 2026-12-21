@@ -4194,7 +4194,8 @@ impl ModChunkGenerator for Dimension1710 {
                             log::warn!("1.7.10 mods: chunk {} {} of dimension {} was not made in a minute", pos.x, pos.z, self.dimension);
                             return;
                         }
-                        std::thread::sleep(Duration::from_millis(3));
+                        // (Not sooner: several workers ask, and each ask takes the connection from the game's turn.)
+                        std::thread::sleep(Duration::from_millis(10));
                     }
                     Some(other) => break other,
                     None => {
