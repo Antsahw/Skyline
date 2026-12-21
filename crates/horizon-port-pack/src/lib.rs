@@ -20,6 +20,7 @@ pub mod jar;
 pub mod legacy120;
 pub(crate) mod legacy_structure_mods;
 mod lithostitched;
+pub mod machine;
 pub mod modrinth;
 pub mod net;
 pub mod oracle;

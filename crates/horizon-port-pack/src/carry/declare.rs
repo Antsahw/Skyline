@@ -51,6 +51,10 @@ pub(super) fn namespace(
             },
         };
         let mut v = json!({"template": choice.template, "properties": choice.properties});
+        if !choice.state_properties.is_empty() {
+            v["state_properties"] = json!(choice.state_properties);
+            v["default_state"] = json!(choice.default_state);
+        }
         if let Some(states) = own {
             let key = if states.is_array() {
                 "states"

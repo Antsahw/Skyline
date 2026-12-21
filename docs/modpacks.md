@@ -133,7 +133,7 @@ derivative work. These rules are part of the pipeline, not advice to users:
    Minecraft's own files: nothing is redistributed.
 2. **The licence is recorded per mod** in the inventory (`license` from `mods.toml` or
    `fabric.mod.json`, plus Modrinth's SPDX id where one exists) and travels with the port into
-   its `horizon-mod.toml` (`ported-from = { id, version, license, url }`).
+   its `horizon-mod.toml` (`ported_from = { id, version, license, url }`).
 3. **Publishing needs permission.** A port can go into a mod index, the launcher browser or a
    server's download list only if its licence allows redistributing derivatives (permissive,
    or copyleft with the port under the same licence and its source published) or the author
@@ -148,9 +148,9 @@ derivative work. These rules are part of the pipeline, not advice to users:
    the mod's observed behaviour (the oracle and the harness), its own data files and its
    public documentation. The repository holds the pipeline, the API, metadata (ids, names, versions, licences, counts)
    and test fixtures we write ourselves.
-5. **Contacting authors or publishing any port is Ludovic's call.** Agents ask first.
+5. **Contacting authors or publishing any port is the council's call.** Agents ask first.
 
-This is engineering policy, not legal advice. Before anything is published, Ludovic decides,
+This is engineering policy, not legal advice. Before anything is published, the council decides,
 with advice if needed.
 
 ## What packs need, and what runs today
@@ -228,7 +228,7 @@ shape. It selects a list of boxes by one template state property:
 ```
 
 Each box is `[min_x, min_y, min_z, max_x, max_y, max_z]` in block units.
-Each value of the template property needs an entry. Up to 16 boxes form a union;
+Each value of the template property needs an entry. Multiple boxes form a union;
 an empty list is an empty shape. Invalid bounds or values reject the content root.
 Without `shapes`, both shapes remain the template's. Other properties such as
 occlusion, light, and support still come from the template.
@@ -486,13 +486,14 @@ sources it adds to vanilla's atlases (`assets/minecraft/atlases/`) into `mods/<i
 keeps what a content mod may not hold (other namespaces, vanilla data) in `outside/`. Files of
 the mod's own content that the game's content loader would refuse whole also go to `outside/`,
 listed with the reason in the report's `unreadable`: paths vanilla does not read (upper case),
-and JSON that does not parse. Vanilla skips them one by one. A vanilla or convention tag
+and JSON that does not parse. Vanilla skips them one by one. So do the mod's own recipes that make or take an item the
+carry left out, and loot tables naming one (`recipes_unregistered`, `loot_tables_unregistered`): the game refuses them. A vanilla or convention tag
 with `"replace": true` is carried as it is: the game honours it as a data pack's, with a warning
 (docs/modding/src/how-to/content-mods.md); Towns and Towers' seven `minecraft:has_structure/*` biome tags are such.
 A byte-order mark is dropped. For ATM10's 42 mods that is 6 files in 4 mods, and the 42 load as
 carried. No class file is copied. It upgrades from 1.21.1 to 26.3: vanilla-type recipes (ingredients), loot tables
 (`conditions` lists become one `condition`, `functions` become `modifier`, kinds move to `type`,
-tool matches on silk touch or shears become `minecraft:tool/can_silk_touch` and
+`block_state_property` becomes `match_block`, tool matches on silk touch or shears become `minecraft:tool/can_silk_touch` and
 `minecraft:tool/can_shear`, and number providers written as a bare `{"min", "max"}` get
 `"type": "minecraft:uniform"`), and the `items/` definitions 1.21.4 introduced. 1.21.1 read such
 a bare range as uniform and 26.3 refuses it: 304 of ATM10's carried tables have them (rolls,
@@ -504,8 +505,14 @@ whose shapes, sounds, set type and wood type match best, with the mod's own hard
 resistance, light, tool need, friction, map colour and sounds as overrides. `--resources
 <prepared>` limits templates to blocks Horizon's tables have. `carry-report.json` lists, per
 block, what the template does not reproduce (other shapes, sounds no vanilla block has, a class
-of its own), and the blocks left out: those whose vanilla class has no vanilla block with the
-same states (Macaw's garage doors, multi-part gates). An item of a vanilla tool or armour class
+of its own), and the blocks left out. When no vanilla block of the class has the block's states,
+the one sharing the most of its properties is the template and the block declares the rest
+(`state_properties`, with its defaults in `default_state`): an ore with a `lit` flag, a pillar with a
+growth stage. Only a block with a property name or value the content format cannot spell (upper
+case, say) is left out for its states. A plain `HorizontalDirectionalBlock` takes glazed terracotta, since vanilla's
+class is abstract, with `push_reaction` set back to `PUSH_PULL`. An ore's template drops the experience the oracle exports for it
+(`xp_range`, a `DropExperienceBlock`'s `xpRange`): iron ore for none, diamond ore for 3–7; with facts exported before
+that, a template dropping none. An item of a vanilla tool or armour class
 (`SwordItem`, `PickaxeItem`, `ArmorItem`, ...) gets the iron item of that class and slot as its
 template, and the oracle's durability, attribute modifiers, tool rules, enchantability and repair
 items as a component patch over it, minus what the template already has (`--resources` gives the
@@ -521,6 +528,14 @@ include them with the fewest left over (models often ignore `powered` or `waterl
 block's name breaking ties (`_pane`, `_gate`, `_trapdoor`). Walls and vines have the same
 property names; sides tested as `true` / `false` make a vine (Chipped's 11 vines, which the game
 refused as walls: their blockstates did not load).
+
+A mod's own processing recipes (a crusher's, an alloy smelter's) are recipes of a type the game
+has no recipe for. When one is a plain processing recipe - an input list, an output list and a
+time - carry writes it to `data/<id>/horizon/machine/<type path>.json`, grouped by recipe type:
+inputs in 26.3's ingredient form (`"id"`, `"#tag"`), outputs with their count and chance, the
+time in ticks and the energy in FE. Only the mod's own recipe types become machines, and a recipe
+whose result is an item the mod does not declare is left out as its recipe is. `carry-report.json`
+counts the machines and their recipes.
 
 ### 1. Import
 
@@ -1151,7 +1166,7 @@ Adventure lost three of YUNG's mods at start ("both use the namespace yungsapi")
 the mods that need porting (not counting performance mods and libraries), 2 of 81 ported partly, 20 of 66 and 42 of
 375. Every ported mod is Partial: their Java code (block entities, entities, Mixins) doesn't come along.
 
-## Open questions for Ludovic
+## Open questions for the council
 
 - Contacting authors of permissively licensed mods to publish ports (none contacted).
 - Whether players should run code-port agents themselves (their own Claude Code or Codex

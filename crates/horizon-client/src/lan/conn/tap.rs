@@ -4,9 +4,12 @@ use super::*;
 
 impl PlayerSender {
     /// Keeps `body` for the Java mods' client, if this is the window's own player.
-    pub(super) fn tap(&self, body: &[u8]) {
+    pub(super) fn tap(&self, body: &Body) {
         if self.tapped {
-            super::super::packet_tap::keep(body);
+            // A run holds several packets: each is kept as its own.
+            for packet in body.packets() {
+                super::super::packet_tap::keep(packet);
+            }
         }
     }
 }

@@ -20,6 +20,7 @@ fn a_living_mod_types_row_is_its_templates_with_its_attributes() {
         eye_height: None,
         category: None,
         fire_immune: None,
+        allowed_in_peaceful: None,
     };
     let modded = ghoul(&[("minecraft:max_health", 40.0)], &[[0.0, 0.7, -0.1]]);
     let written: serde_json::Value =
@@ -39,12 +40,15 @@ fn a_living_mod_types_row_is_its_templates_with_its_attributes() {
     assert!(e.contains("not one of minecraft:zombie's"), "{e}");
 }
 
+/// A declared box replaces the template's width and height, and its eyes are
+/// `sized`'s default for it (`0.85 * height`) and its passenger seat the top of the box
+/// unless it places its own; every other field keeps the template's text. With no box the row is the template's, byte for byte.
 #[test]
-fn a_living_mod_types_own_body_replaces_its_templates() {
-    let zombie = r#"{"width":0.6,"height":1.95,"eye_height":1.74,"category":"monster","fire_immune":false,"attributes":{"minecraft:max_health":20.0}}"#;
+fn a_living_mod_types_declared_box_replaces_its_templates() {
+    let zombie = r#"{"attributes":{"minecraft:movement_speed":0.23000000417232513},"category":"monster","eye_height":1.74,"fire_immune":false,"height":1.95,"width":0.6}"#;
     let row = serde_json::value::RawValue::from_string(zombie.to_owned()).unwrap();
-    let hobbit = EntityType {
-        id: "lotr:hobbit".into(),
+    let raider = |width: Option<f32>, height: Option<f32>| EntityType {
+        id: "ruby:raider".into(),
         template: "minecraft:zombie".into(),
         shadow_radius: None,
         shadow_strength: None,
@@ -53,17 +57,48 @@ fn a_living_mod_types_own_body_replaces_its_templates() {
         sounds: Default::default(),
         attributes: Default::default(),
         passenger_attachments: Vec::new(),
-        width: Some(0.45),
-        height: Some(1.2),
-        eye_height: Some(1.0),
-        category: Some("creature".into()),
-        fire_immune: Some(true),
+        width,
+        height,
+        eye_height: None,
+        category: None,
+        fire_immune: None,
+        allowed_in_peaceful: None,
     };
-    let written: serde_json::Value =
-        serde_json::from_slice(&mod_entity_row(&row, &hobbit).unwrap()).unwrap();
-    assert_eq!(written["width"].as_f64().map(|v| (v * 100.0).round()), Some(45.0));
-    assert_eq!(written["height"].as_f64().map(|v| (v * 100.0).round()), Some(120.0));
-    assert_eq!(written["eye_height"].as_f64().map(|v| (v * 100.0).round()), Some(100.0));
-    assert_eq!(written["category"], "creature");
-    assert_eq!(written["fire_immune"], true);
+    let text = |t: &EntityType| String::from_utf8(mod_entity_row(&row, t).unwrap()).unwrap();
+    let template_row = zombie.replace(
+        r#""height":1.95,"#,
+        r#""height":1.95,"template":"minecraft:zombie","#,
+    );
+    assert_eq!(text(&raider(None, None)), template_row);
+    let boxed = text(&raider(Some(1.4), Some(0.9)));
+    let expected = template_row
+        .replace(r#""eye_height":1.74"#, r#""eye_height":0.765"#)
+        .replace(r#""height":1.95"#, r#""height":0.9"#)
+        .replace(r#""width":0.6"#, r#""width":1.4"#);
+    // `createDefault(width, height)`'s passenger seat, at the top of the declared box.
+    let mut expected: serde_json::Value = serde_json::from_str(&expected).unwrap();
+    expected["passenger_attachments"] = serde_json::json!([[0.0, 0.9, 0.0]]);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&boxed).unwrap(),
+        expected
+    );
+    assert_eq!(0.9f32 * 0.85f32, 0.765f32);
+    // Seats the type places itself stay as given.
+    let mut seated = raider(Some(1.4), Some(0.9));
+    seated.passenger_attachments = vec![[0.0, 0.7, -0.1]];
+    let seated: serde_json::Value = serde_json::from_str(&text(&seated)).unwrap();
+    assert_eq!(
+        seated["passenger_attachments"],
+        serde_json::json!([[0.0, 0.7, -0.1]])
+    );
+    let mut peaceful = raider(None, None);
+    peaceful.allowed_in_peaceful = Some(true);
+    let peaceful: serde_json::Value = serde_json::from_str(&text(&peaceful)).unwrap();
+    assert_eq!(peaceful["allowed_in_peaceful"], serde_json::json!(true));
+    let mut forbidden = raider(None, None);
+    forbidden.allowed_in_peaceful = Some(false);
+    let forbidden: serde_json::Value = serde_json::from_str(&text(&forbidden)).unwrap();
+    assert_eq!(forbidden["allowed_in_peaceful"], serde_json::json!(false));
+    let inherited: serde_json::Value = serde_json::from_str(&text(&raider(None, None))).unwrap();
+    assert!(inherited.get("allowed_in_peaceful").is_none());
 }

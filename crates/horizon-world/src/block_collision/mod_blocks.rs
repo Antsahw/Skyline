@@ -38,6 +38,10 @@ impl<'r> StateRules<'r> {
         let contextual = rule(
             ScaffoldingCollision::from_state(&state).map(|r| r.map(ContextualRule::Scaffolding)),
         )?
+        // A content mod's block declared as scaffolding (`scaffolding_collision`).
+        .or(cached
+            .is_scaffolding_collision(id)
+            .then(|| ContextualRule::Scaffolding(ScaffoldingCollision::supported())))
         .or(rule(
             LiquidCollision::from_state(&state).map(|r| r.map(ContextualRule::Liquid)),
         )?)

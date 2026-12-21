@@ -19,6 +19,10 @@ impl ExternalPipeline for NativePack {
         self.sun_path_rotation
     }
 
+    fn moon_angle(&self, frame: &super::Frame) -> f32 {
+        self.frame.moon_angle(frame)
+    }
+
     /// A rebuild of the pack that ran keeps its kept resources (`NativePack::carry`); else
     /// they go before this pack's are made (`install_kept`), which may find no room for them.
     fn take_over(
@@ -41,8 +45,10 @@ impl ExternalPipeline for NativePack {
         debug_assert!(freed.is_ok(), "{freed:?}");
     }
 
-    /// The kept resources start over, and the light sources with the new world's sections.
+    /// The kept resources start over, the light sources with the new world's sections, and the
+    /// next frame follows no last frame.
     fn world_cleared(&mut self) {
+        self.frame.forget_last_frame();
         if let Some(epochs) = &mut self.frame.epochs {
             epochs.note(horizon_shader_api::kept::REASON_WORLD);
         }
@@ -91,6 +97,10 @@ impl ExternalPipeline for NativePack {
         NativePack::draw_shadow(self, draws);
     }
 
+    fn forget_kept_shadow(&mut self) {
+        self.frame.shadow_map.forget();
+    }
+
     fn before_world(
         &mut self,
         device: &wgpu::Device,
@@ -130,8 +140,12 @@ impl ExternalPipeline for NativePack {
         }
     }
 
+    fn reads_opaque(&self) -> bool {
+        self.frame.reads_opaque
+    }
+
     fn copy_opaque(&self, copy: OpaqueCopy<'_>) {
-        NativePack::copy_opaque(self, copy);
+        self.frame.copy_world_opaque(copy);
     }
 
     fn draw_weather(
