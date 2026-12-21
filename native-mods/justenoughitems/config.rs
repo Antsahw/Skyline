@@ -1216,7 +1216,7 @@ impl ConfigScreen {
         let (sw, sh) = (batch.width as i32, batch.height as i32);
         self.layout(game, sw, sh, &s);
         let ru = self.ru;
-        let p = game.cursor;
+        let p = game.cursor.input();
         let lay = &self.lay;
         let atlas = &game.gui.atlas;
         let popup = self.popup_area(game, &s);

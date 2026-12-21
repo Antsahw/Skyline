@@ -113,10 +113,12 @@ PATH_UP = re.compile(r'^#\[path\s*=\s*"((?:\.\./)+[^"]+)"\]', re.M)
 def fix_up_paths(source):
     """horizon-mixins refuses `#[path]`s with `..`: each such file of the client's source is
     copied under `__up__/` beside the module that names it, and the path points there."""
-    # The whole crate: its examples name the game's files with `#[path = "../src/..."]` too.
-    src = (source / "crates" / "horizon-client").resolve()
+    # Its examples name the game's files with `#[path = "../src/..."]` too (not build.rs: its
+    # paths are the build script's own, outside the crate's modules).
+    crate = (source / "crates" / "horizon-client").resolve()
     root = source.resolve()
-    for f in [p for p in src.rglob("*.rs") if "__up__" not in p.parts]:
+    files = [p for d in ("src", "examples") for p in (crate / d).rglob("*.rs")]
+    for f in [p for p in files if "__up__" not in p.parts]:
         text = f.read_text(encoding="utf-8")
         if '#[path = "../' not in text:
             continue
@@ -221,6 +223,7 @@ def main():
     # (it implies java-mods); a player's build comes from the launcher, not from here.
     ap.add_argument("--features", default="java-mods-dev,java-mods-120,java-mods-121,java-mods-1710")
     ap.add_argument("-j", "--jobs", help="Cargo's build jobs")
+    ap.add_argument("--check", action="store_true", help="`cargo check` the staged game, no build")
     args = ap.parse_args()
 
     mods = bundles()
@@ -242,15 +245,16 @@ def main():
     profile = "release" if args.release else "fast"
     rebuild_platform_if_left_out(WORK / "stage", ROOT / "target" / profile)
     # The binary is horizon-game's; the Java bridge's features are horizon-client's.
-    cmd = ["cargo", "build", "--offline", "--profile", profile, "-p", "horizon-game",
-           "--bin", "horizon-client", "--target-dir", ROOT / "target"]
+    cmd = ["cargo", "check" if args.check else "build", "--offline", "--profile", profile,
+           "-p", "horizon-game", "--bin", "horizon-client", "--target-dir", ROOT / "target"]
     if args.features:
         cmd += ["--features", ",".join(f if "/" in f else f"horizon-client/{f}"
                                        for f in args.features.split(",") if f)]
     if args.jobs:
         cmd += ["-j", args.jobs]
     run(cmd, cwd=WORK / "stage")
-    print(f"built: {ROOT / 'target' / profile / ('horizon-client' + EXE)}")
+    if not args.check:
+        print(f"built: {ROOT / 'target' / profile / ('horizon-client' + EXE)}")
 
 
 if __name__ == "__main__":

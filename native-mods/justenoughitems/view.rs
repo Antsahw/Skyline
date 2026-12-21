@@ -169,7 +169,7 @@ fn fit(game: &Game<'_>, s: &str, max: f32) -> String {
 /// One of JEI's buttons (the game's atlas has its nine-slices): pressed,
 /// active or greyed, lit under the pointer.
 fn button(game: &Game<'_>, batch: &mut HudBatch, r: Rect, active: bool, pressed: bool) {
-    let hovered = inside(game.cursor, r);
+    let hovered = inside(game.cursor.input(), r);
     if pressed {
         let s = if hovered { &sprites::BUTTON_PRESSED_HIGHLIGHT } else { &sprites::BUTTON_PRESSED };
         if r[2] == 20.0 && r[3] == 20.0 {
@@ -354,7 +354,7 @@ pub(super) fn draw(game: &mut Game<'_>, batch: &mut HudBatch) -> bool {
     // the overlays, as Java draws them after `ScreenEvent.Render.Post`.
     let tooltips = defer::take(batch);
     let tip = glue::with(|s| frame(game, batch, s)).flatten();
-    let cursor = game.cursor;
+    let cursor = game.cursor.input();
     let covered = glue::COVERED.with(std::cell::Cell::get);
     // JEI's own tooltip, when it shows one, is the only one.
     let mut own = false;
@@ -473,7 +473,7 @@ fn ingredient_list(
     let icon = if settings.cheat { &sprites::ICON_CONFIG_CHEAT } else { &sprites::ICON_CONFIG };
     blit(game, batch, icon, config_rect[0] + 2.0, config_rect[1] + 2.0, 1.0);
     hits.push((config_rect, Hit::Config));
-    if inside(game.cursor, config_rect) {
+    if inside(game.cursor.input(), config_rect) {
         let mut lines = vec![(jei::tr(ru, "config").to_owned(), WHITE)];
         if !settings.overlay {
             lines.push((jei::tr(ru, "overlay_off").to_owned(), GOLD));
@@ -502,7 +502,7 @@ fn ingredient_list(
                 continue;
             };
             let cell = [x, y, CELL, CELL];
-            let hovered = inside(game.cursor, cell);
+            let hovered = inside(game.cursor.input(), cell);
             if hovered {
                 highlight(game, batch, x + 1.0, y + 1.0, 16.0, true);
             }
@@ -559,7 +559,7 @@ fn bookmark_list(
         let nudge = if on { 0.5 } else { 0.0 };
         blit(game, batch, icon, r[0] + 2.0 + nudge, r[1] + 2.0 + nudge, 1.0);
         hits.push((r, Hit::BookmarkButton));
-        if inside(game.cursor, r) {
+        if inside(game.cursor.input(), r) {
             let first = if on { "bookmarks_disable" } else { "bookmarks_enable" };
             tip = Some(Tip::text(vec![
                 (jei::tr(ru, first).to_owned(), WHITE),
@@ -583,7 +583,7 @@ fn bookmark_list(
                 continue;
             };
             let cell = [x, y, CELL, CELL];
-            let hovered = inside(game.cursor, cell);
+            let hovered = inside(game.cursor.input(), cell);
             if hovered {
                 highlight(game, batch, x + 1.0, y + 1.0, 16.0, true);
             }
@@ -657,7 +657,7 @@ fn recipes_screen(game: &Game<'_>, batch: &mut HudBatch, s: &mut State, millis: 
     let gui_top = 45.0 + (extra / 2.0).floor();
     let area_w = (total_w.max(x_size - 12.0) + 12.0).floor();
     let area: Rect = [((batch.width - area_w) / 2.0).floor(), gui_top, area_w, h];
-    let cursor = game.cursor;
+    let cursor = game.cursor.input();
     let mut hits: Vec<(Rect, Hit)> = vec![(area, Hit::Area)];
     let mut tip: Option<Tip> = None;
 

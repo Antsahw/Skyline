@@ -226,6 +226,7 @@ fn stack_of(key: &str) -> Option<ItemStack> {
         count: 1,
         damage,
         extra,
+        stack_id: horizon_core::provenance::StackId::NONE,
     })
 }
 

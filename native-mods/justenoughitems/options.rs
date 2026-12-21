@@ -135,7 +135,7 @@ pub(super) fn render(game: &Game<'_>, batch: &mut HudBatch, screen: &NativeScree
         && !lines.is_empty()
     {
         let lines: Vec<(String, u32)> = lines.into_iter().map(|(l, c)| (l, argb(c))).collect();
-        game.draw_tooltip_lines(batch, &lines, game.cursor.0, game.cursor.1);
+        game.draw_tooltip_lines(batch, &lines, game.cursor.input().0, game.cursor.input().1);
     }
 }
 
