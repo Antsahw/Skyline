@@ -746,6 +746,27 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             };
             // A mod's gate (LOTR's) that is open is not drawn: it slides away.
             let hidden = meta["pass"].as_bool().unwrap_or(false) && block["class"].as_str().is_some_and(|c| c.ends_with("BlockGate"));
+            // Its item is the same plant twice as large (LOTR's renderer draws it so in a slot and the hand), not a flat picture.
+            let clover_item = stem.as_ref().map(|stem| {
+                let petal = |angle: f64, y: f64| {
+                    let mut e = json!({"from": [0.0, y, 0.0], "to": [16.0, y, 16.0], "shade": false, "faces": {
+                        "up": {"uv": [0, 0, 16, 16], "texture": "#petal", "tintindex": 0},
+                        "down": {"uv": [0, 0, 16, 16], "texture": "#petal", "tintindex": 0}}});
+                    if angle != 0.0 {
+                        e["rotation"] = json!({"origin": [8.0, y, 8.0], "axis": "y", "angle": angle});
+                    }
+                    e
+                };
+                let blade = |angle: f64| {
+                    json!({"from": [-2.2, 0.0, 8.0], "to": [18.2, 16.0, 8.0], "shade": false,
+                        "rotation": {"origin": [8.0, 0.0, 8.0], "axis": "y", "angle": angle},
+                        "faces": {
+                            "north": {"uv": [0, 0, 16, 16], "texture": "#stem", "tintindex": 0},
+                            "south": {"uv": [0, 0, 16, 16], "texture": "#stem", "tintindex": 0}}})
+                };
+                json!({"parent": "minecraft:block/block", "textures": {"petal": textures["north"], "stem": stem, "particle": textures["north"]},
+                    "elements": [blade(45.0), blade(-45.0), petal(0.0, 8.0), petal(120.0, 8.04), petal(-120.0, 8.08)]})
+            });
             let model = if hidden {
                 json!({"parent": "minecraft:block/block", "textures": {"particle": textures["north"]}, "elements": []})
             } else if let Some(stem) = stem {
@@ -1027,7 +1048,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             if (cross || torch) && own_icon.is_none() {
                 m.write(
                     &format!("assets/{ns}/models/item/{path}.json"),
-                    &json!({"parent": "minecraft:item/generated", "textures": {"layer0": textures["north"]}}),
+                    &clover_item.unwrap_or_else(|| json!({"parent": "minecraft:item/generated", "textures": {"layer0": textures["north"]}})),
                 );
             }
             let mut properties = serde_json::Map::new();
