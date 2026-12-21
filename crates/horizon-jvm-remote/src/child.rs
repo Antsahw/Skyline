@@ -697,6 +697,9 @@ fn class_data_options(config: &Config) -> Vec<String> {
     use std::hash::{Hash, Hasher};
     if std::env::var("HORIZON_RUNTIME_CDS").as_deref() == Ok("0")
         || config.jvm_args.iter().any(|a| a.starts_with("-XX:SharedArchiveFile") || a.starts_with("-Xshare"))
+        // A system class loader of its own (1.7.10's RetroFuturaBootstrap): the JVM archives none of the classes it
+        // loads, so the archive would only be dumped again at every exit for nothing.
+        || config.jvm_args.iter().any(|a| a.starts_with("-Djava.system.class.loader"))
     {
         return Vec::new();
     }

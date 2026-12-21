@@ -237,3 +237,18 @@ Counted from the code, not measured yet (R1 is for that):
   them every 20th call for a mod that changes one silently.
 - [x] **S10** (found too) Each call from Horizon listed the runtime's methods again (`getMethods` copies them
   all): now listed once (`ClassValue`), in Boot120/Boot121 and the Forge/NeoForge runtimes.
+
+### From the 12:23 run's log (all four runtimes, 9 GB, slow Middle-earth chunks)
+
+- [x] **F1** 1.7.10's integrated server kept view distance 12 (its hidden client's default: 625 chunks, a row of 25 made
+  in one tick at each chunk crossed, seconds in Middle-earth). Now 8 (`renderDistance:8` in its `options.txt`).
+- [x] **F2** Horizon's polls (`grounds`, `spawnable`, `contents`, `changes`, `tiles`, `chat`, `drops`, `hanging`) waited
+  for such a tick ("spawning 8577 ms"). Now answered "busy" when their server thread is 30 ms into a tick, or taken
+  back after 40 ms not begun (`World1710.MAY_SKIP`), and asked again later; a chest's loot waits for a later turn.
+- [x] **F3** ZGC on a 16 GB laptop (15.3 GB reported was over R3's line), with no compressed pointers: G1 now under
+  32 GB.
+- [x] **F4** `fetch1710.py` rewrote lwjgl3ify's patches jar each run: 1.7.10's class archive never matched. Now written
+  only when it differs; and no archive at all for a runtime with its own system class loader (1.7.10's: the JVM
+  archives none of its classes), which was only dumped again at every exit.
+- [x] **F5** A platform jar older than `tickEntitiesAndLooks`/`renderEntitiesBin` (the run command rebuilds only
+  1.7.10's): asked the old way, JSON made binary in Horizon, with a warning to rebuild.
