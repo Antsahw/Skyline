@@ -674,6 +674,7 @@ impl super::Game<'_> {
     fn tick_java1710_turn(&mut self) {
         use horizon_jvm_remote::wire::Value::I32;
         let mut spans = Spans::new();
+        MOB_PARTS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let travel = TRAVEL.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(command) = travel {
             self.run_command_quietly(&command);
@@ -695,6 +696,7 @@ impl super::Game<'_> {
         };
         TURN_WANTS.store(false, std::sync::atomic::Ordering::SeqCst);
         spans.mark("waiting for the runtime");
+        let calls_before = runtime.child.peer.stats.calls_out;
         // Its process ended (a crash, killed): let go of it and of what was its (its mobs' stand-ins), and start another,
         // which opens this world's save again. A few times a session, not in a loop.
         if guard.as_mut().is_some_and(|r| !r.child.running()) {
@@ -758,7 +760,7 @@ impl super::Game<'_> {
         }
         // Horizon's other players, as ghosts there (their mobs see them).
         if let Some(list) = OTHERS.lock().unwrap_or_else(|e| e.into_inner()).take()
-            && let Err(e) = runtime.call_with("others", &[horizon_jvm_remote::wire::Value::Str(list)])
+            && let Err(e) = runtime.call_with("async", &[horizon_jvm_remote::wire::Value::Str("others".into()), horizon_jvm_remote::wire::Value::Str(list)])
         {
             log::warn!("1.7.10 mods: the other players not shown to them: {e}");
         }
@@ -1104,6 +1106,7 @@ impl super::Game<'_> {
         }
         spans.mark("changes");
         // Their code's turn, and what it changed.
+        spans.calls = runtime.child.peer.stats.calls_out;
         let dirty = match look {
             Some(look) => runtime
                 .call_many(&[("look", look), ("tick", vec![I32(1)])])
@@ -1111,6 +1114,7 @@ impl super::Game<'_> {
             None => runtime.call_with("tick", &[I32(1)]),
         };
         spans.mark("their tick");
+        spans.calls = spans.calls.saturating_sub(calls_before) + 1;
         let dirty = match dirty {
             Ok(d) => d,
             Err(e) => {
@@ -1356,9 +1360,18 @@ impl super::Game<'_> {
         use horizon_core::geometry::Vec3;
         use horizon_jvm_remote::wire::Value::I32;
         const FULL: f32 = 1000.0;
+        // Where this part's time goes, for a slow turn's line (`MOB_PARTS`).
+        let mut took: HashMap<&'static str, Duration> = HashMap::new();
+        let mut clock = std::time::Instant::now();
+        let mut lap = |what: &'static str, took: &mut HashMap<&'static str, Duration>| {
+            let now = std::time::Instant::now();
+            *took.entry(what).or_default() += now - clock;
+            clock = now;
+        };
         let Ok(list) = runtime.call_with("entities", &[]) else {
             return;
         };
+        lap("entities", &mut took);
         let mut proxies = PROXIES.lock().unwrap_or_else(|e| e.into_inner());
         let mut seen = Vec::new();
         let mut natives = Vec::new();
@@ -1441,9 +1454,11 @@ impl super::Game<'_> {
                 let ahead = Vec3::new(v[0], v[1], v[2]).add_vector(d);
                 self.java1710_ground(runtime, link, [ahead.x.floor() as i32, ahead.y.floor() as i32, ahead.z.floor() as i32]);
             }
+            lap("ground", &mut took);
             let at = Vec3::new(v[0], v[1], v[2]);
             // Not a living thing (a portal, a projectile): drawn by its model only, and nothing to bump into.
             let living = f.get(10).is_none_or(|l| *l != "0");
+            let new_here = !proxies.contains_key(&id);
             let mine = match proxies.get(&id).copied() {
                 Some(mob) => {
                     if !living {
@@ -1509,20 +1524,28 @@ impl super::Game<'_> {
                 }
                 moved
             };
+            lap("stand-ins", &mut took);
             let refresh = !living && (tilted || (self.world.game_time + i64::from(id)) % 40 == 0);
             let wearing = WEARING.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&mine);
+            // One with no model yet (being drawn, or none could be) asks for it every 10th tick, not every tick: each ask is a
+            // call or two to the runtime, and a hundred of them a tick added up.
+            let wearing = wearing || (self.world.game_time + i64::from(id)) % 10 != 0 && !new_here;
             // A mob's look of its own (one hobbit's skin of the several, an orc's armour and weapon): asked when it comes
             // and every 5 s after (it picks up a sword, puts on a helmet), and read again when it changed.
             let look = (living && (!wearing || (self.world.game_time + i64::from(id)) % 100 == 0))
                 .then(|| runtime.call_with("lookOf", &[horizon_jvm_remote::wire::Value::I32(id)]).ok())
                 .flatten()
                 .filter(|k| !k.is_empty());
+            // Their look not made yet (a mob just come): its model waits for it, rather than shown in its kind's look a moment.
+            let look_pending = look.as_deref() == Some("?");
+            let look = look.filter(|k| k != "?");
             let changed = look.as_ref().is_some_and(|k| LOOKS.lock().unwrap_or_else(|e| e.into_inner()).get(&mine) != Some(k));
             let cached_as = look.as_ref().map_or_else(|| f[1].to_string(), |k| format!("{}|{k}", f[1]));
             // A flying thing turned: its model at that tilt, by kind and tilt in 10° steps (each bolt of a kind drawn once a
             // tilt, not each one each time it turns).
             let tilt_key = (tilted && flying.is_some()).then(|| format!("{}@{}", f[1], (v[4] / 10.0).round() as i32));
             if (refresh || !wearing || changed)
+                && !look_pending
                 && let Some(model) = self.java1710_model(runtime, id, tilt_key.as_deref().unwrap_or(&cached_as), !living && tilt_key.is_none())
             {
                 if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mine) {
@@ -1533,6 +1556,7 @@ impl super::Game<'_> {
                     LOOKS.lock().unwrap_or_else(|e| e.into_inner()).insert(mine, k);
                 }
             }
+            lap("looks and models", &mut took);
             let mut hurt = false;
             if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mine) {
                 // Where the runtime's mob is this tick.
@@ -1639,6 +1663,7 @@ impl super::Game<'_> {
                 }
             }
         }
+        lap("moves", &mut took);
         for (id, lead) in leads {
             let _ = runtime.call_with("leash", &[I32(id), horizon_jvm_remote::wire::Value::Str(lead)]);
         }
@@ -1670,6 +1695,10 @@ impl super::Game<'_> {
                 self.remove_mob_now(mob, true);
             }
         }
+        lap("hurts, leads, gone", &mut took);
+        let mut parts: Vec<(&'static str, Duration)> = took.into_iter().collect();
+        parts.sort_by(|a, b| b.1.cmp(&a.1));
+        *MOB_PARTS.lock().unwrap_or_else(|e| e.into_inner()) = parts;
     }
 
     /// The player hits the stand-in of a thing of theirs (a banner, a portal): not a mob here (no red flash, no knockback),
@@ -4137,20 +4166,34 @@ impl ModChunkGenerator for Dimension1710 {
         let pos = chunk.pos();
         let min_y = chunk.min_y();
         // Their code may still be starting beside the game's: this chunk waits for it.
+        // Asked for, and asked again until made: the runtime's connection is held for each short ask only, never while
+        // their server makes the chunk (the game's turn and the other chunks' asks go on meanwhile).
         let data = {
             let mut waited = 0;
+            let started = std::time::Instant::now();
             loop {
-                let mut guard = lock_for_terrain();
-                if let Some(runtime) = guard.as_mut() {
-                    break runtime.call_with("chunk", &[I32(self.dimension), I32(pos.x), I32(pos.z)]);
+                let answer = {
+                    let mut guard = lock_for_terrain();
+                    guard.as_mut().map(|runtime| runtime.call_with("chunkAsk", &[I32(self.dimension), I32(pos.x), I32(pos.z)]))
+                };
+                match answer {
+                    Some(Ok(text)) if text == "?" => {
+                        if started.elapsed() > Duration::from_secs(60) {
+                            log::warn!("1.7.10 mods: chunk {} {} of dimension {} was not made in a minute", pos.x, pos.z, self.dimension);
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(3));
+                    }
+                    Some(other) => break other,
+                    None => {
+                        waited += 1;
+                        if waited > 600 {
+                            log::warn!("1.7.10 mods: their runtime is not up; a chunk of dimension {} stays empty", self.dimension);
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(200));
+                    }
                 }
-                drop(guard);
-                waited += 1;
-                if waited > 600 {
-                    log::warn!("1.7.10 mods: their runtime is not up; a chunk of dimension {} stays empty", self.dimension);
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(200));
             }
         };
         let data = match data {
@@ -4163,8 +4206,27 @@ impl ModChunkGenerator for Dimension1710 {
         let Some((palette, columns)) = data.split_once('#') else {
             return;
         };
-        let reverse = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.reverse.clone()).unwrap_or_default();
-        let ups: std::collections::HashSet<String> = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.forward.keys().filter(|n| n.ends_with("_up")).cloned().collect()).unwrap_or_default();
+        // The mapping's reverse names and door tops, made once for every chunk (copied out of the mapping for each chunk
+        // before: thousands of names a chunk), again only when the mapping is another.
+        type TerrainMaps = (std::collections::BTreeMap<String, String>, std::collections::HashSet<String>);
+        static TERRAIN_MAPS: Mutex<Option<(usize, Arc<TerrainMaps>)>> = Mutex::new(None);
+        let maps: Arc<TerrainMaps> = {
+            let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
+            let size = mapping.as_ref().map_or(0, |m| m.reverse.len() + m.forward.len());
+            let mut cached = TERRAIN_MAPS.lock().unwrap_or_else(|e| e.into_inner());
+            match cached.as_ref() {
+                Some((n, maps)) if *n == size => maps.clone(),
+                _ => {
+                    let made = Arc::new((
+                        mapping.as_ref().map(|m| m.reverse.clone()).unwrap_or_default(),
+                        mapping.as_ref().map(|m| m.forward.keys().filter(|n| n.ends_with("_up")).cloned().collect()).unwrap_or_default(),
+                    ));
+                    *cached = Some((size, made.clone()));
+                    made
+                }
+            }
+        };
+        let (reverse, ups) = (&maps.0, &maps.1);
         // The palette's blocks by name, for a door's upper half to be put on its lower one.
         let names: Vec<String> = palette
             .split(';')
@@ -4555,12 +4617,17 @@ struct Spans {
     start: std::time::Instant,
     last: std::time::Instant,
     parts: Vec<(&'static str, Duration)>,
+    /// The calls made to the runtime in the turn (set before their tick's call).
+    calls: u64,
 }
+
+/// Where the mobs' part of the last turn went (`java1710_mobs`), for a slow turn's line.
+static MOB_PARTS: Mutex<Vec<(&'static str, Duration)>> = Mutex::new(Vec::new());
 
 impl Spans {
     fn new() -> Self {
         let now = std::time::Instant::now();
-        Self { start: now, last: now, parts: Vec::new() }
+        Self { start: now, last: now, parts: Vec::new(), calls: 0 }
     }
 
     fn mark(&mut self, what: &'static str) {
@@ -4582,7 +4649,18 @@ impl Drop for Spans {
         parts.push(("rest", self.last.elapsed()));
         parts.sort_by(|a, b| b.1.cmp(&a.1));
         let said: Vec<String> = parts.iter().filter(|p| p.1.as_micros() >= 500).map(|(w, d)| format!("{w} {:.1}", d.as_secs_f64() * 1000.0)).collect();
-        note(&format!("a slow turn: {:.1} ms ({})", total.as_secs_f64() * 1000.0, said.join(", ")));
+        let mobs: Vec<String> = std::mem::take(&mut *MOB_PARTS.lock().unwrap_or_else(|e| e.into_inner()))
+            .iter()
+            .filter(|p| p.1.as_micros() >= 500)
+            .map(|(w, d)| format!("{w} {:.1}", d.as_secs_f64() * 1000.0))
+            .collect();
+        note(&format!(
+            "a slow turn: {:.1} ms ({}); {} calls; mobs: {}",
+            total.as_secs_f64() * 1000.0,
+            said.join(", "),
+            self.calls,
+            mobs.join(", ")
+        ));
     }
 }
 

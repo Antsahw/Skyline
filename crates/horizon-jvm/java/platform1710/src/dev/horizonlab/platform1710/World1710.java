@@ -2192,10 +2192,8 @@ final class World1710 {
         init();
         LOOKS_WANTED.add(id);
         String seen = LOOKS_SEEN.get(id);
-        if (seen != null) return seen;
-        String now = (String) onServer(() -> lookNow(id));
-        LOOKS_SEEN.put(id, now);
-        return now;
+        // Not seen yet: made at their tick's end; "?" until then (Horizon asks again).
+        return seen != null ? seen : "?";
     }
 
     /** The looks asked of since the last tick, made again (server thread, at a tick's end). */
@@ -3471,6 +3469,54 @@ final class World1710 {
             }
             return mine;
         });
+    }
+
+    /** Chunks asked for with `chunkAsk` and being made. */
+    private static final java.util.Set<String> CHUNKS_ASKED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * `chunk`, not waited for: the chunk is made on the server thread when it next serves (between its ticks, a chunk at
+     * a time, so their tick is not held up), and its neighbours after it, each on its own; "?" until it is made (ask
+     * again). Horizon's worker asking does not hold the runtime's connection while their server makes it.
+     */
+    static String chunkAsk(int dim, int cx, int cz) throws Exception {
+        init();
+        String key = dim + ":" + cx + "," + cz;
+        String ready = PREFETCHED.remove(key);
+        if (ready != null) {
+            CHUNKS_ASKED.remove(key);
+            SENT_CHUNKS.add(key);
+            return ready;
+        }
+        if (!CHUNKS_ASKED.add(key)) return "?";
+        later(() -> {
+            try {
+                Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+                Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
+                PREFETCHED.put(key, convertChunk(level, cx, cz));
+            } catch (Throwable t) {
+                PREFETCHED.put(key, "");
+            }
+            // Its neighbours next, each a task of its own (served between ticks as time allows).
+            int[][] ring = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+            for (int[] d : ring) {
+                String k = dim + ":" + (cx + d[0]) + "," + (cz + d[1]);
+                if (PREFETCHED.size() > 400 || PREFETCHED.containsKey(k) || SENT_CHUNKS.contains(k) || !CHUNKS_ASKED.add(k)) continue;
+                int nx = cx + d[0], nz = cz + d[1];
+                later(() -> {
+                    try {
+                        Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+                        Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
+                        PREFETCHED.put(k, convertChunk(level, nx, nz));
+                    } catch (Throwable t) {
+                        CHUNKS_ASKED.remove(k);
+                    }
+                    return null;
+                });
+            }
+            return null;
+        });
+        return "?";
     }
 
     /** Chunks converted ahead of being asked for ("dim:x,z" to the text `chunk` answers), and the tick they were made in. */

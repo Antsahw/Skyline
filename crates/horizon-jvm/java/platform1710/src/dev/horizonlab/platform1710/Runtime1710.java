@@ -19,6 +19,12 @@ import java.util.Map;
 final class Runtime1710 implements RemoteRuntime {
     /** How long `start` waits for the mods to load. */
     private static final long LOAD_WAIT_MS = 15 * 60 * 1000;
+    /** Where `async` calls are made, one after another (in the order Horizon made them). */
+    private static final java.util.concurrent.ExecutorService ASYNC = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "Horizon calls");
+        t.setDaemon(true);
+        return t;
+    });
 
     @Override
     public Object[] call(Peer peer, String method, Object[] args) throws Exception {
@@ -48,6 +54,22 @@ final class Runtime1710 implements RemoteRuntime {
                 }
                 return answers.toArray();
             }
+            // A call whose answer is not wanted, made on a thread of its own: `name, args...`. Horizon's tick goes on
+            // while it waits for their server thread (the other players' ghosts, every few ticks).
+            case "async": {
+                String name = String.valueOf(args[0]);
+                Object[] own = java.util.Arrays.copyOfRange(args, 1, args.length);
+                ASYNC.execute(() -> {
+                    try {
+                        call(peer, name, own);
+                    } catch (Throwable t) {
+                        System.err.println("[horizon] " + name + " (not waited for): " + t);
+                    }
+                });
+                return new Object[] {"queued"};
+            }
+            case "chunkAsk":
+                return new Object[] {World1710.chunkAsk(i(args, 0), i(args, 1), i(args, 2))};
             case "ping":
                 return new Object[] {"pong"};
             case "start":

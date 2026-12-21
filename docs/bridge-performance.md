@@ -60,6 +60,25 @@ otherwise.
 - [x] **O3** Flying things' models by kind and tilt (10° steps): a bolt's model drawn once a tilt, not each arrow.
 - [x] **O4** `batch`: several calls in one round trip (`Runtime1710.call_many`); the player's look goes with their tick's call.
 
+### Phase 2b: the mobs' part (from the first slow-turn logs: 30–300 ms a turn in "mobs")
+- [x] **M1** A slow turn's line says its calls to the runtime and where the mobs' part went (entities, ground,
+  stand-ins, looks and models, moves, hurts).
+- [x] **M2** A mob without a model yet asks for it every 10th tick, not every tick (a call or two each).
+- [x] **M3** A mob's look never waited for: "?" until their tick's end has made it; its model waits for it.
+- [x] **M4** The other players' ghosts sent by `async` (a call made on a thread of the runtime's own).
+
+### Phase 2c: chunk generation in their dimensions (Middle-earth)
+- [x] **C1** A chunk asked for and asked again (`chunkAsk`), the runtime's connection held for each ask only: the
+  game's turn no longer skips (mobs freeze) while their server makes a run of chunks.
+- [x] **C2** Made a chunk at a time between their ticks (each chunk and each neighbour a task of its own), not 120 ms
+  of chunks in one go on their server thread (their tick held up).
+- [x] **C3** The mapping's names copied once for all chunks, not for each chunk (thousands of names a chunk).
+- [ ] **C4** Several chunks in one ask (a worker asks for its batch), and chunks made ahead in the direction the
+  player goes.
+- [ ] **C5** The chunk's text (`palette#columns`) as bytes: no string building on their side, no parsing on Horizon's.
+- [ ] **C6** Their chunk made on more than their server thread (1.7.10's generation is not thread-safe: only by a
+  second world, or by `IChunkProvider` calls for chunks far from any other being made; to look into).
+
 ### Phase 3: memory and start-up
 - [x] **O5** A class-data archive per runtime (`-XX:+AutoCreateSharedArchive`), keyed by its class path.
 - [ ] **O6** Fewer JIT compiler threads per runtime: left as it is (fewer compilers make every runtime slow to warm up; to try by measuring).
