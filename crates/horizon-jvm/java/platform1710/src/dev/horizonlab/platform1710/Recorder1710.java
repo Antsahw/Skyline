@@ -573,6 +573,7 @@ public final class Recorder1710 {
 
     /** `FontRenderer.renderString(text, x, y, colour, shadow)`: a shadow's pass marks the text after it as shadowed. */
     public static void text(Object text, int x, int y, int colour, boolean shadow) {
+        if (Popups1710.reading()) Popups1710.text(text, x, y, colour);
         // A model drawn before it: its pixels read now, before this draws over them.
         if (on && modelBox != null) modelsAsPixels();
         inside++;

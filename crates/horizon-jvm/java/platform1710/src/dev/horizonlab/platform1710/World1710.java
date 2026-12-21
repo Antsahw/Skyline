@@ -32,7 +32,7 @@ final class World1710 {
 
     private static Object server;
     private static Object world;
-    private static Object player;
+    static Object player;
     private static String playerError;
     private static volatile int serverTicks;
     /** What Horizon asked of the server thread. Blocking: the thread waiting between ticks wakes the moment a request
@@ -1636,6 +1636,7 @@ final class World1710 {
             }
             out.append(';');
         }
+        Popups1710.list(out);
         return out.toString();
     }
 
@@ -1698,6 +1699,7 @@ final class World1710 {
 
     /** Entity `id`'s model as `model` answers it, once drawn; "?" while it is being drawn (ask again later). */
     static String modelAsk(int id) {
+        if (Popups1710.is(id)) return Popups1710.model(id);
         String ready = MODELS_READY.remove(id);
         if (ready != null) {
             MODELS_ASKED.remove(id);
@@ -2278,6 +2280,7 @@ final class World1710 {
         init();
         // An atlas (a held item's icon, a block a mob carries): stitched in the client, read back from its GL texture.
         if (path.startsWith("textures/atlas/")) return atlas(domain, path);
+        if (path.equals(Popups1710.FONT_PATH)) return Popups1710.font();
         try (java.io.InputStream in = Runtime1710.class.getClassLoader().getResourceAsStream("assets/" + domain + "/" + path)) {
             if (in == null) return "";
             java.awt.image.BufferedImage image = javax.imageio.ImageIO.read(in);

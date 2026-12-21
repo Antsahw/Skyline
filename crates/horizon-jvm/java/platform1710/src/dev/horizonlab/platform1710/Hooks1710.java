@@ -187,8 +187,9 @@ public final class Hooks1710 {
             int n = count.getInt(t);
             int how = mode.getInt(t);
             double[] m = matrix();
+            boolean popup = Popups1710.reading();
             int per = how == 4 ? 3 : how == 7 ? 4 : 0;
-            StringBuilder out = current();
+            StringBuilder out = popup ? null : current();
             for (int v = 0; per > 0 && v + per <= n; v += per) {
                 double[][] p = new double[4][];
                 double[][] uv = new double[4][];
@@ -198,7 +199,8 @@ public final class Hooks1710 {
                     p[k] = new double[] {m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11]};
                     uv[k] = new double[] {Float.intBitsToFloat(buffer[i + 3]), Float.intBitsToFloat(buffer[i + 4])};
                 }
-                World1710.quad(p, uv, out);
+                if (popup) Popups1710.quad(texture, p, uv);
+                else World1710.quad(p, uv, out);
             }
             drawing.setBoolean(t, false);
             reset.invoke(t);

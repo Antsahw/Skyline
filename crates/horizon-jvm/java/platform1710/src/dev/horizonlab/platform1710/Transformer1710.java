@@ -35,6 +35,7 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             if ("net.minecraft.world.WorldServer".equals(transformedName)) return worldServer(bytes);
             if ("net.minecraft.entity.player.EntityPlayerMP".equals(transformedName)) return playerChat(bytes);
             if ("net.minecraft.inventory.Container".equals(transformedName)) return container(bytes);
+            if ("cpw.mods.fml.common.network.simpleimpl.SimpleNetworkWrapper".equals(transformedName)) return modPackets(bytes);
             if ("net.minecraft.network.NetHandlerPlayServer".equals(transformedName)) return quietMoves(bytes);
             if ("net.minecraft.client.renderer.EntityRenderer".equals(transformedName)) return skip(bytes, "func_78471_a", "(FJ)V", "renderInfo");
             if ("net.minecraft.client.gui.GuiIngame".equals(transformedName)
@@ -245,6 +246,23 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             head.add(new VarInsnNode(Opcodes.ALOAD, 0));
             head.add(new VarInsnNode(Opcodes.ALOAD, 1));
             head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "said", "(Ljava/lang/Object;Ljava/lang/Object;)V", false));
+            m.instructions.insert(head);
+        }
+        return write(node);
+    }
+
+    /** `SimpleNetworkWrapper.sendTo(message, player)`: what a mod's server tells one player ({@link Popups1710#sent}); the
+     *  bridge's player has no client to show it. */
+    private static byte[] modPackets(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (!m.name.equals("sendTo") || Type.getArgumentTypes(m.desc).length != 2) continue;
+            InsnList head = new InsnList();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            head.add(new VarInsnNode(Opcodes.ALOAD, 2));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "dev/horizonlab/platform1710/Popups1710", "sent",
+                    "(Ljava/lang/Object;Ljava/lang/Object;)V", false));
             m.instructions.insert(head);
         }
         return write(node);
