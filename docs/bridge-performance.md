@@ -10,6 +10,9 @@ fixes come from reading the code; the logs below are for measuring them.
   to change the threshold (`HORIZON_1710_SLOW=0` logs every turn).
 - **26.3 in-process Java:** `HORIZON_JAVA_PROFILE=1` sums each call site's time every 200 ticks
   (`java_profile.rs`; the Java side's `HorizonProfile` does the same).
+- **Every bridge, in the game's own spike capture:** each Java bridge's part of a tick is a span of its own
+  (`tick_java1710`, `tick_java121`, `tick_java120_mobs`, ...), so the game's slow-tick reports (`HORIZON_SPIKES`)
+  name which bridge took the time.
 - **GC:** `HORIZON_RUNTIME_GC=g1|parallel|serial|default` changes the runtimes' collector (ZGC by default),
   to compare.
 

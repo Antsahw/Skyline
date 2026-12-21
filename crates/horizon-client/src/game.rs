@@ -4571,53 +4571,53 @@ impl Game<'_> {
             }
         }
         // The Java mods' turn (game/java/), before the levels'.
-        self.tick_java_server();
+        span("tick_java_server", || self.tick_java_server());
         #[cfg(feature = "java-mods-120")]
-        self.tick_java120_neighbours();
+        span("tick_java120_neighbours", || self.tick_java120_neighbours());
         #[cfg(feature = "java-mods-120")]
-        self.tick_java120_teleports();
+        span("tick_java120_teleports", || self.tick_java120_teleports());
         #[cfg(feature = "java-mods-120")]
-        self.tick_java120_block_entities();
+        span("tick_java120_block_entities", || self.tick_java120_block_entities());
         #[cfg(feature = "java-mods-120")]
-        self.tick_java120_fluids();
+        span("tick_java120_fluids", || self.tick_java120_fluids());
         #[cfg(feature = "java-mods-120")]
-        self.tick_java120_screens();
+        span("tick_java120_screens", || self.tick_java120_screens());
         #[cfg(feature = "java-mods-120")]
-        self.tick_java120_hud();
+        span("tick_java120_hud", || self.tick_java120_hud());
         #[cfg(feature = "java-mods-120")]
-        self.tick_java120_commands();
+        span("tick_java120_commands", || self.tick_java120_commands());
         #[cfg(feature = "java-mods-120")]
-        self.tell_java120_tooltips();
+        span("tell_java120_tooltips", || self.tell_java120_tooltips());
         #[cfg(feature = "java-mods-120")]
-        self.tick_java120_events();
+        span("tick_java120_events", || self.tick_java120_events());
         #[cfg(feature = "java-mods-121")]
-        self.tick_java121_screens();
+        span("tick_java121_screens", || self.tick_java121_screens());
         #[cfg(feature = "java-mods-121")]
-        self.tick_java121();
+        span("tick_java121", || self.tick_java121());
         #[cfg(feature = "java-mods-1710")]
-        self.tick_java1710();
+        span("tick_java1710", || self.tick_java1710());
         #[cfg(feature = "java-mods-121")]
-        self.tick_java121_random();
+        span("tick_java121_random", || self.tick_java121_random());
         #[cfg(feature = "java-mods-121")]
-        self.tick_java121_block_renders();
+        span("tick_java121_block_renders", || self.tick_java121_block_renders());
         #[cfg(feature = "java-mods-121")]
-        self.tick_java121_commands();
+        span("tick_java121_commands", || self.tick_java121_commands());
         #[cfg(feature = "java-mods-120")]
-        self.tell_java120_keys();
+        span("tell_java120_keys", || self.tell_java120_keys());
         #[cfg(feature = "java-mods-120")]
-        self.tell_java120_config();
+        span("tell_java120_config", || self.tell_java120_config());
         #[cfg(feature = "java-mods-120")]
-        self.java120_command_types();
+        span("java120_command_types", || self.java120_command_types());
         #[cfg(feature = "java-mods-120")]
-        self.tick_java120_mobs();
+        span("tick_java120_mobs", || self.tick_java120_mobs());
         #[cfg(feature = "java-mods-120")]
-        self.tick_java120_block_renders();
+        span("tick_java120_block_renders", || self.tick_java120_block_renders());
         #[cfg(feature = "java-mods-120")]
-        self.tick_java120_effects();
+        span("tick_java120_effects", || self.tick_java120_effects());
         #[cfg(feature = "java-mods-120")]
-        self.tick_java120_drawn();
+        span("tick_java120_drawn", || self.tick_java120_drawn());
         #[cfg(feature = "java-mods-121")]
-        self.tick_java121_drawn();
+        span("tick_java121_drawn", || self.tick_java121_drawn());
         self.tick_first_level()
     }
     /// What the tick runs after the local player's own update: effects, the
