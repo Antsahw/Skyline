@@ -48,6 +48,27 @@ fn a_turn_among_middle_earths_people() {
     let p: Vec<f64> = at.split(',').filter_map(|n| n.parse().ok()).collect();
     let (x, y, z) = (p[0], p[1], p[2]);
     println!("BENCH at {at}");
+    if std::env::var_os("BENCH_ARRIVE").is_some() {
+        // Entering Middle-earth, twenty ticks a second: how long a call that waits for their server thread waits.
+        let begun = Instant::now();
+        let (mut waited, mut worst) = (Vec::new(), Vec::new());
+        while begun.elapsed() < Duration::from_secs(seconds) {
+            let turn = Instant::now();
+            let _ = r.call_with("playerLater", &[F64(x), F64(y), F64(z), F64(0.0), F64(0.0), I32(100), I32(1)]);
+            let _ = r.call_with("tick", &[I32(1)]);
+            let asked = Instant::now();
+            let _ = r.call_with("get", &[I32(x as i32), I32(y as i32 - 1), I32(z as i32)]);
+            let took = asked.elapsed().as_secs_f64() * 1e3;
+            waited.push(took);
+            if took > 200.0 {
+                worst.push(format!("{:.1} s in: {:.0} ms", begun.elapsed().as_secs_f64(), took));
+            }
+            std::thread::sleep(Duration::from_millis(50).saturating_sub(turn.elapsed()));
+        }
+        waited.sort_by(f64::total_cmp);
+        println!("BENCH arrive: {} ticks, waits p50 {:.1} p99 {:.1} max {:.0} ms; {worst:?}", waited.len(), waited[waited.len() / 2], waited[waited.len() * 99 / 100], waited[waited.len() - 1]);
+        return;
+    }
     let _ = r.call_with("player", &[F64(x), F64(y), F64(z), F64(0.0), F64(0.0), I32(100), I32(1)]);
     for i in 0..30 {
         std::thread::sleep(Duration::from_millis(500));
@@ -66,6 +87,39 @@ fn a_turn_among_middle_earths_people() {
     }
     println!("BENCH draws on {:?}", r.call("gpu"));
     println!("BENCH {made} of {count} spawned; joined {:?}", r.call("joined").map(|s| s.chars().take(60).collect::<String>()));
+    // What its people are drawn with: quads each, and whether every one has its other face right after it.
+    let ids: Vec<i32> = r
+        .call("entities")
+        .unwrap_or_default()
+        .split(';')
+        .filter_map(|e| e.split(',').next()?.parse().ok())
+        .take(40)
+        .collect();
+    let (mut models, mut quads, mut paired) = (0, 0, 0);
+    for id in ids {
+        let mut text = String::from("?");
+        for _ in 0..100 {
+            text = r.call_with("modelAsk", &[I32(id)]).unwrap_or_default();
+            if text != "?" {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        for layer in text.split('\u{1e}').filter_map(|l| l.split_once('|')) {
+            for frame in layer.1.split('#').take(1) {
+                let v: Vec<Vec<f32>> =
+                    frame.split(';').filter(|v| !v.is_empty()).map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect()).collect();
+                quads += v.len() / 4;
+                paired += v
+                    .chunks_exact(8)
+                    .filter(|q| (0..4).all(|i| q[i][..5] == q[7 - i][..5] && (5..8).all(|n| q[i][n] == -q[7 - i][n])))
+                    .count()
+                    * 2;
+            }
+        }
+        models += usize::from(text.len() > 1);
+    }
+    println!("BENCH {models} models, {quads} quads, {paired} of them in pairs");
     let mut calls: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
     let mut turns = Vec::new();
     let (mut fresh, mut same) = (0, 0);

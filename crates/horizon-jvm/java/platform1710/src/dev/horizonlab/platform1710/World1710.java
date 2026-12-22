@@ -70,6 +70,7 @@ final class World1710 {
                 dropsAtTickEnd();
                 changesAtTickEnd();
                 sight();
+                arriving();
                 try {
                     gather();
                 } catch (Throwable t) {
@@ -245,6 +246,79 @@ final class World1710 {
             // as it was
         }
     }
+
+    /** How far around the player their world is kept loaded (chunks), now and once all of it is made. */
+    private static int near = -1, wantedNear = 8;
+    private static long landed;
+    private static Method chunkThere, loadChunk;
+
+    /**
+     * The player goes to a dimension of theirs: only the few chunks at its feet are loaded there at once. All seventeen by
+     * seventeen, never seen before, were made in that one tick: their server answered nothing for ten to twenty seconds.
+     */
+    private static void arrive(Object list) {
+        try {
+            Object options = Content1710.field(Content1710.named(type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null), "field_71474_y");
+            if (near < 0) wantedNear = Math.max(4, Math.min(10, ((Number) Content1710.field(options, "field_151451_c")).intValue()));
+            landed = System.nanoTime();
+            nearby(list, 1);
+        } catch (Throwable t) {
+            System.err.println("[horizon] all their land at once: " + t);
+        }
+    }
+
+    /** Their view distance: the server's, and the hidden client's, which the server takes over each tick. */
+    private static void nearby(Object list, int distance) throws Exception {
+        Object options = Content1710.field(Content1710.named(type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null), "field_71474_y");
+        Content1710.setField(options, "field_151451_c", distance);
+        Content1710.named(list.getClass(), "func_152611_a", int.class).invoke(list, distance);
+        near = distance;
+    }
+
+    /** One more ring of chunks around the player once all of it is made; its missing ones asked for, made between ticks (each tick). */
+    private static void arriving() {
+        if (near < 0 || player == null) return;
+        try {
+            int dim = ((Number) Content1710.field(player, "field_71093_bK")).intValue();
+            // At its full size: the ring beyond, now and then, for the player walking on.
+            boolean full = near >= wantedNear;
+            if (full && serverTicks % 5 != 0) return;
+            Object level = Content1710.field(player, "field_70170_p");
+            Object chunks = Content1710.field(level, "field_73020_y");
+            if (chunkThere == null) {
+                Class<?> provider = type("net.minecraft.world.chunk.IChunkProvider");
+                chunkThere = Content1710.named(provider, "func_73149_a", int.class, int.class);
+                loadChunk = Content1710.named(provider, "func_73158_c", int.class, int.class);
+            }
+            int px = sightX, pz = sightZ, r = near + 1, missing = 0;
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                    int x = px + dx, z = pz + dz;
+                    if (Boolean.TRUE.equals(chunkThere.invoke(chunks, x, z))) continue;
+                    missing++;
+                    if (dim == 0 || CHUNK_WORK.size() > 6) continue;
+                    if (!AHEAD.add(dim + ":" + x + "," + z)) continue;
+                    laterChunk(() -> {
+                        AHEAD.remove(dim + ":" + x + "," + z);
+                        if (!Boolean.TRUE.equals(chunkThere.invoke(chunks, x, z))) loadChunk.invoke(chunks, x, z);
+                        return null;
+                    });
+                }
+            }
+            if (!full && (missing == 0 || dim == 0)) {
+                nearby(Content1710.named(type("net.minecraft.server.MinecraftServer"), "func_71203_ab").invoke(server), near + 1);
+            }
+            if (!full && near >= wantedNear && dim != 0) {
+                System.err.println("[horizon] the land around the player is made, " + (System.nanoTime() - landed) / 1_000_000 + " ms after it came");
+            }
+        } catch (Throwable t) {
+            if (near < wantedNear) System.err.println("[horizon] the land around the player: " + t);
+            near = wantedNear;
+        }
+    }
+
+    private static final Set<String> AHEAD = new java.util.HashSet<>();
 
     private static void listenToAllWorlds() {
         try {
@@ -3285,6 +3359,7 @@ final class World1710 {
             Object target = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
             if (target != null) {
                 Object list = Content1710.named(serverClass, "func_71203_ab").invoke(server);
+                if (dim != 0) arrive(list);
                 Hooks1710.quietTeleport = true;
                 try {
                     Content1710.named(list.getClass(), "func_72356_a", player.getClass(), int.class).invoke(list, player, dim);
