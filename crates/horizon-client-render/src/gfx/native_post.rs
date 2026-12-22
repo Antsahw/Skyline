@@ -199,6 +199,35 @@ fn fullscreen_pass(
     pass.draw(0..3, 0..1);
 }
 
+/// What Horizon's own tonemap holds a picture's light `out` to: see `tonemap_entries`.
+const DEFAULT_HELD: &str = "select(min(horizon_sanitize(out), vec3<f32>(frame.headroom)), horizon_sanitize(out), frame.hdr == 1u)";
+
+/// The entries of a chain's only pass where it draws the screen itself (`NativePost::direct`): the
+/// world as the frame stores it (`linear`: light as it is) decoded at the pixel, the pass, then
+/// Horizon's tonemap, as the decoding copy, the pass and the tonemap give it one after another.
+fn direct_entries(linear: bool) -> String {
+    let world = "textureLoad(previous, vec2<i32>(in.position.xy), 0).rgb";
+    let read = if linear {
+        world.to_owned()
+    } else {
+        format!("horizon_decode({world})")
+    };
+    let entries = StageKind::Post.entries();
+    let sampled = "textureSampleLevel(previous, linear_sampler, in.uv, 0.0)";
+    let returned =
+        "return vec4<f32>(post(PostInput(in.uv, in.position.xy, color, depth_at(in.uv))).rgb, 1.0);";
+    debug_assert!(entries.contains(sampled) && entries.contains(returned));
+    entries
+        .replace(sampled, &format!("vec4<f32>({read}, 1.0)"))
+        .replace(
+            returned,
+            &format!(
+                "let out = post(PostInput(in.uv, in.position.xy, color, depth_at(in.uv))).rgb;\n    \
+                 return vec4<f32>(horizon_encode({DEFAULT_HELD}), 1.0);"
+            ),
+        )
+}
+
 /// The tonemap stage's entries as the renderer draws them: the check's, with the result
 /// encoded into the frame's gamma, where the camera overlays and the HUD draw on it. A pack's
 /// `[tonemap]` is held to `frame.headroom`. Horizon's own (`default`) is a clip at white in
@@ -206,7 +235,7 @@ fn fullscreen_pass(
 /// one HDR without a pack uses.
 fn tonemap_entries(default: bool) -> String {
     let held = if default {
-        "select(min(horizon_sanitize(out), vec3<f32>(frame.headroom)), horizon_sanitize(out), frame.hdr == 1u)"
+        DEFAULT_HELD
     } else {
         "min(horizon_sanitize(out), vec3<f32>(frame.headroom))"
     };
@@ -364,6 +393,14 @@ pub struct NativePost {
     /// The screen's colour format, the world target's too.
     format: wgpu::TextureFormat,
     /// The decode, the picture and the tonemap.
+    /// The chain's only pass drawing the screen itself (`direct_entries`), for a pack without a
+    /// `[tonemap]` whose pass reads the picture through `input.color` alone: no decoding copy, no
+    /// picture in between and no tonemap pass, three trips over the screen in one.
+    direct: Option<wgpu::RenderPipeline>,
+    /// `direct`'s bind group, made with `groups`: the world as the frame stores it for `previous`.
+    direct_group: Option<wgpu::BindGroup>,
+    /// This frame's chain waits for `run_display` to draw it (`direct`).
+    draws_direct: bool,
     display: Display,
     /// `tonemap_lets_taa_upscale` of its `[tonemap]`.
     upscalable: bool,
@@ -1537,6 +1574,34 @@ impl NativePost {
                 ..Default::default()
             })
         })?;
+        let direct = match stages.as_slice() {
+            [stage]
+                if tonemap.is_none()
+                    && kept.is_none()
+                    && stage.scene.is_none()
+                    && plan[0].writes == Writes::Picture
+                    && !stage.reads("scene_color")
+                    && !stage.reads("previous") =>
+            {
+                let source = stage.source.clone() + &direct_entries(frame.linear);
+                let module = naga::front::wgsl::parse_str(&source).map_err(|e| {
+                    BuildError::Refused(format!("{}: {}", stage.file, e.emit_to_string(&source)))
+                })?;
+                let pipeline = super::native_pack::checked(device, || {
+                    post_pipeline(
+                        device,
+                        &stage.label,
+                        &pipeline_layout,
+                        module,
+                        constants,
+                        format,
+                    )
+                })
+                .map_err(|e| BuildError::Refused(format!("{}: {e}", stage.file)))?;
+                Some(pipeline)
+            }
+            _ => None,
+        };
         let mut passes = Vec::with_capacity(stages.len());
         for (i, stage) in stages.into_iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
@@ -1615,6 +1680,9 @@ impl NativePost {
             plan,
             kept,
             format,
+            direct,
+            direct_group: None,
+            draws_direct: false,
             display,
             upscalable: tonemap_lets_taa_upscale(tonemap),
         })
@@ -1921,6 +1989,8 @@ impl NativePost {
             let picture = self.display.picture.as_ref().map_or(scene, |p| &p.1);
             groups.push(group(picture, None, parity));
         }
+        let direct = (self.direct.is_some()).then(|| group(world.0, Some(0), 0));
+        self.direct_group = direct;
         self.groups = Some((
             (
                 world.0.clone(),
@@ -1985,7 +2055,9 @@ impl NativePost {
         if let Some(t) = timing.as_deref_mut() {
             t.mark(device, encoder, (world.0, self.format));
         }
-        if self.passes.is_empty() {
+        // Drawn at the world's size, pixel for pixel: a scaled one goes the long way.
+        self.draws_direct = self.direct.is_some() && size == window && self.groups.is_some();
+        if self.passes.is_empty() || self.draws_direct {
             return;
         }
         let Some((_, groups)) = &self.groups else {
@@ -2047,6 +2119,13 @@ impl NativePost {
         let Some(((world, _, _, _), groups)) = &self.groups else {
             return;
         };
+        if self.draws_direct
+            && let (Some(pipeline), Some(group)) = (&self.direct, &self.direct_group)
+        {
+            let label = self.passes[0].0.as_str();
+            fullscreen_pass(encoder, label, screen, pipeline, (GROUP, group), timing);
+            return;
+        }
         let groups = kept::current(&self.kept, groups);
         let d = &self.display;
         let (Some((_, scene)), Some((group, _))) = (&d.scene, groups.split_last()) else {

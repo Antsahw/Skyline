@@ -195,7 +195,9 @@ impl Game<'_> {
                 .rules
                 .bool_at(horizon_client::gamerules::vanilla::SPAWN_MOBS)
                 && self.world.random.next_double() < difficulty * 0.01
-                && !below.ends_with("lightning_rod");
+                && !below.ends_with("lightning_rod")
+                // A 1.7.10 mod's dimension: that game had no skeleton traps.
+                && !self.spawns_its_own();
             if !self.lightning_strike_allowed(None, pos, "weather") {
                 continue;
             }

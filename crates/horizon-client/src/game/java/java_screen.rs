@@ -198,6 +198,9 @@ pub(super) struct JavaImages {
     /// with a texture of its own (`HudBatch::images`), as sent: least recently stored first.
     own: Vec<(String, horizon_client::hud::HudImage)>,
     next_own: u32,
+    /// What each taken atlas slot shows, the whole square: a renderer made again (a shader pack picked, resource packs
+    /// reloaded) starts with blank ones, and the mods send an image once (`Game::redraw_java_images`).
+    drawn: std::collections::HashMap<usize, std::sync::Arc<Vec<u8>>>,
 }
 
 /// At most this many images with their own texture (a full-screen map and a few minimaps).
@@ -1334,10 +1337,7 @@ impl Game<'_> {
             }
         };
         images.push((name.to_owned(), slot, w, h));
-        let (sprite_name, side) = java_image_slot(slot);
-        let Some(rect) = self.gui.atlas.sprites.get(&sprite_name).copied() else {
-            return;
-        };
+        let (_, side) = java_image_slot(slot);
         // Nearest-neighbour into the slot's square (the part the image fills).
         let (sw, sh) = (w.min(side), h.min(side));
         let mut out = vec![0u8; (side * side * 4) as usize];
@@ -1349,14 +1349,38 @@ impl Game<'_> {
                 out[to..to + 4].copy_from_slice(&rgba[from..from + 4]);
             }
         }
+        let out = std::sync::Arc::new(out);
+        self.java.images.drawn.insert(slot, out.clone());
+        self.draw_java_image(slot, &out);
+    }
+
+    /// Uploads `pixels`, a whole square, into atlas slot `slot`.
+    fn draw_java_image(&mut self, slot: usize, pixels: &[u8]) {
+        let (sprite_name, side) = horizon_client::hud::java_image_slot(slot);
+        let Some(rect) = self.gui.atlas.sprites.get(&sprite_name).copied() else {
+            return;
+        };
         let (aw, ah) = (self.gui.atlas.width as f32, self.gui.atlas.height as f32);
         self.map_patches.push(horizon_client::font::Patch {
             x: (rect.u0 * aw).round() as u32,
             y: (rect.v0 * ah).round() as u32,
             width: side,
             height: side,
-            rgba: out,
+            rgba: pixels.to_vec(),
         });
+    }
+
+    /// Draws the mods' images into the atlas again, after it was made anew: its slots are blank, and models with nothing in
+    /// their texture are not seen (every mob of a mod's, after a shader pack was picked).
+    pub(in crate::game) fn redraw_java_images(&mut self) {
+        let slots = &self.java.images.slots;
+        let taken: Vec<_> = (self.java.images.drawn.iter())
+            .filter(|(slot, _)| slots.iter().any(|s| s.1 == **slot))
+            .map(|(slot, pixels)| (*slot, pixels.clone()))
+            .collect();
+        for (slot, pixels) in taken {
+            self.draw_java_image(slot, &pixels);
+        }
     }
 
     /// A component as the screen shows it: its translations resolved in the game's language.

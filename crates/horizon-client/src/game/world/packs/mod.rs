@@ -611,6 +611,7 @@ impl Game<'_> {
         self.maps.slots.forget();
         self.map_patches.clear();
         self.text_patches.get_mut().clear();
+        self.redraw_java_images();
         // Kept mod block entities name the old atlas's sprites, and their view distances the old
         // registry's states.
         self.kept_block_entities.get_mut().clear();

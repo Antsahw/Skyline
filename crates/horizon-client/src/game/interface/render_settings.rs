@@ -316,6 +316,7 @@ impl Game<'_> {
         self.kept_block_entities.get_mut().clear();
         horizon_client::title_edition::reset_live_uploads();
         horizon_client::ui_theme::reset_atlas();
+        self.redraw_java_images();
     }
 
     pub(super) fn new_renderer(&self, window: Arc<Window>) -> Result<Renderer> {
