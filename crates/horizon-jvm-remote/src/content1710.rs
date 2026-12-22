@@ -1604,10 +1604,22 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         });
         let shown = words.strip_prefix("lotr Tab ").or_else(|| words.strip_prefix("lotr Tab")).unwrap_or(&words).to_string();
         let shown = if shown.is_empty() { title(&name) } else { shown };
-        let icon = items.first().cloned().unwrap_or_default();
+        // The tab's own title and icon, as 1.7.10 shows them.
+        // (Two mods may have a tab of one label: the one whose icon is of this mod.)
+        let info = &content["tabs"][&label];
+        let info = if info["icon"][0].as_str().is_some_and(|id| split(id).0 == ns) { info } else { &Value::Null };
+        let icon = info["icon"][0]
+            .as_str()
+            .and_then(|id| {
+                let key = format!("{id}|{}", info["icon"][1].as_i64().unwrap_or(0));
+                built.item_ids.get(&key).or_else(|| built.reverse.get(&key)).cloned()
+            })
+            .or_else(|| items.first().cloned())
+            .unwrap_or_default();
+        let title = info["title"].as_str().map_or_else(|| format!("{} {}", ns.to_uppercase(), shown.trim()).trim().to_string(), str::to_string);
         m.write(
             &format!("data/{ns}/horizon/creative_tab/{name}.json"),
-            &json!({"title": format!("{} {}", ns.to_uppercase(), shown.trim()).trim().to_string(), "icon": icon, "items": items}),
+            &json!({"title": title, "icon": icon, "items": items}),
         );
     }
     // What a tool mines faster: the tags vanilla's tools read.
