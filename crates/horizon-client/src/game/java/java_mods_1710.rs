@@ -54,6 +54,28 @@ struct MobModel {
     /// One layer a texture the renderer drew with (a ring and its writing): the sprite and its frames, frame 0 at rest,
     /// then the frames of a walk's stride.
     layers: Vec<(String, Vec<Vec<[f32; 8]>>)>,
+    /// How far it reaches from its upright axis, and its lowest and highest point: what it fills however it is turned.
+    reach: f32,
+    low: f32,
+    high: f32,
+    /// Every quad is followed by its other face (as the runtime writes them): only the one toward the eye is drawn.
+    paired: bool,
+}
+
+impl MobModel {
+    fn new(layers: Vec<(String, Vec<Vec<[f32; 8]>>)>) -> Self {
+        let frames = || layers.iter().flat_map(|(_, frames)| frames);
+        let (mut reach, mut low, mut high) = (0f32, f32::MAX, f32::MIN);
+        for v in frames().flatten() {
+            reach = reach.max(v[0].hypot(v[2]));
+            low = low.min(v[1]);
+            high = high.max(v[1]);
+        }
+        let paired = frames().all(|f| {
+            f.len() % 8 == 0 && f.chunks_exact(8).all(|q| (0..4).all(|i| q[i][..5] == q[7 - i][..5] && (5..8).all(|n| q[i][n] == -q[7 - i][n])))
+        });
+        Self { layers, reach, low, high, paired }
+    }
 }
 
 /// The textures of the models read (`name`, `width`, `height`, `rgba` as base64), for each game to store as it draws.
@@ -2398,7 +2420,7 @@ impl super::Game<'_> {
                 }
                 layers.push((sprite, frames));
             }
-            (!layers.is_empty()).then(|| Arc::new(MobModel { layers }))
+            (!layers.is_empty()).then(|| Arc::new(MobModel::new(layers)))
         })();
         match &made {
             Some(_) => {
@@ -2417,6 +2439,9 @@ impl super::Game<'_> {
     pub(in crate::game) fn java1710_mob_geometry(&self, camera: glam::DVec3, alpha: f64, out: &mut Vec<horizon_client::mesher::Vertex>) {
         for shown in SHOWN.lock().unwrap_or_else(|e| e.into_inner()).values() {
             if let Some(model) = &shown.model {
+                if !self.java1710_in_sight(model, shown.at, camera) {
+                    continue;
+                }
                 let light = self.world.light(shown.at.x.floor() as i32, shown.at.y.floor() as i32, shown.at.z.floor() as i32);
                 self.java1710_model_geometry(model, (shown.at - camera).as_vec3(), shown.yaw, light, 0xFFFF_FFFF, false, out);
             }
@@ -2425,6 +2450,7 @@ impl super::Game<'_> {
         if wearing.is_empty() {
             return;
         }
+        let scale = self.view_scale();
         for m in &self.mobs {
             let Some(model) = wearing.get(&m.id) else {
                 continue;
@@ -2434,13 +2460,41 @@ impl super::Game<'_> {
                 m.previous.y + (m.position.y - m.previous.y) * alpha,
                 m.previous.z + (m.position.z - m.previous.z) * alpha,
             );
+            // Not behind the player, past where a mob of its size is drawn (Entity.shouldRenderAtSqrDistance), or behind
+            // walls: as every mob of this game. Hundreds of them live around the player in Middle-earth.
+            let (w, h, _) = m.dims();
+            let range = (w + h + w) / 3.0 * 64.0 * scale;
+            if (at - camera).length_squared() >= range * range || !self.java1710_in_sight(model, at, camera) {
+                continue;
+            }
+            let (reach, low, high) = (f64::from(model.reach), f64::from(model.low), f64::from(model.high));
+            let hidden = self.entity_cull_decision_in_bounds(
+                m,
+                horizon_core::geometry::Aabb::new(
+                    horizon_core::geometry::Vec3::new(at.x - reach, at.y + low, at.z - reach),
+                    horizon_core::geometry::Vec3::new(at.x + reach, at.y + high, at.z + reach),
+                ),
+            );
+            if hidden.hides_entity() {
+                continue;
+            }
+            let start = out.len();
             let light = self.world.light(at.x.floor() as i32, (at.y + 0.5).floor() as i32, at.z.floor() as i32);
             // Walking (moved since the last tick): a frame of the stride; else at rest.
             // Hit: red for a moment, as every mob.
             let tint: u32 = if m.hurt_time > 0 { 0xFF60_60FF } else { 0xFFFF_FFFF };
             let moving = (m.position.x - m.previous.x).abs() + (m.position.z - m.previous.z).abs() > 0.004;
             self.java1710_model_geometry(model, (at - camera).as_vec3(), m.body_yaw, light, tint, moving, out);
+            self.finish_entity_occlusion(hidden, m, out, start);
         }
+    }
+
+    /// Whether any of `model`, standing at `at`, can be in the picture.
+    fn java1710_in_sight(&self, model: &MobModel, at: glam::DVec3, camera: glam::DVec3) -> bool {
+        let at = (at - camera).as_vec3();
+        // Half a block more, as for every entity.
+        let reach = model.reach + 0.5;
+        self.sight(at + glam::vec3(-reach, model.low - 0.5, -reach), at + glam::vec3(reach, model.high + 0.5, reach)).is_some()
     }
 
     /// One model of theirs at `at` from the camera, facing `yaw`.
@@ -2449,15 +2503,23 @@ impl super::Game<'_> {
         let packed = (u32::from(light >> 4) * 16) | ((u32::from(light & 15) * 16) << 8);
         // RendererLivingEntity: rotated by 180 - yaw about the vertical.
         let turn = glam::Mat4::from_translation(at) * glam::Mat4::from_rotation_y((180.0 - yaw).to_radians());
+        // Where the eye is in the model's own space. A pack's shadow map sees it from elsewhere: both faces then.
+        let eye = turn.inverse().transform_point3(glam::Vec3::ZERO);
+        let one_face = model.paired && !self.occlusion.shadow_casters.0;
         for (sprite, frames) in &model.layers {
             let Some(r) = self.java_sprite(sprite) else {
                 continue;
             };
             let frame = if moving && frames.len() > 1 { 1 + (self.world.game_time as usize / 2) % (frames.len() - 1) } else { 0 };
-            for v in &frames[frame.min(frames.len() - 1)] {
-                let n = turn.transform_vector3(glam::Vec3::new(v[5], v[6], v[7])).normalize_or_zero();
+            for quad in frames[frame.min(frames.len() - 1)].chunks_exact(4) {
+                let n = glam::Vec3::new(quad[0][5], quad[0][6], quad[0][7]);
+                // The other face of a quad already drawn, or about to be: in the same place, and lit from the wrong side.
+                if one_face && n.dot(glam::Vec3::new(quad[0][0], quad[0][1], quad[0][2]) - eye) > 0.0 {
+                    continue;
+                }
+                let n = turn.transform_vector3(n).normalize_or_zero();
                 let n = [n.x, n.y, n.z].map(|c| (c.clamp(-1.0, 1.0) * 127.0) as i8);
-                out.push(horizon_client::mesher::Vertex {
+                out.extend(quad.iter().map(|v| horizon_client::mesher::Vertex {
                     pos: turn.transform_point3(glam::Vec3::new(v[0], v[1], v[2])).to_array(),
                     uv: [r.u0 + (r.u1 - r.u0) * v[3], r.v0 + (r.v1 - r.v0) * v[4]],
                     layer: 0,
@@ -2465,7 +2527,7 @@ impl super::Game<'_> {
                     light: packed,
                     normal: [n[0], n[1], n[2], -127],
                     glint_uv: [0.0, 0.0],
-                });
+                }));
             }
         }
     }
