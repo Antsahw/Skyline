@@ -1173,7 +1173,7 @@ impl Game<'_> {
                     eye: m.eye_height() as f32,
                     living: m.own_box.is_none(),
                     view,
-                    mob_motion: Some([m.velocity.x, m.velocity.y, m.velocity.z]),
+                    mob_motion: m.own_box.is_none().then_some([m.velocity.x, m.velocity.y, m.velocity.z]),
                     vehicle_slab,
                     vehicle_attachment: m.extra.seat.map(|(vehicle, offset, _)| (vehicle, offset)),
                 },

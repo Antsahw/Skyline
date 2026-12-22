@@ -160,7 +160,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 62;
+const FORMAT: u32 = 63;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -627,6 +627,9 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
     let mut joins: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     // The mods' full cubes, which fences, panes and walls join too.
     let mut solids: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut pots: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // What stops the rain (1.7.10: a block with a material that stops movement), and leaves, which mobs' ground is not.
+    let mut roofs: BTreeMap<(String, bool), Vec<String>> = BTreeMap::new();
     // The mods' fence gates (every look of each), which their fences join.
     let mut gates: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for block in content["blocks"].as_array().into_iter().flatten() {
@@ -1182,6 +1185,34 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 declaration["properties"]["occludes"] = json!(false);
             }
             m.write(&format!("data/{ns}/horizon/block/{path}.json"), &declaration);
+            if declaration["collision_shapes"].is_null() {
+                let leaves = block["class"].as_str().is_some_and(|c| c.contains("Leaves"));
+                roofs.entry((ns.clone(), leaves)).or_default().push(format!("{ns}:{path}"));
+            }
+            // In a flower pot (`World1710.potted`: a structure's pot with it in; the player puts it in one as a vanilla flower).
+            let class = block["class"].as_str().unwrap_or_default();
+            if cross && !crop && !clover && up_of.is_none() && block["plant"].as_bool().unwrap_or(false) && !["Reed", "Double", "Grass", "Crop"].iter().any(|w| class.contains(w)) {
+                let potted = format!("potted_{path}");
+                let parent = if tint.is_some() { "minecraft:block/tinted_flower_pot_cross" } else { "minecraft:block/flower_pot_cross" };
+                m.write(&format!("assets/{ns}/models/block/{potted}.json"), &json!({"parent": parent, "textures": {"plant": textures["north"]}}));
+                m.write(&format!("assets/{ns}/blockstates/{potted}.json"), &json!({"variants": {"": {"model": format!("{ns}:block/{potted}")}}}));
+                m.write(
+                    &format!("data/{ns}/horizon/block/{potted}.json"),
+                    &json!({"template": "minecraft:potted_poppy", "item": false, "pick_item": format!("{ns}:{path}")}),
+                );
+                let pool = |item: String| {
+                    json!({"rolls": 1, "condition": {"type": "minecraft:survives_explosion"}, "entries": [{"type": "minecraft:item", "name": item}]})
+                };
+                m.write(
+                    &format!("data/{ns}/loot_table/blocks/{potted}.json"),
+                    &json!({"type": "minecraft:block", "pools": [pool("minecraft:flower_pot".into()), pool(format!("{ns}:{path}"))]}),
+                );
+                if let Some(t) = &tint {
+                    built.tints.insert(format!("{ns}:{potted}"), vec![t.clone()]);
+                }
+                pots.entry(ns.clone()).or_default().push(format!("{ns}:{potted}"));
+                built.reverse.insert(format!("horizon.potted/{id}|{meta_n}"), format!("{ns}:{potted}"));
+            }
             // A reed over water (LOTR's renderer draws its stalk on down into the water it stands in): a block of its own,
             // the reed with that lower stalk, which a reed over water is.
             if cross && !crop && up_of.is_none() && block["class"].as_str().is_some_and(|c| c.contains("BlockReed")) {
@@ -1697,6 +1728,20 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             &format!("data/{ns}/horizon/creative_tab/{name}.json"),
             &json!({"title": title, "icon": icon, "items": items}),
         );
+    }
+    // This game goes by these tags for where the rain falls, and for the top of the ground: it rained in every house of a
+    // mod's blocks.
+    for ns in roofs.keys().map(|k| k.0.clone()).collect::<std::collections::BTreeSet<_>>() {
+        let of = |leaves: bool| roofs.get(&(ns.clone(), leaves)).cloned().unwrap_or_default();
+        let (firm, leaves) = (of(false), of(true));
+        let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
+        let every = [firm.clone(), leaves].concat();
+        m.write("data/minecraft/tags/block/blocks_motion_in_heightmap_no_leaves.json", &json!({"values": firm}));
+        m.write("data/minecraft/tags/block/blocks_motion_in_heightmap.json", &json!({"values": every}));
+    }
+    for (ns, blocks) in pots {
+        let m = mods.entry(ns.clone()).or_insert_with(|| Mod::new(&ns));
+        m.write("data/minecraft/tags/block/flower_pots.json", &json!({"values": blocks}));
     }
     // What a tool mines faster: the tags vanilla's tools read.
     for ((ns, tier), blocks) in needs {

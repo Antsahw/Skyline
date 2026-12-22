@@ -23,12 +23,22 @@ impl Game<'_> {
         self.level_spawners().contains(&SpawnerEntry::Builtin(kind))
     }
 
+    /// Whether this level is a 1.7.10 mod's dimension (Middle-earth), whose own code spawns what lives there: no pillagers,
+    /// wandering trader, cats, sieges or phantoms of this game's.
+    pub(in crate::game) fn spawns_its_own(&self) -> bool {
+        #[cfg(feature = "java-mods-1710")]
+        return !matches!(self.java1710_dimension(), 0 | i32::MIN);
+        #[cfg(not(feature = "java-mods-1710"))]
+        false
+    }
+
     /// `ServerLevel.tickCustomSpawners`: every spawner in the list, in order. A vanilla
     /// spawner keeps the place the game ticks it today (the phantom spawner runs with
     /// the stats, after the mobs: `spawn_phantoms`); a mod's spawner is the
     /// `custom_spawner_tick` hook for its key.
     pub(super) fn tick_custom_spawners(&mut self) {
         self.level_spawners();
+        let their_own = self.spawns_its_own();
         let dim = self.dim;
         let spawn_enemies = self
             .ui
@@ -50,6 +60,7 @@ impl Game<'_> {
                 SpawnerEntry::Builtin(
                     SpawnerKind::WanderingTrader | SpawnerKind::Patrol | SpawnerKind::Cat,
                 ) if region => {}
+                SpawnerEntry::Builtin(_) if their_own => {}
                 SpawnerEntry::Builtin(SpawnerKind::WanderingTrader) => self.tick_wandering_trader(),
                 SpawnerEntry::Builtin(SpawnerKind::Patrol) => self.tick_patrol_spawner(),
                 SpawnerEntry::Builtin(SpawnerKind::Cat) => self.tick_cat_spawner(),

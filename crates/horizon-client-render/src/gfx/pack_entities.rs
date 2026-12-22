@@ -31,6 +31,9 @@ pub fn buffers() -> [Option<wgpu::VertexBufferLayout<'static>>; 1] {
 /// position, the shared atlas's UV, colour, light (block, sky in 16ths) and the world-oriented
 /// normal. The quad's corners, read from the same vertices at set 1, give the face normal where
 /// the vertex has none (custom geometry) and `at_tangent` along the texture's u, as for terrain.
+/// A quad whose back is not drawn (`mesher::CULL_BACK`, as `entity.wgsl` has it: an item's flat
+/// faces, each with another behind it) is a point when seen from behind; a shadow map (no
+/// perspective) keeps both sides.
 pub fn inputs() -> horizon_shaders::GbuffersInputs {
     let words = std::mem::size_of::<Vertex>() / 4;
     let mut declarations = "layout(location = 0) in vec3 hz_v_pos;\nlayout(location = 1) in vec2 hz_v_uv;\n\
@@ -83,6 +86,9 @@ pub fn inputs() -> horizon_shaders::GbuffersInputs {
              hz_tangent = vec4(hz_t, dot(cross(hz_t, hz_Normal), hz_b) < 0.0 ? -1.0 : 1.0);\n    \
          }}\n    \
          hz_Vertex = vec4(hz_v_pos, 1.0);\n    \
+         if (hz_ProjectionMatrix[2][3] != 0.0\n        \
+             && ((hz_v_normal.w > 0.0 && hz_v_normal.w < 0.5) || (hz_v_normal.w < 0.0 && hz_v_normal.w > -0.996))\n        \
+             && dot(hz_n, {p0} - hz_ModelViewMatrixInverse[3].xyz) > 0.0) hz_Vertex = vec4({p0}, 1.0);\n    \
          hz_MultiTexCoord0 = vec4(hz_v_uv, 0.0, 1.0);\n    \
          hz_MultiTexCoord1 = vec4(float(hz_v_light.y), float(hz_v_light.x), 0.0, 1.0);\n    \
          hz_MultiTexCoord2 = hz_MultiTexCoord1;\n    \

@@ -71,6 +71,7 @@ final class World1710 {
                 changesAtTickEnd();
                 sight();
                 arriving();
+                letGo();
                 try {
                     gather();
                 } catch (Throwable t) {
@@ -285,11 +286,7 @@ final class World1710 {
             if (full && serverTicks % 5 != 0) return;
             Object level = Content1710.field(player, "field_70170_p");
             Object chunks = Content1710.field(level, "field_73020_y");
-            if (chunkThere == null) {
-                Class<?> provider = type("net.minecraft.world.chunk.IChunkProvider");
-                chunkThere = Content1710.named(provider, "func_73149_a", int.class, int.class);
-                loadChunk = Content1710.named(provider, "func_73158_c", int.class, int.class);
-            }
+            there();
             int px = sightX, pz = sightZ, r = near + 1, missing = 0;
             for (int dx = -r; dx <= r; dx++) {
                 for (int dz = -r; dz <= r; dz++) {
@@ -336,7 +333,7 @@ final class World1710 {
                             && (SENT_CHUNKS.contains(dim + ":" + (((Integer) args[0]) >> 4) + "," + (((Integer) args[2]) >> 4))
                                 || nearPlayer(dim, (Integer) args[0], (Integer) args[2]))) {
                         synchronized (OTHER_DIRTY) {
-                            if (OTHER_DIRTY.size() < 65536) OTHER_DIRTY.add(new Object[] {level, dim, args[0], args[1], args[2]});
+                            if (OTHER_DIRTY.size() < 400_000) OTHER_DIRTY.add(new Object[] {level, dim, args[0], args[1], args[2]});
                         }
                     }
                     return method.getReturnType() == boolean.class ? Boolean.FALSE : null;
@@ -435,7 +432,9 @@ final class World1710 {
                 }
             }
             int light = lightOnly(block, d[0], x, y, z);
-            if (light > 0) out.append(k).append("=minecraft:light[level=").append(light).append("]|0;");
+            String potted = potted(getTile.invoke(d[0], x, y, z));
+            if (potted != null) out.append(k).append('=').append(potted).append(';');
+            else if (light > 0) out.append(k).append("=minecraft:light[level=").append(light).append("]|0;");
             else out.append(k).append('=').append(nameOf.invoke(blockRegistry, block)).append('|').append(getMeta.invoke(d[0], x, y, z)).append(';');
         }
         return out.toString();
@@ -648,6 +647,10 @@ final class World1710 {
         itemSpec = null;
         for (FutureTask<Object> task; (task = QUEUE.poll()) != null; ) task.cancel(false);
         for (FutureTask<Object> task; (task = CHUNK_WORK.poll()) != null; ) task.cancel(false);
+        for (FutureTask<Object> task; (task = CHUNK_GUESSES.poll()) != null; ) task.cancel(false);
+        GUESSED.clear();
+        LEAVING.clear();
+        COPIED.clear();
         CHUNKS_ASKED.clear();
         synchronized (DIRTY) { DIRTY.clear(); }
         synchronized (READY) { READY.setLength(0); }
@@ -930,14 +933,18 @@ final class World1710 {
                 task.run();
                 continue;
             }
-            // Nothing asked: a chunk of theirs made in the time left (only when there is a fair part of it: a chunk can
-            // take tens of milliseconds, and their next tick waits for it), or one at least every half second.
+            // Nothing asked: chunks of theirs made in the time left, a step of it at a time (`chunkSteps`). Their next tick may
+            // wait for the end of one: a few milliseconds of the fifty until Horizon looks at what it did.
             long left = (driven ? Hooks1710.horizonTick : stepBegan) + TICK - now;
             FutureTask<Object> chunk = null;
-            if (left > 15_000_000L || now - lastChunkRun > 500_000_000L) chunk = CHUNK_WORK.poll();
+            if (left > stepCost / 2 || left < -10_000_000L || now - lastChunkRun > 500_000_000L) {
+                chunk = CHUNK_WORK.poll();
+                if (chunk == null) chunk = CHUNK_GUESSES.poll();
+            }
             if (chunk != null) {
                 chunk.run();
                 lastChunkRun = System.nanoTime();
+                stepCost += (Math.min(lastChunkRun - now, 40_000_000L) - stepCost) / 16;
                 continue;
             }
             try {
@@ -960,8 +967,177 @@ final class World1710 {
      * between ticks, after every request (a run of chunks in the requests' queue held up every request behind it, a
      * save among them, for seconds).
      */
-    private static final java.util.concurrent.LinkedBlockingQueue<FutureTask<Object>> CHUNK_WORK = new java.util.concurrent.LinkedBlockingQueue<>();
+    private static final java.util.concurrent.LinkedBlockingDeque<FutureTask<Object>> CHUNK_WORK = new java.util.concurrent.LinkedBlockingDeque<>();
+    /** Those Horizon has not asked for yet but is likely to (`GUESSED`: their keys), made when nothing asked for is left. */
+    private static final java.util.concurrent.LinkedBlockingDeque<FutureTask<Object>> CHUNK_GUESSES = new java.util.concurrent.LinkedBlockingDeque<>();
+    private static final Set<String> GUESSED = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static volatile long lastChunkRun;
+    /** What a step of it has been taking (ns). */
+    private static long stepCost = 10_000_000L;
+    /** The chunks around one asked for, nearest first (`convertChunk` has them all loaded). */
+    private static final int[][] AROUND = new int[49][];
+
+    static {
+        for (int i = 0; i < 49; i++) AROUND[i] = new int[] {i / 7 - 3, i % 7 - 3};
+        java.util.Arrays.sort(AROUND, java.util.Comparator.comparingInt(a -> a[0] * a[0] + a[1] * a[1]));
+    }
+
+    /**
+     * Makes chunk (cx, cz) of dimension `dim` and those around it, one of them a step, then its text in `PREFETCHED` ("" when
+     * it could not be): a chunk in new land took the twenty-five around it, half a second in one go, with their tick and
+     * every request waiting behind it.
+     */
+    private static void chunkSteps(int dim, int cx, int cz, java.util.concurrent.LinkedBlockingDeque<FutureTask<Object>> queue) {
+        String key = dim + ":" + cx + "," + cz;
+        if (PREFETCHED.containsKey(key)) return;
+        try {
+            Object level = Content1710.named(type("net.minecraft.server.MinecraftServer"), "func_71218_a", int.class).invoke(server, dim);
+            there();
+            Object chunks = Content1710.field(level, "field_73020_y");
+            for (int[] d : AROUND) USED_AT.put(place(cx + d[0], cz + d[1]), serverTicks);
+            for (int[] d : AROUND) {
+                if (Boolean.TRUE.equals(chunkThere.invoke(chunks, cx + d[0], cz + d[1]))) continue;
+                // (Without drops: `convertChunk`.)
+                boolean quiet = Content1710.setField(level, "restoringBlockSnapshots", true);
+                try {
+                    loadChunk.invoke(chunks, cx + d[0], cz + d[1]);
+                } finally {
+                    if (quiet) Content1710.setField(level, "restoringBlockSnapshots", false);
+                }
+                queue.addFirst(new FutureTask<>(() -> {
+                    chunkSteps(dim, cx, cz, queue);
+                    return null;
+                }));
+                return;
+            }
+            // (Three chunks to each side: what is built from one reaches two or three over, a hobbit's hill is forty blocks wide.)
+            String made = convertChunk(level, cx, cz);
+            COPIED.add(copy(dim, cx, cz));
+            PREFETCHED.put(key, made);
+        } catch (Throwable t) {
+            PREFETCHED.put(key, "");
+        }
+    }
+
+    /** When each chunk was last made or read for Horizon (ticks), by place; and those to be let go. */
+    private static final Map<Long, Integer> USED_AT = new HashMap<>();
+    private static final java.util.ArrayDeque<Object[]> LEAVING = new java.util.ArrayDeque<>();
+    private static final int KEPT = 1200, APART = 6;
+    private static Method letChunkGo;
+
+    /**
+     * The chunks the player left behind are let go, saved, a few a tick: those made for Horizon are watched by no player of
+     * theirs, so their server kept every one for good. Not near the player, nor used in the last minute (server thread, each tick).
+     */
+    private static void letGo() {
+        try {
+            if (LEAVING.isEmpty() && serverTicks % 100 == 0) {
+                Object mine = player == null ? null : Content1710.field(player, "field_70170_p");
+                for (Object level : (Object[]) type("net.minecraftforge.common.DimensionManager").getMethod("getWorlds").invoke(null)) {
+                    // (Their overworld is a flat stand-in, loaded round the player only.)
+                    if (level == null || level == world) continue;
+                    Object chunks = Content1710.field(level, "field_73020_y");
+                    for (Object chunk : (List<?>) Content1710.field(chunks, "field_73245_g")) {
+                        int x = ((Number) Content1710.field(chunk, "field_76635_g")).intValue(), z = ((Number) Content1710.field(chunk, "field_76647_h")).intValue();
+                        if (leaves(level == mine, x, z)) LEAVING.add(new Object[] {level, chunks, x, z});
+                    }
+                }
+                if (LEAVING.isEmpty()) USED_AT.values().removeIf(t -> serverTicks - t > KEPT);
+            }
+            Object mine = LEAVING.isEmpty() || player == null ? null : Content1710.field(player, "field_70170_p");
+            for (int n = 0; n < 3 && !LEAVING.isEmpty(); ) {
+                Object[] c = LEAVING.poll();
+                int x = (Integer) c[2], z = (Integer) c[3];
+                if (!leaves(c[0] == mine, x, z)) continue;
+                if (letChunkGo == null) letChunkGo = Content1710.named(c[1].getClass(), "func_73241_b", int.class, int.class);
+                letChunkGo.invoke(c[1], x, z);
+                USED_AT.remove(place(x, z));
+                n++;
+            }
+        } catch (Throwable t) {
+            LEAVING.clear();
+            if (serverTicks % 1200 == 0) System.err.println("[horizon] chunks left behind: " + t);
+        }
+    }
+
+    /** The chunks Horizon has a copy of, or one is ready for (`copy`). */
+    private static final Set<Long> COPIED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static java.lang.reflect.Field chunkX, chunkZ, chunkWorld;
+    private static Method told;
+
+    private static long copy(int dim, int cx, int cz) {
+        return place(cx, cz) * 31 + dim;
+    }
+
+    /**
+     * A block set in a chunk of theirs that Horizon has a copy of: a neighbour being decorated builds across its edge (half a
+     * hobbit's hill), and their game says nothing of it for a chunk no player of theirs has been near, so the hill was not
+     * there in Horizon and its people walked on air. A copy not handed over yet is made again; else the change is told.
+     */
+    static void placed(Object chunk, int x, int y, int z) {
+        if (COPIED.isEmpty() || groundWriting || Thread.currentThread() != serverThread) return;
+        try {
+            if (chunkX == null) {
+                Class<?> c = type("net.minecraft.world.chunk.Chunk");
+                told = Content1710.named(c, "func_150802_k");
+                chunkWorld = c.getField("field_76637_e");
+                chunkZ = c.getField("field_76647_h");
+                chunkX = c.getField("field_76635_g");
+            }
+            int cx = chunkX.getInt(chunk), cz = chunkZ.getInt(chunk);
+            Object level = chunkWorld.get(chunk);
+            if (level == world) return;
+            int dim = ((Number) Content1710.field(Content1710.field(level, "field_73011_w"), "field_76574_g")).intValue();
+            if (!COPIED.contains(copy(dim, cx, cz))) return;
+            String key = dim + ":" + cx + "," + cz;
+            if (PREFETCHED.remove(key) != null) {
+                COPIED.remove(copy(dim, cx, cz));
+                GUESSED.remove(key);
+                CHUNKS_ASKED.remove(key);
+                return;
+            }
+            // (Once a player has been near, their game says it itself: `listenToAllWorlds`.)
+            if (Boolean.TRUE.equals(told.invoke(chunk))) return;
+            synchronized (OTHER_DIRTY) {
+                if (OTHER_DIRTY.size() < 400_000) OTHER_DIRTY.add(new Object[] {level, dim, cx * 16 + x, y, cz * 16 + z});
+            }
+        } catch (Throwable t) {
+            if (failedPlaced++ < 3) System.err.println("[horizon] a block set: " + t);
+        }
+    }
+
+    private static int failedPlaced;
+
+    /** How many chunks each of their worlds has loaded ("dim:n;..."). */
+    static String chunksLoaded() throws Exception {
+        return (String) onServer(() -> {
+            StringBuilder out = new StringBuilder();
+            for (Object level : (Object[]) type("net.minecraftforge.common.DimensionManager").getMethod("getWorlds").invoke(null)) {
+                out.append(Content1710.field(Content1710.field(level, "field_73011_w"), "field_76574_g")).append(':')
+                        .append(((List<?>) Content1710.field(Content1710.field(level, "field_73020_y"), "field_73245_g")).size()).append(';');
+            }
+            return out.toString();
+        });
+    }
+
+    private static boolean leaves(boolean mine, int x, int z) {
+        if (mine && Math.max(Math.abs(x - sightX), Math.abs(z - sightZ)) <= Math.max(wantedNear, near) + APART) return false;
+        Integer used = USED_AT.get(place(x, z));
+        // Never used since this began: from now.
+        if (used == null) USED_AT.put(place(x, z), used = serverTicks);
+        return serverTicks - used > KEPT;
+    }
+
+    private static long place(int x, int z) {
+        return (long) x << 32 | z & 0xFFFFFFFFL;
+    }
+
+    private static void there() throws Exception {
+        if (chunkThere != null) return;
+        Class<?> provider = type("net.minecraft.world.chunk.IChunkProvider");
+        loadChunk = Content1710.named(provider, "func_73158_c", int.class, int.class);
+        chunkThere = Content1710.named(provider, "func_73149_a", int.class, int.class);
+    }
 
     private static void laterChunk(Callable<Object> job) {
         CHUNK_WORK.add(new FutureTask<>(job));
@@ -1127,7 +1303,10 @@ final class World1710 {
 
     static String get(int x, int y, int z) throws Exception {
         init();
-        return (String) onServer(() -> atIn(here(), x, y, z));
+        return (String) onServer(() -> {
+            String potted = potted(getTile.invoke(here(), x, y, z));
+            return potted != null ? potted : atIn(here(), x, y, z);
+        });
     }
 
     /** The tile entity's class at the position, or "". */
@@ -3878,21 +4057,19 @@ final class World1710 {
         // Their save being opened (another world's, `openWorldAsk`): asked again once it is.
         if (!OPENING.isEmpty()) return "?";
         String key = dim + ":" + cx + "," + cz;
+        // (Sent before it is taken: a change meanwhile is told, `listenToAllWorlds`.)
+        if (PREFETCHED.containsKey(key)) SENT_CHUNKS.add(key);
         String ready = PREFETCHED.remove(key);
         if (ready != null) {
             CHUNKS_ASKED.remove(key);
+            GUESSED.remove(key);
             SENT_CHUNKS.add(key);
             return ready;
         }
-        if (!CHUNKS_ASKED.add(key)) return "?";
+        // Asked for the first time, or only guessed until now: before the guesses.
+        if (!CHUNKS_ASKED.add(key) && !GUESSED.remove(key)) return "?";
         laterChunk(() -> {
-            try {
-                Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
-                Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
-                PREFETCHED.put(key, convertChunk(level, cx, cz));
-            } catch (Throwable t) {
-                PREFETCHED.put(key, "");
-            }
+            chunkSteps(dim, cx, cz, CHUNK_WORK);
             // Its neighbours next, each a task of its own (served between ticks as time allows), and the chunks beyond it away
             // from the player: the land the player walks towards is asked for next.
             int ox = 0, oz = 0;
@@ -3908,18 +4085,14 @@ final class World1710 {
             for (int[] d : ring) {
                 if (d[0] == 0 && d[1] == 0) continue;
                 String k = dim + ":" + (cx + d[0]) + "," + (cz + d[1]);
-                if (PREFETCHED.size() > 400 || CHUNK_WORK.size() > 24 || PREFETCHED.containsKey(k) || SENT_CHUNKS.contains(k) || !CHUNKS_ASKED.add(k)) continue;
+                if (PREFETCHED.size() > 400 || CHUNK_GUESSES.size() > 24 || PREFETCHED.containsKey(k) || SENT_CHUNKS.contains(k) || !CHUNKS_ASKED.add(k)) continue;
                 int nx = cx + d[0], nz = cz + d[1];
-                laterChunk(() -> {
-                    try {
-                        Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
-                        Object level = Content1710.named(serverClass, "func_71218_a", int.class).invoke(server, dim);
-                        PREFETCHED.put(k, convertChunk(level, nx, nz));
-                    } catch (Throwable t) {
-                        CHUNKS_ASKED.remove(k);
-                    }
+                GUESSED.add(k);
+                CHUNK_GUESSES.add(new FutureTask<>(() -> {
+                    // (Asked for meanwhile: made as such.)
+                    if (GUESSED.contains(k)) chunkSteps(dim, nx, nz, CHUNK_GUESSES);
                     return null;
-                });
+                }));
             }
             return null;
         });
@@ -3963,6 +4136,18 @@ final class World1710 {
         return convertSlow(level, cx, cz);
     }
 
+    /** A flower pot by its tile, as the chunks and changes name it: `horizon.potted/<plant>|meta` (the plant is the tile's),
+     *  the game's own empty pot when nothing is in it; null for anything else. */
+    private static String potted(Object tile) throws Exception {
+        if (tile == null || !tile.getClass().getName().endsWith("TileEntityFlowerPot")) return null;
+        boolean own = !tile.getClass().getName().startsWith("net.minecraft.");
+        Object plant = own ? Content1710.field(tile, "item") : Content1710.named(tile.getClass(), "func_145965_a").invoke(tile);
+        Object meta = own ? Content1710.field(tile, "meta") : Content1710.named(tile.getClass(), "func_145966_b").invoke(tile);
+        Object items = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
+        Object name = plant == null ? null : nameOf.invoke(items, plant);
+        return name == null ? "minecraft:flower_pot|0" : "horizon.potted/" + name + "|" + meta;
+    }
+
     /** The chunk's columns from its sections' arrays: ids (LSB bytes and MSB nibbles) and metadata nibbles. */
     private static String fromStorage(Object chunk) throws Exception {
         Class<?> chunkClass = type("net.minecraft.world.chunk.Chunk");
@@ -3982,6 +4167,11 @@ final class World1710 {
         }
         Class<?> blockClass = type("net.minecraft.block.Block");
         Method byId = Content1710.named(blockClass, "func_149729_e", int.class);
+        Map<Integer, String> pots = new HashMap<>();
+        for (Object tile : ((Map<?, ?>) Content1710.field(chunk, "field_150816_i")).values()) {
+            String pot = potted(tile);
+            if (pot != null) pots.put(((Integer) Content1710.field(tile, "field_145848_d")) << 8 | (((Integer) Content1710.field(tile, "field_145849_e")) & 15) << 4 | ((Integer) Content1710.field(tile, "field_145851_c")) & 15, pot);
+        }
         List<String> palette = new ArrayList<>();
         int[] slot = new int[4096 * 16];
         java.util.Arrays.fill(slot, -1);
@@ -4011,6 +4201,14 @@ final class World1710 {
                         at = palette.size();
                         palette.add(name + "|" + m);
                         slot[k] = at;
+                    }
+                    String pot = pots.isEmpty() ? null : pots.get(y << 8 | z << 4 | x);
+                    if (pot != null) {
+                        at = palette.indexOf(pot);
+                        if (at < 0) {
+                            at = palette.size();
+                            palette.add(pot);
+                        }
                     }
                     if (at == last) {
                         run++;

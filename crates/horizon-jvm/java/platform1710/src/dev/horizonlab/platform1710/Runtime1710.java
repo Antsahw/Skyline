@@ -85,6 +85,10 @@ final class Runtime1710 implements RemoteRuntime {
             }
             case "chunkAsk":
                 return new Object[] {World1710.chunkAsk(i(args, 0), i(args, 1), i(args, 2))};
+            case "chunksLoaded":
+                return new Object[] {World1710.chunksLoaded()};
+            case "roadsCheck":
+                return new Object[] {Roads1710.check(i(args, 0))};
             case "ping":
                 return new Object[] {"pong"};
             case "gpu":

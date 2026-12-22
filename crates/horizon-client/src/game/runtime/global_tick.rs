@@ -822,6 +822,9 @@ impl Game<'_> {
     /// The rest of vanilla's spawner function, here, for the players and chunks this game holds. True when a
     /// granted trader attempt spawned (or had nobody to spawn near).
     pub(super) fn run_spawn_attempt(&mut self, kind: SpawnerKind) -> bool {
+        if self.spawns_its_own() {
+            return true;
+        }
         match kind {
             SpawnerKind::Trader => self.spawn_trader_attempt(),
             SpawnerKind::Cat => {

@@ -2408,6 +2408,11 @@ impl<'a> Plan<'a> {
                                 J::Bool(b.decl.sign_text_glow.unwrap_or(false)),
                             );
                         }
+                        // A flower pot (a potted plant's template) holds its own plant, the item it is picked as: the
+                        // template's plant stays the template's (`POTTED_BY_CONTENT`).
+                        if let Some(plant) = v.at("fields/potted") {
+                            *plant = J::Str(b.decl.pick_item.clone().unwrap_or_else(|| "minecraft:air".into()));
+                        }
                         if let Some(base) = &b.base_block {
                             let field = v
                                 .at("fields/baseBlock")

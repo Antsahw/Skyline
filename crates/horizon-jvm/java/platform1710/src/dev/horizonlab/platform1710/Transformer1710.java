@@ -35,6 +35,7 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             // Writes the mod's translations out again for translators at each start: a core for a minute and more, and tens
             // of gigabytes of garbage. Nothing of the game reads them.
             if ("lotr.client.LOTRLang".equals(transformedName)) return empty(bytes, "runUpdateThread", "()V");
+            if ("lotr.common.world.map.LOTRRoads".equals(transformedName)) return roads(bytes);
             if ("net.minecraft.client.renderer.culling.Frustrum".equals(transformedName)) return frustum(bytes);
             if ("net.minecraft.client.audio.SoundManager".equals(transformedName)) return silent(bytes);
             if ("net.minecraft.world.WorldServer".equals(transformedName)) return worldServer(bytes);
@@ -64,6 +65,23 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             System.err.println("[horizon1710] " + transformedName + " left as it is: " + t);
         }
         return bytes;
+    }
+
+    /** `LOTRRoads.isRoadNear` asks {@link Roads1710}; its own way stays as `isRoadNearSlow`. */
+    private static byte[] roads(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : new java.util.ArrayList<>(node.methods)) {
+            if (!m.name.equals("isRoadNear") || !m.desc.equals("(III)F")) continue;
+            m.name = "isRoadNearSlow";
+            MethodNode quick = new MethodNode(Opcodes.ASM5, m.access, "isRoadNear", m.desc, null, null);
+            quick.instructions.add(new org.objectweb.asm.tree.FieldInsnNode(Opcodes.GETSTATIC, node.name, "roadPointDatabase", "L" + node.name + "$RoadPointDatabase;"));
+            for (int i = 0; i < 3; i++) quick.instructions.add(new VarInsnNode(Opcodes.ILOAD, i));
+            quick.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "dev/horizonlab/platform1710/Roads1710", "near", "(Ljava/lang/Object;III)F", false));
+            quick.instructions.add(new InsnNode(Opcodes.FRETURN));
+            node.methods.add(quick);
+        }
+        return write(node);
     }
 
     private static final String RECORDER = "dev/horizonlab/platform1710/Recorder1710";
@@ -384,6 +402,14 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
         ClassNode node = new ClassNode();
         new ClassReader(bytes).accept(node, 0);
         for (MethodNode m : node.methods) {
+            // A block set, or its metadata: said when Horizon has a copy of the chunk already (`World1710.placed`).
+            if (m.name.equals("func_150807_a") && m.desc.equals("(IIILnet/minecraft/block/Block;I)Z") || m.name.equals("func_76589_b") && m.desc.equals("(IIII)Z")) {
+                InsnList head = new InsnList();
+                head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                for (int i = 1; i <= 3; i++) head.add(new VarInsnNode(Opcodes.ILOAD, i));
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "placed", "(Ljava/lang/Object;III)V", false));
+                m.instructions.insert(head);
+            }
             if (!m.name.equals("func_150804_b") || !m.desc.equals("(Z)V")) continue;
             for (org.objectweb.asm.tree.AbstractInsnNode insn : m.instructions.toArray()) {
                 if (insn instanceof MethodInsnNode call && call.name.equals("func_150809_p") && call.desc.equals("()V")) {

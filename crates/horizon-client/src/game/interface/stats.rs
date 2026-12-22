@@ -390,6 +390,9 @@ impl Game<'_> {
     /// What `PhantomSpawner.tick` does once its countdown ran out: each player of this game who is tired under an
     /// open night sky.
     pub(super) fn spawn_phantom_pass(&mut self) {
+        if self.spawns_its_own() {
+            return;
+        }
         if self.sky_darken() < 5 {
             return;
         }

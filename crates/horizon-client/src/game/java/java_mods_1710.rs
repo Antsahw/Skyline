@@ -1283,6 +1283,41 @@ impl super::Game<'_> {
         }
     }
 
+    /// A chest of their structures beside another of its kind, both single here (across a chunk's edge, or set later):
+    /// one double chest, as it is there.
+    fn java1710_join_chest(&mut self, at: [i32; 3]) {
+        let registry = self.pack.assets.registry;
+        let kind = self.res.facts().get(self.world.block(at[0], at[1], at[2])).name.to_string();
+        if !matches!(kind.as_str(), "minecraft:chest" | "minecraft:trapped_chest") {
+            return;
+        }
+        let state = |facing: &str, half: &str| super::render_control::parse_state(registry, &format!("{kind}[facing={facing},type={half}]")).ok();
+        let single = |b: BlockStateId| [(2, "north"), (3, "south"), (4, "west"), (5, "east")].into_iter().find(|(_, f)| state(f, "single") == Some(b)).map(|(m, _)| m);
+        let Some(mine) = single(self.world.block(at[0], at[1], at[2])) else {
+            return;
+        };
+        for [dx, dz] in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+            let to = [at[0] + dx, at[1], at[2] + dz];
+            if !self.world.loaded(to[0], to[2]) {
+                continue;
+            }
+            let Some(other) = single(self.world.block(to[0], to[1], to[2])) else {
+                continue;
+            };
+            let ((a, am), (b, bm)) = if dx + dz > 0 { ((at, mine), (to, other)) } else { ((to, other), (at, mine)) };
+            let (facing, first, second) = chest_pair(dx != 0, am, bm);
+            if let (Some(first), Some(second)) = (state(facing, first), state(facing, second)) {
+                self.with_level(|l, level, ticks| {
+                    // As a door's halves: set as they are, neither changing the other.
+                    for (at, state) in [(a, first), (b, second)] {
+                        l.set_block(level, ticks, horizon_core::position::BlockPos::new(at[0], at[1], at[2]), state, 18);
+                    }
+                });
+            }
+            return;
+        }
+    }
+
     /// The upper half's block for a door's lower half (the block named like it with `_up`), if there is one.
     fn java1710_upper(registry: &horizon_world::registry::BlockRegistry, lower: BlockStateId) -> Option<BlockStateId> {
         let name = registry.state(lower)?.name.to_string();
@@ -1646,7 +1681,14 @@ impl super::Game<'_> {
             let look_pending = look.as_deref() == Some("?");
             let look = look.filter(|k| k != "?");
             let changed = look.as_ref().is_some_and(|k| LOOKS.lock().unwrap_or_else(|e| e.into_inner()).get(&mine) != Some(k));
-            let cached_as = look.as_ref().map_or_else(|| f[1].to_string(), |k| format!("{}|{k}", f[1]));
+            // A thing the crosshair meets has a look of its own (each banner its own arms), not its kind's: a banner whose
+            // next look was not drawn yet was shown as the last banner that was.
+            let own_look = !living && v.get(15).is_some_and(|met| *met != 0.0);
+            let cached_as = match &look {
+                Some(k) => format!("{}|{k}", f[1]),
+                None if own_look => format!("{}#{id}", f[1]),
+                None => f[1].to_string(),
+            };
             // A flying thing turned: its model at that tilt, by kind and tilt in 10° steps (each bolt of a kind drawn once a
             // tilt, not each one each time it turns).
             let tilt_key = (tilted && flying.is_some()).then(|| format!("{}@{}", f[1], (v[4] / 10.0).round() as i32));
@@ -1803,6 +1845,8 @@ impl super::Game<'_> {
             if let Some(mob) = proxies.remove(&id) {
                 self.remove_mob_now(mob, true);
             }
+            let own = format!("#{id}");
+            MODELS.lock().unwrap_or_else(|e| e.into_inner()).retain(|name, _| !name.ends_with(&own));
         }
         lap("hurts, leads, gone", &mut took);
         let mut parts: Vec<(&'static str, Duration)> = took.into_iter().collect();
@@ -2131,7 +2175,7 @@ impl super::Game<'_> {
                 super::render_control::parse_state(registry, &format!("{native}[facing={facing},part={part}]")).ok()
             } else if let Some(s) = link.to_horizon.get(now) {
                 Some(*s)
-            } else if name.starts_with("minecraft:") {
+            } else if name.starts_with("minecraft:") || name.starts_with("horizon.potted/") {
                 // As it faces (a torch on its wall, stairs, a chest), as the chunks' blocks are.
                 let block = vanilla_block(name, meta_n);
                 let text = vanilla_state_text(&block, name.strip_prefix("minecraft:").unwrap_or(name), meta_n).unwrap_or(block);
@@ -2721,6 +2765,18 @@ impl super::Game<'_> {
                             self.world.modified.insert((x >> 4, z >> 4));
                         }
                     }
+                    // A pot of the mod's from before pots were native: the pot with what the runtime's holds.
+                    if &*name == "lotr:flower_pot"
+                        && let Ok(now) = runtime.call_with("get", &[I32(x), I32(y), I32(z)])
+                        && let Some((key, meta)) = now.rsplit_once('|')
+                        && (key.starts_with("horizon.potted/") || key == "minecraft:flower_pot")
+                    {
+                        let text = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.reverse.get(&now).cloned());
+                        let text = text.unwrap_or_else(|| vanilla_block(key, meta.parse().unwrap_or(0)));
+                        if let Ok(pot) = super::render_control::parse_state(self.pack.assets.registry, &text) {
+                            self.with_level(|b, level, ticks| b.set_block(level, ticks, horizon_core::position::BlockPos::new(x, y, z), pot, 18));
+                        }
+                    }
                     // A plate (a ceramic or wooden one) shows the food it holds.
                     let plate = name.starts_with("lotr:") && name.contains("plate") && !name.contains("pressure") && !name.contains("armour");
                     // A chest of the mod's (each people's: a container here, a barrel's copy).
@@ -2747,6 +2803,7 @@ impl super::Game<'_> {
                     self.world.modified.insert((at[0] >> 4, at[2] >> 4));
                 }
             }
+            self.java1710_join_chest(at);
             let list = match runtime.call_with("contents", &[I32(dim), I32(at[0]), I32(at[1]), I32(at[2])]) {
                 Ok(list) => list,
                 Err(e) => {
@@ -2920,6 +2977,18 @@ impl super::Game<'_> {
                 NATIVE_BEDS.lock().unwrap_or_else(|e| e.into_inner()).push((other, other_bed));
             }
             return None;
+        }
+        // A plant of the mods' for a flower pot: the game's own pot takes it.
+        let pot = self.res.facts().get(state).name.to_string();
+        if pot.contains(":potted_") {
+            return None;
+        }
+        if pot == "minecraft:flower_pot" {
+            let hand = if off_hand { super::Hand::Off } else { super::Hand::Main };
+            let held = self.with_hand(hand, |g| g.held().map(|h| h.item.to_string()));
+            if self.with_level(|b, _, _| b.potted_flower_state(state, held.as_deref()).is_some()) {
+                return None;
+            }
         }
         // One click asks with the main hand and then the other: what the main hand's use did (a gate opened, a pie
         // bitten) is not done again by the other.
@@ -4269,7 +4338,9 @@ fn vanilla_known(name: &str, meta: i64) -> &'static str {
         ("minecraft:planks", _) => "oak_planks",
         ("minecraft:stonebrick", _) => "stone_bricks",
         ("minecraft:mossy_cobblestone", _) => "mossy_cobblestone",
-        ("minecraft:red_flower", _) => "poppy",
+        ("minecraft:red_flower", m) => {
+            ["poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip", "orange_tulip", "white_tulip", "pink_tulip", "oxeye_daisy"][(m & 15).min(8) as usize]
+        }
         ("minecraft:yellow_flower", _) => "dandelion",
         ("minecraft:deadbush", _) => "dead_bush",
         ("minecraft:reeds", _) => "sugar_cane",
@@ -4299,9 +4370,27 @@ fn vanilla_known(name: &str, meta: i64) -> &'static str {
     }
 }
 
+/// Two chests side by side (`along_x`: the second is east of the first, else south of it) with their 1.7.10 metadata: the way
+/// the double chest faces, and which half each is (a left half has the other clockwise of its front).
+fn chest_pair(along_x: bool, first: i64, second: i64) -> (&'static str, &'static str, &'static str) {
+    let ways: [(i64, &str, bool); 2] = if along_x { [(2, "north", true), (3, "south", false)] } else { [(4, "west", false), (5, "east", true)] };
+    let (_, facing, first_left) = ways.into_iter().find(|w| w.0 == first).or_else(|| ways.into_iter().find(|w| w.0 == second)).unwrap_or(ways[1]);
+    if first_left { (facing, "left", "right") } else { (facing, "right", "left") }
+}
+
 /// 1.7.10's vanilla block under the name Horizon has it by: the renamed ones by their metadata, the rest by the same name
 /// (a block neither has, or one without a state, is air).
 fn vanilla_block(name: &str, meta: i64) -> String {
+    // A flower pot with a plant of the game's in it (`World1710.potted`; the mods' own are the mapping's).
+    if let Some(plant) = name.strip_prefix("horizon.potted/") {
+        let plant = vanilla_block(plant, meta);
+        const POTTED: [&str; 24] = [
+            "poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip", "orange_tulip", "white_tulip", "pink_tulip", "oxeye_daisy", "dandelion",
+            "oak_sapling", "spruce_sapling", "birch_sapling", "jungle_sapling", "acacia_sapling", "dark_oak_sapling", "red_mushroom", "brown_mushroom",
+            "dead_bush", "fern", "cactus", "cornflower", "lily_of_the_valley", "bamboo",
+        ];
+        return if POTTED.contains(&plant.as_str()) { format!("potted_{plant}") } else { "flower_pot".into() };
+    }
     let known = vanilla_known(name, meta);
     if !known.is_empty() {
         return known.to_string();
@@ -4410,7 +4499,11 @@ impl ModChunkGenerator for Dimension1710 {
         };
         // The mapping's reverse names and door tops, made once for every chunk (copied out of the mapping for each chunk
         // before: thousands of names a chunk), again only when the mapping is another.
-        type TerrainMaps = (std::collections::BTreeMap<String, String>, std::collections::HashSet<String>);
+        struct TerrainMaps {
+            reverse: std::collections::BTreeMap<String, String>,
+            ups: std::collections::HashSet<String>,
+            mapping: content1710::Mapping,
+        }
         static TERRAIN_MAPS: Mutex<Option<(usize, Arc<TerrainMaps>)>> = Mutex::new(None);
         let maps: Arc<TerrainMaps> = {
             let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
@@ -4419,16 +4512,17 @@ impl ModChunkGenerator for Dimension1710 {
             match cached.as_ref() {
                 Some((n, maps)) if *n == size => maps.clone(),
                 _ => {
-                    let made = Arc::new((
-                        mapping.as_ref().map(|m| m.reverse.clone()).unwrap_or_default(),
-                        mapping.as_ref().map(|m| m.forward.keys().filter(|n| n.ends_with("_up")).cloned().collect()).unwrap_or_default(),
-                    ));
+                    let made = Arc::new(TerrainMaps {
+                        reverse: mapping.as_ref().map(|m| m.reverse.clone()).unwrap_or_default(),
+                        ups: mapping.as_ref().map(|m| m.forward.keys().filter(|n| n.ends_with("_up")).cloned().collect()).unwrap_or_default(),
+                        mapping: mapping.as_ref().cloned().unwrap_or_default(),
+                    });
                     *cached = Some((size, made.clone()));
                     made
                 }
             }
         };
-        let (reverse, ups) = (&maps.0, &maps.1);
+        let (reverse, ups) = (&maps.reverse, &maps.ups);
         // The palette's blocks by name, for a door's upper half to be put on its lower one.
         let names: Vec<String> = palette
             .split(';')
@@ -4453,7 +4547,7 @@ impl ModChunkGenerator for Dimension1710 {
                 let meta: i64 = meta.parse().unwrap_or(0);
                 let block = match reverse.get(key) {
                     Some(modded) => modded.clone(),
-                    None if name.starts_with("minecraft:") => vanilla_block(name, meta),
+                    None if name.starts_with("minecraft:") || name.starts_with("horizon.potted/") => vanilla_block(name, meta),
                     None => {
                         blocks.push(String::new());
                         return None;
@@ -4471,16 +4565,12 @@ impl ModChunkGenerator for Dimension1710 {
             .collect();
         // What the connecting blocks join: their own kind and solid blocks (as their tag says).
 
-        let (joins, solids) = {
-            let m = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
-            m.as_ref().map(|m| (m.joins.clone(), m.solids.clone())).unwrap_or_default()
-        };
-        let waters = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.waters.clone()).unwrap_or_default();
-        let tops = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.tops.clone()).unwrap_or_default();
+        let content1710::Mapping { joins, solids, waters, tops, .. } = &maps.mapping;
         let any_joins = blocks.iter().any(|b| join_kind(b, &joins).is_some());
         let height = chunk.height().max(0) as usize;
         let mut grid: Vec<u16> = if any_joins { vec![0; 16 * 16 * height] } else { Vec::new() };
         let cell = |x: i32, y: i32, z: i32| (y as usize * 16 + z as usize) * 16 + x as usize;
+        let mut chests: Vec<([i32; 3], u16)> = Vec::new();
         for (column, runs) in columns.split('|').enumerate() {
             let (x, z) = ((column / 16) as i32, (column % 16) as i32);
             let mut y = 0;
@@ -4525,6 +4615,9 @@ impl ModChunkGenerator for Dimension1710 {
                 // A reed over water: its block that draws the stalk on down into the water.
                 let over_water = below.and_then(|b| blocks.get(b)).is_some_and(|b| b == "water" || b == "minecraft:water")
                     && blocks.get(index).and_then(|n| waters.get(n)).is_some();
+                if keys.get(index).is_some_and(|k| k.starts_with("minecraft:chest|") || k.starts_with("minecraft:trapped_chest|")) {
+                    chests.extend((0..count).map(|dy| ([x, y + dy, z], index as u16)));
+                }
                 if let Some(state) = state {
                     for dy in 0..count {
                         let state = if dy == 0 && over_water {
@@ -4551,6 +4644,22 @@ impl ModChunkGenerator for Dimension1710 {
                 }
                 below = Some(index);
                 y += count;
+            }
+        }
+        // Two chests side by side are one double chest in 1.7.10, by being beside each other; here each half says so.
+        for kind in ["chest", "trapped_chest"] {
+            let of = |index: u16| keys.get(index as usize).and_then(|k| k.strip_prefix("minecraft:")?.strip_prefix(kind)?.strip_prefix('|')?.parse::<i64>().ok());
+            let at: HashMap<[i32; 3], i64> = chests.iter().filter_map(|(at, index)| Some((*at, of(*index)?))).collect();
+            for (&[x, y, z], &meta) in &at {
+                for [dx, dz] in [[1, 0], [0, 1]] {
+                    if let Some(other) = at.get(&[x + dx, y, z + dz]) {
+                        let (facing, first, second) = chest_pair(dx == 1, meta, *other);
+                        for (at, half) in [([x, y, z], first), ([x + dx, y, z + dz], second)] {
+                            let state = chunk.state_with(kind, &[("facing", facing), ("type", half)]);
+                            chunk.set_block([pos.x * 16 + at[0], min_y + at[1], pos.z * 16 + at[2]], state);
+                        }
+                    }
+                }
             }
         }
         // Connecting blocks (fences, walls, panes) join their neighbours in this chunk: generated terrain gets no

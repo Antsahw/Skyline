@@ -969,3 +969,41 @@ mod instance_run {
         assert_eq!(alpha(&per_copy), alpha(&plain), "a bias-0 mark must not change alpha");
     }
 }
+
+#[cfg(test)]
+mod one_sided_tests {
+    use super::*;
+
+    /// A face with `CULL_BACK` is not drawn by a pack from behind (a clover's leaves showed their undersides, dark, between
+    /// the three it has), one without it is.
+    #[test]
+    fn a_pack_draws_a_one_sided_face_from_its_front_only() {
+        let quad = |normal: [i8; 4], back: bool| {
+            let mut corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0f32]].map(|[x, y]| {
+                let mut v = Vertex::zeroed();
+                v.pos = [x, y, -2.0];
+                v.color = 0xFFFF_FFFF;
+                v.normal = normal;
+                v
+            });
+            if back {
+                corners.reverse();
+            }
+            corners
+        };
+        let spans = [pack_draw::EntitySpan { stage: horizon_shaders::render_stage("ENTITIES"), ..Default::default() }];
+        let covered = |v: &[Vertex]| match render_pack(v, &spans) {
+            Ok(pixels) => Some(pixels.iter().filter(|p| p[..3] != [0, 0, 0]).count()),
+            Err(why) => {
+                eprintln!("skipped: {why}");
+                None
+            }
+        };
+        let one_sided = crate::mesher::CULL_BACK;
+        let Some(front) = covered(&quad(one_sided, false)) else { return };
+        assert!(front > 500, "{front}");
+        assert_eq!(covered(&quad(one_sided, true)), Some(0));
+        assert_eq!(covered(&quad([0; 4], true)), Some(front));
+        assert_eq!(covered(&quad([0, 0, 127, -127], true)), Some(front), "lit on both sides: both drawn");
+    }
+}

@@ -159,6 +159,108 @@ fn a_turn_among_middle_earths_people() {
         look(&mut r, "given back");
         return;
     }
+    if std::env::var_os("BENCH_CHUNKS").is_some() {
+        // New land of Middle-earth asked for as Horizon's workers ask (eight at a time, nearest first), at twenty ticks a second.
+        let radius = number("BENCH_RADIUS", 8) as i32;
+        let settle = Instant::now();
+        while settle.elapsed() < Duration::from_secs(number("BENCH_SETTLE", 25)) {
+            let _ = r.call_with("playerLater", &[F64(x), F64(y), F64(z), F64(0.0), F64(0.0), I32(100), I32(1)]);
+            let _ = r.call_with("tick", &[I32(1)]);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let (ox, oz) = ((x.floor() as i32 >> 4) + 40, z.floor() as i32 >> 4);
+        let mut wanted: Vec<(i32, i32)> = (-radius..=radius).flat_map(|a| (-radius..=radius).map(move |b| (a, b))).collect();
+        wanted.sort_by_key(|(a, b)| a * a + b * b);
+        let total = wanted.len();
+        let mut wanted = wanted.into_iter();
+        let mut asking: Vec<(i32, i32)> = wanted.by_ref().take(8).collect();
+        let (before, begun, mut ticked, mut done, mut sum) = (threads(pid), Instant::now(), Instant::now(), 0, 0u64);
+        let mut answers = BTreeMap::new();
+        let mut told: BTreeMap<String, String> = BTreeMap::new();
+        let hear = |r: &mut forge1710::Runtime1710, told: &mut BTreeMap<String, String>| {
+            for entry in r.call("changes").unwrap_or_default().split(';') {
+                if let Some((at, now)) = entry.split_once('=') {
+                    told.insert(at.to_string(), now.to_string());
+                }
+            }
+        };
+        while !asking.is_empty() && begun.elapsed() < Duration::from_secs(400) {
+            if ticked.elapsed() >= Duration::from_millis(50) {
+                ticked = Instant::now();
+                hear(&mut r, &mut told);
+                let _ = r.call_with("playerLater", &[F64(x), F64(y), F64(z), F64(0.0), F64(0.0), I32(100), I32(1)]);
+                let _ = r.call_with("tick", &[I32(1)]);
+            }
+            asking.retain(|(a, b)| match r.call_with("chunkAsk", &[I32(100), I32(ox + a), I32(oz + b)]) {
+                Ok(text) if text == "?" => true,
+                Ok(text) => {
+                    done += 1;
+                    sum += text.len() as u64;
+                    answers.insert((*a, *b), text);
+                    false
+                }
+                Err(e) => panic!("{e}"),
+            });
+            asking.extend(wanted.by_ref().take(8 - asking.len()));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let took = begun.elapsed().as_secs_f64();
+        // What Horizon has (each chunk as it was handed over, and the changes told since) against what is there now.
+        let blocks = |text: &str| -> Vec<String> {
+            let (palette, columns) = text.split_once('#').unwrap_or_default();
+            let palette: Vec<&str> = palette.split(';').collect();
+            columns.split('|').flat_map(|c| c.split(',')).filter_map(|run| run.split_once(':')).flat_map(|(i, n)| {
+                std::iter::repeat_n(palette[i.parse::<usize>().unwrap()].to_string(), n.parse().unwrap())
+            }).collect()
+        };
+        for _ in 0..40 {
+            let _ = r.call_with("tick", &[I32(1)]);
+            std::thread::sleep(Duration::from_millis(50));
+            hear(&mut r, &mut told);
+        }
+        let (mut later, mut missed, mut kinds) = (0, 0, BTreeMap::<String, u32>::new());
+        for ((a, b), first) in &answers {
+            let now = r.call_with("chunk", &[I32(100), I32(ox + a), I32(oz + b)]).unwrap_or_default();
+            hear(&mut r, &mut told);
+            for (i, (was, is)) in blocks(first).iter().zip(blocks(&now)).enumerate() {
+                if *was == is {
+                    continue;
+                }
+                later += 1;
+                let at = format!("100:{},{},{}", (ox + a) * 16 + (i / 4096) as i32, i % 256, (oz + b) * 16 + (i / 256 % 16) as i32);
+                if told.get(&at) != Some(&is) {
+                    missed += 1;
+                    *kinds.entry(format!("{was} -> {is}")).or_default() += 1;
+                }
+            }
+        }
+        let mut kinds: Vec<_> = kinds.into_iter().collect();
+        kinds.sort_by_key(|k| std::cmp::Reverse(k.1));
+        println!("BENCH {later} blocks changed after their chunk was handed over, {missed} of them never told: {:?}", &kinds[..kinds.len().min(8)]);
+        println!("BENCH roads {:?}", r.call_with("roadsCheck", &[I32(20000)]));
+        println!("BENCH {done} of {total} chunks in {took:.1} s: {:.1} a second; {} KB each", f64::from(done) / took, sum / 1024 / done.max(1) as u64);
+        let mut used: Vec<(f64, String)> =
+            threads(pid).iter().map(|(k, v)| ((v - before.get(k).copied().unwrap_or(0).min(*v)) as f64 / took, k.clone())).collect();
+        used.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (share, name) in used.iter().take(8) {
+            println!("BENCH   {share:5.1}%  {name}");
+        }
+        // Left alone for a while: what is not near the player goes, and comes back as it was when asked for again.
+        for n in 0..number("BENCH_LEAVE", 0) * 20 {
+            let _ = r.call_with("playerLater", &[F64(x), F64(y), F64(z), F64(0.0), F64(0.0), I32(100), I32(1)]);
+            let _ = r.call_with("tick", &[I32(1)]);
+            std::thread::sleep(Duration::from_millis(50));
+            if n % 200 == 0 {
+                println!("BENCH loaded after {} s: {:?}", n / 20, r.call("chunksLoaded"));
+            }
+        }
+        if let Some(file) = std::env::var_os("BENCH_LAND") {
+            let text: String = answers.iter().map(|((a, b), t)| format!("{a},{b} {t}\n")).collect();
+            std::fs::write(file, text).unwrap();
+        }
+        r.stop();
+        return;
+    }
     if std::env::var_os("BENCH_ARRIVE").is_some() {
         // Entering Middle-earth, twenty ticks a second: how long a call that waits for their server thread waits.
         let begun = Instant::now();

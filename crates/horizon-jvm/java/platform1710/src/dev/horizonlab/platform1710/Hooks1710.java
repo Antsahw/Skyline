@@ -295,4 +295,9 @@ public final class Hooks1710 {
     public static void renderInfo() {
         World1710.renderInfo();
     }
+
+    /** `Chunk`: a block set in it, or its metadata (`World1710.placed`). */
+    public static void placed(Object chunk, int x, int y, int z) {
+        World1710.placed(chunk, x, y, z);
+    }
 }
