@@ -164,6 +164,7 @@ impl Game<'_> {
             }
             let corner = glam::DVec3::new(f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2]));
             let light = self.world.light(pos[0], pos[1], pos[2]);
+            let start = out.len();
             push_meshes(
                 &self.gui.atlas,
                 meshes,
@@ -171,6 +172,7 @@ impl Game<'_> {
                 light,
                 out,
             );
+            self.drop_unseen(out, start);
         }
     }
 }

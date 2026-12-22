@@ -1106,6 +1106,7 @@ impl Game<'_> {
                 .before
                 .get(id)
                 .and_then(|b| lerp_meshes(&b.meshes, &mob.meshes, alpha as f32));
+            let start = out.len();
             push_meshes(
                 atlas,
                 meshes.as_deref().unwrap_or(&mob.meshes),
@@ -1113,6 +1114,7 @@ impl Game<'_> {
                 light,
                 out,
             );
+            self.drop_unseen(out, start);
         }
     }
 

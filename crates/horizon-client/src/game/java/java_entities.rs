@@ -674,9 +674,14 @@ impl Game<'_> {
             let packed = (u32::from(light >> 4) * 16) | ((u32::from(light & 15) * 16) << 8);
             let before = java.before.get(&s.id);
             let base = glam::Mat4::from_translation(d.as_vec3());
+            let start = out.len();
             self.draw_look(
                 s.id, &s.models, &s.meshes, &s.items, before, base, packed, t, out,
             );
+            // (An item's vertices are noted elsewhere as they are made: they stay.)
+            if s.items.is_empty() {
+                self.drop_unseen(out, start);
+            }
         }
         // What mods draw on this game's own player, seen from outside (third person): at the
         // player as drawn.

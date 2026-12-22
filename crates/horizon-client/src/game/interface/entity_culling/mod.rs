@@ -70,6 +70,26 @@ impl Game<'_> {
         hidden
     }
 
+    /// Takes a model just made, vertices `start..`, away again when none of it can be in the picture: for the models of
+    /// Java mods, whose size is not known before (a machine's arm reaches out of its block). The GPU was given every one
+    /// near the player, behind it too.
+    #[cfg_attr(not(feature = "java-mods"), allow(dead_code))]
+    pub(in crate::game) fn drop_unseen(&self, vertices: &mut Vec<Vertex>, start: usize) {
+        if vertices.len() == start {
+            return;
+        }
+        let corners = vertices[start..].iter().map(|v| glam::Vec3::from(v.pos));
+        let (lo, hi) = corners.fold((glam::Vec3::MAX, glam::Vec3::MIN), |(lo, hi), p| {
+            (lo.min(p), hi.max(p))
+        });
+        let margin = glam::Vec3::splat(0.1);
+        match self.sight(lo - margin, hi + margin) {
+            None => vertices.truncate(start),
+            Some(s) if !s.camera => self.ray_only(vertices, start),
+            Some(_) => {}
+        }
+    }
+
     /// Drops a culled model, vertices `start..`: to the ray scene's entity layer instead, when
     /// `culled_for_rays` keeps it and the layer reaches it.
     fn drop_culled(&self, vertices: &mut Vec<Vertex>, start: usize) {
