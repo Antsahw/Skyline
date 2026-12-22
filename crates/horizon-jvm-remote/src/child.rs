@@ -230,6 +230,7 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
     command
         .args(pause_options(&jvm_args))
         .args(share_options(&jvm_args))
+        .args(trim_options(&jvm_args))
         .args(class_data_options(config))
         .args(&jvm_args)
         .arg("-cp")
@@ -632,6 +633,19 @@ fn share_options(given: &[String]) -> Vec<String> {
         }
     };
     vec![format!("-XX:ActiveProcessorCount={cpus}")]
+}
+
+/// The native memory a runtime freed, given back to the system twice a minute: glibc keeps it (what loading textures and
+/// models left, their OpenGL driver's), a quarter of a GB for LOTR's. Linux with glibc only; a JVM that has not the
+/// option goes on without it. `HORIZON_RUNTIME_TRIM=0` leaves it out.
+fn trim_options(given: &[String]) -> Vec<String> {
+    if !cfg!(all(target_os = "linux", target_env = "gnu"))
+        || std::env::var("HORIZON_RUNTIME_TRIM").as_deref() == Ok("0")
+        || given.iter().any(|a| a.starts_with("-XX:TrimNativeHeapInterval"))
+    {
+        return Vec::new();
+    }
+    vec!["-XX:+IgnoreUnrecognizedVMOptions".into(), "-XX:TrimNativeHeapInterval=30000".into()]
 }
 
 /// When the machine runs out of memory, the kernel ends a runtime before the game (R9): the bridge says the runtime
