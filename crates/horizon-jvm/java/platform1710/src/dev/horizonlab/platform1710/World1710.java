@@ -801,10 +801,56 @@ final class World1710 {
         }
     }
 
-    /** The server thread's wait between two ticks, spent on what is asked of it (the queue), for `ms` at most. */
-    static void pump(long ms) {
-        long until = System.nanoTime() + ms * 1_000_000L;
-        for (long left = until - System.nanoTime(); left > 0; left = until - System.nanoTime()) {
+    /** Horizon's ticks theirs has not made yet. */
+    private static final java.util.concurrent.atomic.AtomicInteger STEPS = new java.util.concurrent.atomic.AtomicInteger();
+    private static long stepBegan;
+
+    /**
+     * Horizon ticked: their server makes one tick now. Both kept twenty a second by clocks of their own before, and one of
+     * six of Horizon's ticks found their mobs where they were, the next two steps on: they stood and jumped.
+     */
+    static void step() {
+        Hooks1710.horizonTick = System.nanoTime();
+        STEPS.updateAndGet(n -> Math.min(n + 1, 3));
+        // (Wakes its wait.)
+        QUEUE.add(new FutureTask<>(() -> null));
+        // Its client draws the HUD (as the player looks now) for the next time it is asked for.
+        Gui1710.wake();
+    }
+
+    static Object tileAt(Object level, int x, int y, int z) throws Exception {
+        return getTile.invoke(level, x, y, z);
+    }
+
+    /** How far apart two entities are, along the farthest axis. */
+    static double apart(Object a, Object b) {
+        double most = 0;
+        for (String f : new String[] {"field_70165_t", "field_70163_u", "field_70161_v"}) most = Math.max(most, Math.abs(f(a, f) - f(b, f)));
+        return most;
+    }
+
+    static int ticks() {
+        return serverTicks;
+    }
+
+    static boolean onServerThread() {
+        return Thread.currentThread() == serverThread;
+    }
+
+    private static final long TICK = 50_000_000L;
+
+    /** The server thread's wait for its next tick, spent on what is asked of it (the queue): until Horizon ticks, or while its
+     *  game does not (paused, loading), a tick's time after the last began. */
+    static void pump() {
+        while (true) {
+            boolean driven = Hooks1710.driven();
+            long now = System.nanoTime();
+            if (driven) {
+                if (STEPS.getAndUpdate(n -> Math.max(0, n - 1)) > 0) break;
+            } else {
+                STEPS.set(0);
+                if (now - stepBegan >= TICK) break;
+            }
             FutureTask<Object> task = QUEUE.poll();
             if (task != null) {
                 task.run();
@@ -812,20 +858,22 @@ final class World1710 {
             }
             // Nothing asked: a chunk of theirs made in the time left (only when there is a fair part of it: a chunk can
             // take tens of milliseconds, and their next tick waits for it), or one at least every half second.
+            long left = (driven ? Hooks1710.horizonTick : stepBegan) + TICK - now;
             FutureTask<Object> chunk = null;
-            if (left > 15_000_000L || System.nanoTime() - lastChunkRun > 500_000_000L) chunk = CHUNK_WORK.poll();
+            if (left > 15_000_000L || now - lastChunkRun > 500_000_000L) chunk = CHUNK_WORK.poll();
             if (chunk != null) {
                 chunk.run();
                 lastChunkRun = System.nanoTime();
                 continue;
             }
             try {
-                task = QUEUE.poll(left, TimeUnit.NANOSECONDS);
+                task = QUEUE.poll(Math.max(1_000_000L, Math.min(left, TICK)), TimeUnit.NANOSECONDS);
             } catch (InterruptedException e) {
-                return;
+                break;
             }
             if (task != null) task.run();
         }
+        stepBegan = System.nanoTime();
     }
 
     /** Runs `job` on the server thread, not waited for. */
@@ -1736,6 +1784,9 @@ final class World1710 {
         return t;
     });
 
+    private static final Map<String, String> TEXTURES_READY = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Set<String> TEXTURES_READ = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     /** Entity `id`'s model as `model` answers it, once drawn; "?" while it is being drawn (ask again later). */
     static String modelAsk(int id) {
         if (Popups1710.is(id)) return Popups1710.model(id);
@@ -1758,6 +1809,19 @@ final class World1710 {
                 made = model(id);
             } catch (Throwable t) {
                 made = "";
+            }
+            // The pictures it is drawn with, read now: Horizon asks for one it has not had right after, and waited for it (a
+            // whole atlas read back from the driver, for the first mob with something in its hand: tens of milliseconds).
+            if (made != null) {
+                for (String layer : made.split("\u001e")) {
+                    int bar = layer.indexOf('|'), colon = layer.indexOf(':');
+                    if (colon < 1 || bar < colon || !TEXTURES_READ.add(layer.substring(0, bar))) continue;
+                    try {
+                        TEXTURES_READY.put(layer.substring(0, bar), textureNow(layer.substring(0, colon), layer.substring(colon + 1, bar)));
+                    } catch (Throwable t) {
+                        // read when asked for
+                    }
+                }
             }
             MODELS_READY.put(id, made == null ? "" : made);
         });
@@ -2309,14 +2373,22 @@ final class World1710 {
             for (int k = 0; k < 4; k++) {
                 int i = side == 0 ? k : 3 - k;
                 double sg = side == 0 ? 1 : -1;
-                out.append(String.format(java.util.Locale.ROOT, "%.4f,%.4f,%.4f,%.5f,%.5f,%.3f,%.3f,%.3f;",
-                        p[i][0], p[i][1], p[i][2], uv[i][0], uv[i][1], nx * sg, ny * sg, nz * sg));
+                double[] all = {p[i][0], p[i][1], p[i][2], uv[i][0], uv[i][1], nx * sg, ny * sg, nz * sg};
+                for (int n = 0; n < 8; n++) {
+                    fixed(out, all[n], n < 3 ? 10000 : n < 5 ? 100000 : 1000);
+                    out.append(n < 7 ? ',' : ';');
+                }
             }
         }
     }
 
     /** A texture from the mods' jars as `width,height,base64 of RGBA`, empty when there is none. */
     static String texture(String domain, String path) throws Exception {
+        String ready = TEXTURES_READY.remove(domain + ":" + path);
+        return ready != null && !ready.isEmpty() ? ready : textureNow(domain, path);
+    }
+
+    private static String textureNow(String domain, String path) throws Exception {
         init();
         // An atlas (a held item's icon, a block a mob carries): stitched in the client, read back from its GL texture.
         if (path.startsWith("textures/atlas/")) return atlas(domain, path);

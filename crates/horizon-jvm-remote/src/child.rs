@@ -278,6 +278,7 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
         .spawn()
         .map_err(|e| format!("{}: {e}", config.java.display()))?;
     out_of_memory_first(process.id());
+    yield_background(process.id());
     watch_resident(process.id(), &config.name, &config.log);
     let tail = Arc::new(Mutex::new(VecDeque::with_capacity(TAIL)));
     // What a game that gave up said (gives_up), and whether it did.
@@ -642,6 +643,42 @@ fn out_of_memory_first(pid: u32) {
     }
     #[cfg(not(target_os = "linux"))]
     let _ = pid;
+}
+
+/// The runtime's compiler and collector threads give way to the game when there is not a core for all: several runtimes
+/// start beside the game, each compiling for a minute or two, and the game's own threads waited behind them (a turn of
+/// its tick took 30 to 100 ms now and then, wherever it was). Their servers' and clients' threads keep their place.
+/// Linux only (`renice`, which lowers a thread of one's own without rights).
+fn yield_background(pid: u32) {
+    if !cfg!(target_os = "linux") || std::env::var("HORIZON_RUNTIME_NICE").as_deref() == Ok("0") {
+        return;
+    }
+    const BACKGROUND: [&str; 8] = ["C1 Compiler", "C2 Compiler", "GC Thread", "G1 ", "ZWorker", "ZDriver", "ZDirector", "StringDedup"];
+    let _ = std::thread::Builder::new().name("runtime priorities".into()).spawn(move || {
+        let mut done = std::collections::HashSet::new();
+        // New ones come as it starts up and as it finds more to compile.
+        for wait in [2, 5, 10, 20, 40, 60, 120, 300] {
+            std::thread::sleep(Duration::from_secs(wait));
+            let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+                return;
+            };
+            let found: Vec<String> = tasks
+                .flatten()
+                .filter(|t| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|n| BACKGROUND.iter().any(|b| n.starts_with(b))))
+                .map(|t| t.file_name().to_string_lossy().into_owned())
+                .filter(|t| done.insert(t.clone()))
+                .collect();
+            if !found.is_empty() {
+                let _ = std::process::Command::new("renice")
+                    .args(["-n", "8", "-p"])
+                    .args(&found)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
+    });
 }
 
 /// `HORIZON_MEM=1`: the runtime's resident and proportional memory (`/proc/<pid>/smaps_rollup`, PSS counting shared

@@ -310,14 +310,70 @@ fn video_env() -> Vec<(String, String)> {
     if wanted == "window" || wanted.is_empty() {
         return Vec::new();
     }
-    vec![("SDL_VIDEODRIVER".into(), wanted)]
+    let mut env = vec![("SDL_VIDEODRIVER".into(), wanted)];
+    if let Some(mesa) = other_gpu() {
+        env.push(("__EGL_VENDOR_LIBRARY_FILENAMES".into(), mesa));
+    }
+    env
+}
+
+/// On a computer with an NVIDIA GPU beside another one (a laptop), the EGL to load for the other: NVIDIA's comes first
+/// otherwise, whatever the offload variables say, and the hidden client drew on the GPU the game draws on, a second
+/// context there taking turns with the game's frames. `HORIZON_JAVA_SAME_GPU=1` leaves it, as for the other runtimes.
+fn other_gpu() -> Option<String> {
+    if !cfg!(target_os = "linux")
+        || std::env::var("HORIZON_JAVA_SAME_GPU").as_deref() == Ok("1")
+        || std::env::var_os("__EGL_VENDOR_LIBRARY_FILENAMES").is_some()
+    {
+        return None;
+    }
+    let vendors: Vec<String> = std::fs::read_dir("/sys/class/drm")
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("renderD"))
+        .filter_map(|e| std::fs::read_to_string(e.path().join("device/vendor")).ok())
+        .map(|v| v.trim().to_owned())
+        .collect();
+    let nvidia = vendors.iter().any(|v| v == "0x10de");
+    let other = vendors.iter().any(|v| v == "0x8086" || v == "0x1002");
+    if !(nvidia && other) {
+        return None;
+    }
+    ["/usr/share/glvnd/egl_vendor.d/50_mesa.json", "/etc/glvnd/egl_vendor.d/50_mesa.json"]
+        .into_iter()
+        .find(|p| Path::new(p).is_file())
+        .map(str::to_owned)
 }
 
 /// Starts the game with the mods and waits for the platform to connect and every mod to load.
 /// Returns the runtime and its report (JSON: mods, blocks, items, biomes, entities).
 pub fn start(config: &Forge1710) -> Result<(Runtime1710, String), String> {
-    let env = video_env();
-    match start_with(config, env.clone()) {
+    let mut env = video_env();
+    // Once it gave no more than a software renderer, it is not tried again (delete the file to).
+    let refused = config.game_dir.join("other-gpu-refused.txt");
+    if refused.is_file() {
+        env.truncate(1);
+    }
+    let first = start_with(config, env.clone()).and_then(|mut started| {
+        if env.len() > 1 {
+            let gpu = started.0.call("gpu").unwrap_or_default();
+            (config.log)(&format!("1.7.10: the hidden game draws on {gpu}"));
+            if ["llvmpipe", "softpipe", "SWR"].iter().any(|s| gpu.contains(s)) {
+                let _ = std::fs::write(&refused, &gpu);
+                return Err(format!("it gives {gpu}"));
+            }
+        }
+        Ok(started)
+    });
+    // The other GPU's OpenGL does not do: the driver's own choice, before a window.
+    let first = match first {
+        Err(e) if env.len() > 1 => {
+            (config.log)(&format!("1.7.10: not on the other GPU ({e}); starting on the driver's own choice"));
+            start_with(config, env[..1].to_vec())
+        }
+        other => other,
+    };
+    match first {
         // No offscreen OpenGL here (no EGL): the game's own window, hidden.
         Err(e) if !env.is_empty() => {
             (config.log)(&format!("1.7.10: no offscreen window ({e}); starting with the game's own, hidden"));

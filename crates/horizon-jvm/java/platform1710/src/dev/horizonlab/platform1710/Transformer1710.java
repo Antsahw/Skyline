@@ -30,6 +30,11 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             if ("net.minecraft.world.Teleporter".equals(transformedName)) return teleporter(bytes);
             if ("net.minecraft.server.MinecraftServer".equals(transformedName)) return server(bytes);
             if ("net.minecraft.client.renderer.Tessellator".equals(transformedName)) return tessellator(bytes);
+            if ("net.minecraft.client.Minecraft".equals(transformedName)) return minecraft(bytes);
+            if ("net.minecraft.world.chunk.Chunk".equals(transformedName)) return chunk(bytes);
+            // Writes the mod's translations out again for translators at each start: a core for a minute and more, and tens
+            // of gigabytes of garbage. Nothing of the game reads them.
+            if ("lotr.client.LOTRLang".equals(transformedName)) return empty(bytes, "runUpdateThread", "()V");
             if ("net.minecraft.client.renderer.culling.Frustrum".equals(transformedName)) return frustum(bytes);
             if ("net.minecraft.client.audio.SoundManager".equals(transformedName)) return silent(bytes);
             if ("net.minecraft.world.WorldServer".equals(transformedName)) return worldServer(bytes);
@@ -348,8 +353,53 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
                         && call.owner.equals("java/lang/Thread") && call.name.equals("sleep") && call.desc.equals("(J)V")) {
                     call.owner = HOOKS;
                     call.name = "sleep";
+                } else if (insn instanceof MethodInsnNode call && call.getOpcode() == Opcodes.INVOKESTATIC
+                        && call.name.equals("func_130071_aq") && call.desc.equals("()J")) {
+                    call.owner = HOOKS;
+                    call.name = "clock";
                 }
             }
+        }
+        return write(node);
+    }
+
+    /** `Minecraft`'s frame limiter (`Display.sync`) waits for a frame of use instead ({@link Hooks1710#frame}). */
+    private static byte[] minecraft(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            for (org.objectweb.asm.tree.AbstractInsnNode insn : m.instructions.toArray()) {
+                if (insn instanceof MethodInsnNode call && call.getOpcode() == Opcodes.INVOKESTATIC
+                        && call.owner.endsWith("/opengl/Display") && call.name.equals("sync") && call.desc.equals("(I)V")) {
+                    call.owner = HOOKS;
+                    call.name = "frame";
+                }
+            }
+        }
+        return write(node);
+    }
+
+    /** `Chunk.func_150804_b` (its tick): the first light of a new chunk a few milliseconds a tick ({@link Hooks1710#light}). */
+    private static byte[] chunk(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (!m.name.equals("func_150804_b") || !m.desc.equals("(Z)V")) continue;
+            for (org.objectweb.asm.tree.AbstractInsnNode insn : m.instructions.toArray()) {
+                if (insn instanceof MethodInsnNode call && call.name.equals("func_150809_p") && call.desc.equals("()V")) {
+                    m.instructions.set(insn, new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "light", "(Ljava/lang/Object;)V", false));
+                }
+            }
+        }
+        return write(node);
+    }
+
+    /** The method does nothing. */
+    private static byte[] empty(byte[] bytes, String name, String desc) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (m.name.equals(name) && m.desc.equals(desc)) m.instructions.insert(new InsnNode(Opcodes.RETURN));
         }
         return write(node);
     }

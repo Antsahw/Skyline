@@ -15,6 +15,49 @@ final class Gui1710 {
     private Gui1710() {}
 
     private static final ConcurrentLinkedQueue<Runnable> TASKS = new ConcurrentLinkedQueue<>();
+    private static final Object WAKE = new Object();
+    private static boolean woken;
+
+    private static void task(Runnable job) {
+        TASKS.add(job);
+        wake();
+    }
+
+    /** The client draws a frame now: something waits for one. */
+    static void wake() {
+        synchronized (WAKE) {
+            woken = true;
+            WAKE.notifyAll();
+        }
+    }
+
+    /**
+     * The client's wait between two frames, in place of its frame limiter (`Transformer1710.minecraft`): nobody sees its
+     * window, so it draws when a frame is of use (work for its thread, the HUD or a screen just taken by Horizon, which
+     * asks every tick), and else now and then for its own ticks. It drew a hundred a second and more, on the player's GPU.
+     */
+    static void awaitFrame() {
+        boolean screen = false;
+        try {
+            Object mc = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+            screen = Content1710.field(mc, "field_71462_r") != null && Content1710.field(mc, "field_71441_e") != null;
+        } catch (Throwable t) {
+            // as without one
+        }
+        long until = System.nanoTime() + (screen ? 25_000_000L : 100_000_000L);
+        synchronized (WAKE) {
+            while (!woken) {
+                long left = (until - System.nanoTime()) / 1_000_000L;
+                if (left <= 0) break;
+                try {
+                    WAKE.wait(left);
+                } catch (InterruptedException e) {
+                    break;
+                }
+            }
+            woken = false;
+        }
+    }
     /** Work for after a frame (the world let go of: the frame that started with it still draws it). */
     private static final ConcurrentLinkedQueue<Runnable> AFTER = new ConcurrentLinkedQueue<>();
     private static volatile String frame = "";
@@ -54,6 +97,7 @@ final class Gui1710 {
         // Last, after the mods' own end-of-frame drawing (their HUD, recorded between `HudFrames.open` and here).
         @SubscribeEvent(priority = cpw.mods.fml.common.eventhandler.EventPriority.LOWEST)
         public void render(TickEvent.RenderTickEvent event) {
+            if (event.phase == TickEvent.Phase.END) drawn++;
             if (event.phase == TickEvent.Phase.END && hudThisFrame) {
                 hudThisFrame = false;
                 finishHud();
@@ -355,7 +399,7 @@ final class Gui1710 {
             System.err.println("[horizon] render hooks: " + e);
             return;
         }
-        TASKS.add(() -> {
+        task(() -> {
             try {
                 job.call();
             } catch (Throwable t) {
@@ -364,11 +408,23 @@ final class Gui1710 {
         });
     }
 
+    /** What this client's OpenGL draws on, empty when it cannot say yet. */
+    static String gpu() {
+        for (int i = 0; i < 5; i++) {
+            try {
+                return String.valueOf(onRender(() -> org.lwjgl.opengl.GL11.glGetString(0x1F01)));
+            } catch (Exception e) {
+                // still loading
+            }
+        }
+        return "";
+    }
+
     /** Runs `job` on the render thread (before its next frame) and waits for its answer. */
     static Object onRender(java.util.concurrent.Callable<Object> job) throws Exception {
         register();
         java.util.concurrent.FutureTask<Object> task = new java.util.concurrent.FutureTask<>(job);
-        TASKS.add(task);
+        task(task);
         try {
             return task.get(3, java.util.concurrent.TimeUnit.SECONDS);
         } catch (java.util.concurrent.TimeoutException e) {
@@ -604,11 +660,13 @@ final class Gui1710 {
         Class<?> serverClass = World1710.type("net.minecraft.server.MinecraftServer");
         Object system = Content1710.named(serverClass, "func_147137_ag").invoke(server);
         java.net.SocketAddress address = (java.net.SocketAddress) Content1710.named(system.getClass(), "func_151270_a").invoke(system);
-        // FML's client side waits for its handshake latch, which a game it started itself has made.
+        // FML's client side waits at this latch for the client to have its play handler (`setPlayClient` lets it go), as in a
+        // game the client connects itself: one let go before had the server's first packets meet the login's handler, and
+        // the connection was dropped, one time in three.
         Object clientHandler = World1710.type("cpw.mods.fml.client.FMLClientHandler").getMethod("instance").invoke(null);
         java.lang.reflect.Field latch = clientHandler.getClass().getDeclaredField("playClientBlock");
         latch.setAccessible(true);
-        if (latch.get(clientHandler) == null) latch.set(clientHandler, new java.util.concurrent.CountDownLatch(0));
+        latch.set(clientHandler, new java.util.concurrent.CountDownLatch(1));
         Class<?> network = World1710.type("net.minecraft.network.NetworkManager");
         Object manager = Content1710.named(network, "func_150722_a", java.net.SocketAddress.class).invoke(null, address);
         Class<?> loginClient = World1710.type("net.minecraft.client.network.NetHandlerLoginClient");
@@ -652,7 +710,7 @@ final class Gui1710 {
             return null;
         });
         // The menu the client was on gives way to the game.
-        TASKS.add(() -> {
+        task(() -> {
             try {
                 Content1710.named(mcClass, "func_147108_a", World1710.type("net.minecraft.client.gui.GuiScreen")).invoke(mc, (Object) null);
             } catch (Throwable t) {
@@ -674,9 +732,13 @@ final class Gui1710 {
     /** Waits for a screen to open (the server's packet to arrive); its class, or "". */
     private static String awaitScreen(long ms) throws Exception {
         long until = System.currentTimeMillis() + ms;
+        // A click that opens nothing is known by then: half a second, and the client drew on through it (it was not held up).
+        long early = System.currentTimeMillis() + 500;
+        int from = drawn;
         String name = screen();
-        while (name.isEmpty() && System.currentTimeMillis() < until) {
-            Thread.sleep(50);
+        while (name.isEmpty() && System.currentTimeMillis() < until && (System.currentTimeMillis() < early || drawn - from < 12)) {
+            wake();
+            Thread.sleep(8);
             name = screen();
         }
         return name;
@@ -779,12 +841,37 @@ final class Gui1710 {
         }
     }
 
+    private interface There {
+        boolean is(Object client) throws Exception;
+    }
+
+    /** Waits until the client's player stands where Horizon's does and the client has what is to be clicked (`there`): as
+     *  long as that takes, a moment when it was near already, 800 ms at most (what was always waited before). */
+    private static void awaitThere(There there) throws Exception {
+        Object mc = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+        long until = System.currentTimeMillis() + 800;
+        while (System.currentTimeMillis() < until) {
+            try {
+                Object me = Content1710.field(mc, "field_71439_g"), owner = World1710.playerObject();
+                if (me != null && Content1710.field(mc, "field_71441_e") != null
+                        && java.util.Objects.equals(Content1710.field(me, "field_71093_bK"), Content1710.field(owner, "field_71093_bK"))
+                        && World1710.apart(me, owner) < 4 && World1710.apart(viewer, owner) < 4 && there.is(mc)) return;
+            } catch (Throwable t) {
+                // (its world changes hands while it is looked at)
+            }
+            wake();
+            Thread.sleep(8);
+        }
+    }
+
+    private static volatile int drawn;
+
     private static String openEntityNow(int id) throws Exception {
         join();
         if (viewer == null) return "";
         if (!screen().isEmpty()) close();
         World1710.follow(viewer);
-        Thread.sleep(800);
+        awaitThere(mc -> Content1710.named(World1710.type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(Content1710.field(mc, "field_71441_e"), id) != null);
         Object owner = World1710.playerObject();
         Object clicked = World1710.onServer(() -> {
             Object level = Content1710.field(viewer, "field_70170_p");
@@ -834,7 +921,13 @@ final class Gui1710 {
         if (!screen().isEmpty()) close();
         World1710.follow(viewer);
         // The client gets the chunk (and the block's tile entity) where its player now stands before the screen opens.
-        Thread.sleep(800);
+        boolean tiled = Boolean.TRUE.equals(World1710.onServer(() -> World1710.tileAt(World1710.here(), x, y, z) != null));
+        awaitThere(mc -> {
+            Object level = Content1710.field(mc, "field_71441_e");
+            Object chunk = Content1710.named(World1710.type("net.minecraft.world.World"), "func_72938_d", int.class, int.class).invoke(level, x, z);
+            if (chunk == null || chunk.getClass().getName().endsWith("EmptyChunk")) return false;
+            return !tiled || World1710.tileAt(level, x, y, z) != null;
+        });
         Object owner = World1710.playerObject();
         World1710.onServer(() -> {
             lendInventory(owner, viewer);
@@ -967,7 +1060,7 @@ final class Gui1710 {
         } catch (Throwable t) {
             System.err.println("[horizon] gui follow: " + t);
         }
-        TASKS.add(() -> {
+        task(() -> {
             try {
                 Class<?> game = World1710.type("net.minecraft.client.Minecraft");
                 Object mc = Content1710.named(game, "func_71410_x").invoke(null);
@@ -988,7 +1081,7 @@ final class Gui1710 {
     /** A mouse event on the open screen at (fx, fy) of its frame (0..1): `press`, `release`, `drag` or `move`; the frame after it. */
     static String mouse(String kind, double fx, double fy, int button) throws Exception {
         register();
-        TASKS.add(() -> {
+        task(() -> {
             try {
                 Class<?> game = World1710.type("net.minecraft.client.Minecraft");
                 Object mc = Content1710.named(game, "func_71410_x").invoke(null);
@@ -1039,6 +1132,7 @@ final class Gui1710 {
         if (kind.equals("move") || kind.equals("drag")) {
             if (kind.equals("drag")) draggedAt = System.currentTimeMillis();
             polled = true;
+        wake();
             return "";
         }
         return capture();
@@ -1050,6 +1144,7 @@ final class Gui1710 {
         String f = ready;
         ready = "";
         polled = true;
+        wake();
         return f;
     }
 
@@ -1084,7 +1179,7 @@ final class Gui1710 {
     static String pressBinding(String desc) throws Exception {
         register();
         String before = screen();
-        TASKS.add(() -> {
+        task(() -> {
             try {
                 Class<?> binding = World1710.type("net.minecraft.client.settings.KeyBinding");
                 java.lang.reflect.Field all = binding.getDeclaredField("field_74516_a");
@@ -1112,7 +1207,7 @@ final class Gui1710 {
     /** A key typed on the open screen (`keyTyped(char, LWJGL key code)`); the frame after it. */
     static String key(int ch, int code) throws Exception {
         register();
-        TASKS.add(() -> {
+        task(() -> {
             try {
                 Class<?> game = World1710.type("net.minecraft.client.Minecraft");
                 Object mc = Content1710.named(game, "func_71410_x").invoke(null);
@@ -1132,8 +1227,9 @@ final class Gui1710 {
         int before = frames;
         frame = "";
         want = true;
+        wake();
         long until = System.currentTimeMillis() + 15_000;
-        while (frames == before && System.currentTimeMillis() < until) Thread.sleep(20);
+        while (frames == before && System.currentTimeMillis() < until) Thread.sleep(2);
         return frame;
     }
 }

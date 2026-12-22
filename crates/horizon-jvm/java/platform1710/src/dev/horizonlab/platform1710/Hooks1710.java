@@ -32,9 +32,62 @@ public final class Hooks1710 {
         throw new NoSuchMethodException("GL11.glGetFloat");
     }
 
-    /** `MinecraftServer.run`'s `Thread.sleep` between ticks (see {@link Transformer1710}): the queue is served meanwhile. */
+    /** `MinecraftServer.run`'s `Thread.sleep` between ticks (see {@link Transformer1710}): the queue is served until the
+     *  next one is due, which is one tick's time later on the clock that loop reads ({@link #clock}). */
     public static void sleep(long ms) {
-        World1710.pump(ms);
+        World1710.pump();
+        clock += clock == began ? 51 : 50;
+    }
+
+    private static final long began = System.currentTimeMillis();
+    private static long clock = began;
+
+    /** The time `MinecraftServer.run` counts its ticks by: it moves a tick at each {@link #sleep}, so it makes one tick a
+     *  wait, no more to catch up (Horizon's ticks not yet answered are counted by {@link World1710#step}). */
+    public static long clock() {
+        return clock;
+    }
+
+    /** Horizon's game ticks now, and theirs with it: a tick of theirs for each of its own. */
+    static boolean driven() {
+        long last = horizonTick;
+        return last != 0 && !joining && System.nanoTime() - last < 500_000_000L;
+    }
+
+    /** The hidden client's wait between frames. */
+    public static void frame(int limit) {
+        Gui1710.awaitFrame();
+    }
+
+    private static int lightTick;
+    private static long lightSpent;
+
+    /**
+     * A chunk just made has its light worked out the first time it ticks (`Chunk.func_150809_p`, milliseconds each): a row of
+     * them come at once as the player walks, and held up one tick for all. A few milliseconds of it a tick; the rest wait.
+     */
+    public static void light(Object chunk) {
+        try {
+            java.lang.reflect.Method work = Content1710.named(chunk.getClass(), "func_150809_p");
+            if (!World1710.onServerThread()) {
+                work.invoke(chunk);
+                return;
+            }
+            int tick = World1710.ticks();
+            if (tick != lightTick) {
+                lightTick = tick;
+                lightSpent = 0;
+            }
+            if (lightSpent > 4_000_000L) return;
+            long from = System.nanoTime();
+            work.invoke(chunk);
+            lightSpent += System.nanoTime() - from;
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if (e.getCause() instanceof RuntimeException r) throw r;
+            if (e.getCause() instanceof Error r) throw r;
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** Whether a model is being read now (the frustum lets everything through then). */

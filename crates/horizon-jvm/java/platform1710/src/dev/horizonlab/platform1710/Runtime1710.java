@@ -87,6 +87,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.chunkAsk(i(args, 0), i(args, 1), i(args, 2))};
             case "ping":
                 return new Object[] {"pong"};
+            case "gpu":
+                return new Object[] {Gui1710.gpu()};
             case "start":
             case "report":
                 waitLoaded();
@@ -118,7 +120,7 @@ final class Runtime1710 implements RemoteRuntime {
             case "tile":
                 return new Object[] {World1710.tile(i(args, 0), i(args, 1), i(args, 2))};
             case "tick":
-                Hooks1710.horizonTick = System.nanoTime();
+                World1710.step();
                 return new Object[] {World1710.tick()};
             case "use":
                 return new Object[] {World1710.use(i(args, 0), i(args, 1), i(args, 2), i(args, 3))};
