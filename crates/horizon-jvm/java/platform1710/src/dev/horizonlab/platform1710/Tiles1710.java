@@ -25,8 +25,9 @@ public final class Tiles1710 {
     /** Their ids (no entity's of the game's, nor a popup's): `FIRST - n`. */
     private static final int FIRST = -1_100_000, MOST = 512;
     private static final double SIGHT = 40;
-    /** How far under the block's floor the thing stands: in the block below, out of the way of a click on this one. */
-    private static final double UNDER = 0.4;
+    /** How far under the block's floor the thing stands: a little over it, in the block itself. In the ground below, Horizon's
+     *  stand-in suffocated: it flashed red and was made anew at each hurt. */
+    private static final double UNDER = -0.02;
 
     private static final class Slot {
         int n, x, y, z;
