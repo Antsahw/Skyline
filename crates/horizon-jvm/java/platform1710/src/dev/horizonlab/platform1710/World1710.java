@@ -849,6 +849,9 @@ final class World1710 {
         }
     }
 
+    /** A tick of their server that took this long (ns) is not waited for any more. */
+    private static final long STUCK = 2_000_000_000L;
+
     /** Runs `job` on the server thread (before its next tick) and waits for it; its answer. */
     static Object onServer(Callable<Object> job) throws Exception {
         boolean skippable = Boolean.TRUE.equals(MAY_SKIP.get());
@@ -867,7 +870,17 @@ final class World1710 {
                     if (task.cancel(false)) throw new Busy();
                 }
             }
-            return task.get(20, TimeUnit.SECONDS);
+            // Not waited for through a tick of theirs that stands still (`STUCK`): the job stays in the queue and is done after it,
+            // as one that waited its whole time out was. Each of a turn's calls waited twenty seconds for such a tick.
+            long until = System.nanoTime() + 20_000_000_000L;
+            while (true) {
+                try {
+                    return task.get(100, TimeUnit.MILLISECONDS);
+                } catch (java.util.concurrent.TimeoutException e) {
+                    long now = System.nanoTime(), started = tickStartedAt;
+                    if (now >= until || started != 0 && now - started > STUCK) throw e;
+                }
+            }
         } catch (java.util.concurrent.ExecutionException e) {
             Throwable cause = e.getCause();
             while (cause instanceof java.lang.reflect.InvocationTargetException && cause.getCause() != null) cause = cause.getCause();

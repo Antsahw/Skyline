@@ -98,6 +98,9 @@ struct ShownThing {
 static WEARING: std::sync::LazyLock<Mutex<HashMap<u32, Arc<MobModel>>>> = std::sync::LazyLock::new(Default::default);
 /// The Horizon world the runtime plays the save of (`openWorld`); none after a restart, so it is opened again.
 static OPENED: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// Whether the mods' client (their HUD and screens) is in the world the runtime plays, and when it was last asked to join.
+static JOINED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static JOIN_ASKED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
 /// How the runtime is started (the jars, the install), for a restart after it crashed.
 static START: std::sync::OnceLock<fn() -> forge1710::Forge1710> = std::sync::OnceLock::new();
 /// Restarts after a crash: how many, and when the last one began.
@@ -1553,7 +1556,7 @@ impl super::Game<'_> {
                     if let Ok(text) = runtime.call_with("hanging", &[I32(id)])
                         && self.java1710_native_hanging(&text)
                     {
-                        let _ = runtime.call_with("despawn", &[I32(id)]);
+                        let _ = runtime.call_with("async", &[horizon_jvm_remote::wire::Value::Str("despawn".into()), I32(id)]);
                     }
                 }
                 continue;
@@ -1565,7 +1568,7 @@ impl super::Game<'_> {
                 natives.push(id);
                 if !done.contains(&id) && self.spawn_mob_raw(kind, [v[0], v[1], v[2]], false).is_some() {
                     done.insert(id);
-                    let _ = runtime.call_with("despawn", &[I32(id)]);
+                    let _ = runtime.call_with("async", &[horizon_jvm_remote::wire::Value::Str("despawn".into()), I32(id)]);
                 }
                 continue;
             }
@@ -1995,21 +1998,9 @@ impl super::Game<'_> {
         let Some(dim) = Some(self.java1710_dimension()).filter(|d| *d != i32::MIN) else {
             return;
         };
-        // Left far behind: let go.
-        let far: Vec<(i32, u32)> = PROXIES
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .filter_map(|(&id, &mob)| {
-                let m = self.mobs.iter().find(|m| m.id == mob)?;
-                ((m.position.x - px).powi(2) + (m.position.z - pz).powi(2) > 96.0 * 96.0).then_some((id, mob))
-            })
-            .collect();
-        for (id, mob) in far {
-            let _ = runtime.call_with("despawn", &[I32(id)]);
-            self.remove_mob_now(mob, true);
-            PROXIES.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-        }
+        // (Those left far behind stay in their world, saved with its land as in their own game: only their stand-ins go,
+        // `java1710_mobs`. Taken out of it one by one before, each waiting for their server's tick, the turn stood still for
+        // seconds, and a village left had nobody in it when its player came back.)
         if PROXIES.lock().unwrap_or_else(|e| e.into_inner()).len() >= 12 {
             return;
         }
@@ -2294,6 +2285,9 @@ impl super::Game<'_> {
                     WEARING.lock().unwrap_or_else(|e| e.into_inner()).clear();
             SHOWN.lock().unwrap_or_else(|e| e.into_inner()).clear();
                     LOOKS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                    // Their client left the other world (`Gui1710.leave`): it joins this one.
+                    JOINED.store(false, std::sync::atomic::Ordering::Relaxed);
+                    JOIN_ASKED.store(i64::MIN, std::sync::atomic::Ordering::Relaxed);
                 }
                 true
             }
@@ -5055,18 +5049,16 @@ impl super::Game<'_> {
         }
         // The client of the mods joins their world once the player is in a dimension of theirs, so the HUD (LOTR's
         // alignment bar, in Middle-earth) is there without opening a screen first.
-        static JOINED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !JOINED.load(std::sync::atomic::Ordering::Relaxed) {
             if self.java1710_dimension() == i32::MIN {
                 return;
             }
             // Joining takes seconds (their client logs in to their server): made on a thread of the runtime's own
             // (`async`), and looked for now and then, never waited for by the game's tick.
-            static ASKED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
-            let asked = ASKED.load(std::sync::atomic::Ordering::Relaxed);
+            let asked = JOIN_ASKED.load(std::sync::atomic::Ordering::Relaxed);
             let now = self.world.game_time;
             if asked == i64::MIN || now - asked > 600 {
-                ASKED.store(now, std::sync::atomic::Ordering::Relaxed);
+                JOIN_ASKED.store(now, std::sync::atomic::Ordering::Relaxed);
                 if let Err(e) = runtime.call_with("async", &[horizon_jvm_remote::wire::Value::Str("join".into())]) {
                     note(&format!("the client of the mods could not join their world for the HUD: {e}"));
                 }
