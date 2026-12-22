@@ -64,6 +64,7 @@ final class World1710 {
                 // What came during the tick is answered now, not after the next one's start.
                 for (FutureTask<Object> task; (task = QUEUE.poll()) != null; ) task.run();
                 tickPlayer();
+                Tiles1710.tick();
                 entitiesAtTickEnd();
                 looksAtTickEnd();
                 dropsAtTickEnd();
@@ -303,6 +304,38 @@ final class World1710 {
         }
     }
 
+    /** How bright a block is that is nothing but light (a mod's lamps put one in the air before them), else 0. */
+    private static int lightOnly(Object block, Object world, int x, int y, int z) {
+        try {
+            if (!Tiles1710.drawnByTile(block) || !Boolean.TRUE.equals(Content1710.named(type("net.minecraft.block.Block"), "isAir",
+                    type("net.minecraft.world.IBlockAccess"), int.class, int.class, int.class).invoke(block, world, x, y, z))
+                    && !block.getClass().getSimpleName().equals("LightBlock")) return 0;
+            Object light = Content1710.named(type("net.minecraft.block.Block"), "getLightValue",
+                    type("net.minecraft.world.IBlockAccess"), int.class, int.class, int.class).invoke(block, world, x, y, z);
+            return Math.max(0, Math.min(15, ((Number) light).intValue()));
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** An exception's own words, without what wrapped it, and where it was. */
+    static String causeOf(Throwable t) {
+        while (t.getCause() != null) t = t.getCause();
+        StackTraceElement[] at = t.getStackTrace();
+        return t + (at.length > 0 ? " at " + at[0] : "");
+    }
+
+    /** A renderer that failed halfway left the Tessellator drawing: finished, or the client's next frame fails on it. */
+    static void endTessellator() {
+        try {
+            Class<?> tess = type("net.minecraft.client.renderer.Tessellator");
+            Object t = tess.getField("field_78398_a").get(null);
+            if (Boolean.TRUE.equals(Content1710.field(t, "field_78415_z"))) Content1710.named(tess, "func_78381_a").invoke(t);
+        } catch (Throwable ignored) {
+            // as it is
+        }
+    }
+
     private static String changesNow() throws Exception {
         List<Object[]> marked;
         synchronized (OTHER_DIRTY) {
@@ -327,7 +360,9 @@ final class World1710 {
                     // not said
                 }
             }
-            out.append(k).append('=').append(nameOf.invoke(blockRegistry, block)).append('|').append(getMeta.invoke(d[0], x, y, z)).append(';');
+            int light = lightOnly(block, d[0], x, y, z);
+            if (light > 0) out.append(k).append("=minecraft:light[level=").append(light).append("]|0;");
+            else out.append(k).append('=').append(nameOf.invoke(blockRegistry, block)).append('|').append(getMeta.invoke(d[0], x, y, z)).append(';');
         }
         return out.toString();
     }
@@ -959,7 +994,10 @@ final class World1710 {
             if (block == null) return null;
             String want = name + "|" + meta;
             Object lvl = here();
-            if (!atIn(lvl, x, y, z).equals(want)) setBlock.invoke(lvl, x, y, z, block, meta, 3);
+            // The same block in another of its metadata that Horizon has as one with this (a machine, a lamp's brightness, a
+            // machine's ghost blocks): what is here is right. Set again, 1.7.10 breaks the one there first, and it dropped as an item.
+            boolean same = getBlock.invoke(lvl, x, y, z) == block && (getTile.invoke(lvl, x, y, z) != null || Tiles1710.drawnByTile(block));
+            if (!same && !atIn(lvl, x, y, z).equals(want)) setBlock.invoke(lvl, x, y, z, block, meta, 3);
             if (lvl == world) LAST.put(key(x, y, z), at(x, y, z));
             return null;
         });
@@ -1637,6 +1675,7 @@ final class World1710 {
             out.append(';');
         }
         Popups1710.list(out);
+        Tiles1710.list(out);
         return out.toString();
     }
 
@@ -1700,6 +1739,7 @@ final class World1710 {
     /** Entity `id`'s model as `model` answers it, once drawn; "?" while it is being drawn (ask again later). */
     static String modelAsk(int id) {
         if (Popups1710.is(id)) return Popups1710.model(id);
+        if (Tiles1710.is(id)) return Tiles1710.model(id);
         String ready = MODELS_READY.remove(id);
         if (ready != null) {
             MODELS_ASKED.remove(id);
@@ -2281,6 +2321,7 @@ final class World1710 {
         // An atlas (a held item's icon, a block a mob carries): stitched in the client, read back from its GL texture.
         if (path.startsWith("textures/atlas/")) return atlas(domain, path);
         if (path.equals(Popups1710.FONT_PATH)) return Popups1710.font();
+        if (path.startsWith(Tiles1710.Sheets1710.PATH)) return Tiles1710.Sheets1710.texture(path);
         try (java.io.InputStream in = Runtime1710.class.getClassLoader().getResourceAsStream("assets/" + domain + "/" + path)) {
             if (in == null) return "";
             java.awt.image.BufferedImage image = javax.imageio.ImageIO.read(in);

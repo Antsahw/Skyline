@@ -410,10 +410,14 @@ final class Content1710 {
             java.util.LinkedHashMap<String, List<Integer>> looks = new java.util.LinkedHashMap<>();
             boolean needBounds = !Boolean.TRUE.equals(f) || !Integer.valueOf(0).equals(r);
             double[][][] boxes = needBounds ? World1710.bounds(id) : new double[16][][];
+            // Drawn by its tile's renderer alone (`Tiles1710`): the block itself shows nothing, and hides nothing behind it.
+            boolean byTile = Integer.valueOf(-1).equals(r) && Tiles1710.drawnByTile(b);
+            if (byTile) for (double[][] of : boxes) if (of != null) for (double[] box : of)
+                if (box[0] <= 0.001 && box[1] <= 0.001 && box[2] <= 0.001 && box[3] >= 0.999 && box[4] >= 0.999 && box[5] >= 0.999) box[4] = 0.99;
             for (int meta = 0; meta < 16; meta++) {
                 StringBuilder faces = new StringBuilder("[");
                 for (int side = 0; side < 6; side++) {
-                    String n = iconName(iconName, call(blockIcon, b, side, meta));
+                    String n = byTile ? "redstone_dust_overlay" : iconName(iconName, call(blockIcon, b, side, meta));
                     faces.append(side > 0 ? "," : "").append(n == null ? "null" : Runtime1710.quote(n));
                 }
                 faces.append(']');

@@ -153,6 +153,7 @@ public final class Hooks1710 {
 
     /** `TextureManager.bindTexture`: while capturing, what follows is drawn with `location`. */
     public static void bound(Object location) {
+        if (location != null) Tiles1710.bound(location);
         if (!capturing || location == null) return;
         texture = Content1710.field(location, "field_110626_a") + ":" + Content1710.field(location, "field_110625_b");
     }
