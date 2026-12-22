@@ -14,7 +14,7 @@ mod glint_tests;
 pub mod gui;
 mod mod_quads;
 mod special;
-pub use mod_quads::{java_item_models_from_json, set_java_item_models};
+pub use mod_quads::{add_drawn_item_models, java_item_models_from_json, set_java_item_models};
 #[cfg(test)]
 mod special_parts_tests;
 mod static_cache;

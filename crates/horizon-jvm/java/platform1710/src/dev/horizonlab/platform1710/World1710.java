@@ -2321,7 +2321,7 @@ final class World1710 {
         // An atlas (a held item's icon, a block a mob carries): stitched in the client, read back from its GL texture.
         if (path.startsWith("textures/atlas/")) return atlas(domain, path);
         if (path.equals(Popups1710.FONT_PATH)) return Popups1710.font();
-        if (path.startsWith(Tiles1710.Sheets1710.PATH)) return Tiles1710.Sheets1710.texture(path);
+        if (path.startsWith(Tiles1710.Sheets1710.PATH)) return Tiles1710.SHEETS.texture(path);
         try (java.io.InputStream in = Runtime1710.class.getClassLoader().getResourceAsStream("assets/" + domain + "/" + path)) {
             if (in == null) return "";
             java.awt.image.BufferedImage image = javax.imageio.ImageIO.read(in);

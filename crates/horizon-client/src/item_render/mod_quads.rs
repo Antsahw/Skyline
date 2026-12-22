@@ -59,7 +59,120 @@ pub fn set_java_item_models(models: HashMap<String, BakedItemModel>) {
 }
 
 fn java_item_model(item: &str) -> Option<Arc<BakedItemModel>> {
-    JAVA_ITEM_MODELS.read().ok()?.as_ref()?.get(item).cloned()
+    let made = JAVA_ITEM_MODELS
+        .read()
+        .ok()
+        .and_then(|models| models.as_ref()?.get(item).cloned());
+    made.or_else(|| drawn_item_model(item))
+}
+
+/// The items a 1.7.10 mod's own code draws ([`add_drawn_item_models`]): each one's polygons as
+/// they were written, and its model once it was shown.
+#[derive(Default)]
+struct DrawnItems {
+    /// The sprite of a sheet, up to its number.
+    sprite: String,
+    written: HashMap<String, String>,
+    baked: HashMap<String, Arc<BakedItemModel>>,
+}
+
+static DRAWN_ITEMS: std::sync::LazyLock<std::sync::Mutex<DrawnItems>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Items drawn with polygons read from the 1.7.10 mods' own drawing: `text` is the namespace of
+/// their sheets' textures on its first line, then a line an item: its id, a tab, and its polygons
+/// `sheet,facing,x,y,z ×4,u,v ×4;...` (a block is 0..1; the facing by [`Direction`]'s order). `sheet`
+/// is the sheets' texture up to its number. How many there are; each is made when first shown.
+pub fn add_drawn_item_models(text: &str, sheet: &str) -> usize {
+    let mut lines = text.lines();
+    let Some(namespace) = lines.next() else {
+        return 0;
+    };
+    let written: HashMap<String, String> = lines
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(item, polygons)| (item.to_owned(), polygons.to_owned()))
+        .collect();
+    let count = written.len();
+    if let Ok(mut drawn) = DRAWN_ITEMS.lock() {
+        *drawn = DrawnItems {
+            sprite: format!("{namespace}:{sheet}"),
+            written,
+            baked: HashMap::new(),
+        };
+    }
+    count
+}
+
+fn drawn_item_model(item: &str) -> Option<Arc<BakedItemModel>> {
+    let mut drawn = DRAWN_ITEMS.lock().ok()?;
+    if let Some(baked) = drawn.baked.get(item) {
+        return Some(baked.clone());
+    }
+    let baked = Arc::new(drawn_model(drawn.written.get(item)?, &drawn.sprite)?);
+    drawn.baked.insert(item.to_owned(), baked.clone());
+    Some(baked)
+}
+
+/// One item's polygons as a model standing in the hand and the slot as a block's item does
+/// (`block/block`'s transforms). None when there is no whole polygon.
+fn drawn_model(polygons: &str, sprite: &str) -> Option<BakedItemModel> {
+    use horizon_assets::{
+        bake::ModelQuad,
+        model::{DISPLAY_CONTEXTS, ItemTransform, Material},
+    };
+    const FACINGS: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
+    let quads: Vec<ModelQuad> = polygons
+        .split(';')
+        .filter_map(|polygon| {
+            let n: Vec<f32> = polygon.split(',').filter_map(|n| n.parse().ok()).collect();
+            if n.len() != 22 {
+                return None;
+            }
+            Some(ModelQuad {
+                positions: std::array::from_fn(|i| [n[2 + i * 3], n[3 + i * 3], n[4 + i * 3]]),
+                uv: std::array::from_fn(|i| [n[14 + i * 2], n[15 + i * 2]]),
+                facing: Direction::by_name(FACINGS.get(n[1] as usize)?)?,
+                cull: None,
+                material: Material {
+                    sprite: format!("{sprite}{}", n[0] as u32),
+                    force_translucent: false,
+                },
+                tint_index: -1,
+                shade_direction_override: None,
+                light_emission: 0,
+                light: [0, 0],
+                color: None,
+                ambient_occlusion: None,
+                render_type: None,
+                shade: true,
+            })
+        })
+        .collect();
+    let particle = quads.first()?.material.clone();
+    let transform = |context: &str| -> Option<ItemTransform> {
+        let (rotation, translation, scale) = match context {
+            "gui" => ([30.0, 225.0, 0.0], [0.0; 3], 0.625),
+            "ground" => ([0.0; 3], [0.0, 0.1875, 0.0], 0.25),
+            "fixed" => ([0.0; 3], [0.0; 3], 0.5),
+            "thirdperson_righthand" | "thirdperson_lefthand" => {
+                ([75.0, 45.0, 0.0], [0.0, 0.15625, 0.0], 0.375)
+            }
+            "firstperson_righthand" => ([0.0, 45.0, 0.0], [0.0; 3], 0.4),
+            "firstperson_lefthand" => ([0.0, 225.0, 0.0], [0.0; 3], 0.4),
+            _ => return None,
+        };
+        Some(ItemTransform {
+            rotation,
+            translation,
+            scale: [scale; 3],
+        })
+    };
+    Some(BakedItemModel {
+        quads,
+        uses_block_light: true,
+        particle,
+        transforms: DISPLAY_CONTEXTS.map(transform),
+    })
 }
 
 /// The Java bridge's item models: `{"<item>": {"quads": [{"p": [x,y,z ×4], "uv": [u,v ×4]
@@ -167,6 +280,20 @@ pub fn java_item_models_from_json(json: &str) -> HashMap<String, BakedItemModel>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An item of a 1.7.10 mod's own drawing: its polygon's corners, texture and sheet as written;
+    /// a polygon cut short is left out, an item with none has no model.
+    #[test]
+    fn drawn_items_are_read_as_written() {
+        let polygon = "3,1,0,1,0,0,1,1,1,1,1,1,1,0,0.5,0,0.5,1,1,1,1,0";
+        let model = drawn_model(&format!("{polygon};3,1,0;"), "lotr:item/sheet_").unwrap();
+        assert_eq!(model.quads.len(), 1);
+        assert_eq!(model.quads[0].material.sprite, "lotr:item/sheet_3");
+        assert_eq!(model.quads[0].positions[2], [1.0, 1.0, 1.0]);
+        assert_eq!(model.quads[0].uv[1], [0.5, 1.0]);
+        assert_eq!(model.quads[0].facing, Direction::Up);
+        assert!(drawn_model("3,1,0;", "x").is_none());
+    }
 
     /// The bridge's item models: a quad's corners, its sprite's own UVs, colour, translucency
     /// and emission as Java sent them; each context's display transform by its name; a quad

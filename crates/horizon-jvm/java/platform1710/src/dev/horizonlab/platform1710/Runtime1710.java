@@ -94,6 +94,8 @@ final class Runtime1710 implements RemoteRuntime {
             case "content":
                 waitLoaded();
                 return new Object[] {Content1710.content()};
+            case "itemModels":
+                return new Object[] {Items1710.models(String.valueOf(args[0]))};
             case "world":
                 waitLoaded();
                 World1710.init();

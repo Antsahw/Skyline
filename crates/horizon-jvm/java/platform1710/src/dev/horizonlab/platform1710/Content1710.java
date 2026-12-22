@@ -419,6 +419,11 @@ final class Content1710 {
         return out;
     }
 
+    /** Every item: its registry name and itself. */
+    static List<Object[]> items() throws Exception {
+        return registry("getItemRegistry");
+    }
+
     static String content() throws Exception {
         Class<?> block = type("net.minecraft.block.Block");
         Class<?> item = type("net.minecraft.item.Item");

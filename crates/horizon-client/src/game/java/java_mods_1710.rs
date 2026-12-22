@@ -61,6 +61,18 @@ static IMAGES: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
 
 /// The models by what the mob is called (none: its renderer or texture could not be read), and which stand-in wears which.
 static MODELS: std::sync::LazyLock<Mutex<HashMap<String, Option<Arc<MobModel>>>>> = std::sync::LazyLock::new(Default::default);
+/// What the runtime has Horizon show in the world that is no entity (a block a mod's own code draws, a notice floating over a
+/// kill), by its number there: drawn where it is, nothing standing in for it.
+static SHOWN: std::sync::LazyLock<Mutex<HashMap<i32, ShownThing>>> = std::sync::LazyLock::new(Default::default);
+
+struct ShownThing {
+    at: glam::DVec3,
+    yaw: f32,
+    /// Its pitch when its model was last asked for: the runtime turns it when the look changed.
+    pitch: f64,
+    model: Option<Arc<MobModel>>,
+}
+
 static WEARING: std::sync::LazyLock<Mutex<HashMap<u32, Arc<MobModel>>>> = std::sync::LazyLock::new(Default::default);
 /// The Horizon world the runtime plays the save of (`openWorld`); none after a restart, so it is opened again.
 static OPENED: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -403,6 +415,11 @@ fn make_content(_base: &Path) -> Vec<PathBuf> {
                     horizon_items::mod_bows::register_bolt(bolt);
                 }
             }
+            // The items their own code draws (a spawner with its creature in it).
+            if let Ok(text) = std::fs::read_to_string(cache.join(content1710::DRAWN)) {
+                let n = horizon_client::item_render::add_drawn_item_models(&text, content1710::DRAWN_SPRITE);
+                log::info!("1.7.10 mods: {n} item(s) drawn as their mods' own code does");
+            }
             // The blocks the biome colours (leaves, grass, flowers), for the mesher.
             if let Some(m) = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
                 && !m.tints.is_empty()
@@ -707,6 +724,7 @@ impl super::Game<'_> {
                 self.remove_mob_now(mob, true);
             }
             WEARING.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            SHOWN.lock().unwrap_or_else(|e| e.into_inner()).clear();
             LOOKS.lock().unwrap_or_else(|e| e.into_inner()).clear();
             GROUND.lock().unwrap_or_else(|e| e.into_inner()).clear();
             let mut restarts = RESTARTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1375,6 +1393,7 @@ impl super::Game<'_> {
         let mut proxies = PROXIES.lock().unwrap_or_else(|e| e.into_inner());
         let mut seen = Vec::new();
         let mut natives = Vec::new();
+        let mut shown_now = std::collections::HashSet::new();
         let mut dying: Vec<u32> = Vec::new();
         let now = self.world.game_time as i64;
         let mut hurts: Vec<(i32, f32, bool, bool)> = Vec::new();
@@ -1390,6 +1409,20 @@ impl super::Game<'_> {
             };
             let v: Vec<f64> = f[2..].iter().filter_map(|n| n.parse().ok()).collect();
             if v.len() < 8 {
+                continue;
+            }
+            // A block their own code draws, or a notice of theirs (`Tiles1710`, `Popups1710`): shown, no entity.
+            if f[1].starts_with("horizon.") {
+                shown_now.insert(id);
+                let had = SHOWN.lock().unwrap_or_else(|e| e.into_inner()).get(&id).map(|s| (s.pitch, s.model.clone()));
+                let ask = had.as_ref().is_none_or(|(pitch, model)| model.is_none() || (pitch - v[4]).abs() > 4.0)
+                    || (self.world.game_time + i64::from(id)) % 40 == 0;
+                let model = if ask { self.java1710_model(runtime, id, f[1], true) } else { None };
+                let (pitch, model) = match (ask, had) {
+                    (false, Some((pitch, had))) => (pitch, had),
+                    (_, had) => (v[4], model.or_else(|| had.and_then(|(_, m)| m))),
+                };
+                SHOWN.lock().unwrap_or_else(|e| e.into_inner()).insert(id, ShownThing { at: glam::DVec3::new(v[0], v[1], v[2]), yaw: v[3] as f32, pitch, model });
                 continue;
             }
             // A falling block (sand, gravel): not shown; where it lands comes back as a block of theirs.
@@ -1685,6 +1718,7 @@ impl super::Game<'_> {
         if self.world.game_time % 1200 == 0 {
             note(&format!("{} entit(ies) in their world, {} shown, level {}, tick {}", seen.len(), proxies.len(), self.dim.id(), self.world.game_time));
         }
+        SHOWN.lock().unwrap_or_else(|e| e.into_inner()).retain(|id, _| shown_now.contains(id));
         // Gone from the runtime: dead.
         WEARING.lock().unwrap_or_else(|e| e.into_inner()).retain(|mob, _| proxies.values().any(|p| p == mob));
         LOOKS.lock().unwrap_or_else(|e| e.into_inner()).retain(|mob, _| proxies.values().any(|p| p == mob));
@@ -2133,6 +2167,7 @@ impl super::Game<'_> {
                         self.remove_mob_now(mob, true);
                     }
                     WEARING.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            SHOWN.lock().unwrap_or_else(|e| e.into_inner()).clear();
                     LOOKS.lock().unwrap_or_else(|e| e.into_inner()).clear();
                 }
                 true
@@ -2380,6 +2415,12 @@ impl super::Game<'_> {
 
     /// The mods' mobs' own models, drawn where their stand-ins are (which are invisible).
     pub(in crate::game) fn java1710_mob_geometry(&self, camera: glam::DVec3, alpha: f64, out: &mut Vec<horizon_client::mesher::Vertex>) {
+        for shown in SHOWN.lock().unwrap_or_else(|e| e.into_inner()).values() {
+            if let Some(model) = &shown.model {
+                let light = self.world.light(shown.at.x.floor() as i32, shown.at.y.floor() as i32, shown.at.z.floor() as i32);
+                self.java1710_model_geometry(model, (shown.at - camera).as_vec3(), shown.yaw, light, 0xFFFF_FFFF, false, out);
+            }
+        }
         let wearing = WEARING.lock().unwrap_or_else(|e| e.into_inner());
         if wearing.is_empty() {
             return;
@@ -2394,14 +2435,21 @@ impl super::Game<'_> {
                 m.previous.z + (m.position.z - m.previous.z) * alpha,
             );
             let light = self.world.light(at.x.floor() as i32, (at.y + 0.5).floor() as i32, at.z.floor() as i32);
-            let packed = (u32::from(light >> 4) * 16) | ((u32::from(light & 15) * 16) << 8);
-            // RendererLivingEntity: rotated by 180 - yaw about the vertical.
-            let turn = glam::Mat4::from_translation((at - camera).as_vec3()) * glam::Mat4::from_rotation_y((180.0 - m.body_yaw).to_radians());
             // Walking (moved since the last tick): a frame of the stride; else at rest.
             // Hit: red for a moment, as every mob.
             let tint: u32 = if m.hurt_time > 0 { 0xFF60_60FF } else { 0xFFFF_FFFF };
             let moving = (m.position.x - m.previous.x).abs() + (m.position.z - m.previous.z).abs() > 0.004;
-            for (sprite, frames) in &model.layers {
+            self.java1710_model_geometry(model, (at - camera).as_vec3(), m.body_yaw, light, tint, moving, out);
+        }
+    }
+
+    /// One model of theirs at `at` from the camera, facing `yaw`.
+    #[allow(clippy::too_many_arguments)]
+    fn java1710_model_geometry(&self, model: &MobModel, at: glam::Vec3, yaw: f32, light: u8, tint: u32, moving: bool, out: &mut Vec<horizon_client::mesher::Vertex>) {
+        let packed = (u32::from(light >> 4) * 16) | ((u32::from(light & 15) * 16) << 8);
+        // RendererLivingEntity: rotated by 180 - yaw about the vertical.
+        let turn = glam::Mat4::from_translation(at) * glam::Mat4::from_rotation_y((180.0 - yaw).to_radians());
+        for (sprite, frames) in &model.layers {
             let Some(r) = self.java_sprite(sprite) else {
                 continue;
             };
@@ -2418,7 +2466,6 @@ impl super::Game<'_> {
                     normal: [n[0], n[1], n[2], -127],
                     glint_uv: [0.0, 0.0],
                 });
-            }
             }
         }
     }

@@ -277,6 +277,9 @@ public final class Tiles1710 {
 
     // ---- Drawing one (their render thread). ----
 
+    /** The sheets of the blocks' textures. */
+    static final Sheets1710 SHEETS = new Sheets1710(false);
+
     /** Set while a tile is drawn: the textures bound, by the number passed through GL's feedback. */
     private static List<Object> bound;
     /** The cell the thing drawn now stands in, from the block's. */
@@ -312,7 +315,7 @@ public final class Tiles1710 {
         m.invoke(null, args);
     }
 
-    private record Poly(Object texture, int tint, float[] v) {}
+    record Poly(Object texture, int tint, float[] v) {}
 
     private static String draw(Object tile) throws Exception {
         Object renderer = renderer(tile);
@@ -321,15 +324,34 @@ public final class Tiles1710 {
         Map<String, Integer> seen = new HashMap<>();
         // Twice, the second time mirrored: a side facing away the first time faces the reader then. One seen both times
         // (drawn without culling) has both faces.
-        for (int pass = 0; pass < 2; pass++) read(renderer, tile, pass == 1, polys, seen);
-        return Sheets1710.model(polys.size() > 12000 ? polys.subList(0, 12000) : polys);
-    }
-
-    private static void read(Object renderer, Object tile, boolean mirrored, List<Poly> polys, Map<String, Integer> seen) throws Exception {
-        if (feedback == null) feedback = org.lwjgl.BufferUtils.createFloatBuffer(3_000_000);
-        feedback.clear();
         Method render = Content1710.named(World1710.type("net.minecraft.client.renderer.tileentity.TileEntitySpecialRenderer"), "func_147500_a",
                 World1710.type("net.minecraft.tileentity.TileEntity"), double.class, double.class, double.class, float.class);
+        for (int pass = 0; pass < 2; pass++) read(() -> render.invoke(renderer, tile, 0.0, 0.0, 0.0, 0f), pass == 1, polys, seen);
+        for (Poly p : polys)
+            for (int i = 0; i < 4; i++) {
+                p.v[i * 5] -= (float) (origin[0] + ASIDE);
+                p.v[i * 5 + 1] -= (float) (origin[1] + OVER);
+                p.v[i * 5 + 2] -= (float) (origin[2] + ASIDE);
+            }
+        return SHEETS.model(polys.size() > 12000 ? polys.subList(0, 12000) : polys);
+    }
+
+    /** What draws something, with GL. */
+    interface Drawing {
+        void draw() throws Exception;
+    }
+
+    /** Every polygon `drawing` draws, in its own space (render thread). */
+    static List<Poly> polygons(Drawing drawing) throws Exception {
+        List<Poly> polys = new ArrayList<>();
+        Map<String, Integer> seen = new HashMap<>();
+        for (int pass = 0; pass < 2; pass++) read(drawing, pass == 1, polys, seen);
+        return polys;
+    }
+
+    private static void read(Drawing drawing, boolean mirrored, List<Poly> polys, Map<String, Integer> seen) throws Exception {
+        if (feedback == null) feedback = org.lwjgl.BufferUtils.createFloatBuffer(3_000_000);
+        feedback.clear();
         List<Object> textures = new ArrayList<>();
         int count;
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
@@ -343,6 +365,7 @@ public final class Tiles1710 {
         GL11.glLoadIdentity();
         GL11.glOrtho(mirrored ? REACH : -REACH, mirrored ? -REACH : REACH, -REACH, REACH, -REACH, REACH);
         GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        int matrices = GL11.glGetInteger(0x0BA3);
         GL11.glPushMatrix();
         GL11.glLoadIdentity();
         for (float[] t : TURNS) GL11.glRotatef(t[0], t[1], t[2], t[3]);
@@ -374,7 +397,7 @@ public final class Tiles1710 {
             GL11.glRenderMode(GL11.GL_FEEDBACK);
             bound = textures;
             try {
-                render.invoke(renderer, tile, 0.0, 0.0, 0.0, 0f);
+                drawing.draw();
             } catch (Throwable t) {
                 failed = t;
             }
@@ -383,7 +406,8 @@ public final class Tiles1710 {
             count = GL11.glRenderMode(GL11.GL_RENDER);
             World1710.endTessellator();
             GL11.glMatrixMode(GL11.GL_MODELVIEW);
-            GL11.glPopMatrix();
+            // (One that failed halfway left its own on top.)
+            for (int left = GL11.glGetInteger(0x0BA3); left > matrices; left--) GL11.glPopMatrix(); // GL_MODELVIEW_STACK_DEPTH
             GL11.glMatrixMode(GL11.GL_PROJECTION);
             GL11.glPopMatrix();
             GL11.glMatrixMode(GL11.GL_TEXTURE);
@@ -449,9 +473,9 @@ public final class Tiles1710 {
         if (seen.merge(key.toString(), 1, Integer::sum) > 1) return;
         float[] v = new float[20];
         for (int i = 0; i < 4; i++) {
-            v[i * 5] = c[i][0] - (float) (origin[0] + ASIDE);
-            v[i * 5 + 1] = c[i][1] - (float) (origin[1] + OVER);
-            v[i * 5 + 2] = c[i][2] - (float) (origin[2] + ASIDE);
+            v[i * 5] = c[i][0];
+            v[i * 5 + 1] = c[i][1];
+            v[i * 5 + 2] = c[i][2];
             v[i * 5 + 3] = c[i][3];
             v[i * 5 + 4] = c[i][4];
         }
@@ -467,10 +491,18 @@ public final class Tiles1710 {
      */
     static final class Sheets1710 {
         private static final int BIG = 512, SMALL = 64, WIDEST = 128, MOST_BIG = 7, MOST_SMALL = 40;
+        /** For files read when all are made (the items' models): any number of sheets, each filled before the next. */
+        private final boolean filling;
+        private Rows last;
+
+        Sheets1710(boolean filling) {
+            this.filling = filling;
+        }
+
         static final String PATH = "textures/horizon/tiles";
 
         /** A texture of a tint (or a part of it, `u0`.. in its own turns): where it is in which sheet. */
-        private record Place(int sheet, int size, int x, int y, int w, int h, double u0, double v0, double u1, double v1) {}
+        record Place(int sheet, int size, int x, int y, int w, int h, double u0, double v0, double u1, double v1) {}
         private record Image(int w, int h, int[] argb) {}
         private static final class Want {
             String key;
@@ -480,12 +512,12 @@ public final class Tiles1710 {
             Image image;
         }
 
-        private static final Map<String, Place> PLACES = new HashMap<>();
-        private static final Map<String, Image> READ = new HashMap<>();
-        private static final List<int[]> SHEETS = new java.util.concurrent.CopyOnWriteArrayList<>();
-        private static final Set<String> FOLDERS = new HashSet<>();
-        private static final java.util.ArrayDeque<String> SPARE = new java.util.ArrayDeque<>();
-        private static int bigs, smalls;
+        private final Map<String, Place> PLACES = new HashMap<>();
+        private final Map<String, Image> READ = new HashMap<>();
+        final List<int[]> pages = new java.util.concurrent.CopyOnWriteArrayList<>();
+        private final Set<String> FOLDERS = new HashSet<>();
+        private final java.util.ArrayDeque<String> SPARE = new java.util.ArrayDeque<>();
+        private int bigs, smalls;
 
         static int tint(float r, float g, float b) {
             // Few steps of each: a lamp that dims makes no hundred tints.
@@ -510,7 +542,19 @@ public final class Tiles1710 {
 
         private static final int WHITE = 8 << 16 | 8 << 8 | 8;
 
-        static String model(List<Poly> polys) throws Exception {
+        String model(List<Poly> polys) throws Exception {
+            Map<Integer, StringBuilder> layers = new LinkedHashMap<>();
+            for (Map.Entry<Poly, Place> e : places(polys).entrySet()) write(e.getKey().v, e.getValue(), layers.computeIfAbsent(e.getValue().sheet, k -> new StringBuilder()));
+            StringBuilder all = new StringBuilder();
+            for (Map.Entry<Integer, StringBuilder> e : layers.entrySet()) {
+                if (all.length() > 0) all.append('\u001e');
+                all.append("minecraft:").append(PATH).append(e.getKey()).append(".png|").append(e.getValue());
+            }
+            return all.toString();
+        }
+
+        /** Where each polygon's texture is; those with none to show are left out. */
+        Map<Poly, Place> places(List<Poly> polys) throws Exception {
             Map<String, List<Poly>> groups = new LinkedHashMap<>();
             for (Poly p : polys) groups.computeIfAbsent(name(p.texture) + "#" + Integer.toHexString(p.tint), k -> new ArrayList<>()).add(p);
             Map<String, Place> at = new HashMap<>();
@@ -560,32 +604,31 @@ public final class Tiles1710 {
                     if (p != null) at.put(g.getKey(), p);
                 }
             }
-            Map<Integer, StringBuilder> layers = new LinkedHashMap<>();
+            Map<Poly, Place> out = new LinkedHashMap<>();
             for (Map.Entry<String, List<Poly>> g : groups.entrySet()) {
                 Place p = at.get(g.getKey());
-                if (p == null) continue;
-                StringBuilder out = layers.computeIfAbsent(p.sheet, k -> new StringBuilder());
-                for (Poly q : g.getValue()) write(q.v, p, out);
+                if (p != null) for (Poly q : g.getValue()) out.put(q, p);
             }
-            StringBuilder all = new StringBuilder();
-            for (Map.Entry<Integer, StringBuilder> e : layers.entrySet()) {
-                if (all.length() > 0) all.append('\u001e');
-                all.append("minecraft:").append(PATH).append(e.getKey()).append(".png|").append(e.getValue());
-            }
-            return all.toString();
+            return out;
         }
 
         private static String key(String name, Want w) {
             return name + "#" + Integer.toHexString(w.tint) + (w.u0 == 0 && w.v0 == 0 && w.u1 == 1 && w.v1 == 1 ? "" : "@" + w.u0 + "," + w.v0 + "," + w.u1 + "," + w.v1);
         }
 
-        private static Place other(String name, Want w) {
+        private Place other(String name, Want w) {
             Place best = null;
             for (Map.Entry<String, Place> e : PLACES.entrySet()) {
                 Place p = e.getValue();
                 if (e.getKey().startsWith(name + "#") && p.u0 <= w.u0 + 1e-6 && p.v0 <= w.v0 + 1e-6 && p.u1 >= w.u1 - 1e-6 && p.v1 >= w.v1 - 1e-6) best = p;
             }
             return best;
+        }
+
+        /** Corner `k`'s place in the sheet. */
+        static double[] uv(float[] v, int k, Place p) {
+            double u = Math.max(0, Math.min(1, (v[k * 5 + 3] - p.u0) / (p.u1 - p.u0))), w = Math.max(0, Math.min(1, (v[k * 5 + 4] - p.v0) / (p.v1 - p.v0)));
+            return new double[] {(p.x + 0.02 + u * (p.w - 0.04)) / p.size, (p.y + 0.02 + w * (p.h - 0.04)) / p.size};
         }
 
         private static void write(float[] v, Place p, StringBuilder out) {
@@ -598,9 +641,8 @@ public final class Tiles1710 {
                 double sign = side == 0 ? 1 : -1;
                 for (int k = 0; k < 4; k++) {
                     int i = (side == 0 ? k : 3 - k) * 5;
-                    double u = Math.max(0, Math.min(1, (v[i + 3] - p.u0) / (p.u1 - p.u0))), w = Math.max(0, Math.min(1, (v[i + 4] - p.v0) / (p.v1 - p.v0)));
-                    u = (p.x + 0.02 + u * (p.w - 0.04)) / p.size;
-                    w = (p.y + 0.02 + w * (p.h - 0.04)) / p.size;
+                    double[] at = uv(v, i / 5, p);
+                    double u = at[0], w = at[1];
                     World1710.fixed(out, v[i], 10000);
                     out.append(',');
                     World1710.fixed(out, v[i + 1], 10000);
@@ -644,8 +686,17 @@ public final class Tiles1710 {
             }
         }
 
-        private static void sheet(List<Want> wants) throws Exception {
+        private void sheet(List<Want> wants) throws Exception {
             wants.sort((a, b) -> b.h != a.h ? b.h - a.h : b.w - a.w);
+            if (filling) {
+                for (Want w : wants) {
+                    if (last != null && place(w, pages.size() - 1, last, pages.get(pages.size() - 1), BIG)) continue;
+                    last = new Rows(BIG);
+                    pages.add(new int[BIG * BIG]);
+                    place(w, pages.size() - 1, last, pages.get(pages.size() - 1), BIG);
+                }
+                return;
+            }
             Rows small = new Rows(SMALL);
             boolean fits = true;
             for (Want w : wants) fits &= small.put(w.w, w.h) != null;
@@ -656,7 +707,7 @@ public final class Tiles1710 {
             if (size == SMALL && smalls >= MOST_SMALL) return;
             if (size == BIG) bigs++;
             else smalls++;
-            int id = SHEETS.size();
+            int id = pages.size();
             int[] pixels = new int[size * size];
             Rows rows = new Rows(size);
             for (Want w : wants) place(w, id, rows, pixels, size);
@@ -678,10 +729,10 @@ public final class Tiles1710 {
                 more.sort((a, b) -> b.h != a.h ? b.h - a.h : b.w - a.w);
                 for (Want w : more) if (!place(w, id, rows, pixels, size)) SPARE.add(w.key.substring(0, w.key.indexOf('#')));
             }
-            SHEETS.add(pixels);
+            pages.add(pixels);
         }
 
-        private static boolean place(Want w, int id, Rows rows, int[] pixels, int size) {
+        private boolean place(Want w, int id, Rows rows, int[] pixels, int size) {
             int[] at = rows.put(w.w, w.h);
             if (at == null) return false;
             int r = w.tint >> 16 & 255, g = w.tint >> 8 & 255, b = w.tint & 255;
@@ -697,7 +748,7 @@ public final class Tiles1710 {
         }
 
         /** The folder of a mod's models a texture is from has more of them: known from then on. True when it is such. */
-        private static boolean spare(String name) {
+        private boolean spare(String name) {
             int colon = name.indexOf(':'), slash = name.indexOf('/', colon);
             if (slash < 0) return false;
             String domain = name.substring(0, colon), top = name.substring(colon + 1, slash);
@@ -719,7 +770,7 @@ public final class Tiles1710 {
         }
 
         /** A texture's pixels: its file's, else the client's (one made while the game runs, an atlas). */
-        private static Image read(String name, Object location) {
+        private Image read(String name, Object location) {
             if (READ.containsKey(name)) return READ.get(name);
             Image image = null;
             try (java.io.InputStream in = Tiles1710.class.getClassLoader().getResourceAsStream("assets/" + name.replaceFirst(":", "/"))) {
@@ -758,10 +809,10 @@ public final class Tiles1710 {
         }
 
         /** Sheet `path`, as `World1710.texture` answers a texture; "" when it is none. */
-        static String texture(String path) {
+        String texture(String path) {
             int[] pixels;
             try {
-                pixels = SHEETS.get(Integer.parseInt(path.substring(PATH.length(), path.length() - 4)));
+                pixels = pages.get(Integer.parseInt(path.substring(PATH.length(), path.length() - 4)));
             } catch (RuntimeException e) {
                 return "";
             }

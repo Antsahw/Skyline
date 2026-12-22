@@ -160,7 +160,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 61;
+const FORMAT: u32 = 62;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -269,6 +269,11 @@ pub fn make(
                 }
             }
         }
+        // The items the mods' own code draws (a spawner with its creature in it): as it draws them.
+        match drawn_items(&mut runtime, &built, cache) {
+            Ok(n) => log(format!("1.7.10 mods: {n} item(s) drawn as their mods' own code does")),
+            Err(e) => log(format!("1.7.10 mods: the items their mods' own code draws have their icons: {e}")),
+        }
         let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids, "tiled": built.tiled, "doors": built.doors, "beds": built.beds, "waters": built.waters, "tops": built.tops, "bows": built.bows, "crossbows": built.crossbows, "bolts": built.bolts});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
@@ -282,6 +287,53 @@ pub fn make(
             Err(e)
         }
     }
+}
+
+/// The file of the items drawn by the mods' own code, in the content's folder: a line each, the item, a tab, its polygons
+/// (`horizon_client::item_render::add_drawn_item_models`).
+pub const DRAWN: &str = "drawn_items.txt";
+/// The sprites of its sheets: this, and the sheet's number.
+pub const DRAWN_SPRITE: &str = "item/drawn1710_";
+
+/// Has the runtime draw the items only a mod's own code draws (`Items1710`), puts their textures in the last content mod and
+/// their polygons in [`DRAWN`], and empties the definitions of those items, whose place the polygons take. The number of items.
+fn drawn_items(runtime: &mut crate::forge1710::Runtime1710, built: &Built, cache: &Path) -> Result<usize, String> {
+    use crate::wire::Value::Str;
+    let folder = cache.join("drawn");
+    let _ = std::fs::remove_dir_all(&folder);
+    runtime.call_with("itemModels", &[Str(folder.display().to_string())])?;
+    let text = std::fs::read_to_string(folder.join("models.txt")).map_err(|e| e.to_string())?;
+    let home = built.mods.last().ok_or("no content mod")?;
+    let ns = home.file_name().and_then(|n| n.to_str()).ok_or("no content mod")?.to_string();
+    let textures = home.join(format!("assets/{ns}/textures/item"));
+    std::fs::create_dir_all(&textures).map_err(|e| e.to_string())?;
+    for sheet in 0.. {
+        let from = folder.join(format!("{sheet}.png"));
+        if !from.is_file() {
+            break;
+        }
+        std::fs::copy(&from, textures.join(format!("drawn1710_{sheet}.png"))).map_err(|e| e.to_string())?;
+    }
+    let mut out = format!("{ns}\n");
+    let mut items = Vec::new();
+    for line in text.lines() {
+        let Some((key, polygons)) = line.split_once('\t') else { continue };
+        let Some(item) = built.item_ids.get(key).or_else(|| built.reverse.get(key)) else { continue };
+        out.push_str(item);
+        out.push('\t');
+        out.push_str(polygons);
+        out.push('\n');
+        items.push(item.clone());
+    }
+    std::fs::write(cache.join(DRAWN), out).map_err(|e| e.to_string())?;
+    let mods = cache.join("mods");
+    for item in &items {
+        let Some((ins, path)) = item.split_once(':') else { continue };
+        let at = mods.join(ins).join(format!("assets/{ins}/items/{path}.json"));
+        std::fs::write(&at, r#"{"model":{"type":"minecraft:empty"}}"#).map_err(|e| format!("{}: {e}", at.display()))?;
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+    Ok(items.len())
 }
 
 /// A name for a registry id's path: lowercase, `[a-z0-9_]`, without the `tile.`/`item.` prefix
