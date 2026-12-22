@@ -25,9 +25,13 @@ public final class Tiles1710 {
     /** Their ids (no entity's of the game's, nor a popup's): `FIRST - n`. */
     private static final int FIRST = -1_100_000, MOST = 512;
     private static final double SIGHT = 40;
-    /** How far under the block's floor the thing stands: a little over it, in the block itself. In the ground below, Horizon's
-     *  stand-in suffocated: it flashed red and was made anew at each hurt. */
-    private static final double UNDER = -0.02;
+    /** Where in its cell the thing stands, out of the middle of the face under it (a click there is the block's). */
+    private static final double ASIDE = 0.3, OVER = 0.02;
+    /**
+     * The cells beside a block it can stand in, by choice. Not the block's own, nor the ground: Horizon moves what is in a
+     * solid block out on top of it (the look was drawn a block too high), and it suffocates there.
+     */
+    private static final int[][] BESIDE = {{0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}};
 
     private static final class Slot {
         int n, x, y, z;
@@ -38,6 +42,10 @@ public final class Tiles1710 {
         volatile long toldAt;
         /** Turned over at each new look: Horizon asks for a thing's model again when its pitch moves. */
         volatile boolean flip;
+        /** The cell beside it that it stands in as Horizon knows it (`stands`), and as its look was last drawn for (`next`). */
+        volatile int[] stands;
+        volatile int[] next;
+        int[] free = BESIDE[0];
         long hash, drawnAt = Long.MIN_VALUE, changedAt = -1000;
     }
 
@@ -103,6 +111,7 @@ public final class Tiles1710 {
             s.drawnAt = now;
             String model = null;
             try {
+                origin = s.free;
                 model = draw(s.tile);
             } catch (Throwable t) {
                 if (failures++ < 20) System.err.println("[horizon] drawing " + s.tile.getClass().getName() + ": " + World1710.causeOf(t));
@@ -111,6 +120,8 @@ public final class Tiles1710 {
             if (hash == s.hash) continue;
             s.hash = hash;
             s.changedAt = now;
+            s.next = origin;
+            if (s.stands == null) s.stands = origin;
             s.model = hash == 0 ? null : model;
             s.told = false;
             s.flip = !s.flip;
@@ -153,6 +164,14 @@ public final class Tiles1710 {
                     SLOTS.put(key, s);
                     BY_ID.put(FIRST - s.n, s);
                 }
+                if (!free(world, s, s.free)) {
+                    for (int[] beside : BESIDE) {
+                        if (!free(world, s, beside)) continue;
+                        s.free = beside;
+                        s.drawnAt = Long.MIN_VALUE;
+                        break;
+                    }
+                }
                 if (s.tile != a[1]) {
                     s.tile = a[1];
                     s.drawnAt = Long.MIN_VALUE;
@@ -163,6 +182,15 @@ public final class Tiles1710 {
             SLOTS.remove(e.getKey());
             drop(e.getValue());
         }
+    }
+
+    /** Whether nothing solid is in the cell `beside` the slot's block. */
+    private static boolean free(Object world, Slot s, int[] beside) throws Exception {
+        Object block = Content1710.named(World1710.type("net.minecraft.world.World"), "func_147439_a", int.class, int.class, int.class)
+                .invoke(world, s.x + beside[0], s.y + beside[1], s.z + beside[2]);
+        if (drawnByTile(block)) return false;
+        Object material = Content1710.named(World1710.type("net.minecraft.block.Block"), "func_149688_o").invoke(block);
+        return Boolean.FALSE.equals(Content1710.named(World1710.type("net.minecraft.block.material.Material"), "func_76230_c").invoke(material));
     }
 
     private static void drop(Slot s) {
@@ -219,10 +247,11 @@ public final class Tiles1710 {
     static void list(StringBuilder out) {
         for (Map.Entry<Integer, Slot> e : BY_ID.entrySet()) {
             Slot s = e.getValue();
-            if (s.model == null) continue;
+            int[] stands = s.stands;
+            if (s.model == null || stands == null) continue;
             out.append(e.getKey()).append(",horizon.tile").append(s.n);
             // Facing so that its model is drawn as it is (Horizon turns a mob's by 180 - yaw).
-            for (double v : new double[] {s.x + 0.5, s.y - UNDER, s.z + 0.5, 180, s.flip ? 10 : 0}) {
+            for (double v : new double[] {s.x + stands[0] + ASIDE, s.y + stands[1] + OVER, s.z + stands[2] + ASIDE, 180, s.flip ? 10 : 0}) {
                 out.append(',');
                 World1710.fixed(out, v, 1000);
             }
@@ -237,6 +266,8 @@ public final class Tiles1710 {
         if (model == null) return "?";
         if (s.told && ticks - s.toldAt < 400) return "?";
         s.told = true;
+        // Where it stands goes with the look that was drawn for it.
+        s.stands = s.next;
         s.toldAt = ticks;
         return model;
     }
@@ -245,6 +276,8 @@ public final class Tiles1710 {
 
     /** Set while a tile is drawn: the textures bound, by the number passed through GL's feedback. */
     private static List<Object> bound;
+    /** The cell the thing drawn now stands in, from the block's. */
+    private static int[] origin = BESIDE[0];
     private static FloatBuffer feedback;
     /** The space that is read, in blocks to each side of the block. */
     private static final float REACH = 32;
@@ -413,9 +446,9 @@ public final class Tiles1710 {
         if (seen.merge(key.toString(), 1, Integer::sum) > 1) return;
         float[] v = new float[20];
         for (int i = 0; i < 4; i++) {
-            v[i * 5] = c[i][0] - 0.5f;
-            v[i * 5 + 1] = c[i][1] + (float) UNDER;
-            v[i * 5 + 2] = c[i][2] - 0.5f;
+            v[i * 5] = c[i][0] - (float) (origin[0] + ASIDE);
+            v[i * 5 + 1] = c[i][1] - (float) (origin[1] + OVER);
+            v[i * 5 + 2] = c[i][2] - (float) (origin[2] + ASIDE);
             v[i * 5 + 3] = c[i][3];
             v[i * 5 + 4] = c[i][4];
         }
