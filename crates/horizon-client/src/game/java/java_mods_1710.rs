@@ -625,7 +625,7 @@ impl super::Game<'_> {
         }
         let saved = TILES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|t| t.get(&pos).cloned());
         if let Some(data) = saved {
-            let _ = runtime.call_with("setTileData", &[x, y, z, Str(data)]);
+            let _ = runtime.call_with("setTileDataLater", &[x, y, z, Str(data)]);
         }
     }
 

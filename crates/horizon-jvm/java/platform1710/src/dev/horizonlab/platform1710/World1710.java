@@ -1602,7 +1602,16 @@ final class World1710 {
     /** Gives the tile entity at a position the data `tileData` returned (after its block is set). */
     static String setTileData(int x, int y, int z, String hex) throws Exception {
         init();
-        return (String) onServer(() -> {
+        return (String) onServer(() -> tileDataNow(x, y, z, hex));
+    }
+
+    /** `setTileData` after what was asked before it (the block it is of), not waited for. */
+    static void setTileDataLater(int x, int y, int z, String hex) throws Exception {
+        init();
+        later(() -> tileDataNow(x, y, z, hex));
+    }
+
+    private static String tileDataNow(int x, int y, int z, String hex) throws Exception {
             Object t = getTile.invoke(here(), x, y, z);
             if (t == null) return "false";
             byte[] bytes = new byte[hex.length() / 2];
@@ -1629,7 +1638,6 @@ final class World1710 {
             }
             Content1710.named(type("net.minecraft.tileentity.TileEntity"), "func_145839_a", nbt).invoke(t, tag);
             return "true";
-        });
     }
 
     /**

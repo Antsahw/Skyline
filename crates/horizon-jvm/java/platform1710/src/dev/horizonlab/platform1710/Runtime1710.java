@@ -257,6 +257,13 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.tiles()};
             case "contents":
                 return new Object[] {World1710.contents(i(args, 0), i(args, 1), i(args, 2), i(args, 3))};
+            // Its answer not wanted: on entering a dimension of theirs the server thread makes chunks for up to 20 seconds.
+            case "setTileDataLater": {
+                int x = i(args, 0), y = i(args, 1), z = i(args, 2);
+                String data = (String) args[3];
+                World1710.setTileDataLater(x, y, z, data);
+                return new Object[] {"queued"};
+            }
             case "setTileData":
                 return new Object[] {World1710.setTileData(i(args, 0), i(args, 1), i(args, 2), (String) args[3])};
             case "entities":
