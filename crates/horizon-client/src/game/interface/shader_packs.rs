@@ -1008,8 +1008,18 @@ impl Game<'_> {
                             &Properties::parse(text.as_deref().unwrap_or_default(), &macros),
                             "item",
                         );
+                        // A mod's plant or leaves, which no pack names, are the vanilla block's they look like.
+                        let catalog = &self.pack.render.model_catalog;
+                        let mut looks = HashMap::new();
+                        let mut like = |id: horizon_world::registry::BlockStateId, name: &str| -> Option<&'static str> {
+                            *looks.entry(name.to_owned()).or_insert_with(|| {
+                                let models = catalog.collect(id, horizon_core::position::BlockPos::new(0, 0, 0)).ok()?;
+                                let faces = models.iter().flat_map(|(_, m)| &m.faces).map(|f| (f.quad.positions, f.quad.tint_index >= 0));
+                                look_alike(name, &faces.collect::<Vec<_>>())
+                            })
+                        };
                         let block_items =
-                            block_item_ids(self.res.facts(), self.pack.assets.registry, &ids);
+                            block_item_ids(self.res.facts(), self.pack.assets.registry, &ids, &mut like);
                         let mut pack_ids = PackIds {
                             layers,
                             tagged,
@@ -1041,7 +1051,7 @@ impl Game<'_> {
                         pack_ids.bind_plain_tags(world, synced);
                         self.pack_ids = Some(pack_ids);
                         let started_ids = std::time::Instant::now();
-                        let table = terrain_state_ids(self.pack.assets.registry, &ids);
+                        let table = terrain_state_ids(self.pack.assets.registry, &ids, &mut like);
                         log::info!(
                             "shader pack {name}: mc_Entity for {} of {} block states in {} ms",
                             table.chunks(2).filter(|p| p[0] != -1).count(),
@@ -1595,6 +1605,7 @@ fn block_item_ids(
     facts: &horizon_client::blocks::BlockFacts,
     registry: &horizon_world::registry::BlockRegistry,
     ids: &BlockIds,
+    like: LookAlikes<'_>,
 ) -> HashMap<String, i32> {
     let mut out = HashMap::new();
     for (i, state) in facts.states.iter().enumerate() {
@@ -1604,7 +1615,7 @@ fn block_item_ids(
         }
         let value = registry
             .state(id)
-            .and_then(|s| ids.id(&s.name, |k| s.properties.get(k).map(String::as_str)))
+            .and_then(|s| state_material(ids, registry, id, s, like))
             .unwrap_or(0);
         if state.item == state.name {
             out.insert(state.item.to_string(), value);
@@ -1631,12 +1642,119 @@ fn name_id(name: &str) -> i32 {
     hash as i32
 }
 
+/// The vanilla block a mod's block (its first state seen, its name) looks like: `look_alike`, kept by name.
+type LookAlikes<'a> = &'a mut dyn FnMut(horizon_world::registry::BlockStateId, &str) -> Option<&'static str>;
+
+/// The pack's id of a block's state, or for a mod's block no pack names, of the vanilla plant or leaves it looks like: packs
+/// light those evenly and move them in the wind, where a mod's stood still, bright on one side and dark on the other.
+fn state_material(
+    ids: &BlockIds,
+    registry: &horizon_world::registry::BlockRegistry,
+    id: horizon_world::registry::BlockStateId,
+    state: &horizon_world::chunk::BlockState,
+    like: LookAlikes<'_>,
+) -> Option<i32> {
+    let own = |name: &str, half: Option<&'static str>| {
+        ids.id(name, |k| match (k, half) {
+            ("half", Some(half)) => Some(half),
+            _ => state.properties.get(k).map(String::as_str),
+        })
+    };
+    if let Some(found) = own(&state.name, None) {
+        return Some(found);
+    }
+    if ids.is_empty() || state.name.starts_with("minecraft:") {
+        return None;
+    }
+    let look = like(id, &state.name)?;
+    // Two blocks high: as one block's halves, or a second block of its own (`<name>_up`).
+    let half = match state.properties.get("half").map(String::as_str) {
+        Some("upper") => Some("upper"),
+        Some("lower") => Some("lower"),
+        _ if state.name.ends_with("_up") => Some("upper"),
+        _ if registry.default_state(&format!("{}_up", state.name)).is_some() => Some("lower"),
+        _ => None,
+    };
+    if half.is_some() && matches!(look, "minecraft:short_grass" | "minecraft:dandelion") {
+        return own("minecraft:tall_grass", half);
+    }
+    own(look, None)
+}
+
+/// The vanilla block a mod's block is drawn like, as far as a shader pack is concerned, by its name and its model's quads
+/// (corners, tinted): leaves, vines, a tuft of grass, a flower, or a plant that stands still. None: a block like any other.
+fn look_alike(name: &str, faces: &[([[f32; 3]; 4], bool)]) -> Option<&'static str> {
+    let path = name.split_once(':').map_or(name, |n| n.1);
+    let has = |words: &[&str]| words.iter().any(|w| path.contains(w));
+    if faces.is_empty() {
+        return None;
+    }
+    // Leaves lying on the ground, and vines on their posts: lit as plants are, and still.
+    if has(&["fallen_leaves", "grapevine"]) {
+        return Some("minecraft:cobweb");
+    }
+    if path.ends_with("leaves") || path.contains("leaves_") || path.strip_prefix("leaves").is_some_and(|r| r.chars().all(|c| c.is_ascii_digit() || c == '_')) {
+        return Some("minecraft:oak_leaves");
+    }
+    let (mut upright, mut lying) = (0, 0);
+    for (p, _) in faces {
+        let (p0, p1, p2) = (glam::Vec3::from(p[0]), glam::Vec3::from(p[1]), glam::Vec3::from(p[2]));
+        let n = (p1 - p0).cross(p2 - p0).normalize_or_zero().abs();
+        if n.x > 0.2 && n.z > 0.2 && n.y < 0.2 {
+            upright += 1;
+        } else if n.y > 0.99 {
+            lying += 1;
+        } else if !has(&["crop"]) {
+            // A side as a block has: no plant's cross.
+            return path.contains("vine").then_some("minecraft:vine");
+        }
+    }
+    if path.contains("vine") {
+        return Some("minecraft:vine");
+    }
+    if has(&["crop"]) {
+        return Some("minecraft:wheat");
+    }
+    if upright == 0 {
+        return None;
+    }
+    // What does not sway: one with a flat part (it would come off its stem), stacked on another, or no plant at all.
+    if lying > 0 || has(&["reed", "cane", "corn", "bamboo", "kelp", "chandelier", "lamp", "torch", "chain", "web", "stalactite", "icicle", "gate", "bars"]) {
+        return Some("minecraft:cobweb");
+    }
+    Some(if faces.iter().any(|f| f.1) || path.contains("grass") { "minecraft:short_grass" } else { "minecraft:dandelion" })
+}
+
+#[cfg(test)]
+mod look_alike_tests {
+    use super::look_alike;
+
+    #[test]
+    fn a_mods_plants_are_taken_for_vanillas() {
+        let cross = |tinted| vec![([[0.1, 0.0, 0.1], [0.9, 0.0, 0.9], [0.9, 1.0, 0.9], [0.1, 1.0, 0.1]], tinted)];
+        let flat = ([[0.0, 0.5, 0.0], [1.0, 0.5, 0.0], [1.0, 0.5, 1.0], [0.0, 0.5, 1.0]], true);
+        let side = ([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]], false);
+        assert_eq!(look_alike("lotr:tall_grass", &cross(true)), Some("minecraft:short_grass"));
+        assert_eq!(look_alike("lotr:simbelmyne", &cross(false)), Some("minecraft:dandelion"));
+        assert_eq!(look_alike("lotr:chandelier_3", &cross(false)), Some("minecraft:cobweb"));
+        assert_eq!(look_alike("lotr:clover", &[cross(true), vec![flat]].concat()), Some("minecraft:cobweb"));
+        assert_eq!(look_alike("lotr:leaves6_1", &[side]), Some("minecraft:oak_leaves"));
+        assert_eq!(look_alike("lotr:leaves2", &[side]), Some("minecraft:oak_leaves"));
+        assert_eq!(look_alike("lotr:fallen_leaves_2", &[flat]), Some("minecraft:cobweb"));
+        assert_eq!(look_alike("lotr:willow_vines_1", &[side]), Some("minecraft:vine"));
+        assert_eq!(look_alike("lotr:planks", &[side, flat]), None);
+        assert_eq!(look_alike("lotr:thatch_floor", &[flat]), None);
+        assert_eq!(look_alike("lotr:potted_marigold", &[cross(false), vec![side]].concat()), None);
+    }
+}
+
 /// Model/fluid material ids by the original state, independent of sprite sharing and
 /// multipart model selection. Waterlogged model faces retain their model id; emitted
 /// fluid faces use the fluid's state (the source state itself for liquid blocks).
 fn terrain_state_ids(
     registry: &horizon_world::registry::BlockRegistry,
     ids: &BlockIds,
+    like: LookAlikes<'_>,
 ) -> Vec<i32> {
     use horizon_world::{
         fluid::{FluidKind, FluidState},
@@ -1646,6 +1764,8 @@ fn terrain_state_ids(
         ids.id(&state.name, |k| state.properties.get(k).map(String::as_str))
             .unwrap_or(-1)
     };
+    // The block's own model: a mod's that the pack does not name takes a vanilla look-alike's.
+    let mut model = |id: BlockStateId, state: &horizon_world::chunk::BlockState| state_material(ids, registry, id, state, like).unwrap_or(-1);
     (0..registry.len())
         .flat_map(|i| {
             let Some(state) = registry.state(BlockStateId(i as u32)) else {
@@ -1655,7 +1775,7 @@ fn terrain_state_ids(
             let name = match fluid.kind() {
                 FluidKind::Water | FluidKind::FlowingWater => "minecraft:water",
                 FluidKind::Lava | FluidKind::FlowingLava => "minecraft:lava",
-                FluidKind::Empty => return [material(state), -1],
+                FluidKind::Empty => return [model(BlockStateId(i as u32), state), -1],
                 FluidKind::Mod(_) | FluidKind::ModFlowing(_) => {
                     return [material(state), material(state)];
                 }
@@ -1667,7 +1787,7 @@ fn terrain_state_ids(
                     .default_state(name)
                     .and_then(|id| registry.state(id))
             };
-            [material(state), fluid.map_or(-1, material)]
+            [model(BlockStateId(i as u32), state), fluid.map_or(-1, material)]
         })
         .collect()
 }
@@ -1694,15 +1814,15 @@ mod terrain_source_tests {
             "block.31=fixture:signal:lit=false\nblock.47=fixture:signal:lit=true\nblock.59=minecraft:water:level=0\nblock.61=minecraft:water:level=1\nblock.73=minecraft:lava\n",
         );
         assert_eq!(
-            terrain_state_ids(&registry, &ids),
+            terrain_state_ids(&registry, &ids, &mut |_, _| None),
             [-1, -1, 31, -1, 47, 59, 59, 59, 61, 61, 73, 73]
         );
         let changed = parse("block.211=fixture:signal:lit=true\nblock.223=minecraft:water\n");
         assert_eq!(
-            terrain_state_ids(&registry, &changed),
+            terrain_state_ids(&registry, &changed, &mut |_, _| None),
             [-1, -1, -1, -1, 211, 223, 223, 223, 223, 223, -1, -1]
         );
-        assert_eq!(terrain_state_ids(&registry, &BlockIds::default()), [-1; 12]);
+        assert_eq!(terrain_state_ids(&registry, &BlockIds::default(), &mut |_, _| None), [-1; 12]);
     }
 }
 
