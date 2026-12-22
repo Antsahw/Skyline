@@ -238,13 +238,18 @@ public final class Popups1710 {
                 continue;
             }
             out.append(e.getKey()).append(",horizon.popup").append(FIRST - e.getKey());
-            for (double v : new double[] {p.x, p.y, p.z, look == null ? 180 : ((look[3] + 180) % 360 + 360) % 360, look == null ? 0 : look[4]}) {
+            for (double v : new double[] {p.x, stands(p), p.z, look == null ? 180 : ((look[3] + 180) % 360 + 360) % 360, look == null ? 0 : look[4]}) {
                 out.append(',');
                 World1710.fixed(out, v, 1000);
             }
             // Its health, a size too small to be in the way of a hit, and not a living thing.
             out.append(",0.0,0.06,0.06,0;");
         }
+    }
+
+    /** The height its stand-in keeps to in its cell (`Tiles1710.OVER`); its model is that much lower or higher. */
+    private static double stands(Popup p) {
+        return Math.floor(p.y) + Tiles1710.OVER;
     }
 
     /** Its model, tilted to face the player as they look up or down now. */
@@ -261,7 +266,7 @@ public final class Popups1710 {
                 for (int k = 0; k < 4; k++) {
                     int i = side == 0 ? k : 3 - k;
                     double[] p = q.p[i];
-                    for (double v : new double[] {p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c, q.uv[i][0], q.uv[i][1]}) {
+                    for (double v : new double[] {p[0], p[1] * c - p[2] * s + popup.y - stands(popup), p[1] * s + p[2] * c, q.uv[i][0], q.uv[i][1]}) {
                         World1710.fixed(out, v, 100000);
                         out.append(',');
                     }

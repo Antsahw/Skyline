@@ -25,11 +25,14 @@ public final class Tiles1710 {
     /** Their ids (no entity's of the game's, nor a popup's): `FIRST - n`. */
     private static final int FIRST = -1_100_000, MOST = 512;
     private static final double SIGHT = 40;
-    /** Where in its cell the thing stands, out of the middle of the face under it (a click there is the block's). */
-    private static final double ASIDE = 0.3, OVER = 0.02;
     /**
-     * The cells beside a block it can stand in, by choice. Not the block's own, nor the ground: Horizon moves what is in a
-     * solid block out on top of it (the look was drawn a block too high), and it suffocates there.
+     * Where in its cell the thing stands. Horizon's stand-in for one is a bat at rest, which hangs itself from the top of its
+     * cell (`Bat.tick`: the cell's top less its own height, 0.06): put just there, so that it stays where it is put.
+     */
+    static final double ASIDE = 0.3, OVER = 0.94;
+    /**
+     * The cells beside a block it can stand in, by choice. Not the block's own, nor the ground: it suffocates in a
+     * solid block.
      */
     private static final int[][] BESIDE = {{0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}};
 
