@@ -685,6 +685,11 @@ impl super::Game<'_> {
     /// The models' textures this game does not have yet, stored for it to draw with (the window's game, which draws the
     /// mods' models, is not the one that reads them in single player).
     pub(in crate::game) fn java1710_store_images(&mut self) {
+        // A server draws nothing and its atlas has no places for them: none would ever count as stored, and all were
+        // unpacked again every tick.
+        if self.is_logical_server() {
+            return;
+        }
         // Those of the models shown now only: there are few places for them, and with every texture ever seen wanting one
         // they took each other's by turns (an armour stand's armour, a mob's skin was drawn with none).
         let mut used = std::collections::HashSet::new();

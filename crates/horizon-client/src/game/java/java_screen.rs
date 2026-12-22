@@ -1337,7 +1337,10 @@ impl Game<'_> {
             }
         };
         images.push((name.to_owned(), slot, w, h));
-        let (_, side) = java_image_slot(slot);
+        let (sprite_name, side) = java_image_slot(slot);
+        if !self.gui.atlas.sprites.contains_key(&sprite_name) {
+            return;
+        }
         // Nearest-neighbour into the slot's square (the part the image fills).
         let (sw, sh) = (w.min(side), h.min(side));
         let mut out = vec![0u8; (side * side * 4) as usize];
