@@ -153,6 +153,10 @@ impl VanillaStages {
 /// `Send + Sync` because neighbouring chunks fill at once on worker threads;
 /// the same seed gives the same terrain.
 pub trait ModChunkGenerator: Send + Sync {
+    /// Whether making a chunk waits for another program (a mod's runtime).
+    fn waits_outside(&self) -> bool {
+        false
+    }
     /// `ChunkGenerator.buildTerrain`: the chunk's terrain.
     fn build_terrain(&self, chunk: &mut dyn ChunkAccess);
     /// `ChunkGenerator.createBiomes`: fill the chunk's biome cells at the biome step,

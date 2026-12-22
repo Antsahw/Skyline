@@ -66,6 +66,16 @@ impl ProtoSnapshot<'_> {
 /// (`horizon_threads::jobs`) keeps one `Worker` per streamer.
 pub trait ChunkGenerator: Send + Sync + 'static {
     type Worker: Send + 'static;
+    /// Whether making a chunk waits for another program (a mod's runtime). Only a few workers
+    /// may wait at once: the rest keep lighting and meshing what is already there.
+    fn waits_outside(&self) -> bool {
+        false
+    }
+    /// Whether the column is in the save, so that loading it waits for nothing outside.
+    /// Asked only of a generator that `waits_outside`.
+    fn saved(&self, _x: i32, _z: i32) -> bool {
+        false
+    }
     fn worker(&self) -> Self::Worker;
     /// The persistent wrapper supplies starts from their owning chunk, in every dimension.
     fn set_saved_starts(
@@ -387,6 +397,9 @@ impl Ord for Queued {
 }
 struct Shared {
     queue: Mutex<BinaryHeap<Queued>>,
+    /// How many workers are making a chunk that waits outside, and the jobs waiting for one of
+    /// those places (`ChunkGenerator::waits_outside`).
+    outside: Mutex<(usize, BinaryHeap<Queued>)>,
     /// What meshing reads (block models and sprites), swapped when resource
     /// packs reload; each mesh job takes the current one.
     context: RwLock<Arc<WorkerContext>>,
@@ -1601,6 +1614,10 @@ impl<G: ChunkGenerator> Source for Jobs<G> {
         let Some(job) = self.shared.queue.lock().unwrap().pop() else {
             return false;
         };
+        let (job, _place) = match self.take_place(job) {
+            Some(taken) => taken,
+            None => return true,
+        };
         if self
             .shared
             .aborted
@@ -1685,7 +1702,49 @@ impl<G: ChunkGenerator> Source for Jobs<G> {
         self.generator.all_idle();
     }
 }
+/// How many workers may wait outside at once: enough to keep the other program busy.
+fn outside_places() -> usize {
+    (horizon_threads::jobs::pool().threads() / 4).clamp(1, 3)
+}
+/// One of the places for waiting outside, given back when the job ends (a panic too): the
+/// most urgent job waiting for one goes back in the queue.
+struct Place<'a, G: ChunkGenerator>(&'a Jobs<G>);
+impl<G: ChunkGenerator> Drop for Place<'_, G> {
+    fn drop(&mut self) {
+        let next = {
+            let mut outside = self.0.shared.outside.lock().unwrap_or_else(|e| e.into_inner());
+            outside.0 -= 1;
+            outside.1.pop()
+        };
+        if let Some(job) = next {
+            self.0.shared.queue.lock().unwrap().push(job);
+            // The pool wakes a worker for it: this one asks for its next job right after.
+        }
+    }
+}
 impl<G: ChunkGenerator> Jobs<G> {
+    /// The job with its place, if it needs one; None while every place is taken (it is kept).
+    fn take_place(&self, job: Queued) -> Option<(Queued, Option<Place<'_, G>>)> {
+        let makes = match &job.job {
+            Job::Generate(..) => true,
+            Job::Decorate(_, _, _, finals) => !finals.is_empty(),
+            _ => false,
+        };
+        if !makes
+            || !self.generator.waits_outside()
+            || matches!(job.job, Job::Generate(x, z) if self.generator.saved(x, z))
+        {
+            return Some((job, None));
+        }
+        let mut outside = self.shared.outside.lock().unwrap_or_else(|e| e.into_inner());
+        if outside.0 >= outside_places() {
+            outside.1.push(job);
+            return None;
+        }
+        outside.0 += 1;
+        drop(outside);
+        Some((job, Some(Place(self))))
+    }
     fn run_job(&self, job: Job, local: &mut WorkerLocal<G::Worker>) -> Option<Done> {
         let (generator, shared, light) = (&self.generator, &self.shared, &self.light);
         let WorkerLocal {
@@ -1832,6 +1891,7 @@ impl Streaming {
     ) -> Self {
         let shared = Arc::new(Shared {
             queue: Mutex::new(BinaryHeap::new()),
+            outside: Mutex::new((0, BinaryHeap::new())),
             context: RwLock::new(context.clone()),
             done: Mailbox::default(),
             meshes: Mutex::new(MeshPool::default()),
@@ -2202,6 +2262,11 @@ impl Streaming {
         {
             release_columns(&mut queue, gone);
         }
+        if !gone.is_empty()
+            && let Ok(mut outside) = self.shared.outside.lock()
+        {
+            release_columns(&mut outside.1, gone);
+        }
         for &(x, z) in gone {
             self.lit.remove(&(x, z));
             self.meshed.remove(&(x, z));
@@ -2247,6 +2312,7 @@ impl Streaming {
             std::mem::take(&mut *guard)
         };
         rank_again(&mut queue, |x, z| self.distance(x, z));
+        rank_again(&mut self.shared.outside.lock().unwrap().1, |x, z| self.distance(x, z));
         let mut guard = self.shared.queue.lock().unwrap();
         queue.append(&mut *guard);
         *guard = queue;

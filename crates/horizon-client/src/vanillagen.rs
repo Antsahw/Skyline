@@ -96,6 +96,8 @@ pub struct VanillaTerrain {
     flat: bool,
     /// A mod's chunk generator with vanilla stages: its terrain is no noise to draw far away.
     mod_terrain: bool,
+    /// The mod's generator waits for another program (`ModChunkGenerator::waits_outside`).
+    waits_outside: bool,
     /// The last generator built for another seed by [`generate_scratch`](Self::generate_scratch),
     /// so a command that asks chunk after chunk builds the pipeline once.
     scratch_generator: std::sync::Mutex<Option<(i64, OverworldGenerator)>>,
@@ -343,11 +345,13 @@ impl VanillaTerrain {
         structures: bool,
     ) -> crate::Result<Self> {
         let data: Arc<GeneratorData> = shared_resource_data(resources, overrides)?;
+        let waits_outside = generator.waits_outside();
         let generator =
             OverworldGenerator::for_mod(data, seed, dimension, stem, generator, structures)?;
         let mut terrain =
             Self::assemble(resources, generator, seed, "minecraft:normal", dimension)?;
         terrain.mod_terrain = true;
+        terrain.waits_outside = waits_outside;
         Ok(terrain)
     }
     /// `ChunkGenerator.getSeaLevel`: the active generator's loaded setting.
@@ -596,6 +600,7 @@ impl VanillaTerrain {
             oracle: oracle::Oracle::default(),
             flat,
             mod_terrain: false,
+            waits_outside: false,
             scratch_generator: Default::default(),
         })
     }
@@ -1149,6 +1154,9 @@ pub fn shared_data_with(
 }
 impl ChunkGenerator for VanillaTerrain {
     type Worker = GeneratorWorker;
+    fn waits_outside(&self) -> bool {
+        self.waits_outside
+    }
     fn set_saved_starts(
         &self,
         source: Arc<horizon_world::worldgen::generator::SavedStructureStarts>,

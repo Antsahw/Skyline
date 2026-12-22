@@ -7960,6 +7960,12 @@ impl SaveDir {
 
 impl<G: ChunkGenerator> ChunkGenerator for Persistent<G> {
     type Worker = G::Worker;
+    fn waits_outside(&self) -> bool {
+        self.inner.waits_outside()
+    }
+    fn saved(&self, x: i32, z: i32) -> bool {
+        self.save.raw_chunk(x, z).is_some()
+    }
     fn worker(&self) -> G::Worker {
         let save = self.save.clone();
         self.inner.set_saved_starts(Arc::new(move |pos| {

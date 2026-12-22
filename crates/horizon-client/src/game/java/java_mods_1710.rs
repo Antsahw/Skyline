@@ -4450,6 +4450,9 @@ fn vanilla_block(name: &str, meta: i64) -> String {
 }
 
 impl ModChunkGenerator for Dimension1710 {
+    fn waits_outside(&self) -> bool {
+        true
+    }
     fn build_terrain(&self, chunk: &mut dyn ChunkAccess) {
         use horizon_jvm_remote::wire::Value::I32;
         let pos = chunk.pos();
