@@ -1263,6 +1263,17 @@ impl Game<'_> {
         kept
     }
 
+    /// Whether an image of this size can be stored without taking the place of one of `used` (each of those is made the last
+    /// to give its place up).
+    pub(super) fn java_image_room(&mut self, used: &std::collections::HashSet<String>, w: u32, h: u32) -> bool {
+        use horizon_client::hud::{JAVA_BIG_IMAGE_SLOTS, JAVA_IMAGE_SIZE, JAVA_IMAGE_SLOTS};
+        let slots = &mut self.java.images.slots;
+        slots.sort_by_key(|s| used.contains(&s.0));
+        let big = w > JAVA_IMAGE_SIZE || h > JAVA_IMAGE_SIZE;
+        let taken = slots.iter().filter(|s| (s.1 >= JAVA_IMAGE_SLOTS) == big && used.contains(&s.0)).count();
+        taken < if big { JAVA_BIG_IMAGE_SLOTS } else { JAVA_IMAGE_SLOTS }
+    }
+
     /// A mod's dynamic texture's pixels (`{"op":"image","name","width","height","rgba"}`):
     /// into an atlas slot (its own again, else a free one, else the least recently stored),
     /// shrunk to fit.

@@ -739,6 +739,9 @@ impl Game<'_> {
             if m.species() == horizon_client::mobs::Species::Bat {
                 horizon_client::mobs::bat::setup_animation_states(m);
             }
+            // A 1.7.10 mod's mob or thing: the box it has there.
+            #[cfg(feature = "java-mods-1710")]
+            crate::game::java_mods_1710::own_size(m);
             // The animation states a server computes in its own `ai_step`,
             // and the particles vanilla draws on the client.
             horizon_client::mobs::sync::client_tick(m, game_time, &mut mob_fx);

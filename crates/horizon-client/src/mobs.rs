@@ -1944,6 +1944,8 @@ pub struct Mob {
     /// What `entity_size` answered for its pose and vanilla size (`EntityEvent.Size`):
     /// `dims` uses it while it holds.
     pub size_answer: Option<crate::pose::SizeAnswer>,
+    /// A box of its own from its position (`[min, max]`), whatever its size: a thing of a 1.7.10 mod's (a banner on a wall).
+    pub own_box: Option<[[f64; 3]; 2]>,
     /// True for a client's tracked copy of a server entity (`Mob::new_remote`): its pose
     /// is its synched `DATA_POSE`, not server-side bed/camel state.
     pub client_copy: bool,
@@ -4450,6 +4452,7 @@ impl Mob {
             profile: None,
             random_textures: Default::default(),
             size_answer: None,
+            own_box: None,
             client_copy: false,
             attrs: Attrs {
                 speed: kind.speed,
@@ -4534,6 +4537,9 @@ impl Mob {
     }
     /// `Entity.makeBoundingBox(position)`.
     pub fn bounds_at(&self, position: Vec3) -> Aabb {
+        if let Some([lo, hi]) = self.own_box {
+            return Aabb::new(position.add_vector(Vec3::new(lo[0], lo[1], lo[2])), position.add_vector(Vec3::new(hi[0], hi[1], hi[2])));
+        }
         // Shulker.makeBoundingBox: the lid's lift, not the dimensions, unless an
         // `entity_size` answer currently holds for its pose and vanilla size.
         if self.kind.species == Species::Shulker

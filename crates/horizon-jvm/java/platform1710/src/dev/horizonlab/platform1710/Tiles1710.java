@@ -464,6 +464,7 @@ public final class Tiles1710 {
                 default -> throw new IllegalStateException("feedback token " + token);
             }
         }
+        if (failed != null && failures++ < 20) System.err.println("[horizon] a block of theirs drawn in part: " + World1710.causeOf(failed));
         if (failed != null && polys.isEmpty()) throw new IllegalStateException(World1710.causeOf(failed));
     }
 

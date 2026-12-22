@@ -512,10 +512,11 @@ fn pause_options(given: &[String]) -> Vec<String> {
         return Vec::new();
     }
     let mut wanted = std::env::var("HORIZON_RUNTIME_GC").unwrap_or_default().to_ascii_lowercase();
-    // On a machine of under 32 GB, G1 that gives memory back (R3): ZGC needs headroom on top of what the mods use to
+    // On a machine of under 64 GB, G1 that gives memory back (R3): ZGC needs headroom on top of what the mods use to
     // keep its pauses short, and no compressed pointers (every reference 8 bytes, not 4), and several runtimes' of that
-    // is what such a machine hasn't (a 16 GB laptop reports 15.3 GB: four runtimes and the game took 9 GB with ZGC).
-    if wanted.is_empty() && machine_megabytes().is_some_and(|mb| mb < 31 * 1024) {
+    // is what such a machine hasn't (four runtimes and the game took 9 GB with ZGC). LOTR's runtime among its people:
+    // 1.7 GB with G1, 2.5 GB with ZGC, a turn's call no longer (p99 9.8 ms either way), and less of a core.
+    if wanted.is_empty() && machine_megabytes().is_some_and(|mb| mb < 62 * 1024) {
         wanted = "g1".into();
     }
     let mut options: Vec<String> = match wanted.as_str() {

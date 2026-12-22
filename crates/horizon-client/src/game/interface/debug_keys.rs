@@ -1171,7 +1171,7 @@ impl Game<'_> {
                     bounds: [[min.x, min.y, min.z], [max.x, max.y, max.z]],
                     position: pos,
                     eye: m.eye_height() as f32,
-                    living: true,
+                    living: m.own_box.is_none(),
                     view,
                     mob_motion: Some([m.velocity.x, m.velocity.y, m.velocity.z]),
                     vehicle_slab,

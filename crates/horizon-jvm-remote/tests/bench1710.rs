@@ -48,6 +48,117 @@ fn a_turn_among_middle_earths_people() {
     let p: Vec<f64> = at.split(',').filter_map(|n| n.parse().ok()).collect();
     let (x, y, z) = (p[0], p[1], p[2]);
     println!("BENCH at {at}");
+    if std::env::var_os("BENCH_THINGS").is_some() {
+        // A banner put on the ground: where it is and what box it has, tick by tick.
+        for _ in 0..200 {
+            let _ = r.call_with("playerLater", &[F64(x), F64(y), F64(z), F64(0.0), F64(0.0), I32(100), I32(1)]);
+            let _ = r.call_with("tick", &[I32(1)]);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        'place: for dx in 2..12 {
+            for dz in -6..6 {
+                let (bx, bz) = (x.floor() as i32 + dx, z.floor() as i32 + dz);
+                let mut by = 130;
+                while by > 1 && r.call_with("get", &[I32(bx), I32(by), I32(bz)]).is_ok_and(|b| b.starts_with("minecraft:air")) {
+                    by -= 1;
+                }
+                let at = r.call_with("get", &[I32(bx), I32(by), I32(bz)]);
+                let used = r.call_with("useItem", &[I32(bx), I32(by), I32(bz), I32(1), Str("lotr:item.banner".into()), I32(14), I32(1)]);
+                if used.as_deref().is_ok_and(|u| u != "false") {
+                    println!("BENCH ground {bx},{by},{bz} {at:?} used {used:?}");
+                    break 'place;
+                }
+            }
+        }
+        for n in 0..60 {
+            let _ = r.call_with("playerLater", &[F64(x), F64(y), F64(z), F64(0.0), F64(0.0), I32(100), I32(1)]);
+            let _ = r.call_with("tick", &[I32(1)]);
+            std::thread::sleep(Duration::from_millis(50));
+            let list = r.call("entities").unwrap_or_default();
+            if n < 4 || n % 20 == 0 {
+                println!("BENCH {n}: {:?}", list.split(';').filter(|e| e.contains("anner")).collect::<Vec<_>>());
+            }
+            if n == 30
+                && let Some(id) = list.split(';').find(|e| e.contains("anner")).and_then(|e| e.split(',').next()?.parse::<i32>().ok())
+            {
+                let mut text = String::from("?");
+                for _ in 0..60 {
+                    text = r.call_with("modelAsk", &[I32(id)]).unwrap_or_default();
+                    if text != "?" {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                for layer in text.split('\u{1e}').filter_map(|l| l.split_once('|')) {
+                    let ys: Vec<f32> = layer.1.split([';', '#']).filter_map(|v| v.split(',').nth(1)?.parse().ok()).collect();
+                    println!("BENCH layer {} y {:?} to {:?}", layer.0, ys.iter().copied().reduce(f32::min), ys.iter().copied().reduce(f32::max));
+                }
+            }
+        }
+        return;
+    }
+    if std::env::var_os("BENCH_STAND").is_some() {
+        // LOTR's armour stand, with armour put on it by its container: what its look is drawn with, before and after.
+        let step = |r: &mut forge1710::Runtime1710, n: usize| {
+            for _ in 0..n {
+                let _ = r.call_with("playerLater", &[F64(x), F64(y), F64(z), F64(0.0), F64(0.0), I32(100), I32(1)]);
+                let _ = r.call_with("tick", &[I32(1)]);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        println!("BENCH join {:?}", r.call_with("async", &[Str("join".into())]));
+        step(&mut r, 500);
+        println!("BENCH joined {:?}", r.call("joined"));
+        let mut stand = None;
+        'place: for dx in 2..5 {
+            for dz in -4..4 {
+                let (bx, bz) = (x.floor() as i32 + dx, z.floor() as i32 + dz);
+                let mut by = 130;
+                while by > 1 && r.call_with("get", &[I32(bx), I32(by), I32(bz)]).is_ok_and(|b| b.starts_with("minecraft:air")) {
+                    by -= 1;
+                }
+                let used = r.call_with("useItem", &[I32(bx), I32(by), I32(bz), I32(1), Str("lotr:item.armorStand".into()), I32(0), I32(1)]);
+                if used.as_deref().is_ok_and(|u| u != "false") {
+                    println!("BENCH stand on {bx},{by},{bz} used {used:?}");
+                    stand = (by..by + 3).find(|y| r.call_with("get", &[I32(bx), I32(*y), I32(bz)]).is_ok_and(|b| b.contains("armorStand"))).map(|y| (bx, y, bz));
+                    break 'place;
+                }
+            }
+        }
+        let (bx, by, bz) = stand.expect("a stand");
+        let look = |r: &mut forge1710::Runtime1710, when: &str| {
+            let list = r.call("entities").unwrap_or_default();
+            for id in list.split(';').filter(|e| e.contains("horizon.tile")).filter_map(|e| e.split(',').next()?.parse::<i32>().ok()) {
+                let text = r.call_with("modelAsk", &[I32(id)]).unwrap_or_default();
+                let layers: Vec<String> = text.split('\u{1e}').map(|l| format!("{} ({} chars)", l.split('|').next().unwrap_or(""), l.len())).collect();
+                println!("BENCH {when}: {id} {layers:?}");
+            }
+        };
+        step(&mut r, 60);
+        look(&mut r, "bare");
+        for (slot, item) in ["helmetGondor", "bodyGondor", "legsGondor", "bootsGondor"].iter().enumerate() {
+            println!("BENCH set {:?}", r.call_with("setSlot", &[I32(slot as i32), Str(format!("lotr:item.{item}")), I32(0), I32(1)]));
+        }
+        println!("BENCH use {:?}", r.call_with("use", &[I32(bx), I32(by), I32(bz), I32(3), F64(0.5), F64(0.5), F64(0.5)]));
+        println!("BENCH container {:?}", r.call("container"));
+        for slot in 0..45 {
+            let _ = r.call_with("click", &[I32(slot), I32(0), I32(1)]);
+        }
+        println!("BENCH container {:?}", r.call("container"));
+        step(&mut r, 60);
+        look(&mut r, "armoured");
+        let data = r.call_with("tileData", &[I32(bx), I32(by), I32(bz)]).unwrap_or_default();
+        // Taken off again, and given back as Horizon gives a saved block its data.
+        for slot in 0..4 {
+            let _ = r.call_with("click", &[I32(slot), I32(0), I32(1)]);
+        }
+        step(&mut r, 60);
+        look(&mut r, "taken off");
+        println!("BENCH back {:?}", r.call_with("setTileData", &[I32(bx), I32(by), I32(bz), Str(data)]));
+        step(&mut r, 60);
+        look(&mut r, "given back");
+        return;
+    }
     if std::env::var_os("BENCH_ARRIVE").is_some() {
         // Entering Middle-earth, twenty ticks a second: how long a call that waits for their server thread waits.
         let begun = Instant::now();
@@ -196,6 +307,8 @@ fn a_turn_among_middle_earths_people() {
     for (share, name) in used.iter().take(10) {
         println!("BENCH   {share:5.1}%  {name}");
     }
+    let status = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).unwrap_or_default();
+    println!("BENCH memory {:?}", status.lines().filter(|l| l.starts_with("Pss:") || l.starts_with("Rss:")).collect::<Vec<_>>());
     if let Ok(s) = r.call("bench") {
         println!("BENCH {s}");
     }

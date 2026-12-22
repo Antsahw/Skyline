@@ -1711,6 +1711,8 @@ final class World1710 {
                 Content1710.named(nbt, "func_74768_a", String.class, int.class).invoke(tag, key, key.equals("x") ? x : key.equals("y") ? y : z);
             }
             Content1710.named(type("net.minecraft.tileentity.TileEntity"), "func_145839_a", nbt).invoke(t, tag);
+            // Told to their client, which draws it (an armour stand's armour was not on it after the world was loaded).
+            Content1710.named(type("net.minecraft.world.World"), "func_147471_g", int.class, int.class, int.class).invoke(here(), x, y, z);
             return "true";
     }
 
@@ -1801,6 +1803,17 @@ final class World1710 {
                     out.append(',');
                     fixed(out, v == null ? 0.0 : ((Number) v).doubleValue(), 100);
                 }
+            } else {
+                // A thing's own box, from where it is (a banner on a wall hangs below it, flat to the wall), and whether the
+                // crosshair meets it (`canBeCollidedWith`: a banner, not an arrow).
+                Object box = Content1710.field(e, "field_70121_D");
+                String[] at = {"field_70165_t", "field_70163_u", "field_70161_v"};
+                String[] sides = {"field_72340_a", "field_72338_b", "field_72339_c", "field_72336_d", "field_72337_e", "field_72334_f"};
+                for (int i = 0; i < 6; i++) {
+                    out.append(',');
+                    fixed(out, ((Number) Content1710.field(box, sides[i])).doubleValue() - ((Number) Content1710.field(e, at[i % 3])).doubleValue(), 1000);
+                }
+                out.append(',').append(Boolean.TRUE.equals(Content1710.named(entity, "func_70067_L").invoke(e)) ? 1 : 0);
             }
             out.append(';');
         }

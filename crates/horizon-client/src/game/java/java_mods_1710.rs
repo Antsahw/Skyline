@@ -115,6 +115,34 @@ static OTHERS: Mutex<Option<String>> = Mutex::new(None);
 static LOOKS: std::sync::LazyLock<Mutex<HashMap<u32, String>>> = std::sync::LazyLock::new(Default::default);
 
 static PROXIES: std::sync::LazyLock<Mutex<HashMap<i32, u32>>> = std::sync::LazyLock::new(Default::default);
+/// How large each is there (by Horizon's mob), and a thing's own box from its position with whether the crosshair meets it:
+/// the player's game has its own copy of the stand-in, which knows only the stand-in's kind (`own_size`).
+static SIZES: std::sync::LazyLock<Mutex<HashMap<u32, OwnSize>>> = std::sync::LazyLock::new(Default::default);
+
+#[derive(Clone, Copy)]
+struct OwnSize {
+    width: f32,
+    height: f32,
+    thing: Option<([[f64; 3]; 2], bool)>,
+}
+
+/// Gives a stand-in the size its mob or thing has in the mods' world.
+pub(in crate::game) fn own_size(m: &mut horizon_client::mobs::Mob) {
+    let sizes = SIZES.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(own) = sizes.get(&m.id) else {
+        return;
+    };
+    if own.width > 0.05 && own.height > 0.05 {
+        let size = [own.width, own.height, own.height * 0.9];
+        m.size_answer = Some(crate::pose::SizeAnswer { pose: m.pose(), vanilla: m.vanilla_dims(), size: Some(size) });
+    }
+    if let Some((own_box, met)) = own.thing {
+        m.own_box = Some(own_box);
+        // As a spectator: there, and passed by the crosshair.
+        m.extra.spectator = !met;
+    }
+}
+
 /** The stand-ins of things that are not living (a banner, a portal): Horizon's mob id to the runtime's entity id. */
 static THINGS: std::sync::LazyLock<Mutex<HashMap<u32, i32>>> = std::sync::LazyLock::new(Default::default);
 /// The mods' blocks the runtime's world has been told of, by position.
@@ -657,15 +685,39 @@ impl super::Game<'_> {
     /// The models' textures this game does not have yet, stored for it to draw with (the window's game, which draws the
     /// mods' models, is not the one that reads them in single player).
     pub(in crate::game) fn java1710_store_images(&mut self) {
+        // Those of the models shown now only: there are few places for them, and with every texture ever seen wanting one
+        // they took each other's by turns (an armour stand's armour, a mob's skin was drawn with none).
+        let mut used = std::collections::HashSet::new();
+        for shown in SHOWN.lock().unwrap_or_else(|e| e.into_inner()).values() {
+            used.extend(shown.model.iter().flat_map(|m| m.layers.iter().map(|l| l.0.clone())));
+        }
+        for model in WEARING.lock().unwrap_or_else(|e| e.into_inner()).values() {
+            for (sprite, _) in &model.layers {
+                if !used.contains(sprite) {
+                    used.insert(sprite.clone());
+                }
+            }
+        }
+        if used.iter().all(|n| self.java_sprite(n).is_some()) {
+            return;
+        }
         let wanting: Vec<serde_json::Value> = IMAGES
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .filter(|i| i["name"].as_str().is_some_and(|n| self.java_sprite(n).is_none()))
+            .filter(|i| i["name"].as_str().is_some_and(|n| used.contains(n) && self.java_sprite(n).is_none()))
             .cloned()
             .collect();
         for image in wanting {
-            self.store_java_image(&image);
+            let side = |k: &str| image[k].as_u64().unwrap_or(0) as u32;
+            if self.java_image_room(&used, side("width"), side("height")) {
+                self.store_java_image(&image);
+            } else {
+                static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    note("more textures of their models in sight than there are places for: some are not drawn");
+                }
+            }
         }
     }
 
@@ -1620,14 +1672,16 @@ impl super::Game<'_> {
                 // Its look: the head where it looks, the body following as theirs does (`renderYawOffset`).
                 let yaw = v[3] as f32;
                 m.yaw = yaw;
-                m.body_yaw = v.get(9).map_or(yaw, |b| *b as f32);
-                m.head_yaw = v.get(10).map_or(yaw, |h| *h as f32);
+                m.body_yaw = v.get(9).filter(|_| living).map_or(yaw, |b| *b as f32);
+                m.head_yaw = v.get(10).filter(|_| living).map_or(yaw, |h| *h as f32);
                 m.head_pitch = v[4] as f32;
                 m.no_gravity = true;
                 m.fire_ticks = 0;
                 // A thing (a portal, a banner) is not knocked back nor flashes red when hit: its runtime says what a hit does.
                 if !living {
                     m.hurt_time = 0;
+                    // Its stand-in is a bat, which hangs from the block over it when it rests: a banner went into the ground.
+                    horizon_client::mobs::bat::set_resting(m, false);
                 } else {
                     // Hurt in their world (an orc's blow to a hobbit, the player's hit): it flashes red here as it does there.
                     static HEALTH: std::sync::LazyLock<Mutex<HashMap<i32, f64>>> = std::sync::LazyLock::new(Default::default);
@@ -1698,10 +1752,9 @@ impl super::Game<'_> {
                 }
                 // The hitbox of the runtime's entity (a hobbit is not as tall as the villager standing in for it; a banner is
                 // a block wide and three high, not a bat).
-                if v[6] > 0.05 && v[7] > 0.05 {
-                    let (w, h) = (v[6] as f32, v[7] as f32);
-                    m.size_answer = Some(crate::pose::SizeAnswer { pose: m.pose(), vanilla: m.vanilla_dims(), size: Some([w, h, h * 0.9]) });
-                }
+                let thing = (!living && v.len() >= 16).then(|| ([[v[9], v[10], v[11]], [v[12], v[13], v[14]]], v[15] != 0.0));
+                SIZES.lock().unwrap_or_else(|e| e.into_inner()).insert(mine, OwnSize { width: v[6] as f32, height: v[7] as f32, thing });
+                own_size(m);
                 if !living && m.health < FULL - 0.01 {
                     hurt = true;
                     m.health = FULL;
@@ -1744,6 +1797,7 @@ impl super::Game<'_> {
         // Gone from the runtime: dead.
         WEARING.lock().unwrap_or_else(|e| e.into_inner()).retain(|mob, _| proxies.values().any(|p| p == mob));
         LOOKS.lock().unwrap_or_else(|e| e.into_inner()).retain(|mob, _| proxies.values().any(|p| p == mob));
+        SIZES.lock().unwrap_or_else(|e| e.into_inner()).retain(|mob, _| proxies.values().any(|p| p == mob));
         let gone: Vec<i32> = proxies.keys().copied().filter(|k| !seen.contains(k)).collect();
         for id in gone {
             if let Some(mob) = proxies.remove(&id) {
