@@ -342,7 +342,31 @@ final class Content1710 {
 
     private static String iconName(Method iconName, Object icon) {
         Object name = icon == null ? null : call(iconName, icon);
-        return name == null ? null : String.valueOf(name);
+        String n = name == null ? null : String.valueOf(name);
+        // Names this game has another for.
+        if (n != null) for (String[] now : RENAMED) if (now[0].equals(n)) return now[1];
+        return n;
+    }
+
+    /** 1.7.10's own textures under the names this game has them by (the rest: `modern_texture` of `content1710.rs`). */
+    private static final String[][] RENAMED = {{"mob_spawner", "spawner"}, {"cobblestone_mossy", "mossy_cobblestone"},
+            {"stonebrick_mossy", "mossy_stone_bricks"}, {"stonebrick_cracked", "cracked_stone_bricks"}, {"stonebrick_carved", "chiseled_stone_bricks"},
+            {"portal", "nether_portal"}, {"ice_packed", "packed_ice"}, {"gold_horse_armor", "golden_horse_armor"}};
+
+    /** The name of the creature a spawner or an egg of `meta` makes, in words ("Mordor Orc"), or null. */
+    private static String creature(int meta) {
+        Object entity;
+        try {
+            // LOTR numbers its own creatures (its spawn eggs' metadata is that number).
+            entity = type("lotr.common.entity.LOTREntities").getMethod("getStringFromID", int.class).invoke(null, meta);
+        } catch (Throwable t) {
+            try {
+                entity = call(named(type("net.minecraft.entity.EntityList"), "func_75617_a", int.class), null, meta);
+            } catch (Throwable u) {
+                return null;
+            }
+        }
+        return entity == null ? null : String.valueOf(entity).replaceFirst("^[a-z]+\\.", "").replaceAll("(?<=[a-z])(?=[A-Z])", " ");
     }
 
     private static List<Object[]> registry(String getter) throws Exception {
@@ -565,10 +589,22 @@ final class Content1710 {
                     named(item, "func_150895_a", item, tabs, List.class).invoke(it, it, null, subs);
                     for (Object sub : subs) {
                         int meta = (Integer) call(named(stack, "func_77960_j"), sub);
-                        if (blockMetas.contains(id + "|" + meta)) continue;
+                        // A block's metadata stands for the item's, unless the item is the block whatever its own is (a spawner of
+                        // each creature: `Item.getMetadata` answers 0).
+                        boolean spawner = it.getClass().getSimpleName().contains("MobSpawner");
+                        if (!spawner && blockMetas.contains(id + "|" + meta)) continue;
                         Object icon0 = call(itemIcon, it, meta);
                         Object name = call(displayName, it, sub);
                         String tab = on == null ? tabOf(it) : on.get(meta);
+                        if (spawner) {
+                            // Drawn as the block ("block"); a content maker that does not know that shows bars.
+                            String of = creature(meta);
+                            if (of == null) continue;
+                            extra.computeIfAbsent(tab == null ? "" : tab, k -> new ArrayList<>()).add("{\"meta\":" + meta + ",\"block\":true,\"icon\":\"lotr:gateIronBars\",\"name\":"
+                                    + Runtime1710.quote(of + " Spawner") + "}");
+                            if (++extras >= 3000) break;
+                            continue;
+                        }
                         extra.computeIfAbsent(tab == null ? "" : tab, k -> new ArrayList<>()).add("{\"meta\":" + meta + ",\"icon\":" + (iconName(iconName, icon0) == null ? "null" : Runtime1710.quote(iconName(iconName, icon0)))
                                 + (name == null ? "" : ",\"name\":" + Runtime1710.quote(String.valueOf(name))) + "}");
                         if (++extras >= 3000) break;
