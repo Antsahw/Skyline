@@ -571,6 +571,31 @@ struct Pass {
     /// `scale.<program>` (scale, offset x, offset y): the pass draws only that part of its
     /// buffers and keeps the rest.
     viewport: Option<[f32; 3]>,
+    /// Writes every texel it covers as it is: no blending, no discard.
+    whole: bool,
+}
+
+/// The buffers of `kept` (kept from frame to frame) whose sides may change places at a frame's end instead of one being
+/// copied over the other: every flip of theirs follows a pass that wrote all of the other side, so nothing reads what a
+/// side held before. `pre`: the flips no pass makes.
+fn turning(passes: &[Pass], kept: u16, pre: u16) -> u16 {
+    let mut turning = kept & !pre & !1;
+    for pass in passes.iter().flat_map(|p| std::iter::once(p).chain(&p.compute)) {
+        let whole = if pass.whole && pass.viewport.is_none() {
+            pass.written
+        } else {
+            0
+        };
+        // Written in part, or without a flip after it, flipped unwritten, or written as an image.
+        turning &= !(pass.written & !(whole & pass.flip));
+        turning &= !(pass.flip & !whole);
+        for (_, image) in &pass.images {
+            if let Image::Color(b, ..) = image {
+                turning &= !(1 << *b);
+            }
+        }
+    }
+    turning
 }
 
 impl Pass {
@@ -867,6 +892,10 @@ pub struct PackPost {
     /// The blit also writes depthtex0 (some program reads it) and clears these buffers.
     blit_depth: bool,
     blit_clears: Vec<usize>,
+    /// This frame's world is this colour alone, with nothing drawn (`set_blank_world`).
+    blank_world: Option<wgpu::Color>,
+    /// The buffers whose sides change places from frame to frame (`turning`).
+    turning: u16,
     /// Buffers cleared in passes of their own (more than the blit's eight attachments).
     other_clears: Vec<usize>,
     /// Source views identify the world target, including replacements at the same size.
@@ -2202,6 +2231,10 @@ fn build_pass(
         return None;
     }
     let written = writes.iter().fold(0u16, |m, w| m | 1 << w.1);
+    let whole = !program.discards()
+        && geometry.is_none()
+        && p.blend.is_none()
+        && p.buffer_blends.iter().all(|(_, b)| b.is_none());
     if p.group.shadow() && geometry.is_some() && written & shadow_images(&images) != 0 {
         notes.push(format!(
             "{}: a shadow image aliases a render attachment; skipped",
@@ -2463,6 +2496,7 @@ fn build_pass(
         sink,
         geometry: p.geometry_triangles,
         viewport: (!final_pass && p.scale != [1.0, 0.0, 0.0]).then_some(p.scale),
+        whole,
         image_copies,
         snapshots: 0,
     })
@@ -2611,6 +2645,7 @@ fn build_compute(
         image_copies,
         snapshots,
         viewport: None,
+        whole: false,
     })
 }
 
@@ -3554,6 +3589,13 @@ impl PackPost {
         {
             t.write_mask = wgpu::ColorWrites::COLOR;
         }
+        let turning = turning(
+            &passes,
+            (0..BUFFERS)
+                .filter(|&b| clears[b].is_none())
+                .fold(0, |m, b| m | 1 << b),
+            mask(&post.deferred_pre) | mask(&post.composite_pre),
+        );
         let blit_targets = std::iter::once(world_target);
         // Cleared by the pass's load operation; the shader writes nothing there.
         let blit_targets: Vec<_> = blit_targets
@@ -3744,6 +3786,8 @@ impl PackPost {
             sizes,
             blit_depth,
             blit_clears: cleared,
+            blank_world: None,
+            turning,
             other_clears,
             blit_group: None,
             main: 0,
@@ -4920,6 +4964,11 @@ impl PackPost {
         self.blit_depth
     }
 
+    /// For the next `run`: the world it is given is `color` alone, nothing drawn, no depth (`None`: read it).
+    pub fn set_blank_world(&mut self, color: Option<wgpu::Color>) {
+        self.blank_world = color;
+    }
+
     /// Whether the pack draws the first-person hand itself.
     pub fn has_hand(&self) -> bool {
         self.hand.is_some()
@@ -5684,7 +5733,11 @@ impl PackPost {
         // copied back to A, and B keeps what was last written into it: a model that fits Iris 1.11.7's
         // values in probe packs of our own (#9009), not a documented Iris rule. colortex0's A is
         // overwritten by the world below.
-        for b in (1..BUFFERS).filter(|&b| self.main & 1 << b != 0 && self.clears[b].is_none()) {
+        // A buffer whose only writers draw all of it (`turning`: a temporal filter's history) goes on from B instead:
+        // the next pass writes A whole, and no copy of the screen is made.
+        for b in (1..BUFFERS).filter(|&b| {
+            self.main & !self.turning & 1 << b != 0 && self.clears[b].is_none()
+        }) {
             if let Some([a, b_side]) = &targets.color[b] {
                 encoder.copy_texture_to_texture(
                     b_side.texture().as_image_copy(),
@@ -5693,7 +5746,7 @@ impl PackPost {
                 );
             }
         }
-        self.main = 0;
+        self.main &= self.turning;
         let main = |m: u16, i: usize| usize::from(m & 1 << i != 0);
         let view = |m: u16, i: usize, alt: bool| {
             targets.color[i]
@@ -5823,7 +5876,19 @@ impl PackPost {
         }
         if let Some(blit) = &self.blit {
             // The blit leaves a three-channel colortex0's alpha at the 1 it starts with.
-            let world_ops = if self.rgb & 1 != 0 {
+            // Nothing drawn in the world: its colour and an empty depth, cleared. A depth written texel by texel
+            // costs a screen of reads and writes, and the GPU's coarse depth test for all the pack draws after it.
+            let blank = self.blank_world.take();
+            let world_ops = if let Some(color) = blank {
+                wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(if self.rgb & 1 != 0 {
+                        wgpu::Color { a: 1.0, ..color }
+                    } else {
+                        color
+                    }),
+                    store: wgpu::StoreOp::Store,
+                }
+            } else if self.rgb & 1 != 0 {
                 wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                     store: wgpu::StoreOp::Store,
@@ -5858,9 +5923,11 @@ impl PackPost {
                 ),
                 ..Default::default()
             });
-            pass.set_pipeline(&blit.0);
-            pass.set_bind_group(0, self.blit_group.as_ref().map(|g| &g.1), &[]);
-            pass.draw(0..3, 0..1);
+            if blank.is_none() {
+                pass.set_pipeline(&blit.0);
+                pass.set_bind_group(0, self.blit_group.as_ref().map(|g| &g.1), &[]);
+                pass.draw(0..3, 0..1);
+            }
         }
 
         // The world and the clears just rewrote the buffers' first levels.
@@ -7097,6 +7164,12 @@ mod tests {
 
 #[cfg(test)]
 mod destination_tests;
+
+#[cfg(test)]
+mod speed_tests;
+
+#[cfg(test)]
+mod turning_tests;
 
 #[cfg(test)]
 #[path = "pack_material_tests.rs"]

@@ -1063,6 +1063,8 @@ pub struct CountedPass<'e> {
     pixels: u64,
     /// The draw group being timed (`stage`): its timestamp pair and the timer's queries.
     stage: Option<(u32, wgpu::QuerySet)>,
+    /// Something may have drawn in it: anything but setting state (`drawn`).
+    drawn: bool,
 }
 
 impl<'e> std::ops::Deref for CountedPass<'e> {
@@ -1074,6 +1076,7 @@ impl<'e> std::ops::Deref for CountedPass<'e> {
 
 impl std::ops::DerefMut for CountedPass<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
+        self.drawn = true;
         &mut self.pass
     }
 }
@@ -1098,7 +1101,39 @@ impl<'e> CountedPass<'e> {
             owner: None,
             pixels: 0,
             stage: None,
+            drawn: true,
         }
+    }
+
+    /// Whether the frame's targets may hold more than what the pass cleared them to. A pass other than the frame's
+    /// first (`plain`) always may.
+    pub fn drawn(&self) -> bool {
+        self.drawn
+    }
+
+    /// The pass, for setting state alone: no draw.
+    pub fn state(&mut self) -> &mut wgpu::RenderPass<'e> {
+        &mut self.pass
+    }
+
+    // The state setters every frame calls whether or not it draws: apart from `deref_mut`, which counts as a draw.
+    pub fn set_pipeline(&mut self, pipeline: &wgpu::RenderPipeline) {
+        self.pass.set_pipeline(pipeline);
+    }
+
+    pub fn set_bind_group<'a, B>(&mut self, index: u32, group: B, offsets: &[wgpu::DynamicOffset])
+    where
+        Option<&'a wgpu::BindGroup>: From<B>,
+    {
+        self.pass.set_bind_group(index, group, offsets);
+    }
+
+    pub fn set_index_buffer(&mut self, buffer: wgpu::BufferSlice<'_>, format: wgpu::IndexFormat) {
+        self.pass.set_index_buffer(buffer, format);
+    }
+
+    pub fn set_vertex_buffer(&mut self, slot: u32, buffer: wgpu::BufferSlice<'_>) {
+        self.pass.set_vertex_buffer(slot, buffer);
     }
 
     /// Ends the timed draw group, if any, and times the rest of the pass as `name`, where the device stamps inside passes.
@@ -1147,6 +1182,7 @@ pub fn counted<'e>(
 ) -> CountedPass<'e> {
     let mut counted = CountedPass::plain(pass);
     counted.pixels = pixels;
+    counted.drawn = false;
     if let Some(t) = timing {
         counted.owner = t.last_pass.take();
         counted.split(Some(t), first);

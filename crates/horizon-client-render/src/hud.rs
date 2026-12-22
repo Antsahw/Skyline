@@ -8498,6 +8498,7 @@ texture=wide",
             stock_hotbar_origin: None,
             dynamic_commands: Vec::new(),
             dynamic_store: None,
+            images: Default::default(),
         };
         assert_eq!(literal.width, 320.0);
 

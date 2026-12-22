@@ -13624,6 +13624,9 @@ impl Renderer {
         } else {
             0
         };
+        // What the world's targets hold when nothing was drawn into them (a shader pack drawing all of the world): the
+        // pack starts from that colour, not from a copy of them.
+        let mut blank_world = None;
         {
             let attachments = [Some(wgpu::RenderPassColorAttachment {
                 view: world_view,
@@ -13671,7 +13674,7 @@ impl Renderer {
                 "before translucent",
             );
             pass.set_bind_group(0, &self.group, &[]);
-            pack_frame(&mut pass);
+            pack_frame(pass.state());
             if !defer_sky && (frame.title || (sky_visible && (frame.skybox || frame.end_sky))) {
                 pass.stage(self.own_timing.as_mut(), "sky");
                 let native_sky = !frame.title
@@ -13682,7 +13685,7 @@ impl Renderer {
                 if native_sky {
                     // The sky binds the frame's own group; a material stage that traces draws
                     // with the scene's.
-                    pack_frame(&mut pass);
+                    pack_frame(pass.state());
                 }
                 if !frame.title
                     && frame.skybox
@@ -13786,7 +13789,7 @@ impl Renderer {
                 self.world_primitives
                     .draw_through(&mut pass, &mut primitive_stage, 0);
                 pass.set_bind_group(0, &self.group, &[]);
-                pack_frame(&mut pass);
+                pack_frame(pass.state());
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
             let terrain_pass = |encoder: &mut wgpu::CommandEncoder,
@@ -13937,7 +13940,7 @@ impl Renderer {
                         world_pixels,
                     );
                     pass.set_bind_group(0, &self.group, &[]);
-                    pack_frame(&mut pass);
+                    pack_frame(pass.state());
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                 }
                 Some(flat) if mesh_frame => {
@@ -13945,7 +13948,7 @@ impl Renderer {
                     let pack_mesh = material.and_then(|m| m.mesh);
                     pass.stage(self.own_timing.as_mut(), "solid terrain");
                     if let Some(pack_mesh) = pack_mesh {
-                        pack_frame(&mut pass);
+                        pack_frame(pass.state());
                         mesh_terrain.draw_pack_solid(&mut pass, flat, pack_mesh);
                     } else {
                         mesh_terrain.draw_solid(&mut pass, flat, hdr);
@@ -13982,7 +13985,7 @@ impl Renderer {
                             ),
                         };
                         pass.set_bind_group(0, &self.group, &[]);
-                        pack_frame(&mut pass);
+                        pack_frame(pass.state());
                         pass.stage(self.own_timing.as_mut(), "solid terrain phase 2");
                         if let Some(pack_mesh) = pack_mesh {
                             mesh_terrain.draw_pack_solid(&mut pass, flat, pack_mesh);
@@ -14120,7 +14123,7 @@ impl Renderer {
                                 ),
                             };
                             pass.set_bind_group(0, &self.group, &[]);
-                            pack_frame(&mut pass);
+                            pack_frame(pass.state());
                             pass.stage(self.own_timing.as_mut(), "solid terrain phase 2");
                             for (pipeline, _, calls) in passes {
                                 pass.set_pipeline(pipeline);
@@ -14220,7 +14223,7 @@ impl Renderer {
                                 ),
                             };
                             pass.set_bind_group(0, &self.group, &[]);
-                            pack_frame(&mut pass);
+                            pack_frame(pass.state());
                             pass.set_index_buffer(
                                 self.indices.slice(..),
                                 wgpu::IndexFormat::Uint32,
@@ -14320,7 +14323,7 @@ impl Renderer {
                                     ),
                                 };
                                 pass.set_bind_group(0, &self.group, &[]);
-                                pack_frame(&mut pass);
+                                pack_frame(pass.state());
                                 pass.set_index_buffer(
                                     self.indices.slice(..),
                                     wgpu::IndexFormat::Uint32,
@@ -14444,12 +14447,12 @@ impl Renderer {
                         world_pixels,
                     );
                     pass.set_bind_group(0, &self.group, &[]);
-                    pack_frame(&mut pass);
+                    pack_frame(pass.state());
                 }
                 self.world_primitives
                     .draw_through(&mut pass, &mut primitive_stage, 1);
                 pass.set_bind_group(0, &self.group, &[]);
-                pack_frame(&mut pass);
+                pack_frame(pass.state());
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
             // `[entity] surface`: the stage's entities write the surface target too, over the
@@ -14557,7 +14560,7 @@ impl Renderer {
             if entity_stage.is_some() {
                 // The entity stage binds the frame's own group; a material stage that traces
                 // draws translucent terrain with the scene's.
-                pack_frame(&mut pass);
+                pack_frame(pass.state());
             }
             if text_quads > 0 && !oit_on {
                 pass.stage(self.own_timing.as_mut(), "entity text");
@@ -14611,7 +14614,7 @@ impl Renderer {
                 );
                 pass.set_bind_group(0, &self.group, &[]);
                 if translucent_stage.is_some() {
-                    pack_frame(&mut pass);
+                    pack_frame(pass.state());
                 }
             }
             // Native terrain models use the block sprite arrays with their own
@@ -14812,7 +14815,7 @@ impl Renderer {
                     world_pixels,
                 );
                 pass.set_bind_group(0, &self.group, &[]);
-                pack_frame(&mut pass);
+                pack_frame(pass.state());
             }
             match self.flat.as_ref().filter(|_| flat_frame) {
                 // The pack draws translucent terrain after its deferred programs.
@@ -15119,7 +15122,7 @@ impl Renderer {
                 self.world_primitives
                     .draw_through(&mut pass, &mut primitive_stage, 2);
                 pass.set_bind_group(0, &self.group, &[]);
-                pack_frame(&mut pass);
+                pack_frame(pass.state());
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
             // LevelRenderer.executeTranslucentAfterTerrain: vanilla's
@@ -15148,7 +15151,7 @@ impl Renderer {
                 );
                 pass.set_bind_group(0, &self.group, &[]);
                 if translucent_stage.is_some() {
-                    pack_frame(&mut pass);
+                    pack_frame(pass.state());
                 }
             }
             // Additive particles (`ParticleBlend::Additive` and Polytone `additive_translucent`),
@@ -15241,7 +15244,7 @@ impl Renderer {
                         color: input.color,
                     });
                     pass.set_bind_group(0, &self.group, &[]);
-                    pack_frame(&mut pass);
+                    pack_frame(pass.state());
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                     // A mod can leave its own viewport or scissor set: put the pass's full
                     // ones back for the draws after it.
@@ -15281,7 +15284,7 @@ impl Renderer {
                 self.world_primitives
                     .draw_through(&mut pass, &mut primitive_stage, 3);
                 pass.set_bind_group(0, &self.group, &[]);
-                pack_frame(&mut pass);
+                pack_frame(pass.state());
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
             // LevelRenderer: the world border after translucent terrain and weather.
@@ -15328,11 +15331,15 @@ impl Renderer {
                 pass.draw(0..3, 0..1);
                 self.draw_hand(&mut pass, hand_quads, world_quads + additive_quads);
             }
+            if !pass.drawn() && !native_sky_pass {
+                blank_world = Some(clear);
+            }
         }
         if let Some((color, depth)) = &scaled
             && pack_post
             && let Some((dimension, Some(mut post))) = self.pack_post.take()
         {
+            post.set_blank_world(blank_world);
             // A far tile joining or leaving the shadow casters changes the
             // shadow map without any cache-key input moving: hash this
             // frame's casters (sorted by key above) into the key.

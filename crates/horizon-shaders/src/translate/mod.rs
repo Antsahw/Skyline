@@ -147,6 +147,29 @@ pub struct Program {
     pub notes: Vec<Error>,
 }
 
+impl Program {
+    /// Whether the fragment stage has a `discard`, reached or not.
+    pub fn discards(&self) -> bool {
+        fn any(block: &naga::Block) -> bool {
+            use naga::Statement as S;
+            block.iter().any(|s| match s {
+                S::Kill => true,
+                S::Block(b) => any(b),
+                S::If { accept, reject, .. } => any(accept) || any(reject),
+                S::Switch { cases, .. } => cases.iter().any(|c| any(&c.body)),
+                S::Loop {
+                    body, continuing, ..
+                } => any(body) || any(continuing),
+                _ => false,
+            })
+        }
+        let m = &self.fragment;
+        (m.functions.iter().map(|(_, f)| f))
+            .chain(m.entry_points.iter().map(|e| &e.function))
+            .any(|f| any(&f.body))
+    }
+}
+
 /// Where the program draws, which decides the conventions of 5.5.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Target {

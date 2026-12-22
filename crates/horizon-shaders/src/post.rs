@@ -482,6 +482,11 @@ pub enum ShadowCulling {
     Reversed,
 }
 
+/// Whether the program's fragment stage can discard.
+fn discards(p: &PostProgram) -> bool {
+    p.program.as_ref().is_some_and(|p| p.discards())
+}
+
 #[derive(Clone)]
 pub struct Post {
     /// The folder the programs came from: `""` for `shaders` itself, else `world0`...
@@ -1086,7 +1091,19 @@ pub fn load_post(
                     None => (solid, cut),
                 }
             }
-            None => match &inputs.terrain_one_pass {
+            // A program that discards nothing of its own draws the solid part apart, without the alpha test that only
+            // cutout quads need: with a discard in the program the GPU cannot settle depth before it runs, and shades
+            // hidden terrain. The game hands each part its own quads, so none is run twice. One that discards anyway
+            // gains nothing by it.
+            None => match inputs.terrain_parts.as_ref().and_then(|[solid, cut]| {
+                let solid = gbuffers(&TERRAIN, Group::Gbuffers, solid)?;
+                if discards(&solid) {
+                    return None;
+                }
+                Some((solid, gbuffers(&TERRAIN, Group::Gbuffers, &cutout(cut))?))
+            }) {
+                Some((solid, cut)) => (Some(solid), Some(cut)),
+                None => match &inputs.terrain_one_pass {
                 Some(both) => {
                     let mut both = both.clone();
                     if let Some(parts) = &mut both.parts {
@@ -1096,6 +1113,7 @@ pub fn load_post(
                 }
                 // A game that draws terrain in one part: all of it with the cutout test.
                 None => (gbuffers(&TERRAIN, Group::Gbuffers, &cutout(terrain)), None),
+                },
             },
         };
         // gbuffers_water falls back to gbuffers_terrain's chain (2.3).
@@ -3380,8 +3398,8 @@ blend.composite1.colortex3 = ONE ONE ONE ONE
 
     /// Iris 1.11.7 with our probe packs (#9137): `gbuffers_terrain_solid` draws solid terrain
     /// and `gbuffers_terrain_cutout` cutout terrain, each falling back to `gbuffers_terrain`;
-    /// a pack with only `gbuffers_terrain` draws both parts with it, in one pass, each with its
-    /// own alpha test (#9307).
+    /// a pack with only `gbuffers_terrain` draws both parts with it, each with its own alpha test
+    /// (#9307): apart, or in one pass when the program discards anyway.
     #[test]
     fn terrain_solid_and_cutout_fall_back_to_terrain() {
         let names = |programs: &[&str], parts: bool| terrain_names(programs, "", parts);
@@ -3396,7 +3414,18 @@ blend.composite1.colortex3 = ONE ONE ONE ONE
             names(&[terrain, cutout], true),
             [some(terrain), some(cutout)]
         );
-        assert_eq!(names(&[terrain], true), [some(terrain), None]);
+        assert_eq!(names(&[terrain], true), [some(terrain), some(terrain)]);
+        // A discard of its own, reached or not: apart, the solid part would gain nothing.
+        let discards = "#version 120\nvarying float v;\nvoid main() { if (v > 2.0) discard; gl_FragData[0] = vec4(1.0); }\n";
+        let files = [
+            ("gbuffers_terrain.vsh".into(), TERRAIN_VSH),
+            ("gbuffers_terrain.fsh".into(), discards),
+        ];
+        let post = terrain_files(&files, "", true);
+        assert_eq!(
+            [post.terrain, post.terrain_cutout].map(|p| p.map(|p| p.name)),
+            [some(terrain), None]
+        );
         // Without the game's two parts, terrain draws whole.
         assert_eq!(
             names(&[terrain, solid, cutout], false),
@@ -3443,13 +3472,13 @@ blend.composite1.colortex3 = ONE ONE ONE ONE
     /// `gbuffers_terrain`, as for a pack without it: Iris 1.11.7 drew all terrain with
     /// `gbuffers_terrain` for our probe `tsc-disabled-false`.
     #[test]
-    fn a_disabled_split_program_leaves_terrain_whole() {
+    fn a_disabled_split_program_leaves_terrain_to_the_common_one() {
         let [terrain, solid, _] = TERRAIN_PROGRAMS;
         let off = "program.gbuffers_terrain_solid.enabled = false\n";
         let some = |name: &str| Some(name.to_owned());
         assert_eq!(
             terrain_names(&[terrain, solid], off, true),
-            [some(terrain), None]
+            [some(terrain), some(terrain)]
         );
         let on = "program.gbuffers_terrain_solid.enabled = true\n";
         assert_eq!(
