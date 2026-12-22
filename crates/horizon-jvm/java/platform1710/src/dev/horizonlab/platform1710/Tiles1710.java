@@ -403,6 +403,8 @@ public final class Tiles1710 {
             }
         } finally {
             bound = null;
+            // One that failed between a `glBegin` and its `glEnd` left it open: nothing else is heard until it is closed.
+            if (failed != null) GL11.glEnd();
             count = GL11.glRenderMode(GL11.GL_RENDER);
             World1710.endTessellator();
             GL11.glMatrixMode(GL11.GL_MODELVIEW);
@@ -415,7 +417,7 @@ public final class Tiles1710 {
             GL11.glPopAttrib();
             GL11.glMatrixMode(GL11.GL_MODELVIEW);
             // What is bound now is not what the game's own code thinks: bound anew at its next draw.
-            while (GL11.glGetError() != 0) { }
+            for (int errors = 0; errors < 32 && GL11.glGetError() != 0; errors++) { } // (some drivers answer one for ever)
         }
         // More than the buffer holds: what fit is not known to be whole.
         if (count < 0) throw new IllegalStateException("more than can be read");

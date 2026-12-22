@@ -19,6 +19,8 @@ final class Items1710 {
 
     /** At most this many polygons an item. */
     private static final int MOST = 3000;
+    /** The longest all of them may take, in milliseconds. */
+    private static final long LONGEST = 60_000;
 
     /**
      * Draws them all. The textures go to `folder` as `0.png`..., the models to `models.txt` there, a line each: `<id>|<meta>`, a
@@ -51,26 +53,35 @@ final class Items1710 {
         Map<String, String> out = new LinkedHashMap<>();
         String[] failure = {""};
         int[] failed = {0};
-        // The tiles' renderers are told of the world, as when a client enters one (a spawner's makes its creatures then).
-        render(() -> enter(level));
+        // A second or so of them a frame, and no more than `LONGEST` in all: the game is waited for. The rest keep their icons.
+        int[] next = {0};
+        String[] now = {"the world"};
         try {
-            for (int from = 0; from < all.size(); from += 25) {
-                List<Object[]> some = all.subList(from, Math.min(all.size(), from + 25));
+            // The tiles' renderers are told of the world, as when a client enters one (a spawner's makes its creatures then).
+            render(() -> enter(level), now);
+            long told = System.currentTimeMillis();
+            while (next[0] < all.size() && System.currentTimeMillis() - told < LONGEST) {
                 render(() -> {
                     World1710.renderInfo();
-                    for (Object[] one : some) {
+                    long until = System.currentTimeMillis() + 1000;
+                    while (next[0] < all.size() && System.currentTimeMillis() < until) {
+                        Object[] one = all.get(next[0]++);
+                        now[0] = one[0] + "|" + one[1];
                         try {
                             String model = model(one, sheets);
-                            if (model != null) out.put(one[0] + "|" + one[1], model);
+                            if (model != null) out.put(now[0], model);
                         } catch (Throwable t) {
                             failed[0]++;
-                            failure[0] = one[0] + "|" + one[1] + ": " + World1710.causeOf(t);
+                            failure[0] = now[0] + ": " + World1710.causeOf(t);
                         }
                     }
-                });
+                }, now);
+                if (System.currentTimeMillis() - told > 5000)
+                    System.err.println("[horizon] items drawn by the mods' own code: " + next[0] + " of " + all.size() + " looked at, " + out.size() + " drawn");
             }
-        } finally {
-            render(() -> enter(null));
+            render(() -> enter(null), now);
+        } catch (java.util.concurrent.TimeoutException e) {
+            // Said by `render`; those drawn until then are kept.
         }
         File to = new File(folder);
         to.mkdirs();
@@ -94,8 +105,11 @@ final class Items1710 {
         return out.size() + "," + sheets.pages.size();
     }
 
-    private static void render(Tiles1710.Drawing job) throws Exception {
+    /** Does `job` on the render thread; one that does not end is given up, and the log told what it was at (`now`). */
+    private static void render(Tiles1710.Drawing job, String[] now) throws Exception {
+        Thread[] on = {null};
         FutureTask<Object> task = new FutureTask<>(() -> {
+            on[0] = Thread.currentThread();
             job.draw();
             return null;
         });
@@ -103,7 +117,14 @@ final class Items1710 {
             task.run();
             return null;
         });
-        task.get(120, TimeUnit.SECONDS);
+        try {
+            task.get(30, TimeUnit.SECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            StringBuilder at = new StringBuilder("[horizon] drawing the mods' items stopped at " + now[0] + (on[0] == null ? ": no frame was drawn" : ""));
+            if (on[0] != null) for (StackTraceElement line : on[0].getStackTrace()) at.append("\n[horizon]   at ").append(line);
+            System.err.println(at);
+            throw e;
+        }
     }
 
     private static Object hadWorld, hadViewer;
