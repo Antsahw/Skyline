@@ -272,6 +272,65 @@ final class Content1710 {
         }
     }
 
+    /**
+     * What each creative tab shows (`CreativeTabs.displayAllReleventItems`, what the game's own screen asks), by item: its
+     * metadata values to the label of the tab they are on. A mod may put the variants of one item on several (Electrical
+     * Age's cables, lamps and machines are two items on six tabs). The search and the inventory are no tabs of these.
+     */
+    private static java.util.Map<Object, java.util.Map<Integer, String>> shownOnTabs() {
+        java.util.Map<Object, java.util.Map<Integer, String>> out = new java.util.IdentityHashMap<>();
+        try {
+            Class<?> tabs = type("net.minecraft.creativetab.CreativeTabs"), stack = type("net.minecraft.item.ItemStack");
+            Object search = tabs.getField("field_78027_g").get(null), inventory = tabs.getField("field_78036_m").get(null);
+            for (Object tab : (Object[]) tabs.getField("field_78032_a").get(null)) {
+                if (tab == null || tab == search || tab == inventory) continue;
+                try {
+                    String label = String.valueOf(call(named(tabs, "func_78013_b"), tab));
+                    List<Object> shown = new ArrayList<>();
+                    named(tab.getClass(), "func_78018_a", List.class).invoke(tab, shown);
+                    for (Object s : shown) {
+                        if (s == null || !(call(named(stack, "func_77960_j"), s) instanceof Integer meta)) continue;
+                        Object it = call(named(stack, "func_77973_b"), s);
+                        if (it != null) out.computeIfAbsent(it, k -> new java.util.LinkedHashMap<>()).putIfAbsent(meta, label);
+                    }
+                } catch (Throwable t) {
+                    System.err.println("[horizon] a creative tab was not read: " + t);
+                }
+            }
+        } catch (Throwable t) {
+            System.err.println("[horizon] the creative tabs were not read: " + t);
+        }
+        return out;
+    }
+
+    /** The tabs' own titles and icons, by label: `{"label":{"title":...,"icon":[id,meta]},...}`. */
+    private static String tabsInfo() {
+        StringBuilder out = new StringBuilder("{");
+        try {
+            Class<?> tabs = type("net.minecraft.creativetab.CreativeTabs"), stack = type("net.minecraft.item.ItemStack");
+            for (Object tab : (Object[]) tabs.getField("field_78032_a").get(null)) {
+                if (tab == null || tab.getClass().getName().startsWith("net.minecraft.")) continue;
+                try {
+                    String key = String.valueOf(call(named(tab.getClass(), "func_78024_c"), tab));
+                    Object title = named(type("net.minecraft.util.StatCollector"), "func_74838_a", String.class).invoke(null, key);
+                    StringBuilder one = new StringBuilder(Runtime1710.quote(String.valueOf(call(named(tabs, "func_78013_b"), tab)))).append(":{");
+                    // (LOTR's tabs answer the title itself where the game asks for its key.)
+                    if (title != null && !(title.equals(key) && key.startsWith("itemGroup."))) one.append("\"title\":").append(Runtime1710.quote(String.valueOf(title)));
+                    Object icon = call(named(tab.getClass(), "func_151244_d"), tab);
+                    Object name = icon == null ? null : nameOfItem(call(named(stack, "func_77973_b"), icon));
+                    if (name != null) one.append(one.charAt(one.length() - 1) == '{' ? "" : ",").append("\"icon\":[").append(Runtime1710.quote(String.valueOf(name)))
+                            .append(',').append(call(named(stack, "func_77960_j"), icon)).append(']');
+                    out.append(out.length() > 1 ? "," : "").append(one).append('}');
+                } catch (Throwable t) {
+                    // named after its label
+                }
+            }
+        } catch (Throwable t) {
+            return "{}";
+        }
+        return out.append('}').toString();
+    }
+
     /** The registry name of an item (`minecraft:stick`), or null. */
     static Object nameOfItem(Object it) throws Exception {
         Object registry = type("cpw.mods.fml.common.registry.GameData").getMethod("getItemRegistry").invoke(null);
@@ -485,7 +544,8 @@ final class Content1710 {
             }
             out.append("]}");
         }
-        out.append("],\"items\":[");
+        out.append("],\"tabs\":").append(tabsInfo()).append(",\"items\":[");
+        java.util.Map<Object, java.util.Map<Integer, String>> onTabs = shownOnTabs();
         boolean firstItem = true;
         Class<?> itemBlock = type("net.minecraft.item.ItemBlock");
         Class<?> tabs = type("net.minecraft.creativetab.CreativeTabs");
@@ -496,7 +556,10 @@ final class Content1710 {
             if (itemBlock.isInstance(it)) {
                 // A block item with variants no block metadata stands for (Electrical Age's cables, sockets...):
                 // items of their own, placed by the runtime.
-                List<String> extra = new ArrayList<>();
+                // By the tab each is on ("" for none), an entry a tab: their names are their metadata's, whichever entry they are in.
+                java.util.Map<String, List<String>> extra = new java.util.LinkedHashMap<>();
+                java.util.Map<Integer, String> on = onTabs.get(it);
+                int extras = 0;
                 try {
                     List<Object> subs = new ArrayList<>();
                     named(item, "func_150895_a", item, tabs, List.class).invoke(it, it, null, subs);
@@ -505,27 +568,29 @@ final class Content1710 {
                         if (blockMetas.contains(id + "|" + meta)) continue;
                         Object icon0 = call(itemIcon, it, meta);
                         Object name = call(displayName, it, sub);
-                        extra.add("{\"meta\":" + meta + ",\"icon\":" + (iconName(iconName, icon0) == null ? "null" : Runtime1710.quote(iconName(iconName, icon0)))
+                        String tab = on == null ? tabOf(it) : on.get(meta);
+                        extra.computeIfAbsent(tab == null ? "" : tab, k -> new ArrayList<>()).add("{\"meta\":" + meta + ",\"icon\":" + (iconName(iconName, icon0) == null ? "null" : Runtime1710.quote(iconName(iconName, icon0)))
                                 + (name == null ? "" : ",\"name\":" + Runtime1710.quote(String.valueOf(name))) + "}");
-                        if (extra.size() >= 400) break;
+                        if (++extras >= 3000) break;
                     }
                 } catch (Throwable t) {
                     extra.clear();
                 }
-                if (extra.isEmpty()) continue;
-                if (!firstItem) out.append(',');
-                firstItem = false;
-                String variantTab = tabOf(it);
-                out.append("{\"id\":").append(Runtime1710.quote(id)).append(variantTab == null ? "" : ",\"tab\":" + Runtime1710.quote(variantTab)).append(",\"variant\":true,\"class\":")
-                        .append(Runtime1710.quote(it.getClass().getName())).append(",\"metas\":[").append(String.join(",", extra)).append("]}");
+                for (java.util.Map.Entry<String, List<String>> e : extra.entrySet()) {
+                    if (!firstItem) out.append(',');
+                    firstItem = false;
+                    out.append("{\"id\":").append(Runtime1710.quote(id)).append(e.getKey().isEmpty() ? "" : ",\"tab\":" + Runtime1710.quote(e.getKey())).append(",\"variant\":true,\"class\":")
+                            .append(Runtime1710.quote(it.getClass().getName())).append(",\"metas\":[").append(String.join(",", e.getValue())).append("]}");
+                }
                 continue;
             }
             if (!firstItem) out.append(',');
             firstItem = false;
+            java.util.Map<Integer, String> on = onTabs.get(it);
+            int entryAt = out.length();
             out.append("{\"id\":").append(Runtime1710.quote(id));
             out.append(",\"class\":").append(Runtime1710.quote(it.getClass().getName()));
             String itemTab = tabOf(it);
-            if (itemTab != null) out.append(",\"tab\":").append(Runtime1710.quote(itemTab));
             Object max = field(it, "field_77777_bU");
             if (max != null) out.append(",\"max\":").append(max);
             Object damage = call(named(item, "func_77612_l"), it);
@@ -540,9 +605,13 @@ final class Content1710 {
                 }
             }
             gear(out, it);
-            out.append(",\"metas\":[");
+            // All its metadata by the tab they are on, an entry a tab. The first drawn keeps the item's plain name, as when all
+            // were one entry; the others' are of their metadata ("variant").
+            String entry0 = out.substring(entryAt);
+            out.setLength(entryAt);
+            java.util.Map<String, StringBuilder> byTab = new java.util.LinkedHashMap<>();
+            String plain = null;
             List<String> seen = new ArrayList<>();
-            boolean firstMeta = true;
             // The metadata values to list: 0..15, and the ones the item's own sub-item list gives (Electrical
             // Age's components are one item with metadata in the thousands).
             java.util.TreeSet<Integer> wanted = new java.util.TreeSet<>();
@@ -568,8 +637,11 @@ final class Content1710 {
                 String key = listed.contains(meta) ? "#" + meta : String.valueOf(n);
                 if (seen.contains(key)) continue;
                 seen.add(key);
-                if (!firstMeta) out.append(',');
-                firstMeta = false;
+                String tab = on == null ? itemTab : on.get(meta);
+                // One the mod does not list, of an item it lists: on none, as in its own game; with the tab when it lists none.
+                StringBuilder one = byTab.computeIfAbsent(tab == null ? "" : tab, k -> new StringBuilder());
+                int oneAt = one.length();
+                if (oneAt > 0) one.append(',');
                 Object s = newStack.newInstance(it, 1, meta);
                 Object name = call(displayName, it, s);
                 if (n == null && it.getClass().getSimpleName().contains("Spawn")) {
@@ -583,20 +655,37 @@ final class Content1710 {
                     }
                     if (entity != null) name = "Spawn " + String.valueOf(entity).replaceFirst("^[a-z]+\\.", "");
                 }
-                out.append("{\"meta\":").append(meta).append(",\"icon\":")
+                one.append("{\"meta\":").append(meta).append(",\"icon\":")
                         .append(n == null ? "null" : Runtime1710.quote(n));
+                boolean drawn = n != null;
                 if (n == null) {
                     // No icon of its own (a spawn egg): its colours, as the game tints its two layers.
                     Object c0 = call(named(item, "func_82790_a", stack, int.class), it, s, 0);
                     Object c1 = call(named(item, "func_82790_a", stack, int.class), it, s, 1);
                     if (c0 instanceof Integer && c1 instanceof Integer && !(c0.equals(16777215) && c1.equals(16777215))) {
-                        out.append(",\"tints\":[").append(c0).append(',').append(c1).append(']');
+                        one.append(",\"tints\":[").append(c0).append(',').append(c1).append(']');
+                        drawn = true;
                     }
                 }
-                if (name != null) out.append(",\"name\":").append(Runtime1710.quote(String.valueOf(name)));
-                out.append('}');
+                if (name != null) one.append(",\"name\":").append(Runtime1710.quote(String.valueOf(name)));
+                one.append('}');
+                if (!drawn) one.setLength(oneAt);
+                else if (plain == null) plain = tab == null ? "" : tab;
             }
-            out.append("]}");
+            List<String> entries = new ArrayList<>();
+            if (plain != null) entries.add(plain);
+            for (String tab : byTab.keySet()) if (!tab.equals(plain) && byTab.get(tab).length() > 0) entries.add(tab);
+            if (entries.isEmpty()) {
+                entries.add("");
+                byTab.put("", new StringBuilder());
+            }
+            for (String tab : entries) {
+                if (out.charAt(out.length() - 1) == '}') out.append(',');
+                out.append(entry0);
+                if (!tab.isEmpty()) out.append(",\"tab\":").append(Runtime1710.quote(tab));
+                if (!tab.equals(entries.get(0))) out.append(",\"variant\":true");
+                out.append(",\"metas\":[").append(byTab.get(tab)).append("]}");
+            }
         }
         out.append("],\"biomes\":");
         try {
