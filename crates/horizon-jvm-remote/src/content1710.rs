@@ -1323,10 +1323,21 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             };
             let tints = meta["tints"].as_array().filter(|t| t.len() == 2 && texture == "minecraft:stick");
             if let Some(tints) = tints {
-                // Two layers tinted by the item's colours (a spawn egg).
+                // Two layers tinted by the item's colours (a spawn egg): 1.7.10's own two pictures (this game has one a creature).
+                let mut layer = |name: &str| {
+                    let target = format!("assets/{ns}/textures/item/{name}.png");
+                    if !m.files.contains_key(&target) {
+                        let Some(bytes) = vanilla_file(&format!("assets/minecraft/textures/items/{name}.png")) else {
+                            return "minecraft:item/egg".to_string();
+                        };
+                        m.files.insert(target, bytes);
+                    }
+                    format!("{ns}:item/{name}")
+                };
+                let (shell, spots) = (layer("spawn_egg"), layer("spawn_egg_overlay"));
                 m.write(
                     &format!("assets/{ns}/models/item/{path}.json"),
-                    &json!({"parent": "minecraft:item/generated", "textures": {"layer0": "minecraft:item/spawn_egg", "layer1": "minecraft:item/spawn_egg_overlay"}}),
+                    &json!({"parent": "minecraft:item/generated", "textures": {"layer0": shell, "layer1": spots}}),
                 );
                 let tint = |c: &Value| json!({"type": "minecraft:constant", "value": c.as_i64().unwrap_or(0xffffff) & 0xffffff});
                 m.write(
@@ -1341,6 +1352,15 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 m.write(
                     &format!("assets/{ns}/items/{path}.json"),
                     &json!({"model": {"type": "minecraft:model", "model": format!("{ns}:item/{path}")}}),
+                );
+            }
+            // A block's item, whatever its metadata (a mob spawner, one for each creature): the block itself.
+            if meta["block"].as_bool() == Some(true)
+                && let Some((bns, bpath)) = built.reverse.get(&format!("{id}|0")).and_then(|b| b.split_once(':'))
+            {
+                m.write(
+                    &format!("assets/{ns}/items/{path}.json"),
+                    &json!({"model": {"type": "minecraft:model", "model": format!("{bns}:block/{bpath}")}}),
                 );
             }
             let mut components = serde_json::Map::new();
@@ -2221,6 +2241,15 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
 
 /// The 1.7.10 game's own jar (its vanilla textures), set before a build.
 static VANILLA_JAR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// A file of the vanilla 1.7.10 jar (one of its textures this game no longer has).
+fn vanilla_file(name: &str) -> Option<Vec<u8>> {
+    let path = VANILLA_JAR.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+    let mut bytes = Vec::new();
+    zip.by_name(name).ok()?.read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
 
 /// The vanilla arrow (16x16 RGBA) and where vanilla's bow has it at each of its three draw stages (its offset).
 fn vanilla_arrow() -> Option<(Vec<u8>, [(i32, i32); 3])> {
