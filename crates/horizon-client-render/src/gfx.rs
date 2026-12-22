@@ -11172,6 +11172,20 @@ impl Renderer {
                 counters_frame: self.own_timing.as_ref().is_some_and(|t| t.counters_frame()),
             },
         );
+        // A `shaders/` pack's solid terrain is tested too, its own depth between its two draws
+        // (`PackPost::run_culled`), where flat calls can leave phase 2 to the GPU and nothing
+        // else reads the lists whole.
+        let pack_culls = pack_terrain
+            && self.pack_terrain_flat
+            && self.flat_on
+            && self.flat.as_ref().is_some_and(flat::Flat::has_phase2)
+            && self.cull.as_ref().is_some_and(|c| c.hiz_read_layout().is_some())
+            && shadow_view.is_none()
+            && mirror_plane.is_none()
+            && !tiled_solid_gpu(&self.info)
+            && !(self.pack_post.as_ref())
+                .and_then(|p| p.1.as_ref())
+                .is_some_and(|p| p.terrain_geometry());
         let mut cull = self
             .cull
             .as_mut()
@@ -11181,7 +11195,7 @@ impl Renderer {
                     && frame.world_warp.is_none()
                     && !msaa_on
                     && !frame.title
-                    && !pack_terrain
+                    && (!pack_terrain || pack_culls)
                     && self.multi_draw
                     // Occlusion is found from the camera, not the mirror's eye: the water
                     // mirror draws phase 2's sections whole, untested (`Flat::mirror_calls`,
@@ -11204,12 +11218,6 @@ impl Renderer {
         // distant tile's quads in both (`solid_parts`).
         let split_solid = tiled_solid_gpu(&self.info) && !msaa_on;
         let parts_split = split_solid || pack_split;
-        // The pack's two lists end at phase 1 (`TerrainList::SolidOpaque`): its terrain is
-        // never occlusion culled.
-        debug_assert!(
-            !(pack_split && cull.is_some()),
-            "a pack's terrain has no phase 2"
-        );
         let parts = |fading: bool| solid_parts(parts_split, pack_split, fading, false);
         let (mut opaque_draws, mut phase2_opaque) = (0, 0);
         debug_assert!(
@@ -14127,7 +14135,7 @@ impl Renderer {
                             pass.stage(self.own_timing.as_mut(), "solid terrain phase 2");
                             for (pipeline, _, calls) in passes {
                                 pass.set_pipeline(pipeline);
-                                flat.draw_phase2(&mut pass, calls.clone(), vertices);
+                                flat.draw_phase2(&mut pass, calls.clone(), vertices, |_, _| {});
                             }
                         }
                         // Without culling, phase 1 is all the solid calls.
@@ -15428,8 +15436,23 @@ impl Renderer {
                         }
                         Some(flat) => {
                             let [shadow, shadow_translucent] = flat.shadow_calls;
+                            // Phase 2's calls, as the occlusion test left them.
+                            let split = flat.pass_calls[2] - flat.phase1_calls;
+                            let phase2 = flat.solid_calls - flat.phase1_calls;
+                            let seen = match list {
+                                L::SolidSeen => Some(0..phase2),
+                                L::SolidOpaqueSeen => Some(0..split),
+                                L::SolidCutoutSeen => Some(split..phase2),
+                                _ => None,
+                            };
+                            if let Some(calls) = seen {
+                                let vertices =
+                                    flat_vertices(&self.arena, self.translucent_arena.as_ref());
+                                flat.draw_phase2(rp, calls, vertices, page);
+                                return;
+                            }
                             let calls = match list {
-                                L::Solid => &flat.calls[..flat.solid_calls],
+                                L::Solid => &flat.calls[..flat.phase1_calls],
                                 L::SolidOpaque => &flat.calls[..flat.pass_calls[0]],
                                 L::SolidCutout => {
                                     &flat.calls[flat.pass_calls[1]..flat.phase1_calls]
@@ -15437,6 +15460,7 @@ impl Renderer {
                                 L::Translucent => flat.translucent_calls(),
                                 L::ShadowSolid => &flat.calls[shadow..shadow_translucent],
                                 L::ShadowTranslucent => flat.shadow_translucent_calls(),
+                                L::SolidSeen | L::SolidOpaqueSeen | L::SolidCutoutSeen => &[],
                             };
                             match geometry {
                                 Some((instances, layout)) => {
@@ -15460,6 +15484,11 @@ impl Renderer {
                         }
                         // A geometry stage reads flat draws' indices; without them it draws nothing.
                         None if geometry.is_some() => {}
+                        // Culled only where its draws are flat (`pack_culls`).
+                        None if matches!(
+                            list,
+                            L::SolidSeen | L::SolidOpaqueSeen | L::SolidCutoutSeen
+                        ) => {}
                         None => {
                             rp.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                             rp.set_vertex_buffer(1, self.instances.slice(..));
@@ -15474,11 +15503,16 @@ impl Renderer {
                                 L::ShadowTranslucent => {
                                     (shadow_first + shadow_solid, shadow_translucent)
                                 }
+                                L::SolidSeen | L::SolidOpaqueSeen | L::SolidCutoutSeen => (0, 0),
                             };
                             let arena = match list {
-                                L::Solid | L::SolidOpaque | L::SolidCutout | L::ShadowSolid => {
-                                    &self.arena
-                                }
+                                L::Solid
+                                | L::SolidOpaque
+                                | L::SolidCutout
+                                | L::SolidSeen
+                                | L::SolidOpaqueSeen
+                                | L::SolidCutoutSeen
+                                | L::ShadowSolid => &self.arena,
                                 L::Translucent | L::ShadowTranslucent => {
                                     self.translucent_arena.as_ref().unwrap_or(&self.arena)
                                 }
@@ -15515,7 +15549,23 @@ impl Renderer {
                 indices: self.indices.clone(),
                 quads: cloud_quads,
             }));
-            let drawn = post.run(
+            let (device, primitives) = (&self.device, &mut self.pack_primitives);
+            let mut occlusion =
+                cull.filter(|_| pack_draws_terrain)
+                    .zip(flat)
+                    .map(|(cull, flat)| {
+                        move |encoder: &mut wgpu::CommandEncoder,
+                              pack_depth: &wgpu::Texture,
+                              mut timing: Option<&mut pack_timing::PassTiming>| {
+                            // Into the world's own depth, which the pack has read already.
+                            primitives
+                                .get_or_insert_with(|| pack_primitives::PackPrimitives::new(device))
+                                .write(device, encoder, pack_depth, depth, timing.as_deref_mut());
+                            cull.test_pass(encoder, timing.as_deref_mut());
+                            flat.flatten_phase2(encoder, timing);
+                        }
+                    });
+            let drawn = post.run_culled(
                 &self.device,
                 &self.queue,
                 &mut encoder,
@@ -15528,7 +15578,11 @@ impl Renderer {
                 [self.config.width, self.config.height],
                 pages,
                 &mut terrain,
+                occlusion
+                    .as_mut()
+                    .map(|c| c as &mut pack_post::TerrainCull<'_>),
             );
+            drop(occlusion);
             // Keep the capacity, not the buffers: a page the arena frees must not stay alive
             // here until the next shader-pack frame (or forever once the pack is off).
             self.pack_pages.clear();

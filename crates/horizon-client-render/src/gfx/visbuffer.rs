@@ -536,9 +536,9 @@ impl Visbuffer {
         let split = flat.pass_calls[2] - flat.phase1_calls;
         let total = flat.solid_calls - flat.phase1_calls;
         pass.set_pipeline(&self.opaque);
-        flat.draw_phase2(pass, 0..split, vertices);
+        flat.draw_phase2(pass, 0..split, vertices, |_, _| {});
         pass.set_pipeline(&self.cutout);
-        flat.draw_phase2(pass, split..total, vertices);
+        flat.draw_phase2(pass, split..total, vertices, |_, _| {});
     }
 
     /// Bytes of its block tables and IDs.

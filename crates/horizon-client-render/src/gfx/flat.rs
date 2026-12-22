@@ -1317,6 +1317,11 @@ impl Flat {
         pass.dispatch_workgroups(count.min(GROUP_LIMIT), count.div_ceil(GROUP_LIMIT), 1);
     }
 
+    /// Whether phase 2 can be told on the GPU what to draw: without it every solid call is phase 1's.
+    pub fn has_phase2(&self) -> bool {
+        self.indirect_execution
+    }
+
     /// The camera's translucent calls.
     pub fn translucent_calls(&self) -> &[Call] {
         &self.calls[self.solid_calls..self.shadow_calls[0]]
@@ -1429,6 +1434,7 @@ impl Flat {
         pass: &mut wgpu::RenderPass<'_>,
         calls: std::ops::Range<usize>,
         vertices: impl Fn(u32) -> wgpu::BufferSlice<'a>,
+        page: impl Fn(&mut wgpu::RenderPass<'_>, u32),
     ) {
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         let first = self.phase1_calls + calls.start;
@@ -1437,6 +1443,7 @@ impl Flat {
             .enumerate()
         {
             self.bind_page(pass, call.page, &vertices);
+            page(pass, call.page);
             pass.draw_indexed_indirect(&self.phase2_calls, (calls.start + k) as u64 * 20);
         }
     }

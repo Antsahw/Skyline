@@ -125,6 +125,52 @@ impl PackPrimitives {
         }
     }
 
+    /// Writes the world's depth of `pack_depth` into `into`: for the occlusion test of the pack's terrain.
+    pub(super) fn write(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        pack_depth: &wgpu::Texture,
+        into: &wgpu::TextureView,
+        timing: Option<&mut super::pack_timing::PassTiming>,
+    ) {
+        self.bind(device, pack_depth);
+        let Some((_, group)) = &self.group else {
+            unreachable!("made above");
+        };
+        self.fill(
+            encoder,
+            group,
+            into,
+            timing.and_then(|t| t.writes("terrain depth")),
+        );
+    }
+
+    fn fill(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        group: &wgpu::BindGroup,
+        view: &wgpu::TextureView,
+        timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Shader pack primitives depth"),
+            timestamp_writes,
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
     /// Writes the world's depth of `pack_depth` (the pack's `depthtex0`) into a target `size`
     /// pixels big, and gives its view.
     pub(super) fn depth(
@@ -134,18 +180,7 @@ impl PackPrimitives {
         pack_depth: &wgpu::Texture,
         size: [u32; 2],
     ) -> &wgpu::TextureView {
-        if self.group.as_ref().is_none_or(|(t, _)| t != pack_depth) {
-            let view = pack_depth.create_view(&Default::default());
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Shader pack primitives depth"),
-                layout: &self.layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                }],
-            });
-            self.group = Some((pack_depth.clone(), group));
-        }
+        self.bind(device, pack_depth);
         let fits = |t: &wgpu::Texture| [t.width(), t.height()] == size;
         if !self.depth.as_ref().is_some_and(|(t, _)| fits(t)) {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -169,23 +204,23 @@ impl PackPrimitives {
         let (Some((_, group)), Some((_, view))) = (&self.group, &self.depth) else {
             unreachable!("both made above");
         };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Shader pack primitives depth"),
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(0.0),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, group, &[]);
-        pass.draw(0..3, 0..1);
-        drop(pass);
+        self.fill(encoder, group, view, None);
         view
+    }
+
+    fn bind(&mut self, device: &wgpu::Device, pack_depth: &wgpu::Texture) {
+        if self.group.as_ref().is_none_or(|(t, _)| t != pack_depth) {
+            let view = pack_depth.create_view(&Default::default());
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Shader pack primitives depth"),
+                layout: &self.layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                }],
+            });
+            self.group = Some((pack_depth.clone(), group));
+        }
     }
 }
 

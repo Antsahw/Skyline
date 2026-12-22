@@ -1360,6 +1360,10 @@ pub(super) enum TerrainList {
     SolidOpaque,
     /// The camera's solid draws that hold cutout quads (`mesher::Part::Cutout`), for the same.
     SolidCutout,
+    /// What of each of the three the occlusion test saw behind the first draws (`TerrainCull`).
+    SolidSeen,
+    SolidOpaqueSeen,
+    SolidCutoutSeen,
     Translucent,
     ShadowSolid,
     ShadowTranslucent,
@@ -1421,6 +1425,14 @@ pub(super) type TerrainDraw<'a> = dyn FnMut(
         &dyn Fn(&mut wgpu::RenderPass<'_>, u32),
         Option<(u32, &wgpu::BindGroupLayout)>,
         &mut GeometryIndicesCache,
+    ) + 'a;
+
+/// Tests the camera's solid terrain left out of its lists against the pack's depth so far (`depthtex0`, given), between
+/// the lists' draws and those of the ones `Seen`.
+pub(super) type TerrainCull<'a> = dyn FnMut(
+        &mut wgpu::CommandEncoder,
+        &wgpu::Texture,
+        Option<&mut super::pack_timing::PassTiming>,
     ) + 'a;
 
 /// An arena page's key, native vertices and optional per-quad source records.
@@ -4405,14 +4417,36 @@ impl PackPost {
         size: [u32; 2],
         list: TerrainList,
         draw: &mut TerrainDraw<'_>,
+        cull: Option<&mut TerrainCull<'_>>,
     ) {
-        if list == TerrainList::Solid && self.split_terrain() {
-            for part in [TerrainList::SolidOpaque, TerrainList::SolidCutout] {
+        use TerrainList as L;
+        let (first, seen): (&[L], &[L]) = match list {
+            L::Solid if self.split_terrain() => (
+                &[L::SolidOpaque, L::SolidCutout],
+                &[L::SolidOpaqueSeen, L::SolidCutoutSeen],
+            ),
+            L::Solid => (&[L::Solid], &[L::SolidSeen]),
+            _ => (std::slice::from_ref(&list), &[]),
+        };
+        for &part in first {
+            self.draw_terrain_part(device, queue, encoder, size, part, draw);
+        }
+        if let Some(cull) = cull
+            && let Some(targets) = &self.targets
+        {
+            cull(encoder, &targets.depth_texture, self.timing.as_mut());
+            for &part in seen {
                 self.draw_terrain_part(device, queue, encoder, size, part, draw);
             }
-        } else {
-            self.draw_terrain_part(device, queue, encoder, size, list, draw);
         }
+    }
+
+    /// Whether the pack draws terrain with a geometry stage, which reads its lists itself: they come whole then.
+    pub(super) fn terrain_geometry(&self) -> bool {
+        [&self.terrain, &self.terrain_cutout]
+            .into_iter()
+            .flatten()
+            .any(|p| p.geometry > 0)
     }
 
     /// Whether solid terrain draws in two parts, each with a program of its own that leaves out
@@ -4426,8 +4460,11 @@ impl PackPost {
     /// The pass that draws `list`.
     fn terrain_slot(&mut self, list: TerrainList) -> &mut Option<Pass> {
         match list {
-            TerrainList::Solid | TerrainList::SolidOpaque => &mut self.terrain,
-            TerrainList::SolidCutout => &mut self.terrain_cutout,
+            TerrainList::Solid
+            | TerrainList::SolidOpaque
+            | TerrainList::SolidSeen
+            | TerrainList::SolidOpaqueSeen => &mut self.terrain,
+            TerrainList::SolidCutout | TerrainList::SolidCutoutSeen => &mut self.terrain_cutout,
             TerrainList::Translucent => &mut self.water,
             TerrainList::ShadowSolid => &mut self.shadow_terrain,
             TerrainList::ShadowTranslucent => &mut self.shadow_water,
@@ -4863,11 +4900,12 @@ impl PackPost {
         size: [u32; 2],
         frame: &super::Frame,
         terrain: &mut TerrainDraw<'_>,
+        cull: Option<&mut TerrainCull<'_>>,
     ) {
         if super::sky_visible(frame) || super::end_fog_sky(frame) {
             self.draw_sky(device, queue, encoder, size, frame);
         }
-        self.draw_terrain(device, queue, encoder, size, TerrainList::Solid, terrain);
+        self.draw_terrain(device, queue, encoder, size, TerrainList::Solid, terrain, cull);
         self.draw_entities(device, queue, encoder, size, EntityPhase::Early);
         self.draw_lines(device, queue, encoder, size);
         self.draw_clouds(device, queue, encoder, size);
@@ -5089,6 +5127,7 @@ impl PackPost {
                         size,
                         TerrainList::Translucent,
                         terrain,
+                        None,
                     );
                 }
                 TranslucentStep::LateEntities => {
@@ -5459,6 +5498,7 @@ impl PackPost {
             size,
             TerrainList::ShadowSolid,
             terrain,
+            None,
         );
         self.draw_shadow_entities(device, queue, encoder, size);
         let t = self.shadow_targets.as_mut().expect("shadow pass");
@@ -5471,6 +5511,7 @@ impl PackPost {
             size,
             TerrainList::ShadowTranslucent,
             terrain,
+            None,
         );
         let mut comp = std::mem::take(&mut self.shadow_comp);
         for pass in &mut comp {
@@ -5649,6 +5690,41 @@ impl PackPost {
         window: [u32; 2],
         pages: &[TerrainPage],
         terrain: &mut TerrainDraw<'_>,
+    ) -> bool {
+        self.run_culled(
+            device,
+            queue,
+            encoder,
+            world,
+            world_depth,
+            screen,
+            frame,
+            inputs,
+            size,
+            window,
+            pages,
+            terrain,
+            None,
+        )
+    }
+
+    /// `run`, its solid terrain drawn in two halves with `cull` between them (`TerrainCull`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_culled(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        world: &wgpu::TextureView,
+        world_depth: &wgpu::TextureView,
+        screen: &wgpu::TextureView,
+        frame: &super::Frame,
+        inputs: &PackInputs,
+        size: [u32; 2],
+        window: [u32; 2],
+        pages: &[TerrainPage],
+        terrain: &mut TerrainDraw<'_>,
+        mut cull: Option<&mut TerrainCull<'_>>,
     ) -> bool {
         if !self.fit(device, queue, size, window) {
             return false;
@@ -5971,7 +6047,7 @@ impl PackPost {
             }
             if !terrain_drawn && !early && pass.group != Group::Prepare {
                 terrain_drawn = true;
-                self.draw_opaque(device, queue, encoder, size, frame, terrain);
+                self.draw_opaque(device, queue, encoder, size, frame, terrain, cull.take());
             }
             // As if the pack didn't have it: no compute stages, flips or stage changes.
             if self.sizes_differ(pass) {
@@ -6072,7 +6148,7 @@ impl PackPost {
             self.run_shadow(device, queue, encoder, terrain, frame);
         }
         if !terrain_drawn {
-            self.draw_opaque(device, queue, encoder, size, frame, terrain);
+            self.draw_opaque(device, queue, encoder, size, frame, terrain, cull.take());
         }
         if !water_drawn {
             self.draw_translucent(device, queue, encoder, size, terrain);
