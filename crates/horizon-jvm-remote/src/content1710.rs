@@ -280,8 +280,12 @@ pub fn make(
         Ok(built.mods)
     });
     match made {
-        // The runtime that made them goes on as the mods' world.
-        Ok(folders) => runtime.call("world").map(|_| (folders, Some(runtime))),
+        // The game starts one of its own, as with content from the cache: what hundreds of mods' renderers, run one
+        // after another outside any world, left behind in this one's client is not played with.
+        Ok(folders) => {
+            runtime.stop();
+            Ok((folders, None))
+        }
         Err(e) => {
             runtime.stop();
             Err(e)

@@ -1221,6 +1221,11 @@ impl ItemRenderer {
                 extents: entry.extents,
             });
         }
+        let layers = self.java_layers(item, display, layers);
+        // One that draws nothing is not kept: its Java model may come later.
+        if layers.is_empty() {
+            return None;
+        }
         let state = ItemRenderState {
             display,
             layers,
@@ -3267,6 +3272,56 @@ mod tests {
                 _ => panic!("{label} layer {i}: unexpected non-quad static geometry"),
             }
         }
+    }
+
+    /// An item whose definition is empty as a mod's own code draws it: in a slot by its polygons,
+    /// though a definition without conditions is resolved by the static path.
+    #[test]
+    fn an_item_drawn_by_a_mods_code_is_drawn_in_its_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(build_static_cache_pack(dir.path(), "test:item/a", false, false));
+        write_test_file(
+            dir.path(),
+            "assets/test/items/widget.json",
+            r#"{"model":{"type":"minecraft:empty"}}"#,
+        );
+        let data =
+            crate::test_resources::item_data(dir.path(), DataLoadOrigin::ClientPreload).unwrap();
+        let r = ItemRenderer::load(
+            &horizon_assets::resource_source::ResourceRoot::directory(dir.path().to_path_buf()),
+            &data,
+        )
+        .unwrap();
+        let stack = crate::items::ItemStack::new("test:widget", 1);
+        assert!(r.is_static_item("test:widget"));
+        assert!(r.resolve_static_stack(&stack, DisplayContext::Gui).is_none());
+        // The top of a block, its corners counterclockwise from above.
+        add_drawn_item_models(
+            "test\ntest:widget\t0,1,0,1,0,0,1,1,1,1,1,1,1,0,0,0,0,1,1,1,1,0;",
+            "item/drawn_",
+        );
+        let shown = r
+            .resolve_static_stack(&stack, DisplayContext::Gui)
+            .expect("its polygons");
+        assert_eq!(shown.state.layers.len(), 1);
+        let rect = |u: f32| Rect {
+            u0: u,
+            v0: 0.0,
+            u1: u + 0.25,
+            v1: 0.25,
+            w: 16,
+            h: 16,
+        };
+        let sprites = HashMap::from([
+            ("test:item/drawn_0".to_owned(), rect(0.5)),
+            (crate::hud::MISSING_SPRITE.to_owned(), rect(0.0)),
+        ]);
+        let mut batch = crate::hud::HudBatch::scratch([64, 64]);
+        gui::draw(
+            &shown.state, &r, &sprites, &NoHost, &mut batch, 0.0, 0.0, 0.0, 0.0, 0.0,
+        );
+        assert!(!batch.vertices.is_empty(), "nothing is drawn in the slot");
+        assert!(batch.vertices.iter().all(|v| v.uv[0] >= 0.5), "its own sheet");
     }
 
     #[test]

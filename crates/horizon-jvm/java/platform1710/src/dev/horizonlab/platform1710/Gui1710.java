@@ -369,7 +369,27 @@ final class Gui1710 {
         register();
         java.util.concurrent.FutureTask<Object> task = new java.util.concurrent.FutureTask<>(job);
         TASKS.add(task);
-        return task.get(3, java.util.concurrent.TimeUnit.SECONDS);
+        try {
+            return task.get(3, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            sayStuck();
+            throw e;
+        }
+    }
+
+    private static volatile long saidStuck;
+
+    /** What the render thread is at, in the log (at most twice a minute): it answers nothing. */
+    private static void sayStuck() {
+        long now = System.currentTimeMillis();
+        if (now - saidStuck < 30_000) return;
+        saidStuck = now;
+        for (java.util.Map.Entry<Thread, StackTraceElement[]> one : Thread.getAllStackTraces().entrySet()) {
+            if (!one.getKey().getName().equals("Client thread")) continue;
+            StringBuilder at = new StringBuilder("[horizon] the client does not answer; it is at");
+            for (StackTraceElement line : one.getValue()) at.append("\n[horizon]   ").append(line);
+            System.err.println(at);
+        }
     }
 
     /** The frame's own target: the client's size (`size`), drawn into each frame and read from. */

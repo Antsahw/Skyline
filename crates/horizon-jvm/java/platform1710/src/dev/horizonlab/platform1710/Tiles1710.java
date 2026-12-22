@@ -355,6 +355,7 @@ public final class Tiles1710 {
         List<Object> textures = new ArrayList<>();
         int count;
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        int attributes = GL11.glGetInteger(0x0BB0); // GL_ATTRIB_STACK_DEPTH
         double vx = 0, vy = 0, vw = 1024, vh = 1024;
         GL11.glViewport(0, 0, 1024, 1024);
         GL11.glMatrixMode(GL11.GL_TEXTURE);
@@ -414,6 +415,8 @@ public final class Tiles1710 {
             GL11.glPopMatrix();
             GL11.glMatrixMode(GL11.GL_TEXTURE);
             GL11.glPopMatrix();
+            // (Creatures' renderers leave theirs on the stack; it holds sixteen, and a full one spoils every later draw.)
+            for (int left = GL11.glGetInteger(0x0BB0); left > attributes; left--) GL11.glPopAttrib();
             GL11.glPopAttrib();
             GL11.glMatrixMode(GL11.GL_MODELVIEW);
             // What is bound now is not what the game's own code thinks: bound anew at its next draw.
