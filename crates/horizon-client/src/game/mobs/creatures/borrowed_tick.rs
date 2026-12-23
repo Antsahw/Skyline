@@ -163,6 +163,9 @@ impl Game<'_> {
         let mut dispatch_panic = None;
         let mut pushes = std::mem::take(state.pushes);
         let original_len = snapshot.len();
+        // The rows past the mobs' are others' to be seen only (the Java mods' living
+        // entities): no turn here.
+        let turns = mobs.len().min(original_len);
         let mut keep = std::mem::take(&mut self.creatures.tick_keep);
         keep.clear();
         keep.resize(original_len, true);
@@ -312,7 +315,7 @@ impl Game<'_> {
                 // environment sample depends only on the biome, the clocks and
                 // the weather, not on where in a chunk the mob is.
                 let mut cached_moon: Vec<(u16, Option<f32>)> = Vec::new();
-                while cursor < original_len {
+                while cursor < turns {
                     let slot = cursor;
                     let i = match &positions {
                         None => slot,
