@@ -1122,6 +1122,12 @@ pub struct SoundPlayback<'a> {
 }
 pub type PlaybackHook = fn(&SoundPlayback<'_>, &mut f32, &mut f32, &mut bool);
 
+/// `HORIZON_SOUND_LOG=1`: says what is asked to play and what comes out, for a silent game.
+pub(crate) fn sound_log() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("HORIZON_SOUND_LOG").is_some())
+}
+
 pub struct SoundEngine {
     pub registry: SoundRegistry,
     playback_hook: Option<PlaybackHook>,
@@ -1564,7 +1570,13 @@ impl SoundEngine {
     }
     /// `play(SoundInstance)`.
     pub fn play(&mut self, id: InstanceId, backend: &mut impl Backend) -> PlayResult {
+        let named = sound_log().then(|| self.instances.get(&id).map(|i| (i.identifier.clone(), i.source)));
         let result = self.play_inner(id, backend);
+        if let Some(Some((name, source))) = named {
+            let gain = self.calculate_volume(1.0, source);
+            let started = !matches!(result, PlayResult::NotStarted);
+            eprintln!("Horizon sound: {name} started={started} loaded={} category gain={gain}", self.loaded);
+        }
         self.collect(id);
         result
     }

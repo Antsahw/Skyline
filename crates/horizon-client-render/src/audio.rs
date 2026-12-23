@@ -2526,6 +2526,7 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
     let rate = config.sample_rate().0;
     let channels = config.channels() as usize;
     let mut scratch = Vec::new();
+    let (mut frames, mut peak) = (0usize, 0.0f32);
     let on_error = mixer.clone();
     let error_token = token.clone();
     let stream = device.build_output_stream(
@@ -2546,6 +2547,14 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
                 }
             } else {
                 scratch.fill(0.0);
+            }
+            if crate::sound_engine::sound_log() {
+                frames += scratch.len() / channels.max(1);
+                peak = scratch.iter().fold(peak, |p, s| p.max(s.abs()));
+                if frames >= rate as usize * 2 {
+                    eprintln!("Horizon sound: output peak over 2 s = {peak}");
+                    (frames, peak) = (0, 0.0);
+                }
             }
             for (out, s) in data.iter_mut().zip(&scratch) {
                 *out = T::from_sample(*s);
