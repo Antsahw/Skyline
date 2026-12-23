@@ -70,6 +70,7 @@ fn main() -> Result<(), String> {
         &mut runtime,
         &jars,
         (resources.exists()).then_some(resources.as_path()),
+        None,
         &out.join("content"),
         &|l| eprintln!("{l}"),
     )?;

@@ -999,7 +999,7 @@ fn real_mods_content_is_carried_with_its_assets() {
         return;
     };
     let cache = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("content121");
-    let folders = horizon_jvm_remote::content121::build(&mut runtime, &jars, None, &cache, &|l| {
+    let folders = horizon_jvm_remote::content121::build(&mut runtime, &jars, None, None, &cache, &|l| {
         println!("{l}")
     })
     .unwrap();

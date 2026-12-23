@@ -70,11 +70,20 @@ pub fn build(
     runtime: &mut Runtime121,
     jars: &[PathBuf],
     resources: Option<&Path>,
+    loader_jar: Option<&Path>,
     cache: &Path,
     log: &dyn Fn(String),
 ) -> Result<Vec<PathBuf>, String> {
     let _ = std::fs::remove_dir_all(cache);
     let work = cache.join("work");
+    // NeoForge's convention tags (`c:barrels`...) are in its own jar, which the carry-over reads
+    // from here: a mod's tags include them.
+    if let Some(jar) = loader_jar {
+        let dir = work.join("loader");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        std::fs::copy(jar, dir.join("loader.jar"))
+            .map_err(|e| format!("{}: {e}", jar.display()))?;
+    }
     // An instance folder as the porter imports one: the jars in mods/, the game and loader named.
     let instance = cache.join("instance");
     let mods = instance.join("mods");

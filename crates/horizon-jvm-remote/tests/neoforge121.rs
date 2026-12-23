@@ -494,7 +494,7 @@ fn neoforge_mods_content_is_carried_with_its_assets() {
     };
     let json: serde_json::Value = serde_json::from_str(&report).unwrap();
     let cache = std::env::temp_dir().join(format!("horizon-neo121-content-{}", std::process::id()));
-    let folders = horizon_jvm_remote::content121::build(&mut runtime, &jars, None, &cache, &|l| {
+    let folders = horizon_jvm_remote::content121::build(&mut runtime, &jars, None, None, &cache, &|l| {
         println!("{l}")
     })
     .unwrap();

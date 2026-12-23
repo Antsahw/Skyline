@@ -1365,6 +1365,7 @@ pub fn carry(
     // The convention item tags the mod's own item tags include (`#c:dusts/redstone` in its
     // `c:dusts`): they need the loader's as much as a recipe naming them does.
     let mut item_tag_conventions = BTreeSet::new();
+    let mut block_tag_conventions = BTreeSet::new();
     // Recipes of the mod's own types, by (zip entry, recipe file, json), for machine declarations.
     let mut machine_files: Vec<(String, String, Value)> = Vec::new();
     let set_tags = crate::worldgen::structure_set_tags(&mut zip);
@@ -1458,6 +1459,12 @@ pub fn carry(
                 && let Ok(v) = serde_json::from_slice::<Value>(&bytes)
             {
                 crate::worldgen::convention_tags(&v, &mut item_tag_conventions);
+            }
+            if let Some(("data", _, rest)) = split(&name)
+                && rest.starts_with("tags/block/")
+                && let Ok(v) = serde_json::from_slice::<Value>(&bytes)
+            {
+                crate::worldgen::convention_tags(&v, &mut block_tag_conventions);
             }
             if name.starts_with("assets/")
                 && (rel.starts_with("models/") || rel.starts_with("blockstates/"))
@@ -1891,17 +1898,28 @@ pub fn carry(
     // they come along with the convention tags they include, as NeoForge merges them with the
     // mods' own. A tag the mod holds itself (or the oracle filled in above) gets the loader's
     // members added, unless it replaces.
-    let items = conventions.get("item").unwrap_or(&no_tags);
     let named: BTreeSet<String> = convention
         .iter()
         .filter_map(|t| t.strip_prefix("c:"))
         .map(str::to_owned)
         .chain(item_tag_conventions)
         .collect();
-    for tag in crate::worldgen::with_included(&named, items) {
-        let mut loader = items[&tag].clone();
+    for (registry, named) in [("item", named), ("block", block_tag_conventions)] {
+        let tags = conventions.get(registry).unwrap_or(&no_tags);
+        // A block tag one of the mod's tags includes and nothing defines would fail the whole
+        // world's tags: it is there, empty, and anyone else's members add to it.
+        if registry == "block" {
+            for tag in named.iter().filter(|t| !tags.contains_key(*t)) {
+                let file = inside.join(format!("data/c/tags/block/{tag}.json"));
+                if !file.exists() {
+                    write(&file, br#"{"values":[]}"#)?;
+                }
+            }
+        }
+    for tag in crate::worldgen::with_included(&named, tags) {
+        let mut loader = tags[&tag].clone();
         renamed_ids(&mut loader);
-        let file = inside.join(format!("data/c/tags/item/{tag}.json"));
+        let file = inside.join(format!("data/c/tags/{registry}/{tag}.json"));
         let merged = match fs::read(&file) {
             Err(_) => Some(loader),
             Ok(bytes) => {
@@ -1933,6 +1951,7 @@ pub fn carry(
             )?;
             report.convention_item_tags += 1;
         }
+    }
     }
     let owned: Vec<String> = owned.iter().map(|n| n.to_string()).collect();
     let owned: Vec<&str> = owned.iter().map(String::as_str).collect();

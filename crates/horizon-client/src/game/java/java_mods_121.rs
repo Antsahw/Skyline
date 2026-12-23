@@ -590,9 +590,19 @@ fn content_of(loader: Loader121, base: &Path) -> Vec<PathBuf> {
         jars.len()
     );
     let made = start(loader, &dir, &home).map(|(mut runtime, _)| {
-        let built = content121::build(&mut runtime, &jars, Some(base), &cache, &|l| {
-            log::info!("{l}")
+        let loader_jar = (loader == Loader121::NeoForge).then(|| {
+            install().join(
+                "neoforge/libraries/net/neoforged/neoforge/21.1.268/neoforge-21.1.268-universal.jar",
+            )
         });
+        let built = content121::build(
+            &mut runtime,
+            &jars,
+            Some(base),
+            loader_jar.as_deref().filter(|j| j.exists()),
+            &cache,
+            &|l| log::info!("{l}"),
+        );
         (built, runtime)
     });
     match made {
