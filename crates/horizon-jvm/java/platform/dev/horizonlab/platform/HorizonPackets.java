@@ -36,6 +36,8 @@ public final class HorizonPackets {
             out = new ClientboundSoundPacket(named(sound.getSound()), sound.getSource(), source.getX(), source.getY(),
                     source.getZ(), sound.getVolume(), sound.getPitch(), sound.getSeed());
         } else if (packet instanceof ClientboundSoundPacket sound) {
+            // The hit's own sounds are Horizon's to play: the Player.attack run here is on copies.
+            if (horizonsHit(sound.getSound())) return true;
             if (!modded(sound.getSound())) {
                 out = sound;
             } else {
@@ -113,6 +115,12 @@ public final class HorizonPackets {
         for (ServerPlayer player : level.players()) {
             if (player.distanceToSqr(x, y, z) < range * range) send(player, packet);
         }
+    }
+
+    private static boolean horizonsHit(Holder<SoundEvent> sound) {
+        String name = sound.unwrapKey().map(k -> k.identifier().toString()).orElse("");
+        return name.equals("minecraft:entity.player.attack.strong") || name.equals("minecraft:entity.player.attack.crit")
+                || name.equals("minecraft:entity.player.attack.weak");
     }
 
     private static boolean modded(Holder<SoundEvent> sound) {
