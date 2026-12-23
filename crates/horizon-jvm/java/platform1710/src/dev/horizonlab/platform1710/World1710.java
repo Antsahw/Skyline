@@ -1236,6 +1236,8 @@ final class World1710 {
     /** The ground Horizon has (stone standing in for it) where this world has none: what this world has is never replaced (its
      *  plants stand on their own grass), and only what was put here is taken away again. */
     private static final java.util.Set<String> GROUND_PUT = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Where Horizon's lava was put, to take it away when it is gone. */
+    private static final java.util.Set<String> LAVA_PUT = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** The bridge is putting (or taking away) a block of ground for Horizon's: not a change their code made, so not
      *  told back to Horizon (it became a stone block in Horizon's world, among its leaves). */
     private static volatile boolean groundWriting;
@@ -1267,6 +1269,26 @@ final class World1710 {
                     GROUND_PUT.add(k);
                     LAST.put(k, at(x, y, z));
                 }
+            } else if ("minecraft:lava".equals(as)) {
+                // Still lava, its neighbours not told (it flows in Horizon, not here).
+                if (name.startsWith("minecraft:") && !"minecraft:lava".equals(name)) {
+                    groundWriting = true;
+                    try {
+                        setBlock.invoke(here(), x, y, z, blockByName.invoke(null, "minecraft:lava"), 0, 2);
+                    } finally {
+                        groundWriting = false;
+                    }
+                    LAVA_PUT.add(k);
+                    LAST.put(k, at(x, y, z));
+                }
+            } else if (LAVA_PUT.remove(k) && ("minecraft:lava".equals(name) || "minecraft:flowing_lava".equals(name))) {
+                groundWriting = true;
+                try {
+                    setBlock.invoke(here(), x, y, z, blockByName.invoke(null, "minecraft:air"), 0, 2);
+                } finally {
+                    groundWriting = false;
+                }
+                LAST.put(k, at(x, y, z));
             } else if ((GROUND_PUT.remove(k) || solidHere(here)) && !"minecraft:air".equals(name) && name.startsWith("minecraft:")) {
                 // Open in Horizon (a block broken there, a cave Horizon's terrain has and this one does not): open here too,
                 // or a mob in it suffocates and paths around it. Only this world's own vanilla blocks: the mods' are kept in

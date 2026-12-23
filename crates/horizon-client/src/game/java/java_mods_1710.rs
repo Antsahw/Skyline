@@ -46,7 +46,7 @@ static TILES: Mutex<Option<HashMap<[i32; 3], String>>> = Mutex::new(None);
 /// The runtime's vanilla creatures already made Horizon's own (by their ids there).
 static NATIVE: std::sync::LazyLock<Mutex<std::collections::HashSet<i32>>> = std::sync::LazyLock::new(Default::default);
 /// Positions where the runtime has a stone standing in for one of Horizon's solid blocks (so its mobs stand on the ground).
-static GROUND: std::sync::LazyLock<Mutex<std::collections::HashMap<[i32; 3], bool>>> = std::sync::LazyLock::new(Default::default);
+static GROUND: std::sync::LazyLock<Mutex<std::collections::HashMap<[i32; 3], u8>>> = std::sync::LazyLock::new(Default::default);
 /// The runtime's mob id to the Horizon mob standing in for it.
 /// A mob's own model: its texture (the name it was stored under as an image) and its quads, `x, y, z, u, v, nx, ny, nz`
 /// per vertex in render space (facing south, feet at 0).
@@ -1606,7 +1606,7 @@ impl super::Game<'_> {
         if ground.len() > 400_000 {
             ground.clear();
         }
-        let mut told: Vec<([i32; 3], bool)> = Vec::new();
+        let mut told: Vec<([i32; 3], u8)> = Vec::new();
         let mut entries = String::new();
         for x in at[0] - 2..=at[0] + 2 {
             for z in at[2] - 2..=at[2] + 2 {
@@ -1633,16 +1633,18 @@ impl super::Game<'_> {
                         "button", "lever", "carpet", "mushroom", "seagrass", "kelp", "bush", "web", "pressure_plate", "crop",
                     ];
                     let solid = state != link.air && !SOFT.contains(&name) && !SOFT_PARTS.iter().any(|n| name.contains(n));
-                    if ground.get(&[x, y, z]) != Some(&solid) {
+                    // Lava is put there too: their mobs burn in it, and keep out of it, by their own rules.
+                    let kind = if name == "lava" { 2 } else { u8::from(solid) };
+                    if ground.get(&[x, y, z]) != Some(&kind) {
                         // The runtime keeps what it has there (its own grass under its plants): only open ground is filled.
                         // As the 1.7.10 block it is where that matters (a plant is placed only on grass or dirt).
                         let as_old = match name {
                             "grass_block" => "minecraft:grass",
-                            "dirt" | "coarse_dirt" | "podzol" | "farmland" | "sand" | "gravel" => full.as_str(),
+                            "dirt" | "coarse_dirt" | "podzol" | "farmland" | "sand" | "gravel" | "lava" => full.as_str(),
                             _ => "minecraft:stone",
                         };
                         entries.push_str(&format!("{x},{y},{z},{},{as_old};", solid as i32));
-                        told.push(([x, y, z], solid));
+                        told.push(([x, y, z], kind));
                     }
                 }
             }
