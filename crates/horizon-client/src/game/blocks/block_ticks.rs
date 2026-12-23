@@ -591,6 +591,7 @@ impl Game<'_> {
         for &key in removed {
             self.random_tick_sections.remove(&key);
             self.portals.sections.remove(&key);
+            self.portals.travel_sections.remove(&key);
             self.tick_scratch.sensing_sections.remove(&key);
             self.tick_scratch.dripleaf_sections.remove(&key);
             self.end.gateway_sections.remove(&key);
