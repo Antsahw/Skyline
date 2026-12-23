@@ -941,6 +941,7 @@ impl Game<'_> {
         });
         let mut taken = taken.peekable();
         if taken.peek().is_some() {
+            let (start, posed) = (out.len(), self.posed_vertices());
             let mut layers = Vec::new();
             let mut draw = self.item_entity_geometry(camera, &mut layers, None);
             let mut cache = self
@@ -950,6 +951,8 @@ impl Game<'_> {
             for item in taken {
                 draw(item, out, &mut cache);
             }
+            // Lit by the pack as dropped items are.
+            self.lit_item(start..out.len(), posed);
         }
     }
 
