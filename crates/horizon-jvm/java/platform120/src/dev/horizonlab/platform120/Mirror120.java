@@ -1024,6 +1024,10 @@ public final class Mirror120 {
         Screens120.forgetTitle(player);
         InteractionResult result = player.gameMode.useItemOn(player, level, stack, h, hit);
         ItemStack after = player.getItemInHand(h);
+        // The clicked block's entity goes back at once, also one that changed without saying so
+        // (a tank filled through Fabric's Transfer API).
+        BlockEntity held = level.getBlockEntity(new BlockPos(x, y, z));
+        if (held != null) changed(held);
         finish();
         int code = !result.consumesAction() ? 0 : result.shouldSwing() ? 2 : 1;
         // A menu the click opened (a cooking pot, a chest): its type and title, for Horizon to

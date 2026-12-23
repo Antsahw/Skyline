@@ -347,6 +347,7 @@ impl Runtime121 {
             Value::F64(at[2] as f64 + 2.5),
             Value::F64(0.0),
             Value::F64(0.0),
+            Value::Bool(false),
         ];
         let values = self.inner.call_values("useBlock", &args, &mut handler)?;
         match values.as_slice() {

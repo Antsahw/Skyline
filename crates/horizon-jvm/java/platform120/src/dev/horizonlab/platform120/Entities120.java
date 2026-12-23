@@ -97,11 +97,12 @@ public final class Entities120 implements LevelEntityGetter<Entity> {
         for (Entity entity : now) {
             if (entity.isRemoved()) continue;
             if (!loaded.contains(net.minecraft.world.level.ChunkPos.asLong(entity.blockPosition()))) continue;
-            if (!players.isEmpty() && !simulated(entity, players)) continue;
             try {
-                // ServerLevel.tick: a mob far from every player may go (Mob.checkDespawn).
+                // ServerLevel.tick: a mob far from every player may go (Mob.checkDespawn), asked
+                // of those out of simulation too, as vanilla asks it.
                 entity.checkDespawn();
                 if (entity.isRemoved()) continue;
+                if (!players.isEmpty() && !simulated(entity, players)) continue;
                 entity.setOldPosAndRot();
                 entity.tickCount++;
                 entity.tick();

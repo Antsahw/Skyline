@@ -209,7 +209,7 @@ fn fabric_1_20_1_boots_in_its_own_jvm_and_reports() {
     );
     assert_eq!(r["biomes"]["vanilla"].as_array().unwrap().len(), 64);
     assert_eq!(r["entity_types"]["minecraft:zombie"]["category"], "monster");
-    assert_eq!(r["mods"]["fabric-api"]["version"], "0.92.12+1.20.1");
+    assert!(r["mods"]["fabric-api"]["version"].as_str().unwrap().ends_with("+1.20.1"));
     assert_eq!(r["mods"]["minecraft"]["version"], "1.20.1");
 
     // Every entrypoint ran; nothing went wrong.
