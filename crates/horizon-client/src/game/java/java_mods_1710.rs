@@ -3635,12 +3635,49 @@ fn horizon_stack(name: &str, meta: i64, count: i64, data: &str) -> Option<horizo
     horizon_items::item_nbt::item_from_nbt(&tag)
 }
 
+/// The stacks put into the runtime's player, by slot: each with the metadata and data it was sent as. Their stacks say
+/// only name, metadata, count and data, so what comes back is laid over these (enchantments, names, wear stay).
+static SENT: Mutex<Vec<Option<(horizon_items::items::ItemStack, i32, String)>>> = Mutex::new(Vec::new());
+
+/// `back` (their stack, of metadata `meta` and `data`) as the sent stack it came from, keeping all Horizon knows of it.
+fn keep_own(
+    sent: &[Option<(horizon_items::items::ItemStack, i32, String)>],
+    slot: usize,
+    back: horizon_items::items::ItemStack,
+    meta: i64,
+    data: &str,
+) -> horizon_items::items::ItemStack {
+    let same = |s: &&(horizon_items::items::ItemStack, i32, String)| s.0.item == back.item;
+    let here = sent.get(slot).and_then(Option::as_ref).filter(same);
+    // Its own slot unchanged, else one it was moved or split from, else its own slot with data their game changed.
+    let from = here
+        .filter(|s| s.2 == data)
+        .or_else(|| sent.iter().flatten().find(|s| same(s) && s.2 == data))
+        .or(here);
+    let Some((own, sent_meta, sent_data)) = from else {
+        return back;
+    };
+    let mut kept = own.clone();
+    kept.count = back.count;
+    // Metadata is a tool's wear to their game: what it wore there is added.
+    let worn = meta - i64::from(*sent_meta);
+    if worn != 0 {
+        kept.damage = u32::try_from(i64::from(kept.damage) + worn).unwrap_or(0);
+    }
+    if data != sent_data {
+        let custom = back.custom_data().map(|c| horizon_core::nbt::Tag::Compound(c.clone()));
+        kept.data_mut().set_other("minecraft:custom_data", custom);
+    }
+    kept
+}
+
 impl super::Game<'_> {
     /// Puts the player's inventory stacks the runtime knows into its player (the rest stay out of
     /// its reach), remembering which slots went.
     fn java1710_sync_in(&mut self, runtime: &mut forge1710::Runtime1710) {
         use horizon_jvm_remote::wire::Value::{I32, Str};
         let mut synced = vec![false; 36];
+        let mut sent = vec![None; 36];
         for slot in 0..36usize {
             let stack = self.inventory.get(slot).and_then(|s| s.as_ref());
             let known = stack.and_then(|s| runtime_item(&s.item).map(|(n, m)| (n, m, s.count as i32)));
@@ -3648,6 +3685,7 @@ impl super::Game<'_> {
             let call = match known {
                 Some((name, meta, count)) => {
                     synced[slot] = true;
+                    sent[slot] = stack.map(|s| (s.clone(), meta, data.clone()));
                     runtime.call_with("setSlot", &[I32(slot as i32), Str(name), I32(meta), I32(count), Str(data)])
                 }
                 None => runtime.call_with("setSlot", &[I32(slot as i32), Str(String::new()), I32(0), I32(0)]),
@@ -3656,10 +3694,12 @@ impl super::Game<'_> {
                 // The runtime has no such item: it stays Horizon's, and the runtime's slot is emptied (what it held
                 // before would show, and come back as the player's).
                 synced[slot] = false;
+                sent[slot] = None;
                 let _ = runtime.call_with("setSlot", &[I32(slot as i32), Str(String::new()), I32(0), I32(0)]);
             }
         }
         *SYNCED.lock().unwrap_or_else(|e| e.into_inner()) = synced;
+        *SENT.lock().unwrap_or_else(|e| e.into_inner()) = sent;
     }
 
     /// Takes the runtime player's inventory back into the player's: the slots that went in, and
@@ -3669,6 +3709,7 @@ impl super::Game<'_> {
             return;
         };
         let synced = SYNCED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let sent = SENT.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut now: Vec<Option<horizon_items::items::ItemStack>> = vec![None; 36];
         for entry in inv.split(';').filter(|e| !e.is_empty()) {
             let parts: Vec<&str> = entry.splitn(5, ',').collect();
@@ -3679,7 +3720,7 @@ impl super::Game<'_> {
                 continue;
             };
             if slot < 36 {
-                now[slot] = horizon_stack(name, meta, count, data);
+                now[slot] = horizon_stack(name, meta, count, data).map(|s| keep_own(&sent, slot, s, meta, data));
             }
         }
         for (slot, stack) in now.into_iter().enumerate() {
