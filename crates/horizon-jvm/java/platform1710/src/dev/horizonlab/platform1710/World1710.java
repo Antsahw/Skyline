@@ -2502,6 +2502,34 @@ final class World1710 {
         }
     }
 
+    /** Whether LOTR's renderer draws its quest book over `target` now (LOTRNPCRendering.renderQuestBook's condition): the
+     *  client's player has a quest from it, it isn't speaking, and it is near. */
+    private static boolean questBook(Object target) {
+        try {
+            Class<?> npc = type("lotr.common.entity.npc.LOTREntityNPC");
+            if (!npc.isInstance(target)) return false;
+            Object mc = Content1710.named(type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+            Object player = Content1710.field(mc, "field_71439_g"), viewer = Content1710.field(mc, "field_71451_h");
+            if (player == null || viewer == null) return false;
+            float away = ((Number) Content1710.named(type("net.minecraft.entity.Entity"), "func_70032_d", type("net.minecraft.entity.Entity"))
+                    .invoke(viewer, target)).floatValue();
+            Field range = type("lotr.common.quest.LOTRMiniQuest").getField("RENDER_HEAD_DISTANCE");
+            if (away > range.getDouble(null)) return false;
+            if (Boolean.TRUE.equals(type("lotr.client.LOTRSpeechClient").getMethod("hasSpeech", npc).invoke(null, target))) return false;
+            Object data = type("lotr.common.LOTRLevelData").getMethod("getData", type("net.minecraft.entity.player.EntityPlayer")).invoke(null, player);
+            Object quests = data.getClass().getMethod("getMiniQuestsForEntity", npc, boolean.class).invoke(data, target, true);
+            return quests instanceof List<?> list && !list.isEmpty();
+        } catch (ClassNotFoundException e) {
+            return false;
+        } catch (Throwable t) {
+            if (!questBookFailed) System.err.println("[horizon] quest book: " + t);
+            questBookFailed = true;
+            return false;
+        }
+    }
+
+    private static boolean questBookFailed;
+
     /** The client's state of entity `id` as text, for its look's key. */
     private static String clientStateKey(int id) {
         Object client = clientEntity(id);
@@ -2655,6 +2683,9 @@ final class World1710 {
         Object viewY = Content1710.field(manager, "field_78735_i"), viewX = Content1710.field(manager, "field_78732_j");
         setField(manager, "field_78735_i", 180f);
         setField(manager, "field_78732_j", 0f);
+        // LOTR's quest book over an NPC turns with its age: drawn as at age 0, so it is caught face on.
+        Object age = questBook(target) ? Content1710.field(target, "field_70173_aa") : null;
+        if (age != null) setField(target, "field_70173_aa", 0);
         try {
             // Living: at rest (0), a stride (1-8), at rest with the head turned a quarter (9, which tells Horizon what
             // turns with the head) and an arm swing (10-12).
@@ -2711,6 +2742,7 @@ final class World1710 {
             }
         } finally {
             for (java.util.Map.Entry<String, Object> e : was.entrySet()) if (e.getValue() != null) setField(target, e.getKey(), e.getValue());
+            if (age != null) setField(target, "field_70173_aa", age);
             if (viewY != null) setField(manager, "field_78735_i", viewY);
             if (viewX != null) setField(manager, "field_78732_j", viewX);
             putBack(lent);
@@ -3005,6 +3037,7 @@ final class World1710 {
             // its kind's look
         }
         key.append('/').append(clientStateKey(id));
+        if (questBook(target)) key.append("/quest");
         Class<?> living = type("net.minecraft.entity.EntityLivingBase");
         if (living.isInstance(target)) {
             Method slot = Content1710.named(living, "func_71124_b", int.class);
