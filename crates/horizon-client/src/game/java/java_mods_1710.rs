@@ -64,6 +64,8 @@ struct MobModel {
     /// axis they turn about (x, z). Empty when nothing was seen to turn.
     head: Vec<Vec<bool>>,
     neck: [f32; 2],
+    /// Per layer, the height above which a quad is a mark floating over the model.
+    over: Vec<f32>,
 }
 
 /// The frames of a living mob's model (`World1710.drawnModel`): rest, a stride, the head turned a
@@ -121,7 +123,13 @@ impl MobModel {
             f.len() % 8 == 0 && f.chunks_exact(8).all(|q| (0..4).all(|i| q[i][..5] == q[7 - i][..5] && (5..8).all(|n| q[i][n] == -q[7 - i][n])))
         });
         let (head, neck) = head_of(&layers);
-        Self { layers, reach, low, high, paired, head, neck }
+        // What floats well over the rest of the model (a quest offer's mark) starts above the top of the other layers.
+        let tops: Vec<f32> = layers.iter().map(|(_, f)| f.first().into_iter().flatten().fold(f32::MIN, |t, v| t.max(v[1]))).collect();
+        let over = (0..tops.len())
+            .map(|i| tops.iter().enumerate().filter(|(j, _)| *j != i).fold(f32::MIN, |t, (_, y)| t.max(*y)))
+            .map(|others| if others == f32::MIN { f32::MAX } else { others + 0.4 })
+            .collect();
+        Self { layers, reach, low, high, paired, head, neck, over }
     }
 }
 
@@ -2787,6 +2795,7 @@ impl super::Game<'_> {
     fn java1710_model_geometry(&self, model: &MobModel, at: glam::Vec3, yaw: f32, light: u8, tint: u32, pose: Pose, out: &mut Vec<horizon_client::mesher::Vertex>) {
         let packed = (u32::from(light >> 4) * 16) | ((u32::from(light & 15) * 16) << 8);
         // RendererLivingEntity: rotated by 180 - yaw about the vertical.
+        let at_feet = at;
         let turn = glam::Mat4::from_translation(at) * glam::Mat4::from_rotation_y((180.0 - yaw).to_radians());
         // Where the eye is in the model's own space. A pack's shadow map sees it from elsewhere: both faces then.
         let eye = turn.inverse().transform_point3(glam::Vec3::ZERO);
@@ -2809,6 +2818,14 @@ impl super::Game<'_> {
             let quads = &frames[frame.min(frames.len() - 1)];
             let head = model.head.get(layer).filter(|h| pose.head != 0.0 && h.len() == quads.len());
             for (q, quad) in quads.chunks_exact(4).enumerate() {
+                // A mark floating over the model faces the camera (drawn facing the model's front), not the way it stands.
+                let mark = quad.iter().all(|v| v[1] > model.over[layer]);
+                let (turn, eye) = if mark {
+                    let facing = glam::Mat4::from_translation(at_feet) * glam::Mat4::from_rotation_y(at_feet.x.atan2(at_feet.z));
+                    (facing, facing.inverse().transform_point3(glam::Vec3::ZERO))
+                } else {
+                    (turn, eye)
+                };
                 let turned = head.filter(|h| h[q * 4]).map_or(glam::Mat4::IDENTITY, |_| look);
                 let at = |v: &[f32; 9]| turned.transform_point3(glam::Vec3::new(v[0], v[1], v[2]));
                 let n = turned.transform_vector3(glam::Vec3::new(quad[0][5], quad[0][6], quad[0][7]));

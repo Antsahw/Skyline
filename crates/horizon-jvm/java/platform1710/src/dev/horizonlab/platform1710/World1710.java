@@ -2650,6 +2650,11 @@ final class World1710 {
         // Drawn as the client sees it (LOTR's quest offer mark over an NPC is the client's state).
         Object targetId = Content1710.field(target, "field_145783_c");
         List<Object[]> lent = targetId instanceof Number num ? lendClientState(target, num.intValue()) : List.of();
+        // What a renderer turns to the viewer (LOTR's quest offer mark) is turned to the model's front, level (not to where
+        // the player happens to look): Horizon turns it to its camera.
+        Object viewY = Content1710.field(manager, "field_78735_i"), viewX = Content1710.field(manager, "field_78732_j");
+        setField(manager, "field_78735_i", 180f);
+        setField(manager, "field_78732_j", 0f);
         try {
             // Living: at rest (0), a stride (1-8), at rest with the head turned a quarter (9, which tells Horizon what
             // turns with the head) and an arm swing (10-12).
@@ -2706,6 +2711,8 @@ final class World1710 {
             }
         } finally {
             for (java.util.Map.Entry<String, Object> e : was.entrySet()) if (e.getValue() != null) setField(target, e.getKey(), e.getValue());
+            if (viewY != null) setField(manager, "field_78735_i", viewY);
+            if (viewX != null) setField(manager, "field_78732_j", viewX);
             putBack(lent);
         }
         if (!any) return "";

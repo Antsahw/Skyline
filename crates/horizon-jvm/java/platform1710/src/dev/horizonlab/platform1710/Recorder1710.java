@@ -71,6 +71,21 @@ public final class Recorder1710 {
         return String.join(",", ops);
     }
 
+    /** For a log run: the model read back from a screen, beside the game's folder (`horizon-screen-model.png`). */
+    private static void dump(int w, int h, byte[] rgba) {
+        if (System.getenv("HORIZON_SOUND_LOG") == null) return;
+        try {
+            java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            for (int i = 0; i < w * h; i++) {
+                int at = i * 4;
+                image.setRGB(i % w, i / w, (rgba[at + 3] & 255) << 24 | (rgba[at] & 255) << 16 | (rgba[at + 1] & 255) << 8 | rgba[at + 2] & 255);
+            }
+            javax.imageio.ImageIO.write(image, "png", new java.io.File("horizon-screen-model.png"));
+        } catch (Throwable t) {
+            System.err.println("[horizon] dump: " + t);
+        }
+    }
+
     private static List<String> hudOps = new ArrayList<>();
     private static Map<Integer, String> hudSent = new HashMap<>();
     private static Map<String, String> hudImages = new java.util.LinkedHashMap<>();
@@ -161,6 +176,15 @@ public final class Recorder1710 {
         try {
             float reach = reach(part, 0) * scale;
             if (reach <= 0) return;
+            if (!inHud && System.getenv("HORIZON_SOUND_LOG") != null) {
+                Object boxes = Content1710.field(part, "field_78804_l");
+                matrix.clear();
+                Hooks1710.getMatrix().invoke(null, org.lwjgl.opengl.GL11.GL_MODELVIEW_MATRIX, matrix);
+                System.err.println("[horizon] screen model part: " + (boxes instanceof List<?> l ? l.size() : -1) + " box(es), scale " + scale
+                        + ", towards the viewer " + matrix.get(2) + "," + matrix.get(6) + "," + matrix.get(10)
+                        + ", depth test " + org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_DEPTH_TEST)
+                        + ", cull " + org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_CULL_FACE));
+            }
             matrix.clear();
             Hooks1710.getMatrix().invoke(null, org.lwjgl.opengl.GL11.GL_MODELVIEW_MATRIX, matrix);
             projection.clear();
@@ -322,6 +346,7 @@ public final class Recorder1710 {
                 }
             }
             if (!inHud) {
+                dump(w, h, rgba);
                 screenModel(box, w, h, rgba);
                 return;
             }
