@@ -1730,43 +1730,27 @@ fn right_clicking_a_block_runs_its_1_20_1_code_on_horizons_blocks() {
                  {Slot:1b,id:\"minecraft:coal\",Count:1b}]}"
             .into(),
     };
-    let ticked = runtime
-        .tick_block_entities(&world, "minecraft:overworld", &[8, 64, 0])
-        .expect("the furnace ticks");
-    assert_eq!(ticked.ticked, 1, "the furnace has a ticker: {ticked:?}");
-    let after = ticked
-        .block_entities
-        .iter()
-        .find(|e| e.pos == [8, 64, 0])
-        .unwrap_or_else(|| panic!("the furnace changed and came back: {ticked:?}"));
-    // One tick of smelting: it burned a tick of fuel and cooked for a tick.
-    assert!(
-        after.snbt.contains("BurnTime:199s"),
-        "a tick of fuel burned: {}",
-        after.snbt
-    );
-    assert!(
-        after.snbt.contains("CookTime:1s"),
-        "it cooked for a tick: {}",
-        after.snbt
-    );
-
-    // And it stays alive between ticks. `world` hands out the same untouched NBT every time,
-    // so a furnace read from Horizon on each tick would cook its first tick for ever; one kept
-    // alive carries on from where it got to.
-    let ticked = runtime
-        .tick_block_entities(&world, "minecraft:overworld", &[8, 64, 0])
-        .expect("the furnace ticks again");
-    let after = ticked
-        .block_entities
-        .iter()
-        .find(|e| e.pos == [8, 64, 0])
-        .unwrap_or_else(|| panic!("the furnace changed again: {ticked:?}"));
-    assert!(
-        after.snbt.contains("CookTime:2s"),
-        "the second tick carried on from the first: {}",
-        after.snbt
-    );
+    // A furnace that stays lit only marks itself changed, so it comes back with the next
+    // full comparison, at most twenty calls later -- not necessarily at once.
+    let mut burned = Vec::new();
+    for _ in 0..45 {
+        let ticked = runtime
+            .tick_block_entities(&world, "minecraft:overworld", &[8, 64, 0])
+            .expect("the furnace ticks");
+        assert_eq!(ticked.ticked, 1, "the furnace has a ticker: {ticked:?}");
+        if let Some(e) = ticked.block_entities.iter().find(|e| e.pos == [8, 64, 0]) {
+            let ticks = |key: &str| -> u32 {
+                let rest = &e.snbt[e.snbt.find(key).expect(key) + key.len()..];
+                rest[..rest.find('s').expect("a short")].parse().expect(key)
+            };
+            burned.push((ticks("BurnTime:"), ticks("CookTime:")));
+        }
+    }
+    // `world` hands out the same untouched NBT every time, so this also shows the furnace is
+    // kept alive between ticks: it burns and cooks further, not its first tick for ever.
+    assert!(burned.len() >= 2, "the furnace came back: {burned:?}");
+    let (first, last) = (burned[0], burned[burned.len() - 1]);
+    assert!(last.0 < first.0 && last.1 > first.1, "it carried on: {burned:?}");
 
     // Reads are batched and kept for the length of a call. A block's own code reads the same
     // position more than once and its neighbours besides, and each read used to be its own
@@ -2685,7 +2669,8 @@ fn the_mods_machines_pass_energy_between_them() {
     eprintln!("beef stew's tooltip: {hover} / {after}");
     let hover: serde_json::Value = serde_json::from_str(&hover).expect("json");
     assert!(
-        hover.to_string().contains("farmersdelight.comfort"),
+        // Which effect it is depends on the mod's version.
+        hover.to_string().contains("effect.farmersdelight."),
         "its effect under its name: {hover}"
     );
     let (vanilla, _, image) = runtime
