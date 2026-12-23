@@ -15,6 +15,7 @@ impl Game<'_> {
         knock_x: f64,
         knock_z: f64,
         primary: bool,
+        crit: bool,
     ) {
         let from = self
             .player
@@ -79,7 +80,7 @@ impl Game<'_> {
         }
         let victim_id = self.mobs[index].id;
         self.remember_mob_player_credit(victim_id);
-        if primary {
+        if primary && !crit {
             self.audio
                 .play("minecraft:entity.player.attack.strong", from, 1.0, 1.0);
         }
@@ -693,6 +694,8 @@ impl Game<'_> {
                         hit.knock_x,
                         hit.knock_z,
                         i == target,
+                        // A critical hit has its own sound in place of the strong one.
+                        effects.0,
                     );
                 }
             }
