@@ -2000,6 +2000,11 @@ impl super::Game<'_> {
         *MOB_PARTS.lock().unwrap_or_else(|e| e.into_inner()) = parts;
     }
 
+    /// Whether mob `mob` stands in for one of the runtime's living ones (its hits are the runtime's to deal).
+    pub(in crate::game) fn java1710_proxied(&self, mob: u32) -> bool {
+        PROXIES.lock().unwrap_or_else(|e| e.into_inner()).values().any(|m| *m == mob)
+    }
+
     /// The player hits the stand-in of a thing of theirs (a banner, a portal): not a mob here (no red flash, no knockback),
     /// the runtime's entity is hit, which says what a hit does (a banner drops as its item). True when it was one.
     pub(in crate::game) fn java1710_hit(&mut self, mob: u32) -> bool {

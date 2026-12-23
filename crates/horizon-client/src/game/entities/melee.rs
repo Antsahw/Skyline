@@ -263,9 +263,31 @@ impl Game<'_> {
     pub(super) fn attack_mob(&mut self, index: usize) {
         // A thing of the 1.7.10 mods' (a banner) standing in as a mob: their code takes the hit.
         #[cfg(feature = "java-mods-1710")]
-        if self.java1710_hit(self.mobs[index].id) {
-            self.attack_ticks = 0;
-            return;
+        {
+            // One of their mobs takes the runtime's hit; the critical and enchanted hits' sparks are this game's to
+            // show, decided before it as for any mob (the runtime's player is never falling: no extra damage).
+            let mob = self.mobs[index].id;
+            let effects = (self.java1710_proxied(mob) && self.mobs[index].hurt_time == 0).then(|| {
+                let kind = format!("minecraft:{}", self.mobs[index].kind.id.trim_start_matches("minecraft:"));
+                let ((_, _, crit, magic), admitted) = self.melee_damage_with_admission(&kind, true, Some(mob));
+                (crit && admitted, magic && admitted)
+            });
+            if self.java1710_hit(mob) {
+                self.attack_ticks = 0;
+                if let Some((crit, magic)) = effects {
+                    let m = &self.mobs[index];
+                    let feet = [m.position.x, m.position.y, m.position.z];
+                    let (width, height) = (m.kind.width, m.kind.height);
+                    if crit {
+                        self.audio.play("minecraft:entity.player.attack.crit", Some(feet), 1.0, 1.0);
+                        self.critical_hit(self.lan_acting, mob as i32, feet, width.into(), height.into(), false);
+                    }
+                    if magic {
+                        self.critical_hit(self.lan_acting, mob as i32, feet, width.into(), height.into(), true);
+                    }
+                }
+                return;
+            }
         }
         let attack = self.attack_of(self.player.as_ref().map_or(0, |p| p.entity_id));
         let target_kind = self.mobs[index].kind.id.clone();
