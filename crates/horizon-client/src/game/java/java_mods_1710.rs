@@ -285,7 +285,7 @@ fn java1710_screen_op(mut o: serde_json::Value) -> Option<serde_json::Value> {
     let name = o.get("name").and_then(serde_json::Value::as_str)?.to_owned();
     let meta = o.get("meta").and_then(serde_json::Value::as_i64).unwrap_or(0);
     let count = o.get("count").and_then(serde_json::Value::as_i64).unwrap_or(1).max(1);
-    let stack = horizon_stack(&name, meta, count)?;
+    let stack = horizon_stack(&name, meta, count, "")?;
     let tag = horizon_items::item_nbt::item_to_nbt(&stack);
     let map = o.as_object_mut()?;
     map.insert("item".into(), serde_json::Value::String(horizon_world::snbt_text::to_snbt(&tag)));
@@ -684,7 +684,7 @@ impl super::Game<'_> {
             "frame" => {
                 let facing = [3, 4, 2, 5][dir];
                 let item = match (f.get(5), f.get(6).and_then(|m| m.parse::<i64>().ok()), f.get(7).and_then(|c| c.parse::<i64>().ok())) {
-                    (Some(name), Some(meta), Some(count)) if !name.is_empty() && count > 0 => horizon_stack(name, meta, count)
+                    (Some(name), Some(meta), Some(count)) if !name.is_empty() && count > 0 => horizon_stack(name, meta, count, "")
                         .map(|stack| format!(",Item:{{id:\"{}\",count:{}}}", stack.item, stack.count))
                         .unwrap_or_default(),
                     _ => String::new(),
@@ -945,7 +945,7 @@ impl super::Game<'_> {
                     s.as_ref()
                         .filter(|s| s.count > 0)
                         .and_then(|s| runtime_item(&s.item))
-                        .map_or_else(String::new, |(n, m)| format!("{n}|{m}"))
+                        .map_or_else(String::new, |(n, m)| format!("{n}|{m}|{}", s.as_ref().map_or_else(String::new, item_data)))
                 })
                 .collect();
             *ARMOR.lock().unwrap_or_else(|e| e.into_inner()) = worn;
@@ -980,6 +980,12 @@ impl super::Game<'_> {
             return;
         };
         let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        // The Nether and the End (and any level their world has not): their blocks are Horizon's alone. Kept in step,
+        // they went into the overworld at the same place, and what was not there any more was broken in it.
+        let elsewhere = self.java1710_dimension() == i32::MIN;
+        if elsewhere {
+            known.clear();
+        }
         Self::java1710_tiles_load((!self.world_root.as_os_str().is_empty()).then(|| self.world_root.join("horizon_1710_tiles.txt")).as_deref());
         // What is not there any more. Looked at in place (the map is not built again each tick: in Middle-earth it holds
         // every block of theirs around the player), a quarter of it a tick, and every player's break at once.
@@ -1047,9 +1053,9 @@ impl super::Game<'_> {
             {
                 for entry in list.split(';').filter(|e| !e.is_empty()) {
                     let f: Vec<&str> = entry.split(',').collect();
-                    let [name, meta, count] = f[..] else { continue };
+                    let [name, meta, count, data] = f[..] else { continue };
                     if let (Ok(meta), Ok(count)) = (meta.parse::<i64>(), count.parse::<i64>())
-                        && let Some(stack) = horizon_stack(name, meta, count)
+                        && let Some(stack) = horizon_stack(name, meta, count, data)
                     {
                         let _ = self.spawn_item_own(stack, [f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 0.3, f64::from(pos[2]) + 0.5], 10);
                     }
@@ -1125,6 +1131,7 @@ impl super::Game<'_> {
         spans.mark("their blocks kept");
         // What is new, near the player.
         if self.world.game_time % 5 == 0
+            && !elsewhere
             && let Some(p) = self.player.as_ref()
         {
             let c = [p.position.x.floor() as i32, p.position.y.floor() as i32, p.position.z.floor() as i32];
@@ -1154,7 +1161,7 @@ impl super::Game<'_> {
         // (Not in the mods' own dimensions: their chunks come populated, ores and all, from the runtime's provider; this
         // one's flat stone base put ores into whatever Horizon had there, lake beds and sea floors.)
         if self.world.game_time % 20 == 7
-            && matches!(self.java1710_dimension(), 0 | i32::MIN)
+            && self.java1710_dimension() == 0
             && let Some(p) = self.player.as_ref()
         {
             let here = [(p.position.x.floor() as i32) >> 4, (p.position.z.floor() as i32) >> 4];
@@ -1260,7 +1267,7 @@ impl super::Game<'_> {
             let near = self.player.as_ref().map(|p| [p.position.x, p.position.z]);
             for entry in lying.split(';').filter(|e| !e.is_empty()) {
                 let f: Vec<&str> = entry.split(',').collect();
-                let [name, meta, count, x, y, z] = f[..] else {
+                let [name, meta, count, x, y, z, data] = f[..] else {
                     continue;
                 };
                 let (Ok(meta), Ok(count), Ok(x), Ok(y), Ok(z)) =
@@ -1271,7 +1278,7 @@ impl super::Game<'_> {
                 if near.is_none_or(|[px, pz]| (x - px).abs() > 48.0 || (z - pz).abs() > 48.0) {
                     continue;
                 }
-                if let Some(stack) = horizon_stack(name, meta, count) {
+                if let Some(stack) = horizon_stack(name, meta, count, data) {
                     let _ = self.spawn_item_own(stack, [x, y, z], 10);
                 }
             }
@@ -2526,6 +2533,9 @@ impl super::Game<'_> {
                 }
             }
         }
+        if let Ok(shown) = runtime.call_with("particles", &[]) {
+            self.java1710_particles(&shown);
+        }
         let Ok(heard) = runtime.call_with("sounds", &[]) else {
             return;
         };
@@ -2975,9 +2985,9 @@ impl super::Game<'_> {
             }
             for entry in list.split(';').filter(|e| !e.is_empty()) {
                 let f: Vec<&str> = entry.split(',').collect();
-                let [slot, name, meta, count] = f[..] else { continue };
+                let [slot, name, meta, count, data] = f[..] else { continue };
                 if let (Ok(slot), Ok(meta), Ok(count)) = (slot.parse::<usize>(), meta.parse::<i64>(), count.parse::<i64>())
-                    && let Some(stack) = horizon_stack(name, meta, count)
+                    && let Some(stack) = horizon_stack(name, meta, count, data)
                 {
                     let here = self.res.facts().get(self.world.block(at[0], at[1], at[2])).name.clone();
                     if here.contains("plate") {
@@ -3074,7 +3084,9 @@ impl super::Game<'_> {
             let replaced = if now.2 <= 0 {
                 None
             } else {
-                horizon_stack(&now.0, now.1 as i64, now.2 as i64)
+                // (The main hand's came back with its data already: kept.)
+                let data = self.with_hand(hand, |g| g.held().map(item_data)).unwrap_or_default();
+                horizon_stack(&now.0, now.1 as i64, now.2 as i64, &data)
             };
             self.with_hand(hand, |g| *g.held_mut() = replaced);
             used = true;
@@ -3086,7 +3098,8 @@ impl super::Game<'_> {
     /// when it used the click.
     pub(in crate::game) fn java1710_use_block(&mut self, pos: [i32; 3], face: i32, point: [f64; 3], off_hand: bool) -> Option<bool> {
         use horizon_jvm_remote::wire::Value::{F64, I32, Str};
-        if self.remote.is_some() {
+        // (Not in a level their world has not: a use there would land in the overworld at the same place.)
+        if self.remote.is_some() || self.java1710_dimension() == i32::MIN {
             return None;
         }
         let state = self.world.block(pos[0], pos[1], pos[2]);
@@ -3278,11 +3291,47 @@ fn stack_snbt(stack: &serde_json::Value) -> Option<String> {
             .cloned()
             .unwrap_or_else(|| name.to_string())
     };
-    Some(format!("{{id:\"{id}\",count:{count}}}"))
+    let data = stack.get(3).and_then(serde_json::Value::as_str).unwrap_or_default();
+    Some(format!("{{id:\"{id}\",count:{count}{}}}", data_snbt(data)))
 }
 
 /// Horizon's item id to the 1.7.10 `(name, meta)`, from the mapping's items.
 impl super::Game<'_> {
+    /// The runtime's particles (`name,x,y,z,ox,oy,oz,speed,count;`), shown to Horizon's players.
+    fn java1710_particles(&mut self, list: &str) {
+        let dimension = self.dim.id();
+        for entry in list.split(';').filter(|e| !e.is_empty()) {
+            let mut f = entry.split(',');
+            let Some(ty) = f.next().and_then(particle_of) else {
+                continue;
+            };
+            let n: Vec<f64> = f.filter_map(|v| v.parse().ok()).collect();
+            let [x, y, z, ox, oy, oz, speed, count] = n[..] else {
+                continue;
+            };
+            let Some(ty) = horizon_client_core::particle_type::ParticleType::from_name(ty) else {
+                continue;
+            };
+            let mut options = horizon_client::particles::ParticleOptions::simple(ty);
+            if matches!(ty, horizon_client_core::particle_type::ParticleType::Dust) {
+                // Redstone's red (1.7.10 gives its colour as the velocity, none for red).
+                options.color = [1.0, 0.0, 0.0, 1.0];
+                options.scale = 1.0;
+            }
+            self.lan_send_particles(super::lan_particles::QueuedParticle {
+                dimension,
+                options: options.into(),
+                state: None,
+                at: [x, y, z],
+                spread: [ox, oy, oz],
+                speed: [speed; 3],
+                count: (count as i32).clamp(0, 100),
+                randomization: 0,
+                force: false,
+            });
+        }
+    }
+
     /// A mod's bow or crossbow let go with `ammo` (drawn `charge` ticks; a crossbow fully): shot by the mod's own code in
     /// the runtime (its own projectile: LOTR's crossbow bolt, its poisoned arrow, with the weapon's damage), which its
     /// world draws and sends here. False when the runtime did not shoot (Horizon's own arrow goes then).
@@ -3300,10 +3349,47 @@ impl super::Game<'_> {
         let Some(runtime) = guard.as_mut() else {
             return false;
         };
-        let shot = runtime.call_with("fire", &[Str(wn.clone()), I32(wm), Str(an.clone()), I32(am), I32(charge)]);
+        let shot = runtime.call_with("fire", &[Str(wn.clone()), I32(wm), Str(an.clone()), I32(am), I32(charge), Str(item_data(weapon)), Str(item_data(ammo))]);
         note(&format!("{wn} let go with {an} ({charge} ticks): their code shot: {shot:?}"));
         shot.is_ok_and(|a| a == "true")
     }
+}
+
+/// 1.7.10's particle name as this version's; None for one it has not (or one that needs a block or an item).
+fn particle_of(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "explode" => "minecraft:poof",
+        "largeexplode" => "minecraft:explosion",
+        "hugeexplosion" => "minecraft:explosion_emitter",
+        "fireworksSpark" => "minecraft:firework",
+        "bubble" => "minecraft:bubble",
+        "wake" => "minecraft:fishing",
+        "splash" => "minecraft:splash",
+        "suspended" | "depthsuspend" => "minecraft:underwater",
+        "crit" => "minecraft:crit",
+        "magicCrit" => "minecraft:enchanted_hit",
+        "smoke" => "minecraft:smoke",
+        "largesmoke" => "minecraft:large_smoke",
+        "spell" | "mobSpell" | "mobSpellAmbient" => "minecraft:effect",
+        "instantSpell" => "minecraft:instant_effect",
+        "witchMagic" => "minecraft:witch",
+        "dripWater" => "minecraft:dripping_water",
+        "dripLava" => "minecraft:dripping_lava",
+        "angryVillager" => "minecraft:angry_villager",
+        "happyVillager" => "minecraft:happy_villager",
+        "townaura" => "minecraft:mycelium",
+        "note" => "minecraft:note",
+        "portal" => "minecraft:portal",
+        "enchantmenttable" => "minecraft:enchant",
+        "flame" => "minecraft:flame",
+        "lava" => "minecraft:lava",
+        "cloud" => "minecraft:cloud",
+        "reddust" => "minecraft:dust",
+        "snowballpoof" | "snowshovel" => "minecraft:item_snowball",
+        "slime" => "minecraft:item_slime",
+        "heart" => "minecraft:heart",
+        _ => return None,
+    })
 }
 
 fn runtime_item(id: &str) -> Option<(String, i32)> {
@@ -3423,14 +3509,32 @@ pub(crate) fn block_drops(
         list.split(';')
             .filter_map(|entry| {
                 let f: Vec<&str> = entry.split(',').collect();
-                let [name, meta, count] = f[..] else { return None };
-                horizon_stack(name, meta.parse().ok()?, count.parse().ok()?)
+                let [name, meta, count, data] = f[..] else { return None };
+                horizon_stack(name, meta.parse().ok()?, count.parse().ok()?, data)
             })
             .collect(),
     )
 }
 
-fn horizon_stack(name: &str, meta: i64, count: i64) -> Option<horizon_items::items::ItemStack> {
+/// Their stack's own data (`hexOf`: a LOTR modifier, a pouch's contents), kept with Horizon's stack as its custom data.
+const ITEM_DATA: &str = "forge1710";
+
+fn item_data(stack: &horizon_items::items::ItemStack) -> String {
+    match stack.custom_data().and_then(|c| c.get(&ITEM_DATA.into())) {
+        Some(horizon_core::nbt::Tag::String(hex)) => hex.to_string().unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// The `components` part of an item's SNBT that keeps `data` (nothing for none).
+fn data_snbt(data: &str) -> String {
+    if data.is_empty() || !data.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return String::new();
+    }
+    format!(",components:{{\"minecraft:custom_data\":{{{ITEM_DATA}:\"{data}\"}}}}")
+}
+
+fn horizon_stack(name: &str, meta: i64, count: i64, data: &str) -> Option<horizon_items::items::ItemStack> {
     let id = {
         let mapping = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
         mapping
@@ -3440,7 +3544,7 @@ fn horizon_stack(name: &str, meta: i64, count: i64) -> Option<horizon_items::ite
             .or_else(|| horizon_jvm_remote::content1710::vanilla_item(name, meta).map(str::to_string))
             .or_else(|| name.starts_with("minecraft:").then(|| name.to_string()))?
     };
-    let (tag, _) = horizon_core::nbt::parse_snbt(&format!("{{id:\"{id}\",count:{count}}}")).ok()?;
+    let (tag, _) = horizon_core::nbt::parse_snbt(&format!("{{id:\"{id}\",count:{count}{}}}", data_snbt(data))).ok()?;
     horizon_items::item_nbt::item_from_nbt(&tag)
 }
 
@@ -3453,10 +3557,11 @@ impl super::Game<'_> {
         for slot in 0..36usize {
             let stack = self.inventory.get(slot).and_then(|s| s.as_ref());
             let known = stack.and_then(|s| runtime_item(&s.item).map(|(n, m)| (n, m, s.count as i32)));
+            let data = stack.map_or_else(String::new, item_data);
             let call = match known {
                 Some((name, meta, count)) => {
                     synced[slot] = true;
-                    runtime.call_with("setSlot", &[I32(slot as i32), Str(name), I32(meta), I32(count)])
+                    runtime.call_with("setSlot", &[I32(slot as i32), Str(name), I32(meta), I32(count), Str(data)])
                 }
                 None => runtime.call_with("setSlot", &[I32(slot as i32), Str(String::new()), I32(0), I32(0)]),
             };
@@ -3479,15 +3584,15 @@ impl super::Game<'_> {
         let synced = SYNCED.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut now: Vec<Option<horizon_items::items::ItemStack>> = vec![None; 36];
         for entry in inv.split(';').filter(|e| !e.is_empty()) {
-            let parts: Vec<&str> = entry.splitn(4, ',').collect();
-            let [slot, name, meta, count] = parts[..] else {
+            let parts: Vec<&str> = entry.splitn(5, ',').collect();
+            let [slot, name, meta, count, data] = parts[..] else {
                 continue;
             };
             let (Ok(slot), Ok(meta), Ok(count)) = (slot.parse::<usize>(), meta.parse::<i64>(), count.parse::<i64>()) else {
                 continue;
             };
             if slot < 36 {
-                now[slot] = horizon_stack(name, meta, count);
+                now[slot] = horizon_stack(name, meta, count, data);
             }
         }
         for (slot, stack) in now.into_iter().enumerate() {

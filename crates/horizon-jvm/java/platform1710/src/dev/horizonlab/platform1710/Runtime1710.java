@@ -107,7 +107,8 @@ final class Runtime1710 implements RemoteRuntime {
                 World1710.init();
                 return new Object[] {"ok"};
             case "fire":
-                return new Object[] {World1710.fire(String.valueOf(args[0]), i(args, 1), String.valueOf(args[2]), i(args, 3), i(args, 4))};
+                return new Object[] {World1710.fire(String.valueOf(args[0]), i(args, 1), String.valueOf(args[2]), i(args, 3), i(args, 4),
+                        args.length > 5 ? String.valueOf(args[5]) : "", args.length > 6 ? String.valueOf(args[6]) : "")};
             case "grounds":
                 World1710.grounds(String.valueOf(args[0]));
                 return new Object[] {"true"};
@@ -158,6 +159,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.despawn(i(args, 0))};
             case "sound":
                 return new Object[] {World1710.sound(String.valueOf(args[0]), d(args, 1), d(args, 2), d(args, 3))};
+            case "particles":
+                return new Object[] {World1710.particles()};
             case "sounds":
                 return new Object[] {World1710.sounds()};
             case "look":
@@ -252,7 +255,7 @@ final class Runtime1710 implements RemoteRuntime {
             case "generate":
                 return new Object[] {World1710.generate(i(args, 0), i(args, 1))};
             case "setSlot":
-                return new Object[] {World1710.setSlot(i(args, 0), (String) args[1], i(args, 2), i(args, 3))};
+                return new Object[] {World1710.setSlot(i(args, 0), (String) args[1], i(args, 2), i(args, 3), args.length > 4 ? String.valueOf(args[4]) : "")};
             case "inventory":
                 return new Object[] {World1710.inventory()};
             case "closeContainer":

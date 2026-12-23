@@ -400,7 +400,7 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
             runtime.call_with("setSlot", &[I32(3), Str("minecraft:iron_ingot".into()), I32(0), I32(7)]).unwrap();
             let inv = runtime.call_with("inventory", &[]).unwrap();
             println!("world: inventory {inv:?}");
-            assert!(inv.contains("3,minecraft:iron_ingot,0,7;"), "{inv}");
+            assert!(inv.contains("3,minecraft:iron_ingot,0,7,;"), "{inv}");
             // Its screen: right click opens a container, its slots and a click on them.
             let used = runtime.call_with("use", &[I32(8), I32(70), I32(8), I32(1)]).unwrap();
             let c = runtime.call_with("container", &[]).unwrap();

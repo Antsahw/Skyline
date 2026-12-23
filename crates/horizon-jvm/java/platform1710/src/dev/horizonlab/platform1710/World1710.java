@@ -1441,7 +1441,7 @@ final class World1710 {
                 Object it = Content1710.call(Content1710.bySignature(stack, item), s);
                 Object damage = Content1710.call(Content1710.named(stack, "func_77960_j"), s);
                 out.append(itemName.invoke(items, it)).append(',').append(damage).append(',')
-                        .append(Content1710.field(s, "field_77994_a")).append(';');
+                        .append(Content1710.field(s, "field_77994_a")).append(',').append(itemData(s)).append(';');
             }
             Object air = blockByName.invoke(null, "minecraft:air");
             setBlock.invoke(here(), x, y, z, air, 0, 3);
@@ -1475,7 +1475,7 @@ final class World1710 {
                 if (it == null) continue;
                 Object damage = Content1710.call(Content1710.named(stack, "func_77960_j"), s);
                 out.append(itemName.invoke(items, it)).append(',').append(damage).append(',')
-                        .append(Content1710.field(s, "field_77994_a")).append(';');
+                        .append(Content1710.field(s, "field_77994_a")).append(',').append(itemData(s)).append(';');
             }
             return out.toString();
         });
@@ -1502,7 +1502,7 @@ final class World1710 {
         Object it = Content1710.call(Content1710.bySignature(stack, item), s);
         Object damage = Content1710.call(Content1710.named(stack, "func_77960_j"), s);
         return "[" + Runtime1710.quote(String.valueOf(itemName.invoke(items, it))) + "," + damage + ","
-                + Content1710.field(s, "field_77994_a") + "]";
+                + Content1710.field(s, "field_77994_a") + "," + Runtime1710.quote(itemData(s)) + "]";
     }
 
     /**
@@ -1662,7 +1662,7 @@ final class World1710 {
      * fired by `onItemRightClick`). Its own projectile (LOTR's bolt, poisoned or not) goes from where Horizon's player
      * looks. Their player's inventory is as it was after. "true" when the weapon shot.
      */
-    static String fire(String weapon, int weaponMeta, String ammo, int ammoMeta, int charge) throws Exception {
+    static String fire(String weapon, int weaponMeta, String ammo, int ammoMeta, int charge, String weaponData, String ammoData) throws Exception {
         init();
         return (String) onServer(() -> {
             if (player == null) return "false";
@@ -1676,6 +1676,8 @@ final class World1710 {
             if (weaponItem == null || ammoItem == null) return "false";
             Object held = stack.getConstructor(itemType, int.class, int.class).newInstance(weaponItem, 1, weaponMeta);
             Object arrows = stack.getConstructor(itemType, int.class, int.class).newInstance(ammoItem, 64, ammoMeta);
+            withData(held, weaponData);
+            withData(arrows, ammoData);
             Object inventory = Content1710.field(player, "field_71071_by");
             Object[] main = (Object[]) Content1710.field(inventory, "field_70462_a");
             Object[] saved = main.clone();
@@ -1775,6 +1777,11 @@ final class World1710 {
         Class<?> nbt = type("net.minecraft.nbt.NBTTagCompound");
         Object tag = nbt.getConstructor().newInstance();
         Content1710.named(type("net.minecraft.tileentity.TileEntity"), "func_145841_b", nbt).invoke(t, tag);
+        return hexOf(tag);
+    }
+
+    private static String hexOf(Object tag) throws Exception {
+        Class<?> nbt = type("net.minecraft.nbt.NBTTagCompound");
         byte[] bytes = (byte[]) Content1710.named(type("net.minecraft.nbt.CompressedStreamTools"), "func_74798_a", nbt).invoke(null, tag);
         StringBuilder hex = new StringBuilder(bytes.length * 2);
         for (byte b : bytes) hex.append(Character.forDigit((b >> 4) & 15, 16)).append(Character.forDigit(b & 15, 16));
@@ -1859,7 +1866,7 @@ final class World1710 {
                 if (it == null) continue;
                 out.append(i).append(',').append(itemName.invoke(items, it)).append(',')
                         .append(Content1710.call(Content1710.named(stack, "func_77960_j"), st)).append(',')
-                        .append(Content1710.field(st, "field_77994_a")).append(';');
+                        .append(Content1710.field(st, "field_77994_a")).append(',').append(itemData(st)).append(';');
             }
             return out.toString();
         });
@@ -1877,9 +1884,7 @@ final class World1710 {
         later(() -> tileDataNow(x, y, z, hex));
     }
 
-    private static String tileDataNow(int x, int y, int z, String hex) throws Exception {
-            Object t = getTile.invoke(here(), x, y, z);
-            if (t == null) return "false";
+    private static Object tagFrom(String hex) throws Exception {
             byte[] bytes = new byte[hex.length() / 2];
             for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
             Class<?> nbt = type("net.minecraft.nbt.NBTTagCompound");
@@ -1897,6 +1902,28 @@ final class World1710 {
                     tag = m.invoke(null, bytes, unlimited);
                 }
             }
+            return tag;
+    }
+
+    /** A stack's own data (a LOTR modifier, what a pouch holds) as `hexOf`, "" for none. */
+    private static String itemData(Object stack) throws Exception {
+        Object tag = Content1710.named(type("net.minecraft.item.ItemStack"), "func_77978_p").invoke(stack);
+        return tag == null ? "" : hexOf(tag);
+    }
+
+    private static void withData(Object stack, String hex) throws Exception {
+        if (stack == null || hex == null || hex.isEmpty()) return;
+        Object tag = tagFrom(hex);
+        if (tag != null) {
+            Content1710.named(type("net.minecraft.item.ItemStack"), "func_77982_d", type("net.minecraft.nbt.NBTTagCompound")).invoke(stack, tag);
+        }
+    }
+
+    private static String tileDataNow(int x, int y, int z, String hex) throws Exception {
+            Object t = getTile.invoke(here(), x, y, z);
+            if (t == null) return "false";
+            Class<?> nbt = type("net.minecraft.nbt.NBTTagCompound");
+            Object tag = tagFrom(hex);
             if (tag == null) return "false";
             // The position the tile was saved at is the one it is now at: its x, y, z keys are the ones it holds.
             for (String key : new String[] {"x", "y", "z"}) {
@@ -2184,10 +2211,13 @@ final class World1710 {
                 for (int i = 0; i < armor.length; i++) {
                     armor[i] = null;
                     if (i >= slots.length || slots[i].isEmpty()) continue;
-                    int bar = slots[i].lastIndexOf('|');
-                    Object item = byName.invoke(items, bar < 0 ? slots[i] : slots[i].substring(0, bar));
-                    int meta = bar < 0 ? 0 : Integer.parseInt(slots[i].substring(bar + 1));
-                    if (item != null) armor[i] = stackType.getConstructor(itemType, int.class, int.class).newInstance(item, 1, meta);
+                    String[] p = slots[i].split("\\|", -1);
+                    Object item = byName.invoke(items, p[0]);
+                    int meta = p.length < 2 ? 0 : Integer.parseInt(p[1]);
+                    if (item != null) {
+                        armor[i] = stackType.getConstructor(itemType, int.class, int.class).newInstance(item, 1, meta);
+                        if (p.length > 2) withData(armor[i], p[2]);
+                    }
                 }
                 Object source = damageSource(kind);
                 Class<?> living = type("net.minecraft.entity.EntityLivingBase");
@@ -2901,7 +2931,7 @@ final class World1710 {
             for (String f : new String[] {"field_70165_t", "field_70163_u", "field_70161_v"}) {
                 out.append(',').append(String.format(java.util.Locale.ROOT, "%.3f", ((Number) Content1710.field(e, f)).doubleValue()));
             }
-            out.append(';');
+            out.append(',').append(itemData(s)).append(';');
             dead.set(e, true);
         }
         return out.toString();
@@ -3440,6 +3470,16 @@ final class World1710 {
         try {
             Class<?> access = type("net.minecraft.world.IWorldAccess");
             Object ear = java.lang.reflect.Proxy.newProxyInstance(access.getClassLoader(), new Class<?>[] {access}, (proxy, method, args) -> {
+                if (method.getDeclaringClass() == Object.class) {
+                    // (A world compares its listeners when one goes: these have to answer.)
+                    if (method.getName().equals("equals")) return proxy == args[0];
+                    if (method.getName().equals("hashCode")) return System.identityHashCode(proxy);
+                    return "Horizon's ear";
+                }
+                if (args != null && args.length == 7 && args[0] instanceof String name) {
+                    // spawnParticle: its velocity goes as a packet of none does (count 0, speed 1).
+                    particle(name, number(args[1]), number(args[2]), number(args[3]), number(args[4]), number(args[5]), number(args[6]), 1, 0);
+                }
                 if (method.getName().equals("func_72704_a") && args != null && args.length == 6 && args[0] instanceof String) {
                     synchronized (soundLog) {
                         if (soundLog.length() < 8000) {
@@ -3452,8 +3492,76 @@ final class World1710 {
                 return null;
             });
             Content1710.named(type("net.minecraft.world.World"), "func_72954_a", access).invoke(world, ear);
+            HEARD.add(world);
+            theEar = ear;
         } catch (Throwable t) {
             System.err.println("1.7.10 runtime: sounds are not heard: " + t);
+        }
+    }
+
+    private static volatile Object theEar;
+    /** The worlds the ear is in: the overworld from the start, a mod's dimension once the player is there. */
+    private static final Set<Object> HEARD = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    private static final StringBuilder particleLog = new StringBuilder();
+    private static final java.util.Random SHOWN = new java.util.Random();
+
+    private static double number(Object o) {
+        return ((Number) o).doubleValue();
+    }
+
+    private static void particle(String name, double x, double y, double z, double ox, double oy, double oz, double speed, int count) {
+        if (name == null || name.indexOf(';') >= 0 || name.indexOf(',') >= 0) return;
+        double[] at = look;
+        if (at != null && (Math.abs(x - at[0]) > 32 || Math.abs(z - at[2]) > 32)) return;
+        synchronized (particleLog) {
+            if (particleLog.length() < 16000) {
+                particleLog.append(String.format(java.util.Locale.ROOT, "%s,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f,%.4f,%d;", name, x, y, z, ox, oy, oz, speed, count));
+            }
+        }
+    }
+
+    /** The particles since the last call (`name,x,y,z,ox,oy,oz,speed,count;`); the mods' blocks about the player are
+     *  then given their turn to show some more (`randomDisplayTick`, which vanilla's client calls). */
+    static String particles() throws Exception {
+        init();
+        later(() -> {
+            if (player == null || theEar == null) return null;
+            Object level = here();
+            if (HEARD.add(level)) {
+                Class<?> access = type("net.minecraft.world.IWorldAccess");
+                Content1710.named(type("net.minecraft.world.World"), "func_72954_a", access).invoke(level, theEar);
+            }
+            displayTicks(level);
+            return null;
+        });
+        synchronized (particleLog) {
+            String lines = particleLog.toString();
+            particleLog.setLength(0);
+            return lines;
+        }
+    }
+
+    private static Method displayTick;
+
+    private static void displayTicks(Object level) throws Exception {
+        double[] at = look;
+        if (at == null) return;
+        if (displayTick == null) {
+            displayTick = Content1710.named(type("net.minecraft.block.Block"), "func_149734_b", type("net.minecraft.world.World"), int.class, int.class,
+                    int.class, java.util.Random.class);
+        }
+        int bx = (int) Math.floor(at[0]), by = (int) Math.floor(at[1]), bz = (int) Math.floor(at[2]);
+        // Each block about 4 in 100 calls, as often as vanilla's client gives it one in a tick.
+        for (int n = 0; n < 200; n++) {
+            int x = bx + SHOWN.nextInt(9) - SHOWN.nextInt(9), y = by + SHOWN.nextInt(9) - SHOWN.nextInt(9), z = bz + SHOWN.nextInt(9) - SHOWN.nextInt(9);
+            Object block = getBlock.invoke(level, x, y, z);
+            // Vanilla's own are Horizon's to show.
+            if (String.valueOf(nameOf.invoke(blockRegistry, block)).startsWith("minecraft:")) continue;
+            try {
+                displayTick.invoke(block, level, x, y, z, SHOWN);
+            } catch (Throwable t) {
+                // a block that wants a client's world: it shows none
+            }
         }
     }
 
@@ -4372,7 +4480,7 @@ final class World1710 {
     }
 
     /** Sets one slot (0-35) of the player's inventory; `count` 0 empties it. */
-    static String setSlot(int slot, String item, int meta, int count) throws Exception {
+    static String setSlot(int slot, String item, int meta, int count, String data) throws Exception {
         init();
         return (String) onServer(() -> {
             Class<?> stack = type("net.minecraft.item.ItemStack");
@@ -4384,6 +4492,7 @@ final class World1710 {
                 Object it = Content1710.named(registry.getClass(), "func_82594_a", String.class).invoke(registry, item);
                 if (it == null) return "false";
                 held = stack.getConstructor(itemType, int.class, int.class).newInstance(it, count, meta);
+                withData(held, data);
             }
             Content1710.named(inventory.getClass(), "func_70299_a", int.class, stack).invoke(inventory, slot, held);
             return "true";
@@ -4410,7 +4519,7 @@ final class World1710 {
                 Object it = Content1710.call(Content1710.bySignature(stack, item), s);
                 out.append(i).append(',').append(itemName.invoke(items, it)).append(',')
                         .append(Content1710.call(Content1710.named(stack, "func_77960_j"), s)).append(',')
-                        .append(Content1710.field(s, "field_77994_a")).append(';');
+                        .append(Content1710.field(s, "field_77994_a")).append(',').append(itemData(s)).append(';');
             }
             return out.toString();
         });

@@ -16,11 +16,20 @@ Written and compiling; none of it tried in the game yet.
 Electrical Age: the first four machine screens open and draw on the runtime (converters, heat furnaces). CoFHCore is a
 library with no screens.
 
+7. Mods' particles of vanilla kinds (server spawns, and their blocks' `randomDisplayTick`): flame and smoke from a
+   LOTR chandelier checked on the runtime.
+8. Item data (LOTR modifiers, pouch contents) kept as `custom_data.forge1710` through inventory, drops, chests and
+   screens: inventory round trip checked on the runtime, the rest not. LOTR bows fire poisoned arrows (checked).
+9. Nether and End: left to Horizon on purpose. Their blocks are not told to the runtime (before, they went into its
+   overworld), so mod blocks there do nothing and mod items cannot be used on blocks there.
+
 Not done:
-- Mods' particles; their special arrows fired by the player; their own potions and enchantments.
-- Nether and End (needs a decision), other players' HUD and screens.
-- Chunk speed and memory.
-- `tests/forge1710.rs` fails at LOTR's portal to Middle-earth in the headless test (before these changes too).
+- Items used on a block or in the off hand go without their data; LOTR modifiers do not change Horizon's own melee.
+- LOTR's own particle kinds.
+- Other players' HUD and screens (the runtime has one hidden client; it would have to serve each in turn).
+- Chunk speed and memory (needs measuring in a run).
+- `tests/forge1710.rs`: LOTR's portal to Middle-earth does not move the player in the headless test (before these
+  changes too; to check in game), and the spawn egg's hobbit check is flaky.
 
 ## Done (some untested)
 - Blocks, items, models, tints, eggs, tile data, containers (as drawn screens, `Recorder1710`).
