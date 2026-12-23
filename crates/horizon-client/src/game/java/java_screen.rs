@@ -1266,6 +1266,11 @@ impl Game<'_> {
         kept
     }
 
+    /// Gives up the places of the images whose names start with `prefix` (they are stored again when sent).
+    pub(super) fn drop_java_images(&mut self, prefix: &str) {
+        self.java.images.slots.retain(|s| !s.0.starts_with(prefix));
+    }
+
     /// Whether an image of this size can be stored without taking the place of one of `used` (each of those is made the last
     /// to give its place up).
     pub(super) fn java_image_room(&mut self, used: &std::collections::HashSet<String>, w: u32, h: u32) -> bool {

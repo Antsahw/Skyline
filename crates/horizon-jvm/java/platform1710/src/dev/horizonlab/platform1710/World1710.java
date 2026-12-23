@@ -1475,8 +1475,33 @@ final class World1710 {
             }
             Method use = Content1710.named(stack, "func_77943_a", entityPlayer, w, int.class, int.class, int.class, int.class, float.class, float.class, float.class);
             Object done = use.invoke(held, player, here(), x, y, z, side, hx, hy, hz);
+            // One placed that cannot be saved is taken away again, the stack kept (as used: Horizon places none).
+            if (Boolean.TRUE.equals(done) && removeUnsavable(x, y, z, side)) return String.valueOf(count);
             return Boolean.TRUE.equals(done) ? String.valueOf(Content1710.field(held, "field_77994_a")) : "false";
         });
+    }
+
+    /**
+     * A tile of theirs just placed that throws as it is saved would end their game as it is next sent to the player
+     * (LOTR's spawner of no creature: its empty name). Looked for where a click on that face places; whether one was.
+     */
+    private static boolean removeUnsavable(int x, int y, int z, int side) throws Exception {
+        int[][] faces = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
+        Class<?> w = type("net.minecraft.world.World"), tag = type("net.minecraft.nbt.NBTTagCompound");
+        boolean removed = false;
+        for (int[] o : new int[][] {{0, 0, 0}, faces[Math.floorMod(side, 6)]}) {
+            int bx = x + o[0], by = y + o[1], bz = z + o[2];
+            Object tile = Content1710.named(w, "func_147438_o", int.class, int.class, int.class).invoke(here(), bx, by, bz);
+            if (tile == null) continue;
+            try {
+                Content1710.named(tile.getClass(), "func_145841_b", tag).invoke(tile, tag.getConstructor().newInstance());
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                System.err.println("[horizon] a block of theirs that cannot be saved, taken away at " + bx + "," + by + "," + bz + ": " + causeOf(e));
+                Content1710.named(w, "func_147468_f", int.class, int.class, int.class).invoke(here(), bx, by, bz);
+                removed = true;
+            }
+        }
+        return removed;
     }
 
     /** The creative-tab variants of an item: "meta:display name;..." (`Item.getSubItems`). */

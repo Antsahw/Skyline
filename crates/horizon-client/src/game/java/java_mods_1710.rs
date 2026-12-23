@@ -171,6 +171,8 @@ fn shade(colour: u32, tint: u32) -> u32 {
 
 /// The textures of the models read (`name`, `width`, `height`, `rgba` as base64), for each game to store as it draws.
 static IMAGES: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
+/// The textures of their models in `IMAGES`, by sprite: each read from the runtime once.
+static STORED: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 
 /// The models by what the mob is called (none: its renderer or texture could not be read), and which stand-in wears which.
 static MODELS: std::sync::LazyLock<Mutex<HashMap<String, Option<Arc<MobModel>>>>> = std::sync::LazyLock::new(Default::default);
@@ -912,6 +914,12 @@ impl super::Game<'_> {
             SHOWN.lock().unwrap_or_else(|e| e.into_inner()).clear();
             LOOKS.lock().unwrap_or_else(|e| e.into_inner()).clear();
             GROUND.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            // The next one puts its sheets of textures together anew under the same names: the models and pictures of
+            // this one are let go, or its models would be drawn with these pictures.
+            MODELS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            IMAGES.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            STORED.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            self.drop_java_images("forge1710:");
             let mut restarts = RESTARTS.lock().unwrap_or_else(|e| e.into_inner());
             let due = restarts.1.is_none_or(|t| t.elapsed() > Duration::from_secs(30));
             if restarts.0 < 3 && due && let Some(config) = START.get() {
@@ -2602,7 +2610,6 @@ impl super::Game<'_> {
             return if fresh { MODELS.lock().unwrap_or_else(|e| e.into_inner()).get(name).cloned().flatten() } else { None };
         }
         let made = (|| {
-            static STORED: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
             let text = asked;
             let mut layers = Vec::new();
             for layer in text.split('\u{1e}').filter(|l| !l.is_empty()) {
