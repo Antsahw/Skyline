@@ -352,7 +352,7 @@ impl Block {
             .find(|pair| nothing.iter().all(|s| !s.contains(*pair)))
             .map(|(p, v)| SelfDrop::When(p.clone(), v.clone()))
     }
-    fn default_state(&self) -> Option<&State> {
+    pub(crate) fn default_state(&self) -> Option<&State> {
         self.states
             .get(&self.default)
             .or_else(|| self.states.values().next())

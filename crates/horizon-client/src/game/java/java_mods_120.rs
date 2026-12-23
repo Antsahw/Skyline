@@ -1141,7 +1141,7 @@ impl super::Game<'_> {
                 })
                 .filter(|p| {
                     let tries = once.entry((dimension.clone(), *p)).or_insert(0);
-                    *tries += 1;
+                    *tries = tries.saturating_add(1);
                     if *tries == SHAPE_TRIES {
                         log::info!(
                             "1.20.1 mods: their block at {p:?} gave no shape in {SHAPE_TRIES} ticks; it keeps the registry's"

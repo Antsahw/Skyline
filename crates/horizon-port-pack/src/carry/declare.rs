@@ -34,9 +34,29 @@ pub(super) fn namespace(
         let Some(b) = full.strip_prefix(&prefix) else {
             break;
         };
-        let (choice, own) = match facts.template(full, allowed) {
+        // A template without properties or behaviour of its own (andesite for a shaft) lends
+        // nothing but its shapes: where those are not the block's, the block keeps its own, or
+        // it would hide its neighbours' faces and be a full cube to walk into.
+        let misshapen = |choice: &crate::oracle::Choice| {
+            facts.blocks.get(&choice.template).is_some_and(|t| {
+                t.properties.is_empty()
+                    && t.default_state().is_some_and(|d| {
+                        block.states.values().any(|s| {
+                            s.outline != d.outline
+                                || s.collision != d.collision
+                                || s.occlusion != d.occlusion
+                        })
+                    })
+            })
+        };
+        let exact = facts.template(full, allowed);
+        let shaped = match &exact {
+            Some(choice) if misshapen(choice) => facts.own_states(full, allowed),
+            _ => None,
+        };
+        let (choice, own) = match exact.filter(|_| shaped.is_none()) {
             Some(choice) => (choice, None),
-            None => match facts.own_states(full, allowed) {
+            None => match shaped.or_else(|| facts.own_states(full, allowed)) {
                 Some((choice, states)) => (choice, Some(states)),
                 None => {
                     let props: Vec<&str> = block.properties.keys().map(String::as_str).collect();

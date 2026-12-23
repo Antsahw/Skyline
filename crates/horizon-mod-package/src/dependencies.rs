@@ -16,7 +16,14 @@ pub fn parse_version(version: &str) -> Result<Version, semver::Error> {
     let padded = match core.matches('.').count() {
         0 => format!("{core}.0.0{suffix}"),
         1 => format!("{core}.0{suffix}"),
-        _ => version.to_owned(),
+        2 => version.to_owned(),
+        // Java mods number further (JEI's `19.76.1.484`): the rest is build metadata.
+        _ => {
+            let at = core.match_indices('.').nth(2).map_or(core.len(), |(i, _)| i);
+            let (pre, build) = suffix.split_once('+').unwrap_or((suffix, ""));
+            let dot = if build.is_empty() { "" } else { "." };
+            format!("{}{pre}+{}{dot}{build}", &core[..at], &core[at + 1..])
+        }
     };
     Version::parse(&padded)
 }
@@ -1191,6 +1198,7 @@ mod tests {
             ("1+build.42", "1.0.0+build.42"),
             ("1.2+build", "1.2.0+build"),
             ("1.2.3-rc.1+sha.abc", "1.2.3-rc.1+sha.abc"),
+            ("19.76.1.484", "19.76.1+484"),
         ] {
             assert_eq!(
                 parse_version(input).unwrap(),
