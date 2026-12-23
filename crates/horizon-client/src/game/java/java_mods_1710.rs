@@ -178,9 +178,12 @@ static STORED: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = s
 static MODELS: std::sync::LazyLock<Mutex<HashMap<String, Option<Arc<MobModel>>>>> = std::sync::LazyLock::new(Default::default);
 /// What the runtime has Horizon show in the world that is no entity (a block a mod's own code draws, a notice floating over a
 /// kill), by its number there: drawn where it is, nothing standing in for it.
+static SPIN_FROM: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
 static SHOWN: std::sync::LazyLock<Mutex<HashMap<i32, ShownThing>>> = std::sync::LazyLock::new(Default::default);
 
 struct ShownThing {
+    /** Turned about where it stands, all the time (a spawner's creature). */
+    spin: bool,
     at: glam::DVec3,
     yaw: f32,
     /// Its pitch when its model was last asked for: the runtime turns it when the look changed.
@@ -1660,7 +1663,7 @@ impl super::Game<'_> {
                     (false, Some((pitch, had))) => (pitch, had),
                     (_, had) => (v[4], model.or_else(|| had.and_then(|(_, m)| m))),
                 };
-                SHOWN.lock().unwrap_or_else(|e| e.into_inner()).insert(id, ShownThing { at: glam::DVec3::new(v[0], v[1], v[2]), yaw: v[3] as f32, pitch, model });
+                SHOWN.lock().unwrap_or_else(|e| e.into_inner()).insert(id, ShownThing { spin: f[1].starts_with("horizon.spin"), at: glam::DVec3::new(v[0], v[1], v[2]), yaw: v[3] as f32, pitch, model });
                 continue;
             }
             // A falling block (sand, gravel): not shown; where it lands comes back as a block of theirs.
@@ -2673,7 +2676,9 @@ impl super::Game<'_> {
                     continue;
                 }
                 let light = self.world.light(shown.at.x.floor() as i32, shown.at.y.floor() as i32, shown.at.z.floor() as i32);
-                self.java1710_model_geometry(model, (shown.at - camera).as_vec3(), shown.yaw, light, 0xFFFF_FFFF, Pose::default(), out);
+                // A spawner's creature turns as in the game's own spawners.
+            let yaw = if shown.spin { (SPIN_FROM.elapsed().as_secs_f64() * 200.0 % 360.0) as f32 } else { shown.yaw };
+            self.java1710_model_geometry(model, (shown.at - camera).as_vec3(), yaw, light, 0xFFFF_FFFF, Pose::default(), out);
             }
         }
         let wearing = WEARING.lock().unwrap_or_else(|e| e.into_inner());

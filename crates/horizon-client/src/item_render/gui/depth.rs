@@ -61,6 +61,10 @@ fn split(face: Face, distances: &[f32]) -> (Face, Face) {
     )
 }
 
+/// Models with more faces than this (a mod's drawn item: a creature in a cage) are ordered by each face's middle:
+/// cutting them along each other's planes makes many times as many faces, too slow to scroll past.
+const MOST_CUT: usize = 128;
+
 pub(super) fn sort(quads: &[ItemQuad]) -> Vec<Face> {
     let mut planes = vec![Vec4::ZERO; quads.len()];
     let faces: Vec<_> = quads
@@ -86,6 +90,12 @@ pub(super) fn sort(quads: &[ItemQuad]) -> Vec<Face> {
             })
         })
         .collect();
+    if faces.len() > MOST_CUT {
+        let mut faces = faces;
+        let depth = |f: &Face| f.corners.iter().map(|c| c.pos.z).sum::<f32>() / f.corners.len() as f32;
+        faces.sort_by(|a, b| depth(a).total_cmp(&depth(b)));
+        return faces;
+    }
     let mut out = Vec::new();
     // An explicit stack avoids recursion for models with many parallel faces.
     let mut pending = vec![(faces, false)];

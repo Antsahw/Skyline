@@ -1181,7 +1181,8 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 declaration["properties"]["occludes"] = json!(false);
             }
             // Light passes it and the faces of what is next to it are drawn (leaves, glass, ice): not an occluder.
-            if !opaque && cube && !cross {
+            // So of one drawn by a render type of the mod's own (a spawner's cage).
+            if !opaque && !cross {
                 declaration["properties"]["occludes"] = json!(false);
             }
             m.write(&format!("data/{ns}/horizon/block/{path}.json"), &declaration);

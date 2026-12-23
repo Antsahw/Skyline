@@ -49,8 +49,13 @@ public final class Tiles1710 {
         volatile int[] stands;
         volatile int[] next;
         int[] free = BESIDE[0];
+        /** One that stands in its own block, its look turned about the middle of it. */
+        boolean spin;
         long hash, drawnAt = Long.MIN_VALUE, changedAt = -1000;
     }
+
+    /** Its own cell (one that spins). */
+    private static final int[] MIDDLE = {0, 0, 0};
 
     /** By place, and by number (what Horizon asks with). */
     private static final Map<String, Slot> SLOTS = new HashMap<>();
@@ -115,6 +120,7 @@ public final class Tiles1710 {
             String model = null;
             try {
                 origin = s.free;
+                aside = s.spin ? 0.5 : ASIDE;
                 model = draw(s.tile);
             } catch (Throwable t) {
                 if (failures++ < 20) System.err.println("[horizon] drawing " + s.tile.getClass().getName() + ": " + World1710.causeOf(t));
@@ -149,7 +155,7 @@ public final class Tiles1710 {
                 double dx = x + 0.5 - px, dy = y + 0.5 - py, dz = z + 0.5 - pz, far = dx * dx + dy * dy + dz * dz;
                 if (far > SIGHT * SIGHT) continue;
                 Object block = Content1710.named(World1710.type("net.minecraft.world.World"), "func_147439_a", int.class, int.class, int.class).invoke(world, x, y, z);
-                if (!drawnByTile(block) || renderer(tile) == null) continue;
+                if (!(spins(tile) || drawnByTile(block)) || renderer(tile) == null) continue;
                 near.add(new Object[] {far, tile, x, y, z});
             }
             near.sort(java.util.Comparator.comparingDouble(a -> (Double) a[0]));
@@ -167,7 +173,11 @@ public final class Tiles1710 {
                     SLOTS.put(key, s);
                     BY_ID.put(FIRST - s.n, s);
                 }
-                if (!free(world, s, s.free)) {
+                if (spins(a[1])) {
+                    s.spin = true;
+                    s.free = MIDDLE;
+                } else if (s.spin || !free(world, s, s.free)) {
+                    s.spin = false;
                     for (int[] beside : BESIDE) {
                         if (!free(world, s, beside)) continue;
                         s.free = beside;
@@ -185,6 +195,13 @@ public final class Tiles1710 {
             SLOTS.remove(e.getKey());
             drop(e.getValue());
         }
+    }
+
+    /** A mob spawner of a mod's: the creature its renderer draws stands inside the cage and turns. */
+    private static boolean spins(Object tile) {
+        for (Class<?> c = tile.getClass(); c != null; c = c.getSuperclass())
+            if (c.getSimpleName().contains("MobSpawner")) return true;
+        return false;
     }
 
     /** Whether nothing solid is in the cell `beside` the slot's block. */
@@ -252,9 +269,10 @@ public final class Tiles1710 {
             Slot s = e.getValue();
             int[] stands = s.stands;
             if (s.model == null || stands == null) continue;
-            out.append(e.getKey()).append(",horizon.tile").append(s.n);
+            out.append(e.getKey()).append(s.spin ? ",horizon.spin" : ",horizon.tile").append(s.n);
+            double aside = s.spin ? 0.5 : ASIDE;
             // Facing so that its model is drawn as it is (Horizon turns a mob's by 180 - yaw).
-            for (double v : new double[] {s.x + stands[0] + ASIDE, s.y + stands[1] + OVER, s.z + stands[2] + ASIDE, 180, s.flip ? 10 : 0}) {
+            for (double v : new double[] {s.x + stands[0] + aside, s.y + stands[1] + OVER, s.z + stands[2] + aside, 180, s.flip ? 10 : 0}) {
                 out.append(',');
                 World1710.fixed(out, v, 1000);
             }
@@ -284,6 +302,7 @@ public final class Tiles1710 {
     private static List<Object> bound;
     /** The cell the thing drawn now stands in, from the block's. */
     private static int[] origin = BESIDE[0];
+    private static double aside = ASIDE;
     private static FloatBuffer feedback;
     /** The space that is read, in blocks to each side of the block. */
     private static final float REACH = 32;
@@ -329,9 +348,9 @@ public final class Tiles1710 {
         for (int pass = 0; pass < 2; pass++) read(() -> render.invoke(renderer, tile, 0.0, 0.0, 0.0, 0f), pass == 1, polys, seen);
         for (Poly p : polys)
             for (int i = 0; i < 4; i++) {
-                p.v[i * 5] -= (float) (origin[0] + ASIDE);
+                p.v[i * 5] -= (float) (origin[0] + aside);
                 p.v[i * 5 + 1] -= (float) (origin[1] + OVER);
-                p.v[i * 5 + 2] -= (float) (origin[2] + ASIDE);
+                p.v[i * 5 + 2] -= (float) (origin[2] + aside);
             }
         return SHEETS.model(polys.size() > 12000 ? polys.subList(0, 12000) : polys);
     }
