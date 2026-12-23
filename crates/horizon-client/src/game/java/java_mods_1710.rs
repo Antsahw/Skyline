@@ -53,17 +53,63 @@ static GROUND: std::sync::LazyLock<Mutex<std::collections::HashMap<[i32; 3], boo
 struct MobModel {
     /// One layer a texture the renderer drew with (a ring and its writing): the sprite and its frames, frame 0 at rest,
     /// then the frames of a walk's stride.
-    layers: Vec<(String, Vec<Vec<[f32; 8]>>)>,
+    layers: Vec<(String, Vec<Vec<[f32; 9]>>)>,
     /// How far it reaches from its upright axis, and its lowest and highest point: what it fills however it is turned.
     reach: f32,
     low: f32,
     high: f32,
     /// Every quad is followed by its other face (as the runtime writes them): only the one toward the eye is drawn.
     paired: bool,
+    /// For a posed (living) model: by layer, the vertices that turn with the head; and the upright
+    /// axis they turn about (x, z). Empty when nothing was seen to turn.
+    head: Vec<Vec<bool>>,
+    neck: [f32; 2],
+}
+
+/// The frames of a living mob's model (`World1710.drawnModel`): rest, a stride, the head turned a
+/// quarter, an arm swing.
+const POSED_FRAMES: usize = 13;
+const STRIDE_FRAMES: usize = 8;
+const HEAD_PROBE: usize = 9;
+const SWING_FRAME: usize = 10;
+const SWING_FRAMES: usize = 3;
+/// How long an arm swing is shown, in ticks.
+const SWING_TICKS: i64 = 6;
+
+/// What turns with the head: the vertices that moved between rest and the head turned a quarter
+/// (yaw +90, which is `rotation_y(-90)` here), and the axis that turn fits. Nothing when the moved
+/// ones don't agree on one axis (the renderer did something else).
+fn head_of(layers: &[(String, Vec<Vec<[f32; 9]>>)]) -> (Vec<Vec<bool>>, [f32; 2]) {
+    let mut head = Vec::with_capacity(layers.len());
+    let (mut count, mut sum, mut low, mut high) = (0usize, [0f32; 2], [f32::MAX; 2], [f32::MIN; 2]);
+    for (_, frames) in layers {
+        let mut turns = Vec::new();
+        if frames.len() == POSED_FRAMES && frames[0].len() == frames[HEAD_PROBE].len() {
+            for (a, b) in frames[0].iter().zip(&frames[HEAD_PROBE]) {
+                let moved = (0..3).any(|i| (a[i] - b[i]).abs() > 0.005);
+                turns.push(moved);
+                if moved {
+                    // b - c = (-(a.z - c.z), a.x - c.x), solved for c.
+                    let c = [(b[0] + a[2] - b[2] + a[0]) / 2.0, (b[0] + a[2] + b[2] - a[0]) / 2.0];
+                    count += 1;
+                    for i in 0..2 {
+                        sum[i] += c[i];
+                        low[i] = low[i].min(c[i]);
+                        high[i] = high[i].max(c[i]);
+                    }
+                }
+            }
+        }
+        head.push(turns);
+    }
+    if count == 0 || (0..2).any(|i| high[i] - low[i] > 0.05) {
+        return (Vec::new(), [0.0; 2]);
+    }
+    (head, [sum[0] / count as f32, sum[1] / count as f32])
 }
 
 impl MobModel {
-    fn new(layers: Vec<(String, Vec<Vec<[f32; 8]>>)>) -> Self {
+    fn new(layers: Vec<(String, Vec<Vec<[f32; 9]>>)>) -> Self {
         let frames = || layers.iter().flat_map(|(_, frames)| frames);
         let (mut reach, mut low, mut high) = (0f32, f32::MAX, f32::MIN);
         for v in frames().flatten() {
@@ -74,8 +120,53 @@ impl MobModel {
         let paired = frames().all(|f| {
             f.len() % 8 == 0 && f.chunks_exact(8).all(|q| (0..4).all(|i| q[i][..5] == q[7 - i][..5] && (5..8).all(|n| q[i][n] == -q[7 - i][n])))
         });
-        Self { layers, reach, low, high, paired }
+        let (head, neck) = head_of(&layers);
+        Self { layers, reach, low, high, paired, head, neck }
     }
+}
+
+/// A model's vertex as the runtime writes it (`x,y,z,u,v,nx,ny,nz[,abgr]`): the colour it was
+/// drawn in kept by its bits, white when it says none.
+fn model_vertex(text: &str) -> Option<[f32; 9]> {
+    let mut parts = text.split(',');
+    let mut v = [0f32; 9];
+    for value in &mut v[..8] {
+        *value = parts.next()?.parse().ok()?;
+    }
+    v[8] = f32::from_bits(parts.next().map_or(Some(u32::MAX), |c| c.parse().ok())?);
+    Some(v)
+}
+
+/// A potion effect of 1.7.10's (`id:ticks:amplifier`) as Horizon's: vanilla's ids 1 to 23. A
+/// mod's own potions have none here.
+fn their_effect(text: &str) -> Option<(&'static str, i32, i32)> {
+    const NAMES: [&str; 23] = [
+        "speed", "slowness", "haste", "mining_fatigue", "strength", "instant_health", "instant_damage", "jump_boost",
+        "nausea", "regeneration", "resistance", "fire_resistance", "water_breathing", "invisibility", "blindness",
+        "night_vision", "hunger", "weakness", "poison", "wither", "health_boost", "absorption", "saturation",
+    ];
+    let mut parts = text.split(':').map(|p| p.parse::<i32>().ok());
+    let (id, ticks, amplifier) = (parts.next()??, parts.next()??, parts.next()??);
+    Some((NAMES.get(usize::try_from(id - 1).ok()?)?, ticks, amplifier))
+}
+
+/// How a model stands this frame.
+#[derive(Clone, Copy, Default)]
+struct Pose {
+    moving: bool,
+    /// Ticks into an arm swing.
+    swung: Option<i64>,
+    /// The head's yaw off the body's, in degrees.
+    head: f32,
+}
+
+/// `colour` shaded by `tint`, both ABGR.
+fn shade(colour: u32, tint: u32) -> u32 {
+    let mut out = 0;
+    for shift in [0, 8, 16, 24] {
+        out |= (((colour >> shift) & 0xFF) * ((tint >> shift) & 0xFF) / 255) << shift;
+    }
+    out
 }
 
 /// The textures of the models read (`name`, `width`, `height`, `rgba` as base64), for each game to store as it draws.
@@ -95,6 +186,8 @@ struct ShownThing {
     model: Option<Arc<MobModel>>,
 }
 
+/// By stand-in: whether its mob was swinging its arm when last told, and when that swing began.
+static SWINGS: std::sync::LazyLock<Mutex<HashMap<u32, (bool, i64)>>> = std::sync::LazyLock::new(Default::default);
 static WEARING: std::sync::LazyLock<Mutex<HashMap<u32, Arc<MobModel>>>> = std::sync::LazyLock::new(Default::default);
 /// The Horizon world the runtime plays the save of (`openWorld`); none after a restart, so it is opened again.
 static OPENED: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -114,6 +207,8 @@ static ARMOR: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static USING: Mutex<Option<(usize, i64)>> = Mutex::new(None);
 /// Horizon's other players for the next turn (`others`): `uuid,name,dim,x,y,z,yaw,pitch;...`.
 static OTHERS: Mutex<Option<String>> = Mutex::new(None);
+/// Blows their mobs struck the other players' ghosts, by player, not yet taken here.
+static PLAYER_HURTS: Mutex<Vec<(u128, f32)>> = Mutex::new(Vec::new());
 /// The look each stand-in's model was read for (`lookOf`: the mob's own skin, what it wears and holds).
 static LOOKS: std::sync::LazyLock<Mutex<HashMap<u32, String>>> = std::sync::LazyLock::new(Default::default);
 
@@ -761,6 +856,13 @@ impl super::Game<'_> {
                 .unwrap_or_default();
             *OTHERS.lock().unwrap_or_else(|e| e.into_inner()) = Some(list);
         }
+        let hurts = std::mem::take(&mut *PLAYER_HURTS.lock().unwrap_or_else(|e| e.into_inner()));
+        for (uuid, amount) in hurts {
+            let conn = self.lan.as_ref().and_then(|h| h.hub.guests.iter().find(|g| g.placed && g.uuid == uuid).map(|g| g.conn));
+            if let Some(conn) = conn {
+                let _ = self.for_player(super::commands::Target::Guest(conn), |game| game.hurt_player_by("minecraft:mob_attack", amount));
+            }
+        }
         if self.player.is_none()
             && let Some(conn) = self.lan.as_ref().and_then(|h| h.hub.guests.iter().find(|g| g.placed).map(|g| g.conn))
         {
@@ -806,6 +908,7 @@ impl super::Game<'_> {
                 self.remove_mob_now(mob, true);
             }
             WEARING.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            SWINGS.lock().unwrap_or_else(|e| e.into_inner()).clear();
             SHOWN.lock().unwrap_or_else(|e| e.into_inner()).clear();
             LOOKS.lock().unwrap_or_else(|e| e.into_inner()).clear();
             GROUND.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -1451,9 +1554,12 @@ impl super::Game<'_> {
                 if !self.world.loaded(x, z) {
                     continue;
                 }
-                for y in at[1] - 3..=at[1] + 2 {
+                // (Up to what a standing banner on the clicked block reaches.)
+                for y in at[1] - 3..=at[1] + 4 {
                     let state = self.world.block(x, y, z);
-                    if link.to_runtime.contains_key(&state) {
+                    // The mods' blocks are kept in step by themselves; vanilla's are ground, mapped or not (the
+                    // runtime's own terrain is not Horizon's: a wall built here is air there, and the reverse).
+                    if link.to_runtime.get(&state).is_some_and(|(n, _)| !n.starts_with("minecraft:")) {
                         continue;
                     }
                     let full = self.res.facts().get(state).name.to_string();
@@ -1725,6 +1831,15 @@ impl super::Game<'_> {
                 m.body_yaw = v.get(9).filter(|_| living).map_or(yaw, |b| *b as f32);
                 m.head_yaw = v.get(10).filter(|_| living).map_or(yaw, |h| *h as f32);
                 m.head_pitch = v[4] as f32;
+                if living {
+                    let swinging = v.get(11).is_some_and(|s| *s != 0.0);
+                    let mut swings = SWINGS.lock().unwrap_or_else(|e| e.into_inner());
+                    let swing = swings.entry(mine).or_insert((false, i64::MIN / 2));
+                    if swinging && !swing.0 {
+                        swing.1 = now;
+                    }
+                    swing.0 = swinging;
+                }
                 m.no_gravity = true;
                 m.fire_ticks = 0;
                 // A thing (a portal, a banner) is not knocked back nor flashes red when hit: its runtime says what a hit does.
@@ -2283,6 +2398,7 @@ impl super::Game<'_> {
                         self.remove_mob_now(mob, true);
                     }
                     WEARING.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            SWINGS.lock().unwrap_or_else(|e| e.into_inner()).clear();
             SHOWN.lock().unwrap_or_else(|e| e.into_inner()).clear();
                     LOOKS.lock().unwrap_or_else(|e| e.into_inner()).clear();
                     // Their client left the other world (`Gui1710.leave`): it joins this one.
@@ -2377,6 +2493,9 @@ impl super::Game<'_> {
                     Some(mob) => self.hurt_player_by_mob("minecraft:mob_attack", damage, mob),
                     None => self.hurt_player_by("minecraft:mob_attack", damage),
                 }
+            }
+            for (effect, ticks, amplifier) in f.get(7).into_iter().flat_map(|e| e.split(',')).filter_map(their_effect) {
+                self.add_player_effect(horizon_client::effects::EffectInstance::new(effect, ticks, amplifier));
             }
             // A mod's code took the player to another dimension (a portal): Horizon's player goes there too.
             if f.len() >= 6 && f[5] == "1"
@@ -2484,16 +2603,13 @@ impl super::Game<'_> {
                     continue;
                 };
                 let sprite = format!("forge1710:{domain}:{path}");
-                let frames: Vec<Vec<[f32; 8]>> = quads
+                let frames: Vec<Vec<[f32; 9]>> = quads
                     .split('#')
                     .map(|frame| {
                         frame
                             .split(';')
                             .filter(|v| !v.is_empty())
-                            .filter_map(|v| {
-                                let n: Vec<f32> = v.split(',').filter_map(|c| c.parse().ok()).collect();
-                                (n.len() == 8).then(|| std::array::from_fn(|i| n[i]))
-                            })
+                            .filter_map(model_vertex)
                             .collect()
                     })
                     .collect();
@@ -2540,7 +2656,7 @@ impl super::Game<'_> {
                     continue;
                 }
                 let light = self.world.light(shown.at.x.floor() as i32, shown.at.y.floor() as i32, shown.at.z.floor() as i32);
-                self.java1710_model_geometry(model, (shown.at - camera).as_vec3(), shown.yaw, light, 0xFFFF_FFFF, false, out);
+                self.java1710_model_geometry(model, (shown.at - camera).as_vec3(), shown.yaw, light, 0xFFFF_FFFF, Pose::default(), out);
             }
         }
         let wearing = WEARING.lock().unwrap_or_else(|e| e.into_inner());
@@ -2579,9 +2695,17 @@ impl super::Game<'_> {
             let light = self.world.light(at.x.floor() as i32, (at.y + 0.5).floor() as i32, at.z.floor() as i32);
             // Walking (moved since the last tick): a frame of the stride; else at rest.
             // Hit: red for a moment, as every mob.
-            let tint: u32 = if m.hurt_time > 0 { 0xFF60_60FF } else { 0xFFFF_FFFF };
+            // No red flash on a hit (asked for).
+            let tint: u32 = 0xFFFF_FFFF;
             let moving = (m.position.x - m.previous.x).abs() + (m.position.z - m.previous.z).abs() > 0.004;
-            self.java1710_model_geometry(model, (at - camera).as_vec3(), m.body_yaw, light, tint, moving, out);
+            let swung = SWINGS.lock().unwrap_or_else(|e| e.into_inner()).get(&m.id).map(|s| self.world.game_time as i64 - s.1);
+            let pose = Pose {
+                moving,
+                swung: swung.filter(|t| (0..SWING_TICKS).contains(t)),
+                // As far as a neck goes.
+                head: ((m.head_yaw - m.body_yaw + 180.0).rem_euclid(360.0) - 180.0).clamp(-75.0, 75.0),
+            };
+            self.java1710_model_geometry(model, (at - camera).as_vec3(), m.body_yaw, light, tint, pose, out);
             self.finish_entity_occlusion(hidden, m, out, start);
         }
     }
@@ -2596,31 +2720,45 @@ impl super::Game<'_> {
 
     /// One model of theirs at `at` from the camera, facing `yaw`.
     #[allow(clippy::too_many_arguments)]
-    fn java1710_model_geometry(&self, model: &MobModel, at: glam::Vec3, yaw: f32, light: u8, tint: u32, moving: bool, out: &mut Vec<horizon_client::mesher::Vertex>) {
+    fn java1710_model_geometry(&self, model: &MobModel, at: glam::Vec3, yaw: f32, light: u8, tint: u32, pose: Pose, out: &mut Vec<horizon_client::mesher::Vertex>) {
         let packed = (u32::from(light >> 4) * 16) | ((u32::from(light & 15) * 16) << 8);
         // RendererLivingEntity: rotated by 180 - yaw about the vertical.
         let turn = glam::Mat4::from_translation(at) * glam::Mat4::from_rotation_y((180.0 - yaw).to_radians());
         // Where the eye is in the model's own space. A pack's shadow map sees it from elsewhere: both faces then.
         let eye = turn.inverse().transform_point3(glam::Vec3::ZERO);
         let one_face = model.paired && !self.occlusion.shadow_casters.0;
-        for (sprite, frames) in &model.layers {
+        // The head's turn about the neck (mc yaw goes the other way round).
+        let neck = glam::Vec3::new(model.neck[0], 0.0, model.neck[1]);
+        let look = glam::Mat4::from_translation(neck) * glam::Mat4::from_rotation_y((-pose.head).to_radians()) * glam::Mat4::from_translation(-neck);
+        for (layer, (sprite, frames)) in model.layers.iter().enumerate() {
             let Some(r) = self.java_sprite(sprite) else {
                 continue;
             };
-            let frame = if moving && frames.len() > 1 { 1 + (self.world.game_time as usize / 2) % (frames.len() - 1) } else { 0 };
-            for quad in frames[frame.min(frames.len() - 1)].chunks_exact(4) {
-                let n = glam::Vec3::new(quad[0][5], quad[0][6], quad[0][7]);
+            let posed = frames.len() == POSED_FRAMES;
+            let tick = self.world.game_time as usize / 2;
+            let frame = match pose.swung {
+                Some(t) if posed => SWING_FRAME + (t as usize / 2).min(SWING_FRAMES - 1),
+                _ if pose.moving && posed => 1 + tick % STRIDE_FRAMES,
+                _ if pose.moving && frames.len() > 1 => 1 + tick % (frames.len() - 1),
+                _ => 0,
+            };
+            let quads = &frames[frame.min(frames.len() - 1)];
+            let head = model.head.get(layer).filter(|h| pose.head != 0.0 && h.len() == quads.len());
+            for (q, quad) in quads.chunks_exact(4).enumerate() {
+                let turned = head.filter(|h| h[q * 4]).map_or(glam::Mat4::IDENTITY, |_| look);
+                let at = |v: &[f32; 9]| turned.transform_point3(glam::Vec3::new(v[0], v[1], v[2]));
+                let n = turned.transform_vector3(glam::Vec3::new(quad[0][5], quad[0][6], quad[0][7]));
                 // The other face of a quad already drawn, or about to be: in the same place, and lit from the wrong side.
-                if one_face && n.dot(glam::Vec3::new(quad[0][0], quad[0][1], quad[0][2]) - eye) > 0.0 {
+                if one_face && n.dot(at(&quad[0]) - eye) > 0.0 {
                     continue;
                 }
                 let n = turn.transform_vector3(n).normalize_or_zero();
                 let n = [n.x, n.y, n.z].map(|c| (c.clamp(-1.0, 1.0) * 127.0) as i8);
                 out.extend(quad.iter().map(|v| horizon_client::mesher::Vertex {
-                    pos: turn.transform_point3(glam::Vec3::new(v[0], v[1], v[2])).to_array(),
+                    pos: turn.transform_point3(at(v)).to_array(),
                     uv: [r.u0 + (r.u1 - r.u0) * v[3], r.v0 + (r.v1 - r.v0) * v[4]],
                     layer: 0,
-                    color: tint,
+                    color: shade(v[8].to_bits(), tint),
                     light: packed,
                     normal: [n[0], n[1], n[2], -127],
                     glint_uv: [0.0, 0.0],
@@ -3060,6 +3198,11 @@ impl super::Game<'_> {
         let (name, meta) = runtime_item(&held.item).filter(|(n, _)| !n.starts_with("minecraft:"))?;
         // The ground round the click, as Horizon has it: a bed's head, a banner or a door wants solid ground under its
         // other half too (the runtime knows only the mods' blocks and its own terrain).
+        // (Told again for a click: what the runtime has there may have changed since.)
+        GROUND
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|p, _| (p[0] - pos[0]).abs() > 2 || (p[2] - pos[2]).abs() > 2 || (p[1] - pos[1]).abs() > 4);
         self.java1710_ground(runtime, link, pos);
         let (yaw, pitch) = self.player.as_ref().map_or((0.0, 0.0), |p| (p.yaw, p.pitch));
         let frac = |v: f64, base: i32| (v - f64::from(base)).clamp(0.0, 1.0);
@@ -3430,11 +3573,12 @@ impl super::Game<'_> {
         let Ok(input) = serde_json::from_slice::<serde_json::Value>(data) else {
             return;
         };
-        if input.get("kind").and_then(serde_json::Value::as_str) != Some("bind")
-            || input.get("down").and_then(serde_json::Value::as_bool) != Some(true)
-        {
+        if input.get("kind").and_then(serde_json::Value::as_str) != Some("bind") {
             return;
         }
+        let Some(down) = input.get("down").and_then(serde_json::Value::as_bool) else {
+            return;
+        };
         let descs: Vec<String> = {
             let bindings = BINDINGS.lock().unwrap_or_else(|e| e.into_inner());
             input
@@ -3447,6 +3591,19 @@ impl super::Game<'_> {
                 .collect()
         };
         if descs.is_empty() {
+            return;
+        }
+        if !down {
+            // Let go wherever the player is by now: a key left held goes on acting.
+            if let Some(mut guard) = lock_interactive()
+                && let Some(runtime) = guard.as_mut()
+            {
+                for desc in descs {
+                    if let Err(e) = runtime.call_with("releaseBinding", &[horizon_jvm_remote::wire::Value::Str(desc)]) {
+                        log::warn!("1.7.10 mods: a key let go: {e}");
+                    }
+                }
+            }
             return;
         }
         // The host has no player of its own: the press is the guest's, in their level (as their turn is, `tick_java1710`).
@@ -3678,6 +3835,13 @@ impl super::Game<'_> {
             let [id, amount, x, y, z] = f[..] else {
                 continue;
             };
+            // Another player's ghost there: theirs to take, on the next turn of the whole game.
+            if let Some(uuid) = id.strip_prefix('p') {
+                if let (Ok(uuid), Ok(amount)) = (u128::from_str_radix(uuid, 16), amount.parse::<f32>()) {
+                    PLAYER_HURTS.lock().unwrap_or_else(|e| e.into_inner()).push((uuid, amount));
+                }
+                continue;
+            }
             let (Ok(id), Ok(amount), Ok(x), Ok(y), Ok(z)) = (id.parse::<u32>(), amount.parse::<f32>(), x.parse::<f64>(), y.parse::<f64>(), z.parse::<f64>()) else {
                 continue;
             };

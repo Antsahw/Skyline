@@ -211,7 +211,7 @@ public final class Hooks1710 {
         texture = Content1710.field(location, "field_110626_a") + ":" + Content1710.field(location, "field_110625_b");
     }
 
-    private static java.lang.reflect.Field raw, count, mode, drawing;
+    private static java.lang.reflect.Field raw, count, mode, drawing, hasColour;
     private static java.lang.reflect.Method reset;
 
     private static java.lang.reflect.Field field(Class<?> c, String name) throws Exception {
@@ -234,6 +234,7 @@ public final class Hooks1710 {
                 count = field(c, "field_78406_i");
                 mode = field(c, "field_78409_u");
                 drawing = field(c, "field_78415_z");
+                hasColour = field(c, "field_78399_n");
                 reset = c.getDeclaredMethod("func_78379_d");
                 reset.setAccessible(true);
             }
@@ -244,9 +245,14 @@ public final class Hooks1710 {
             boolean popup = Popups1710.reading();
             int per = how == 4 ? 3 : how == 7 ? 4 : 0;
             StringBuilder out = popup ? null : current();
+            // Its own vertex colours where it has them, else what GL's colour is set to.
+            boolean coloured = hasColour.getBoolean(t);
+            long set = coloured || popup ? World1710.WHITE : colour();
             for (int v = 0; per > 0 && v + per <= n; v += per) {
                 double[][] p = new double[4][];
                 double[][] uv = new double[4][];
+                // The Tessellator's colour bytes are r, g, b, a in memory: ABGR as an int; drawn opaque here.
+                long colour = coloured ? (buffer[v * 8 + 5] | 0xFF000000) & 0xFFFFFFFFL : set;
                 for (int k = 0; k < 4; k++) {
                     int i = (v + Math.min(k, per - 1)) * 8;
                     double x = Float.intBitsToFloat(buffer[i]), y = Float.intBitsToFloat(buffer[i + 1]), z = Float.intBitsToFloat(buffer[i + 2]);
@@ -254,7 +260,7 @@ public final class Hooks1710 {
                     uv[k] = new double[] {Float.intBitsToFloat(buffer[i + 3]), Float.intBitsToFloat(buffer[i + 4])};
                 }
                 if (popup) Popups1710.quad(texture, p, uv);
-                else World1710.quad(p, uv, out);
+                else World1710.quad(p, uv, colour, out);
             }
             drawing.setBoolean(t, false);
             reset.invoke(t);
@@ -263,6 +269,19 @@ public final class Hooks1710 {
             return false;
         }
         return true;
+    }
+
+    /** GL's current colour as ABGR, opaque. */
+    static long colour() {
+        try {
+            MATRIX.clear();
+            getMatrix().invoke(null, 0x0B00, MATRIX);
+            long abgr = 0xFF000000L;
+            for (int c = 0; c < 3; c++) abgr |= (long) Math.round(Math.max(0f, Math.min(1f, MATRIX.get(c))) * 255) << (8 * c);
+            return abgr;
+        } catch (Exception e) {
+            return World1710.WHITE;
+        }
     }
 
     /** The current model-view matrix, row-major. */

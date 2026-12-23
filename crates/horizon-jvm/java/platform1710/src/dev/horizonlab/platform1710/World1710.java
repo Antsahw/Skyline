@@ -1995,6 +1995,8 @@ final class World1710 {
                     out.append(',');
                     fixed(out, v == null ? 0.0 : ((Number) v).doubleValue(), 100);
                 }
+                // Whether it is swinging its arm (`isSwingInProgress`).
+                out.append(',').append(Boolean.TRUE.equals(Content1710.field(e, "field_82175_bq")) ? 1 : 0);
             } else {
                 // A thing's own box, from where it is (a banner on a wall hangs below it, flat to the wall), and whether the
                 // crosshair meets it (`canBeCollidedWith`: a banner, not an arrow).
@@ -2451,18 +2453,33 @@ final class World1710 {
         java.util.Map<String, Object> was = new java.util.HashMap<>();
         for (String f : turns) was.put(f, Content1710.field(target, f));
         for (String f : limbs) was.put(f, Content1710.field(target, f));
+        if (living) for (String f : new String[] {"field_70733_aJ", "field_70732_aI"}) was.put(f, Content1710.field(target, f));
+        // Not hurt or dying while drawn: their renderer draws a red pass over the model then, which is not its look.
+        for (String f : new String[] {"field_70737_aN", "field_70725_aQ"}) {
+            if (living) {
+                was.put(f, Content1710.field(target, f));
+                setField(target, f, 0);
+            }
+        }
         List<java.util.LinkedHashMap<String, StringBuilder>> frames = new ArrayList<>();
         boolean any = false;
         // Drawn as the client sees it (LOTR's quest offer mark over an NPC is the client's state).
         Object targetId = Content1710.field(target, "field_145783_c");
         List<Object[]> lent = targetId instanceof Number num ? lendClientState(target, num.intValue()) : List.of();
         try {
-            for (int frame = 0; frame < (living ? 9 : 1); frame++) {
+            // Living: at rest (0), a stride (1-8), at rest with the head turned a quarter (9, which tells Horizon what
+            // turns with the head) and an arm swing (10-12).
+            // Drawn once first and dropped (-1): some renderers draw a part only the first time.
+            for (int frame = living ? -1 : 0; frame < (living ? 13 : 1); frame++) {
                 // Facing south: the renderers turn by 180 - yaw.
                 for (String f : turns) if (Content1710.field(target, f) instanceof Float) setField(target, f, 180f);
                 if (living) {
-                    float amount = frame == 0 ? 0f : 0.8f;
-                    float swing = frame == 0 ? 0f : (float) ((frame - 1) / 8.0 * 2 * Math.PI / 0.6662);
+                    boolean stride = frame >= 1 && frame <= 8;
+                    float amount = stride ? 0.8f : 0f;
+                    float swing = stride ? (float) ((frame - 1) / 8.0 * 2 * Math.PI / 0.6662) : 0f;
+                    if (frame == 9) for (String f : new String[] {"field_70759_as", "field_70758_at"}) setField(target, f, 270f);
+                    float arm = frame >= 10 ? (frame - 9) / 4f : 0f;
+                    for (String f : new String[] {"field_70733_aJ", "field_70732_aI"}) setField(target, f, arm);
                     setField(target, "field_70754_ba", swing);
                     setField(target, "field_70722_aY", amount);
                     setField(target, "field_70721_aZ", amount);
@@ -2474,6 +2491,8 @@ final class World1710 {
                 Hooks1710.layers = one;
                 Hooks1710.texture = texture;
                 Hooks1710.capturing = true;
+                // Not what was drawn last: white, until the renderer says otherwise.
+                org.lwjgl.opengl.GL11.glColor4f(1f, 1f, 1f, 1f);
                 try {
                     draw.invoke(renderer, target, 0.0, 0.0, 0.0, 180f, 0f);
                 } catch (Throwable t) {
@@ -2495,9 +2514,11 @@ final class World1710 {
                         // as it is
                     }
                 }
+                // An enchantment's glint is a shine added over the model, not a layer of it.
+                one.keySet().removeIf(t -> t.endsWith("enchanted_item_glint.png"));
                 one.values().removeIf(b -> b.length() == 0);
                 if (!one.isEmpty()) any = true;
-                frames.add(one);
+                if (frame >= 0) frames.add(one);
             }
         } finally {
             for (java.util.Map.Entry<String, Object> e : was.entrySet()) if (e.getValue() != null) setField(target, e.getKey(), e.getValue());
@@ -2623,6 +2644,8 @@ final class World1710 {
         m = mul(m, rotation('x', f(part, "field_78795_f")));
         List<?> cubes = (List<?>) Content1710.field(part, "field_78804_l");
         if (cubes != null) {
+            // What the renderer set GL's colour to (a dye, a hair colour); read only while it draws (`raw`).
+            long colour = raw ? Hooks1710.colour() : WHITE;
             for (Object box : cubes) {
                 Object[] quads = (Object[]) Content1710.field(box, "field_78254_i");
                 if (quads == null) continue;
@@ -2640,7 +2663,7 @@ final class World1710 {
                         p[i] = raw ? new double[] {mx, my, mz} : new double[] {-mx, 1.5078125 - my, mz};
                         uv[i] = new double[] {f(vertices[i], "field_78241_b"), f(vertices[i], "field_78242_c")};
                     }
-                    quad(p, uv, out);
+                    quad(p, uv, colour, out);
                 }
             }
         }
@@ -2648,8 +2671,12 @@ final class World1710 {
         if (kids != null) for (Object kid : kids) modelPart(kid, m, out, u, raw);
     }
 
-    /** One quad, both faces (a model's culling is not known here), as `x,y,z,u,v,nx,ny,nz;` x4 each. */
-    static void quad(double[][] p, double[][] uv, StringBuilder out) {
+    /** A vertex colour that changes nothing, as ABGR. */
+    static final long WHITE = 0xFFFFFFFFL;
+
+    /** One quad, both faces (a model's culling is not known here), as `x,y,z,u,v,nx,ny,nz[,abgr];` x4 each, the colour
+     *  only when it is not white. */
+    static void quad(double[][] p, double[][] uv, long colour, StringBuilder out) {
                     double ax = p[1][0] - p[0][0], ay = p[1][1] - p[0][1], az = p[1][2] - p[0][2];
         double bx = p[2][0] - p[0][0], by = p[2][1] - p[0][1], bz = p[2][2] - p[0][2];
         double nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
@@ -2663,8 +2690,10 @@ final class World1710 {
                 double[] all = {p[i][0], p[i][1], p[i][2], uv[i][0], uv[i][1], nx * sg, ny * sg, nz * sg};
                 for (int n = 0; n < 8; n++) {
                     fixed(out, all[n], n < 3 ? 10000 : n < 5 ? 100000 : 1000);
-                    out.append(n < 7 ? ',' : ';');
+                    if (n < 7) out.append(',');
                 }
+                if (colour != WHITE) out.append(',').append(colour);
+                out.append(';');
             }
         }
     }
@@ -3139,6 +3168,25 @@ final class World1710 {
         }
     }
 
+    /** When each player ghost was last hit: a blow counts once in half a second, as it does a player. */
+    private static final Map<String, Long> GHOST_HIT_AT = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Another player's ghost is attacked by an entity of their world: told to Horizon (`p` and its UUID), for that
+     *  player to take the blow by Horizon's own rules (armour, creative). */
+    static void playerGhostAttacked(Object ghost, Object attacker, float amount) {
+        if (attacker == null) return;
+        long now = System.currentTimeMillis();
+        for (Map.Entry<String, Object> e : PLAYER_GHOSTS.entrySet()) {
+            if (e.getValue() != ghost) continue;
+            Long was = GHOST_HIT_AT.get(e.getKey());
+            if (was != null && now - was < 500) return;
+            GHOST_HIT_AT.put(e.getKey(), now);
+            synchronized (GHOST_HURTS) {
+                GHOST_HURTS.add("p" + e.getKey() + "," + amount + ",0,0,0");
+            }
+        }
+    }
+
     /** A ghost is attacked by an entity of their world: told to Horizon's mob, and not taken by the ghost. */
     static boolean ghostAttacked(Object ghost, Object attacker, float amount) {
         if (!GHOST_SET.contains(ghost) || attacker == null) return false;
@@ -3522,6 +3570,7 @@ final class World1710 {
     private static double laterDamage;
     private static String laterRest = "0|0|0|0|-1";
     private static boolean laterMoved;
+    private static String laterEffects = "";
 
     /**
      * `player`, not waited for: the move is made on the server thread when it next serves (at once between its ticks),
@@ -3537,12 +3586,14 @@ final class World1710 {
                 laterMoved |= f[5].equals("1");
                 String by = f[6].equals("-1") && laterRest.split("\\|").length > 4 ? laterRest.split("\\|")[4] : f[6];
                 laterRest = f[1] + "|" + f[2] + "|" + f[3] + "|" + f[4] + "|" + by;
+                if (f.length > 7) laterEffects += f[7] + ",";
             }
             return null;
         });
         synchronized (World1710.class) {
             String[] r = laterRest.split("\\|");
-            String out = String.format(java.util.Locale.ROOT, "%.1f|%s|%s|%s|%s|%d|%s", laterDamage, r[0], r[1], r[2], r[3], laterMoved ? 1 : 0, r[4]);
+            String out = String.format(java.util.Locale.ROOT, "%.1f|%s|%s|%s|%s|%d|%s|%s", laterDamage, r[0], r[1], r[2], r[3], laterMoved ? 1 : 0, r[4], laterEffects);
+            laterEffects = "";
             laterDamage = 0;
             laterMoved = false;
             laterRest = r[0] + "|" + r[1] + "|" + r[2] + "|" + r[3] + "|-1";
@@ -3597,8 +3648,25 @@ final class World1710 {
         shareWithViewer();
         int by = lastAttacker;
         lastAttacker = -1;
-        return String.format(java.util.Locale.ROOT, "%.1f|%d|%.3f|%.3f|%.3f|%d|%d", damage, now,
-                f(player, "field_70165_t"), f(player, "field_70163_u"), f(player, "field_70161_v"), moved ? 1 : 0, by);
+        return String.format(java.util.Locale.ROOT, "%.1f|%d|%.3f|%.3f|%.3f|%d|%d|%s", damage, now,
+                f(player, "field_70165_t"), f(player, "field_70163_u"), f(player, "field_70161_v"), moved ? 1 : 0, by, takeEffects(living));
+    }
+
+    /** The potion effects their code gave the player (a drink, a poisoned blade), as `id:ticks:amplifier,...`, taken off
+     *  here: Horizon's player has them, and its own rules run them. */
+    private static String takeEffects(Class<?> living) throws Exception {
+        java.util.Collection<?> active = (java.util.Collection<?>) Content1710.named(living, "func_70651_bq").invoke(player);
+        if (active.isEmpty()) return "";
+        StringBuilder out = new StringBuilder();
+        for (Object effect : active) {
+            Class<?> c = effect.getClass();
+            if (out.length() > 0) out.append(',');
+            out.append(Content1710.named(c, "func_76456_a").invoke(effect)).append(':')
+                    .append(Content1710.named(c, "func_76459_b").invoke(effect)).append(':')
+                    .append(Content1710.named(c, "func_76458_c").invoke(effect));
+        }
+        Content1710.named(living, "func_70674_bp").invoke(player);
+        return out.toString();
     }
 
     // ---- Horizon's other players: ghosts in the mods' world, so their code sees them. ----

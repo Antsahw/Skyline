@@ -308,6 +308,7 @@ final class Gui1710 {
                     return;
                 }
                 if (World1710.isPlayerGhost(event.entityLiving)) {
+                    World1710.playerGhostAttacked(event.entityLiving, attacker, event.ammount);
                     event.setCanceled(true);
                     return;
                 }
@@ -1172,7 +1173,7 @@ final class Gui1710 {
     }
 
     /**
-     * The mods' key binding `desc` pressed once, whatever key it is on (the player binds it in Horizon's Controls): it is
+     * The mods' key binding `desc` pressed, whatever key it is on (the player binds it in Horizon's Controls): it is
      * pressed and clicked, and the mods hear a key (FML's `KeyInputEvent`), as 1.7.10's keyboard loop does. The frame of a
      * screen it opened (a mod's menu), or "".
      */
@@ -1194,7 +1195,7 @@ final class Gui1710 {
                 Content1710.setField(found, "field_151474_i", (times instanceof Number n ? n.intValue() : 0) + 1);
                 Object handler = World1710.type("cpw.mods.fml.common.FMLCommonHandler").getMethod("instance").invoke(null);
                 handler.getClass().getMethod("fireKeyInput").invoke(handler);
-                Content1710.setField(found, "field_74513_e", Boolean.FALSE);
+                // Held until `releaseBinding`: mods read a held key from it each tick.
             } catch (Throwable t) {
                 System.err.println("[horizon] key binding " + desc + ": " + t);
             }
@@ -1202,6 +1203,27 @@ final class Gui1710 {
         String frame = capture();
         String now = screen();
         return before.isEmpty() && !now.isEmpty() ? frame : "";
+    }
+
+    /** The key bound to `desc` was let go: the binding is up again, and the mods hear it. */
+    static String releaseBinding(String desc) throws Exception {
+        register();
+        task(() -> {
+            try {
+                Class<?> binding = World1710.type("net.minecraft.client.settings.KeyBinding");
+                java.lang.reflect.Field all = binding.getDeclaredField("field_74516_a");
+                all.setAccessible(true);
+                for (Object b : (java.util.List<?>) all.get(null)) {
+                    if (!desc.equals(String.valueOf(Content1710.named(binding, "func_151464_g").invoke(b)))) continue;
+                    Content1710.setField(b, "field_74513_e", Boolean.FALSE);
+                }
+                Object handler = World1710.type("cpw.mods.fml.common.FMLCommonHandler").getMethod("instance").invoke(null);
+                handler.getClass().getMethod("fireKeyInput").invoke(handler);
+            } catch (Throwable t) {
+                System.err.println("[horizon] key binding " + desc + " released: " + t);
+            }
+        });
+        return "";
     }
 
     /** A key typed on the open screen (`keyTyped(char, LWJGL key code)`); the frame after it. */

@@ -3,6 +3,25 @@
 State on 2026-12-20. Target: LOTR (v36.15) first, then Electrical Age and CoFH-based mods.
 "Untested" means written but not yet run in the real game.
 
+## Plan to near 100% (2026-12-23)
+
+Written and compiling; none of it tried in the game yet.
+1. Tint colours in captured mob models (dyed armour, clothes). White mobs checked on the runtime; a dyed one not.
+2. Held keys for the mods' key bindings.
+3. Mobs: head turning apart from the body, attack swing (frames checked on the runtime).
+4. Potion effects the mods give the player (vanilla 1.7.10 effects).
+5. Banners (ground told again on a click, taller, vanilla walls included) and mobs' blows on other players.
+6. No red flash on hit 1.7.10 mobs.
+
+Electrical Age: the first four machine screens open and draw on the runtime (converters, heat furnaces). CoFHCore is a
+library with no screens.
+
+Not done:
+- Mods' particles; their special arrows fired by the player; their own potions and enchantments.
+- Nether and End (needs a decision), other players' HUD and screens.
+- Chunk speed and memory.
+- `tests/forge1710.rs` fails at LOTR's portal to Middle-earth in the headless test (before these changes too).
+
 ## Done (some untested)
 - Blocks, items, models, tints, eggs, tile data, containers (as drawn screens, `Recorder1710`).
 - Mobs: template body measured in a world, health, hits, riding, name tags, leads, ghosts, smooth movement.
