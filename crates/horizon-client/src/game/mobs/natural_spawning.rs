@@ -2168,6 +2168,10 @@ impl<'a> Game<'a> {
         if !self.world.chunks.contains_key(&(cx, cz)) || self.dim.vanilla() == Dim::End {
             return;
         }
+        // (A 1.7.10 mod's dimension has its own animals: none of this game's packs on its new land.)
+        if self.spawns_its_own() {
+            return;
+        }
         let Some(terrain) = self.end.locator() else {
             return;
         };

@@ -4301,6 +4301,9 @@ impl Game<'_> {
             TrackingTarget::Entity(id),
             body,
         );
+        if std::env::var_os("HORIZON_SOUND_LOG").is_some() {
+            eprintln!("Horizon hit: sparks asked for {id} magic={magic} sent on={}", self.audio.capture.is_some());
+        }
         if self.audio.capture.is_some() {
             self.lan_critical_hits.push((attacker, id, magic));
         }

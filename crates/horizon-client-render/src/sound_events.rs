@@ -271,6 +271,14 @@ impl SoundRegistry {
             };
             registry.add_file(namespace, &text, &exists);
         }
+        if crate::sound_engine::sound_log() {
+            for ns in &namespaces {
+                let listed = registry.events.iter().filter(|(name, _)| name.split(':').next() == Some(ns.as_str()));
+                let (all, filled) = listed.fold((0, 0), |(a, f), (_, e)| (a + 1, f + usize::from(!e.sounds.is_empty())));
+                let json = root.read(&format!("assets/{ns}/sounds.json")).map(|t| t.len()).ok();
+                eprintln!("Horizon sound: {ns}: {} sound files, sounds.json {json:?} bytes, {all} events, {filled} with files", files[ns.as_str()].len());
+            }
+        }
         for entry in registry.events.values_mut() {
             entry.sounds.shrink_to_fit();
         }

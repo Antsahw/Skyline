@@ -1571,6 +1571,10 @@ impl SoundEngine {
     /// `play(SoundInstance)`.
     pub fn play(&mut self, id: InstanceId, backend: &mut impl Backend) -> PlayResult {
         let named = sound_log().then(|| self.instances.get(&id).map(|i| (i.identifier.clone(), i.source)));
+        if let Some(Some((name, _))) = &named {
+            let files = self.registry.get(name).map(|e| e.sounds.len());
+            eprintln!("Horizon sound: {name} listed with {files:?} file(s)");
+        }
         let result = self.play_inner(id, backend);
         if let Some(Some((name, source))) = named {
             let gain = self.calculate_volume(1.0, source);

@@ -400,6 +400,9 @@ impl Game<'_> {
     /// `handleAnimate`: a player wakes up, or an entity gets the critical
     /// hit (`CRIT`) or magic critical hit (`ENCHANTED_HIT`) emitter.
     pub(super) fn remote_animate_body(&mut self, id: i32, action: u8) {
+        if std::env::var_os("HORIZON_SOUND_LOG").is_some() {
+            eprintln!("Horizon hit: the window got an animation for {id}");
+        }
         use horizon_client::particles::{ParticleOptions, ParticleType};
         let Some((target, body)) = self.remote_tracking_body(id) else {
             return;

@@ -294,6 +294,9 @@ impl Game<'_> {
         let target_kind = format!("minecraft:{}", target_kind.trim_start_matches("minecraft:"));
         let ((amount, scale, crit, magic), admitted) =
             self.melee_damage_with_admission(&target_kind, true, Some(self.mobs[index].id));
+        if std::env::var_os("HORIZON_SOUND_LOG").is_some() {
+            eprintln!("Horizon hit: {target_kind} admitted={admitted} crit={crit} magic={magic} scale={scale:.2} holding={:?}", self.held());
+        }
         // Player.onAttack: the hit starts the attack strength again, hurt or not.
         self.attack_ticks = 0;
         if !admitted {
