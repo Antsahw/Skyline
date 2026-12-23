@@ -663,6 +663,8 @@ impl Game<'_> {
                 self.selected as i32,
                 self.attack_ticks as i32,
             );
+            // (The sparks are this game's: their `Player.attack` runs on copies no one sees.)
+            let effects = self.hit_effects_of(target);
             let result = self.with_java_world(|| {
                 horizon_jvm::events::player_attack(
                     &uuid, dim, &nbts, &ids, ticks, yaw, pitch, selected,
@@ -678,6 +680,10 @@ impl Game<'_> {
                 }
             };
             self.attack_ticks = 0;
+            let struck = hits.iter().any(|hit| hit.id == id && hit.damage > 0.0);
+            if let Some(i) = self.mobs.iter().position(|m| m.id == id && m.alive()).filter(|_| struck) {
+                self.show_hit_effects(i, effects);
+            }
             for hit in hits {
                 if let Some(i) = self.mobs.iter().position(|m| m.id == hit.id && m.alive()) {
                     self.routed_hit(

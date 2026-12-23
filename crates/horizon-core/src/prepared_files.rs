@@ -59,7 +59,9 @@ const BLOCKS: usize = 16;
 /// Whether `name` (from the root) is a file this holds: under its folders,
 /// and not a sound (hundreds of MB, read one at a time while playing).
 fn holds_file(name: &str) -> bool {
-    holds_folder(name) && !name.ends_with(".ogg")
+    // (A namespace's `sounds.json` comes with the sounds, which may be imported after this was written: read it from
+    // the folder too, or a game with a data file from before them finds none and stays silent.)
+    holds_folder(name) && !name.ends_with(".ogg") && !name.ends_with("/sounds.json")
 }
 
 /// Whether `dir` (from the root) is one of the folders this holds, or under one.

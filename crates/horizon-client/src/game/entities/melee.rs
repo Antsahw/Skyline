@@ -258,6 +258,29 @@ impl Game<'_> {
 impl Game<'_> {}
 
 impl Game<'_> {
+    /// Whether a blow on mob `index` struck now is a critical one, and an enchanted one: asked before a mods' own code
+    /// deals it (their mobs, a patched `Player.attack`), for this game to show after.
+    pub(in crate::game) fn hit_effects_of(&mut self, index: usize) -> (bool, bool) {
+        let mob = self.mobs[index].id;
+        let kind = format!("minecraft:{}", self.mobs[index].kind.id.trim_start_matches("minecraft:"));
+        let ((_, _, crit, magic), admitted) = self.melee_damage_with_admission(&kind, true, Some(mob));
+        (crit && admitted, magic && admitted)
+    }
+
+    /// The sparks (and a critical hit's sound) of a blow on mob `index` that a mods' code dealt.
+    pub(in crate::game) fn show_hit_effects(&mut self, index: usize, (crit, magic): (bool, bool)) {
+        let m = &self.mobs[index];
+        let (id, feet) = (m.id as i32, [m.position.x, m.position.y, m.position.z]);
+        let (width, height) = (f64::from(m.kind.width), f64::from(m.kind.height));
+        if crit {
+            self.audio.play("minecraft:entity.player.attack.crit", Some(feet), 1.0, 1.0);
+            self.critical_hit(self.lan_acting, id, feet, width, height, false);
+        }
+        if magic {
+            self.critical_hit(self.lan_acting, id, feet, width, height, true);
+        }
+    }
+
     /// `Player.attack` on a mob: the damage, knockback, sweep, particles and
     /// sounds.
     pub(super) fn attack_mob(&mut self, index: usize) {
@@ -267,24 +290,11 @@ impl Game<'_> {
             // One of their mobs takes the runtime's hit; the critical and enchanted hits' sparks are this game's to
             // show, decided before it as for any mob (the runtime's player is never falling: no extra damage).
             let mob = self.mobs[index].id;
-            let effects = (self.java1710_proxied(mob) && self.mobs[index].hurt_time == 0).then(|| {
-                let kind = format!("minecraft:{}", self.mobs[index].kind.id.trim_start_matches("minecraft:"));
-                let ((_, _, crit, magic), admitted) = self.melee_damage_with_admission(&kind, true, Some(mob));
-                (crit && admitted, magic && admitted)
-            });
+            let effects = (self.java1710_proxied(mob) && self.mobs[index].hurt_time == 0).then(|| self.hit_effects_of(index));
             if self.java1710_hit(mob) {
                 self.attack_ticks = 0;
-                if let Some((crit, magic)) = effects {
-                    let m = &self.mobs[index];
-                    let feet = [m.position.x, m.position.y, m.position.z];
-                    let (width, height) = (m.kind.width, m.kind.height);
-                    if crit {
-                        self.audio.play("minecraft:entity.player.attack.crit", Some(feet), 1.0, 1.0);
-                        self.critical_hit(self.lan_acting, mob as i32, feet, width.into(), height.into(), false);
-                    }
-                    if magic {
-                        self.critical_hit(self.lan_acting, mob as i32, feet, width.into(), height.into(), true);
-                    }
+                if let (Some(effects), Some(i)) = (effects, self.mobs.iter().position(|m| m.id == mob)) {
+                    self.show_hit_effects(i, effects);
                 }
                 return;
             }
