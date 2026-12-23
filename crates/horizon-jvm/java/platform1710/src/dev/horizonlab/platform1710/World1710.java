@@ -2176,6 +2176,8 @@ final class World1710 {
                 }
                 // Whether it is swinging its arm (`isSwingInProgress`).
                 out.append(',').append(Boolean.TRUE.equals(Content1710.field(e, "field_82175_bq")) ? 1 : 0);
+                // Its own id, the same after its world is loaded again (`getUniqueID`).
+                out.append(',').append(Content1710.named(entity, "func_110124_au").invoke(e));
             } else {
                 // A thing's own box, from where it is (a banner on a wall hangs below it, flat to the wall), and whether the
                 // crosshair meets it (`canBeCollidedWith`: a banner, not an arrow).

@@ -217,6 +217,34 @@ static PLAYER_HURTS: Mutex<Vec<(u128, f32)>> = Mutex::new(Vec::new());
 /// The look each stand-in's model was read for (`lookOf`: the mob's own skin, what it wears and holds).
 static LOOKS: std::sync::LazyLock<Mutex<HashMap<u32, String>>> = std::sync::LazyLock::new(Default::default);
 
+/// The mods' world's vanilla creatures this Horizon world has made its own (their lasting ids), kept beside its save.
+static TAKEN: Mutex<Option<(PathBuf, std::collections::HashSet<String>)>> = Mutex::new(None);
+const TAKEN_FILE: &str = "java1710-taken.txt";
+
+/// Whether the creature `own` of the world at `root` was taken before.
+fn taken(root: &Path, own: &str) -> bool {
+    let mut all = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+    if all.as_ref().is_none_or(|(of, _)| of != root) {
+        let text = std::fs::read_to_string(root.join(TAKEN_FILE)).unwrap_or_default();
+        *all = Some((root.to_path_buf(), text.lines().map(str::to_string).collect()));
+    }
+    all.as_ref().is_some_and(|(_, ids)| ids.contains(own))
+}
+
+/// Notes `own` taken (after [`taken`], which reads the file).
+fn take(root: &Path, own: &str) {
+    use std::io::Write;
+    let mut all = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((of, ids)) = all.as_mut()
+        && of == root
+        && !own.is_empty()
+        && ids.insert(own.to_string())
+        && let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(root.join(TAKEN_FILE))
+    {
+        let _ = writeln!(file, "{own}");
+    }
+}
+
 static PROXIES: std::sync::LazyLock<Mutex<HashMap<i32, u32>>> = std::sync::LazyLock::new(Default::default);
 /// How large each is there (by Horizon's mob), and a thing's own box from its position with whether the crosshair meets it:
 /// the player's game has its own copy of the stand-in, which knows only the stand-in's kind (`own_size`).
@@ -1695,7 +1723,11 @@ impl super::Game<'_> {
                 // Once: the runtime's copy may take a moment to go, and must not make another each time it is seen.
                 let mut done = NATIVE.lock().unwrap_or_else(|e| e.into_inner());
                 natives.push(id);
-                if !done.contains(&id) && self.spawn_mob_raw(kind, [v[0], v[1], v[2]], false).is_some() {
+                // Their world may not have saved its letting go (the game closed first): one taken before is let go
+                // again, not made again.
+                let own = f.get(13).copied().unwrap_or("");
+                if !done.contains(&id) && (taken(&self.world_root, own) || self.spawn_mob_raw(kind, [v[0], v[1], v[2]], false).is_some()) {
+                    take(&self.world_root, own);
                     done.insert(id);
                     let _ = runtime.call_with("async", &[horizon_jvm_remote::wire::Value::Str("despawn".into()), I32(id)]);
                 }
