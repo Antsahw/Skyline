@@ -938,8 +938,9 @@ final class Gui1710 {
             Class<?> entityPlayer = World1710.type("net.minecraft.entity.player.EntityPlayer");
             Object saved = World1710.takePlayer(viewer);
             try {
+                float[] on = World1710.aim(level, block, owner, x, y, z, side);
                 Content1710.named(block.getClass(), "func_149727_a", w, int.class, int.class, int.class, entityPlayer, int.class, float.class, float.class, float.class)
-                        .invoke(block, level, x, y, z, viewer, side, 0.5f, 0.5f, 0.5f);
+                        .invoke(block, level, x, y, z, viewer, (int) on[0], on[1], on[2], on[3]);
             } finally {
                 World1710.takePlayer(saved);
             }

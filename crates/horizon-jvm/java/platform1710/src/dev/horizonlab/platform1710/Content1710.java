@@ -553,6 +553,8 @@ final class Content1710 {
                     // A look its item's own list doesn't give (a ladder on each wall, a log lying): not one of the creative tab's.
                     if (!listedMetas.isEmpty() && look.getValue().stream().noneMatch(listedMetas::contains)) out.append(",\"listed\":false");
                 }
+                // A player's break of it is its own code's (Electrical Age takes one part off a cell, and drops it).
+                if (World1710.breaksItself(b, meta)) out.append(",\"ownBreak\":true");
                 // What breaking it drops: Block.func_149650_a (the item), func_149692_a (its damage), func_149745_a (the count).
                 try {
                     Object dropped = named(block, "func_149650_a", int.class, java.util.Random.class, int.class).invoke(b, meta, new java.util.Random(1), 0);

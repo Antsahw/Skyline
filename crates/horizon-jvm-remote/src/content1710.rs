@@ -1268,10 +1268,12 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             // The loot table is written once the items are known (a drop is often an item of the mod's).
             // A block with no item that drops "itself" (a mug, a goblet): its drops are the runtime's, from its tile.
             let own_drop = meta["drop"][0].as_str() == Some(id) && block["tab"].is_null() && up_of.is_none();
-            if own_drop {
+            // So are those of a block that breaks itself (Electrical Age's parts).
+            let runtime_drops = own_drop || meta["ownBreak"].as_bool() == Some(true);
+            if runtime_drops && !built.tiled.iter().any(|t| t == id) {
                 built.tiled.push(id.to_string());
             }
-            pending_loot.push((ns.clone(), path.clone(), if own_drop { Some(Value::Null) } else { meta.get("drop").cloned() }));
+            pending_loot.push((ns.clone(), path.clone(), if runtime_drops { Some(Value::Null) } else { meta.get("drop").cloned() }));
             // Mineable by: Forge's harvest tool, else by what the block sounds like.
             let tool = block["tool"].as_str().map(str::to_string).or_else(|| {
                 match block["sound"].as_str() {

@@ -1332,7 +1332,81 @@ final class World1710 {
     }
 
     /** A right click on the block, by the fake player; whether the block used it. */
-    static String use(int x, int y, int z, int side) throws Exception {
+    /** A screen of a mod's was asked for (`player.openGui`) since this was last cleared. */
+    private static volatile boolean guiAsked, guiWatched;
+
+    /**
+     * Every mod's gui handler, watched for being asked: a screen with no container (Electrical Age's sources) leaves
+     * nothing on the server to tell that the click opened it.
+     */
+    private static void watchGuis() {
+        if (guiWatched) return;
+        try {
+            Class<?> registry = type("cpw.mods.fml.common.network.NetworkRegistry"), handler = type("cpw.mods.fml.common.network.IGuiHandler");
+            Object all = registry.getField("INSTANCE").get(null);
+            Field f = registry.getDeclaredField("serverGuiHandlers");
+            f.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            Map<Object, Object> handlers = (Map<Object, Object>) f.get(all);
+            for (Map.Entry<Object, Object> e : handlers.entrySet()) {
+                Object real = e.getValue();
+                e.setValue(java.lang.reflect.Proxy.newProxyInstance(handler.getClassLoader(), new Class<?>[] {handler}, (proxy, method, args) -> {
+                    if (method.getDeclaringClass() == Object.class)
+                        return method.getName().equals("equals") ? proxy == args[0] : method.getName().equals("hashCode") ? System.identityHashCode(proxy) : real.toString();
+                    if (method.getName().equals("getServerGuiElement")) guiAsked = true;
+                    try {
+                        return method.invoke(real, args);
+                    } catch (java.lang.reflect.InvocationTargetException x) {
+                        throw x.getCause();
+                    }
+                }));
+            }
+            guiWatched = true;
+        } catch (Throwable t) {
+            guiWatched = true;
+            System.err.println("[horizon] watching the mods' screens: " + causeOf(t));
+        }
+    }
+
+    /**
+     * The face a click on a mod's block lands on and where on it, as its own ray trace has it for the way `who` looks:
+     * {side, x, y, z within the block}. A block with a shape of its own (Electrical Age's parts, each on one face of its
+     * cell) is told apart by that, not by the face of the whole cube Horizon clicked. A look that passes it by takes the
+     * part it finds from the cell's middle; a block that traces as any other keeps `side`.
+     */
+    static float[] aim(Object level, Object block, Object who, int x, int y, int z, int side) {
+        float[] as = {side, 0.5f, 0.5f, 0.5f};
+        try {
+            Class<?> w = type("net.minecraft.world.World"), vec = type("net.minecraft.util.Vec3");
+            Method trace = Content1710.named(block.getClass(), "func_149731_a", w, int.class, int.class, int.class, vec, vec);
+            if (who == null || trace.getDeclaringClass().getName().startsWith("net.minecraft.")) return as;
+            Method of = Content1710.named(vec, "func_72443_a", double.class, double.class, double.class);
+            double px = ((Number) Content1710.field(who, "field_70165_t")).doubleValue();
+            double py = ((Number) Content1710.field(who, "field_70163_u")).doubleValue() + 1.62;
+            double pz = ((Number) Content1710.field(who, "field_70161_v")).doubleValue();
+            double yaw = Math.toRadians(((Number) Content1710.field(who, "field_70177_z")).doubleValue());
+            double pitch = Math.toRadians(((Number) Content1710.field(who, "field_70125_A")).doubleValue());
+            double dx = -Math.sin(yaw) * Math.cos(pitch), dy = -Math.sin(pitch), dz = Math.cos(yaw) * Math.cos(pitch);
+            Object hit = trace.invoke(block, level, x, y, z, of.invoke(null, px, py, pz), of.invoke(null, px + dx * 6, py + dy * 6, pz + dz * 6));
+            double cx = x + 0.5, cy = y + 0.5, cz = z + 0.5;
+            for (int[] way : new int[][] {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}}) {
+                if (hit != null) break;
+                hit = trace.invoke(block, level, x, y, z, of.invoke(null, cx, cy, cz), of.invoke(null, cx + way[0] * 0.6, cy + way[1] * 0.6, cz + way[2] * 0.6));
+            }
+            if (hit == null) return as;
+            Object at = Content1710.field(hit, "field_72307_f");
+            as[0] = ((Number) Content1710.field(hit, "field_72310_e")).intValue();
+            as[1] = (float) (((Number) Content1710.field(at, "field_72450_a")).doubleValue() - x);
+            as[2] = (float) (((Number) Content1710.field(at, "field_72448_b")).doubleValue() - y);
+            as[3] = (float) (((Number) Content1710.field(at, "field_72449_c")).doubleValue() - z);
+        } catch (Throwable t) {
+            System.err.println("[horizon] ray trace of " + block.getClass().getName() + ": " + causeOf(t));
+        }
+        return as;
+    }
+
+    /** The player's right click on a block of the mods': "gui" when it asked for one of their screens. */
+    static String use(int x, int y, int z, int side, int hand) throws Exception {
         init();
         return (String) onServer(() -> {
             Object block = getBlock.invoke(here(), x, y, z);
@@ -1343,11 +1417,19 @@ final class World1710 {
             if (ph.get(player) == null) throw new IllegalStateException("player setup: " + playerError + " handler null for " + player.getClass() + " " + System.identityHashCode(player));
             Method activated = Content1710.named(block.getClass(), "func_149727_a", w, int.class, int.class, int.class,
                     entityPlayer, int.class, float.class, float.class, float.class);
-            Object result = activated.invoke(block, here(), x, y, z, player, side, 0.5f, 0.5f, 0.5f);
+            // What is in the hand (a meter, a wrench): the hotbar slot Horizon's player holds.
+            if (hand >= 0 && hand < 9) {
+                Object inventory = Content1710.field(player, "field_71071_by");
+                Content1710.setField(inventory, "field_70461_c", hand);
+            }
+            watchGuis();
+            guiAsked = false;
+            float[] on = aim(here(), block, player, x, y, z, side);
+            Object result = activated.invoke(block, here(), x, y, z, player, (int) on[0], on[1], on[2], on[3]);
             if (System.getenv("HORIZON_1710_DEBUG_USE") != null) {
                 System.err.println("[horizon] use " + block.getClass().getName() + " -> " + result + ", open " + Content1710.field(player, "field_71070_bA") + ", window " + Content1710.field(player, "field_71139_cq") + ", player at " + Content1710.field(player, "field_70165_t") + "," + Content1710.field(player, "field_70163_u") + "," + Content1710.field(player, "field_70161_v") + " dim " + Content1710.field(player, "field_71093_bK"));
             }
-            return String.valueOf(result);
+            return guiAsked && Boolean.TRUE.equals(result) ? "gui" : String.valueOf(result);
         });
     }
 
@@ -1421,6 +1503,26 @@ final class World1710 {
     }
 
     /** What breaking the block gives: "name,meta,count;..."; the block is removed. */
+    /**
+     * Whether a mod's machine takes a player's break into its own hands (a tile entity's block with its own
+     * `Block.removedByPlayer`, Forge's). A plant or a log with one of its own drops as any block does.
+     */
+    static boolean breaksItself(Object block, int meta) {
+        try {
+            Method tiled = Content1710.named(block.getClass(), "hasTileEntity", int.class);
+            if (tiled == null || !Boolean.TRUE.equals(tiled.invoke(block, meta))) return false;
+            Method removed = Content1710.named(block.getClass(), "removedByPlayer", type("net.minecraft.world.World"),
+                    type("net.minecraft.entity.player.EntityPlayer"), int.class, int.class, int.class, boolean.class);
+            return removed != null && !removed.getDeclaringClass().getName().startsWith("net.minecraft.");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * A player's break: what the block gives, "name,meta,count,data;..." (what its own code drops lies in the world,
+     * `drops`). A leading "+" when its code left a block there (one part of several was taken, or none).
+     */
     static String breakBlock(int x, int y, int z) throws Exception {
         init();
         return (String) onServer(() -> {
@@ -1442,6 +1544,31 @@ final class World1710 {
                 Object damage = Content1710.call(Content1710.named(stack, "func_77960_j"), s);
                 out.append(itemName.invoke(items, it)).append(',').append(damage).append(',')
                         .append(Content1710.field(s, "field_77994_a")).append(',').append(itemData(s)).append(';');
+            }
+            if (player != null && breaksItself(block, meta)) {
+                Class<?> entityPlayer = type("net.minecraft.entity.player.EntityPlayer");
+                // Which part: the one looked at; a look that passes them by is turned to the one `aim` finds.
+                float[] on = aim(here(), block, player, x, y, z, 1);
+                float yaw = ((Number) Content1710.field(player, "field_70177_z")).floatValue();
+                float pitch = ((Number) Content1710.field(player, "field_70125_A")).floatValue();
+                double dx = x + on[1] - ((Number) Content1710.field(player, "field_70165_t")).doubleValue();
+                double dy = y + on[2] - ((Number) Content1710.field(player, "field_70163_u")).doubleValue() - 1.62;
+                double dz = z + on[3] - ((Number) Content1710.field(player, "field_70161_v")).doubleValue();
+                Object removed;
+                try {
+                    Content1710.setField(player, "field_70177_z", (float) Math.toDegrees(Math.atan2(-dx, dz)));
+                    Content1710.setField(player, "field_70125_A", (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz))));
+                    removed = Content1710.named(block.getClass(), "removedByPlayer", w, entityPlayer, int.class, int.class, int.class, boolean.class)
+                            .invoke(block, here(), player, x, y, z, true);
+                } finally {
+                    Content1710.setField(player, "field_70177_z", yaw);
+                    Content1710.setField(player, "field_70125_A", pitch);
+                }
+                boolean there = getBlock.invoke(here(), x, y, z) == block;
+                // Its code left it there on purpose: kept. ("true" with the block still there: gone at the harvest.)
+                if (there && !Boolean.TRUE.equals(removed)) return "+";
+                if (there) setBlock.invoke(here(), x, y, z, blockByName.invoke(null, "minecraft:air"), 0, 3);
+                return out.toString();
             }
             Object air = blockByName.invoke(null, "minecraft:air");
             setBlock.invoke(here(), x, y, z, air, 0, 3);

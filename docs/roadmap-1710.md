@@ -75,3 +75,15 @@ Reeds: LOTR draws the top of a stack of reeds with its upper icon (the cattail h
 Held use (2026-12-20): a mod item that goes into use on a right click (a bow) stays in use in the runtime while the client repeats the use (key held), and is let go (`onPlayerStoppedUsing`, a bow fires) a few ticks after the repeats stop; used in its own hotbar slot with the player's inventory in (arrows). Written, not compiled. Still to do: held keys (key bindings held down).
 
 Bows (2026-12-20): a mod's `ItemBow` (LOTR's) is exported as the game's own bow (`minecraft:bow` template, its pulling icons as the draw goes on) and registered in `horizon_items::mod_bows` with its draw ticks (`bowPullTime`) and arrow damage factor (`arrowDamageFactor`); the game's bow code goes by `mod_bows::kind` (use start, animation, use duration, release, first person, FOV, prediction) and scales the draw and the arrow's damage by them. Content format 59. Written, not compiled. LOTR's own arrow effects (its arrow entities, poisoned arrows) are not used: the game's arrows fly.
+
+## Electrical Age (2026-12-23, on the headless runtime)
+
+Checked: 192 of its 202 machine and part variants place on a floor, the rest on the face they belong to (wall,
+ceiling) except the Grid Switch; all draw; a battery powers its cable (read with the multimeter in hand) and still
+does after a world reload.
+
+Fixed: screens of small parts open whatever face of the cube is clicked; screens with no container (sources)
+open; tools in the hand are seen on a click; breaking a part takes that part only and drops it.
+
+Open: all of this in game (not run there); the Grid Switch; lamps lighting the world, generators and machine
+processing are unchecked; many parts in view draw in one by one.

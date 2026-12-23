@@ -3156,7 +3156,16 @@ impl super::Game<'_> {
             if let Some((food, saturation)) = fed {
                 let _ = runtime.call_with("food", &[I32(food), F64(f64::from(saturation))]);
             }
-            let used = runtime.call_with("use", &[x.clone(), y.clone(), z.clone(), I32(face)]).ok();
+            // Their code looks at what is in the hand (a meter reads the wire, a wrench turns a machine).
+            if !off_hand {
+                self.java1710_sync_in(runtime);
+            }
+            let held = if off_hand { -1 } else { self.selected as i32 };
+            let used = runtime.call_with("use", &[x.clone(), y.clone(), z.clone(), I32(face), I32(held)]).ok();
+            // What the click did to the items (a lamp put in, a tool worn).
+            if !off_hand && used.as_deref().is_some_and(|u| u == "true" || u == "gui") {
+                self.java1710_sync_out(runtime);
+            }
             // What it ate: Horizon's player's hunger as the runtime's is now.
             if fed.is_some()
                 && let Ok(now) = runtime.call_with("food", &[I32(-1), F64(0.0)])
@@ -3174,12 +3183,15 @@ impl super::Game<'_> {
                     note(&format!("use of their block {:?} at {pos:?}: {used:?}", link.to_runtime.get(&state)));
                 }
             }
-            if used.as_deref() == Some("true") {
+            // ("gui": it asked for a screen, which may be one with no container.)
+            let asked = used.as_deref() == Some("gui");
+            if asked || used.as_deref() == Some("true") {
                 *USED_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some((pos, self.world.game_time));
                 // A screen the click opened: the mods' container.
                 if let Ok(container) = runtime.call_with("container", &[])
-                    && serde_json::from_str::<serde_json::Value>(&container)
-                        .is_ok_and(|v| v.get("window").and_then(serde_json::Value::as_i64).unwrap_or(0) != 0)
+                    && (asked
+                        || serde_json::from_str::<serde_json::Value>(&container)
+                            .is_ok_and(|v| v.get("window").and_then(serde_json::Value::as_i64).unwrap_or(0) != 0))
                 {
                     // The player's own items go into the runtime's player first: the container's
                     // player slots show them.
@@ -3195,7 +3207,11 @@ impl super::Game<'_> {
                     }
                     let _ = runtime.call_with("use", &[x.clone(), y.clone(), z.clone(), I32(face)]);
                     let container = runtime.call_with("container", &[]).unwrap_or(container);
-                    self.java1710_show(&container);
+                    if serde_json::from_str::<serde_json::Value>(&container)
+                        .is_ok_and(|v| v.get("window").and_then(serde_json::Value::as_i64).unwrap_or(0) != 0)
+                    {
+                        self.java1710_show(&container);
+                    }
                 }
                 return Some(true);
             }
