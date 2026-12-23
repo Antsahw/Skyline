@@ -4943,7 +4943,7 @@ pub(crate) fn tick_effects(
 /// goal predicate reading `isInvisible` sees the flag as of the last sync.
 pub fn update_data_before_sync(m: &mut Mob) {
     if m.effects_dirty {
-        let invisible = m.has_effect("minecraft:invisibility");
+        let invisible = m.extra.stand_in || m.has_effect("minecraft:invisibility");
         m.needs_sync |= m.invisible != invisible;
         m.invisible = invisible;
         m.effects_dirty = false;

@@ -1819,9 +1819,10 @@ impl super::Game<'_> {
                             SHOWN_HEALTH.lock().unwrap_or_else(|e| e.into_inner()).insert(mob, m.health);
                         }
                         // Not shown until its own model is: no stand-in's look flashes (or stays) in it.
-                        // As a mob is made invisible for good: its flag alone is recomputed from its effects at once.
-                        m.add_effect_with("minecraft:invisibility", 1_000_000_000, 0, true, false);
+                        // Invisible by itself (no effect on it: no swirls, nothing to drink milk against).
+                        m.extra.stand_in = true;
                         m.invisible = true;
+                        m.needs_sync = true;
                         // A stand-in is not the mob: it does not burn in the sun (an orc's look is a zombie's) nor take fire's damage.
                         let kind = std::sync::Arc::make_mut(&mut m.kind);
                         kind.flags.fire_immune = true;

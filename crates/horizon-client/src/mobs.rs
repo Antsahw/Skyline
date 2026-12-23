@@ -1442,6 +1442,8 @@ pub struct Extra {
     pub effects: Vec<StoredEffect>,
     /// Hidden effect instances behind an active effect, keyed by effect id.
     pub effect_chains: Vec<crate::effects::EffectInstance>,
+    /// A stand-in for a bridge's mob (which draws its own model there): never shown itself.
+    pub stand_in: bool,
     /// The effects above given with `hideParticles`: no swirls for them.
     pub hidden_effects: Vec<&'static str>,
     /// The effects above that are ambient (`MobEffectInstance.isAmbient`: a beacon's), whose swirls
