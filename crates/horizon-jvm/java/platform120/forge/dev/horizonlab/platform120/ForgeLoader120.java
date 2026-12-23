@@ -314,6 +314,9 @@ final class ForgeLoader120 implements Loader120 {
         for (var entry : baked().entrySet()) {
             BlockState state = entry.getKey();
             if ("minecraft".equals(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace())) continue;
+            // Only a block with a block entity is asked for where it stands (Horizon draws by
+            // code per block entity); any other keeps its files' model (Create's casings).
+            if (!state.hasBlockEntity()) continue;
             String model = entry.getValue().getClass().getName();
             if (model.startsWith("net.minecraft.") || model.startsWith("net.minecraftforge.")) continue;
             out.add(net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(state));

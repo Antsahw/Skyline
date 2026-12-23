@@ -159,7 +159,9 @@ final class Models121 {
                 BakedModel model = baked.get(BlockModelShaper.stateToModelLocation(state));
                 if (model == null) continue;
                 models.put(state, model);
-                if (mod && Loader121.get().drawnByCode(model)) {
+                // Only a block with a block entity is asked for where it stands (Horizon draws
+                // by code per block entity); any other keeps its files' model (casings).
+                if (mod && state.hasBlockEntity() && Loader121.get().drawnByCode(model)) {
                     drawnByCode.add(state);
                 }
             }

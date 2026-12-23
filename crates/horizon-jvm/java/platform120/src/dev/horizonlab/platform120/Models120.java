@@ -114,7 +114,9 @@ final class Models120 {
                 BakedModel model = baked.get(BlockModelShaper.stateToModelLocation(state));
                 if (model == null) continue;
                 models.put(state, model);
-                if (mod && model instanceof net.fabricmc.fabric.api.renderer.v1.model.FabricBakedModel fabric
+                // Only a block with a block entity is asked for where it stands (Horizon draws
+                // by code per block entity); any other keeps its files' model (casings).
+                if (mod && state.hasBlockEntity() && model instanceof net.fabricmc.fabric.api.renderer.v1.model.FabricBakedModel fabric
                         && !fabric.isVanillaAdapter()) {
                     drawnByCode.add(state);
                 }

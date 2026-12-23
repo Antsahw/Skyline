@@ -188,7 +188,11 @@ def main():
     forge_dir = os.path.join(base, "forge")
     jar = installer(forge_dir, version)
     launcher_dir(base, forge_dir)
-    if not os.path.isdir(os.path.join(forge_dir, "versions", f"1.20.1-forge-{version}")):
+    # The patched client is what the installer's processors make last: a version folder alone
+    # can be what an install that stopped part way left.
+    patched = os.path.join(forge_dir, "libraries", "net", "minecraftforge", "forge",
+                           f"1.20.1-{version}", f"forge-1.20.1-{version}-client.jar")
+    if not os.path.exists(patched):
         subprocess.run([java(), "-jar", jar, "--installClient", forge_dir], check=True)
     launch(base, forge_dir, version)
     if a.boot and not boot(forge_dir, version, jar):
