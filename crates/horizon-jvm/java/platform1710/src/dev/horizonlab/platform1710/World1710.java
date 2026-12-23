@@ -2542,7 +2542,7 @@ final class World1710 {
         return null;
     }
 
-    private static void setField(Object on, String name, Object value) {
+    static void setField(Object on, String name, Object value) {
         // The field found once for its class (`Content1710.fieldOf`), not looked for up the classes each time.
         Content1710.setField(on, name, value);
     }

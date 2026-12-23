@@ -86,6 +86,9 @@ public final class Recorder1710 {
         }
     }
 
+    /** Model parts whose display lists were made again as a screen first drew them. */
+    private static final Map<Object, Boolean> remade = new java.util.WeakHashMap<>();
+
     private static List<String> hudOps = new ArrayList<>();
     private static Map<Integer, String> hudSent = new HashMap<>();
     private static Map<String, String> hudImages = new java.util.LinkedHashMap<>();
@@ -176,6 +179,7 @@ public final class Recorder1710 {
         try {
             float reach = reach(part, 0) * scale;
             if (reach <= 0) return;
+            if (!inHud && remade.put(part, Boolean.TRUE) == null) World1710.setField(part, "field_78812_q", false);
             if (!inHud && System.getenv("HORIZON_SOUND_LOG") != null) {
                 Object boxes = Content1710.field(part, "field_78804_l");
                 matrix.clear();
@@ -183,7 +187,10 @@ public final class Recorder1710 {
                 System.err.println("[horizon] screen model part: " + (boxes instanceof List<?> l ? l.size() : -1) + " box(es), scale " + scale
                         + ", towards the viewer " + matrix.get(2) + "," + matrix.get(6) + "," + matrix.get(10)
                         + ", depth test " + org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_DEPTH_TEST)
-                        + ", cull " + org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_CULL_FACE));
+                        + ", cull " + org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_CULL_FACE)
+                        + ", shown " + Content1710.field(part, "field_78806_j") + ", hidden " + Content1710.field(part, "field_78807_k")
+                        + ", compiled " + Content1710.field(part, "field_78812_q") + ", list " + Content1710.field(part, "field_78811_r")
+                        + ", texture at " + Content1710.field(part, "field_78803_o") + "," + Content1710.field(part, "field_78813_p"));
             }
             matrix.clear();
             Hooks1710.getMatrix().invoke(null, org.lwjgl.opengl.GL11.GL_MODELVIEW_MATRIX, matrix);
