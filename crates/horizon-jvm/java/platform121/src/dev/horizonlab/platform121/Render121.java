@@ -248,12 +248,55 @@ final class Render121 {
     }
 
     /**
+     * Create's animation clock (catnip's, which its kinetic renderers turn by) counts client
+     * ticks, and the parked client has none: it is set from the level's time before drawing.
+     */
+    private static java.lang.reflect.Field createTicks;
+    private static boolean createLooked;
+
+    private static void createClock(Level level) {
+        try {
+            if (!createLooked) {
+                createLooked = true;
+                createTicks = Class.forName("net.createmod.catnip.animation.AnimationTickHolder", true,
+                        Render121.class.getClassLoader()).getDeclaredField("ticks");
+                createTicks.setAccessible(true);
+            }
+            if (createTicks != null) createTicks.setInt(null, (int) Math.floorMod(level.getGameTime(), 1_728_000L));
+        } catch (ReflectiveOperationException e) {
+            createTicks = null; // Not installed.
+        }
+    }
+
+    /**
+     * The hidden client has no `Gui`, and renderers ask its debug overlay whether F3 is up
+     * (Create's kinetic ones, which drew nothing): a hollow one says no.
+     */
+    private static void hollowGui() {
+        var minecraft = net.minecraft.client.Minecraft.getInstance();
+        if (minecraft == null || minecraft.gui != null) return;
+        var gui = Mirror121.make(net.minecraft.client.gui.Gui.class);
+        var overlay = Mirror121.make(net.minecraft.client.gui.components.DebugScreenOverlay.class);
+        var unsafe = Mirror121.unsafe();
+        for (var field : net.minecraft.client.gui.Gui.class.getDeclaredFields()) {
+            if (field.getType() == overlay.getClass()) unsafe.putObject(gui, unsafe.objectFieldOffset(field), overlay);
+        }
+        for (var field : net.minecraft.client.Minecraft.class.getDeclaredFields()) {
+            if (field.getType() == net.minecraft.client.gui.Gui.class) {
+                unsafe.putObject(minecraft, unsafe.objectFieldOffset(field), gui);
+            }
+        }
+    }
+
+    /**
      * What the mods' block entities at `positions` (x, y, z each) look like, as their own
      * renderers draw them: JSON {"x,y,z": [{"tex", "o", "v"}...]}, positions relative to the
      * block's corner; those with no renderer (or nothing drawn) left out.
      */
     static String renderBlockEntities(Level level, int[] positions) {
         setUp();
+        hollowGui();
+        createClock(level);
         JsonObject out = new JsonObject();
         if (blockRenderers.isEmpty()) return out.toString();
         blockDispatcher.prepare(level, camera, null);
@@ -318,6 +361,8 @@ final class Render121 {
     /** Each mod entity of a level drawn into a Capture, with its id. */
     private static void drawEntities(Level level, java.util.function.ObjIntConsumer<Capture> sink) {
         setUp();
+        hollowGui();
+        createClock(level);
         for (var entity : Entities121.of(level).getAll()) {
             if (entity.isRemoved() || BROKEN.contains(entity.getType())) continue;
             @SuppressWarnings("unchecked")
@@ -438,6 +483,9 @@ final class Render121 {
                     // its own): its sprite, and the UVs made the sprite's own.
                     var on = from.sprites.get(q / 36);
                     if (on != null && Sprites121.isSlot(on)) on = null;
+                    // Vertices written one by one on the real atlas (Create's buffered parts): the
+                    // sprite they lie in.
+                    if (on == null) on = Models121.spriteAt(us / 4, vs / 4);
                     if (on != null) {
                         var name = on.contents().name();
                         String texture = name.getNamespace() + ":textures/" + name.getPath() + ".png";

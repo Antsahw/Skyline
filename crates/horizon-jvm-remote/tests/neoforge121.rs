@@ -932,3 +932,46 @@ fn neoforge_backpack_opens_and_places() {
     );
     runtime.stop();
 }
+
+/// Create's kinetic parts turn: their renderers go by catnip's tick counter, which the parked
+/// client never advances, so the platform sets it from the level's time (Flywheel is off).
+#[test]
+fn neoforge_create_shafts_turn() {
+    let Some((mut runtime, report)) = start("turn") else {
+        return;
+    };
+    let json: serde_json::Value = serde_json::from_str(&report).unwrap();
+    if !json["mods"]["create"].is_object() {
+        return;
+    }
+    let mut blocks = HashMap::new();
+    blocks.insert((0, 64, 0), "create:creative_motor[facing=east]".to_string());
+    blocks.insert((1, 64, 0), "create:shaft[axis=x,waterlogged=false]".to_string());
+    let world = Fake {
+        blocks,
+        sounds: Default::default(),
+    };
+    let overworld = "minecraft:overworld";
+    let ticked = [[0, 64, 0], [1, 64, 0]];
+    let positions = [0, 64, 0, 1, 64, 0];
+    let mut drawn = Vec::new();
+    for time in [100, 107] {
+        for t in time - 3..=time {
+            keep_entities(&runtime.server_tick_in_world(&world, t).unwrap());
+            keep_entities(
+                &runtime
+                    .tick_block_entities_in_world(&world, overworld, &ticked)
+                    .unwrap()
+                    .1,
+            );
+        }
+        drawn.push(
+            runtime
+                .render_block_entities(&world, overworld, &positions)
+                .unwrap(),
+        );
+    }
+    println!("drawn {} and {} bytes", drawn[0].len(), drawn[1].len());
+    assert!(drawn[0].contains("1,64,0"), "the shaft isn't drawn: {}", drawn[0]);
+    assert_ne!(drawn[0], drawn[1], "nothing turned");
+}

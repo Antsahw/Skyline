@@ -135,6 +135,18 @@ final class Server121 {
         } catch (RuntimeException | LinkageError e) {
             System.err.println("Server121: the server's storage wasn't set: " + e);
         }
+        // Its tick rate (a level asks its server's: Create's kinetic blocks read their speed
+        // through it, and drew nothing without).
+        try {
+            for (var field : net.minecraft.server.MinecraftServer.class.getDeclaredFields()) {
+                if (field.getType() != net.minecraft.server.ServerTickRateManager.class) continue;
+                var unsafe = Mirror121.unsafe();
+                unsafe.putObject(access, unsafe.objectFieldOffset(field),
+                        new net.minecraft.server.ServerTickRateManager(access));
+            }
+        } catch (RuntimeException | LinkageError e) {
+            System.err.println("Server121: the server's tick rate wasn't set: " + e);
+        }
         // A dedicated server's properties, as a server.properties of defaults (mods read them
         // when the server has started: its view distance, whether it is online).
         try {

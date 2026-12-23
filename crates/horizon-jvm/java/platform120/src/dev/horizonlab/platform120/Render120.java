@@ -127,12 +127,34 @@ final class Render120 {
     }
 
     /**
+     * Create's animation clock (catnip's, which its kinetic renderers turn by) counts client
+     * ticks, and the parked client has none: it is set from the level's time before drawing.
+     */
+    private static java.lang.reflect.Field createTicks;
+    private static boolean createLooked;
+
+    private static void createClock(Level level) {
+        try {
+            if (!createLooked) {
+                createLooked = true;
+                createTicks = Class.forName("net.createmod.catnip.animation.AnimationTickHolder", true,
+                        Render120.class.getClassLoader()).getDeclaredField("ticks");
+                createTicks.setAccessible(true);
+            }
+            if (createTicks != null) createTicks.setInt(null, (int) Math.floorMod(level.getGameTime(), 1_728_000L));
+        } catch (ReflectiveOperationException e) {
+            createTicks = null; // Not installed.
+        }
+    }
+
+    /**
      * What the mods' block entities at `positions` (x, y, z each) look like, as their own
      * renderers draw them: JSON {"x,y,z": [{"tex", "o", "v"}...]}, positions relative to the
      * block's corner; those with no renderer (or nothing drawn) left out.
      */
     static String renderBlockEntities(Level level, int[] positions) {
         setUp();
+        createClock(level);
         JsonObject out = new JsonObject();
         if (blockRenderers.isEmpty()) return out.toString();
         blockDispatcher.prepare(level, camera, null);

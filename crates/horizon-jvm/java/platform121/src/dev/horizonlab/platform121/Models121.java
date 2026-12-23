@@ -61,6 +61,44 @@ final class Models121 {
         return out;
     }
 
+    /** The real atlas's sprites the client's baked models use, by the 1/64 cells they cover. */
+    private static Map<Integer, java.util.List<net.minecraft.client.renderer.texture.TextureAtlasSprite>> realSprites;
+
+    /**
+     * The sprite of the client's own atlas at (u, v), where the loader's client baked the models
+     * (NeoForge's): null otherwise, or for a stand-in's slot coordinates.
+     */
+    static synchronized net.minecraft.client.renderer.texture.TextureAtlasSprite spriteAt(double u, double v) {
+        if (u <= 0 || u >= 1 || v <= 0 || v >= 1 || topLevel == null || Loader121.get().bakedModels() == null) return null;
+        if (realSprites == null) {
+            realSprites = new java.util.HashMap<>();
+            var seen = new java.util.HashSet<net.minecraft.client.renderer.texture.TextureAtlasSprite>();
+            var random = net.minecraft.util.RandomSource.create(0L);
+            for (BakedModel model : topLevel.values()) {
+                try {
+                    for (int d = -1; d < 6; d++) {
+                        var side = d < 0 ? null : net.minecraft.core.Direction.from3DDataValue(d);
+                        for (var quad : model.getQuads(null, side, random)) {
+                            var sprite = quad.getSprite();
+                            if (Sprites121.isSlot(sprite) || !seen.add(sprite)) continue;
+                            for (int x = (int) (sprite.getU0() * 64); x <= (int) (sprite.getU1() * 64); x++) {
+                                for (int y = (int) (sprite.getV0() * 64); y <= (int) (sprite.getV1() * 64); y++) {
+                                    realSprites.computeIfAbsent(x * 65 + y, k -> new java.util.ArrayList<>()).add(sprite);
+                                }
+                            }
+                        }
+                    }
+                } catch (RuntimeException | LinkageError e) {
+                    // A model that needs a level to give its quads: its sprites come from others.
+                }
+            }
+        }
+        for (var sprite : realSprites.getOrDefault((int) (u * 64) * 65 + (int) (v * 64), java.util.List.of())) {
+            if (u >= sprite.getU0() && u <= sprite.getU1() && v >= sprite.getV0() && v <= sprite.getV1()) return sprite;
+        }
+        return null;
+    }
+
     private static void bake() {
         if (models != null) return;
         var started = System.nanoTime();
