@@ -687,6 +687,8 @@ final class Content1710 {
                 if (oneAt > 0) one.append(',');
                 Object s = newStack.newInstance(it, 1, meta);
                 Object name = call(displayName, it, s);
+                // The creature a spawn egg makes: picking one of them gives this egg.
+                String spawns = null;
                 if (n == null && it.getClass().getSimpleName().contains("Spawn")) {
                     // A spawn egg or structure spawner: "Spawn " and the entity's name, as the game names its own.
                     Object entity = null;
@@ -697,9 +699,11 @@ final class Content1710 {
                         entity = call(named(type("net.minecraft.entity.EntityList"), "func_75617_a", int.class), null, meta);
                     }
                     if (entity != null) name = "Spawn " + String.valueOf(entity).replaceFirst("^[a-z]+\\.", "");
+                    if (entity != null && it.getClass().getSimpleName().contains("SpawnEgg")) spawns = String.valueOf(entity);
                 }
                 one.append("{\"meta\":").append(meta).append(",\"icon\":")
                         .append(n == null ? "null" : Runtime1710.quote(n));
+                if (spawns != null) one.append(",\"spawns\":").append(Runtime1710.quote(spawns));
                 boolean drawn = n != null;
                 if (n == null) {
                     // No icon of its own (a spawn egg): its colours, as the game tints its two layers.

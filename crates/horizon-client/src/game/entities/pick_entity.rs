@@ -347,6 +347,9 @@ impl Game<'_> {
         let item = if let Some(m) = self.mobs.iter().find(|m| m.id == id) {
             // Mob.getPickResult: SpawnEggItem.byId.
             let egg = format!("{}_spawn_egg", m.kind.id);
+            // A 1.7.10 mod's mob: the egg on its creative tab.
+            #[cfg(feature = "java-mods-1710")]
+            let egg = crate::game::java_mods_1710::egg_of(&m.kind.id).unwrap_or(egg);
             return self.items().get(&egg).map(|_| ItemStack::new(&egg, 1));
         } else if let Some(b) = self.boats.iter().find(|b| b.id == id) {
             b.entity_type()

@@ -254,6 +254,11 @@ static THINGS: std::sync::LazyLock<Mutex<HashMap<u32, i32>>> = std::sync::LazyLo
 /// runtime grew that has not reached Horizon yet: taking that away took trees away, log by log).
 static BROKEN: std::sync::LazyLock<Mutex<std::collections::HashSet<[i32; 3]>>> = std::sync::LazyLock::new(Default::default);
 
+/// The egg of a mod's own that spawns the mobs of type `kind`.
+pub(crate) fn egg_of(kind: &str) -> Option<String> {
+    MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.eggs.get(kind).cloned()
+}
+
 /// A player broke the block at `pos` (`Game::break_block`).
 pub(crate) fn broken(pos: [i32; 3]) {
     let mut b = BROKEN.lock().unwrap_or_else(|e| e.into_inner());

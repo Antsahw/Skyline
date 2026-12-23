@@ -223,6 +223,7 @@ impl Game<'_> {
             );
         }
         // The Java mods' entities and their code-drawn blocks.
+        let theirs = out.len();
         self.java_entity_geometry(camera, alpha, out);
         #[cfg(feature = "java-mods-1710")]
         self.java1710_mob_geometry(camera, alpha, out);
@@ -232,6 +233,10 @@ impl Game<'_> {
         self.java120_block_render_geometry(camera, out);
         #[cfg(feature = "java-mods-121")]
         self.java121_block_render_geometry(camera, out);
+        // Mobs and things to a shader pack, lit by it as any other (not vanilla's night on them under a full bright one).
+        if out.len() > theirs {
+            self.lit_entity(theirs..out.len());
+        }
         self.mark_motion(out.len(), 0);
         self.entity_draw = scratch;
     }

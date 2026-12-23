@@ -107,7 +107,8 @@ public final class Hooks1710 {
         if (joining) return false;
         long last = horizonTick;
         if (last == 0) return false;
-        if (System.nanoTime() - last > 1_500_000_000L) return true;
+        // As soon as Horizon has stopped driving it (`driven`): any longer and their mobs went on a second into a pause.
+        if (System.nanoTime() - last > 500_000_000L) return true;
         int sight = World1710.sightDim();
         if (sight == Integer.MIN_VALUE) return false;
         Integer dim = DIMS.get(world);
@@ -260,7 +261,12 @@ public final class Hooks1710 {
                     uv[k] = new double[] {Float.intBitsToFloat(buffer[i + 3]), Float.intBitsToFloat(buffer[i + 4])};
                 }
                 if (popup) Popups1710.quad(texture, p, uv);
-                else World1710.quad(p, uv, colour, out);
+                else {
+                    // Cut from the sheet of all icons (a held item): from its own file instead. The sheet is too large for
+                    // Horizon to keep whole, and shrunk it left a few pixels an item.
+                    String own = atlasSprite(uv);
+                    World1710.quad(p, uv, colour, own == null ? out : layers.computeIfAbsent(own, k -> new StringBuilder()));
+                }
             }
             drawing.setBoolean(t, false);
             reset.invoke(t);
@@ -269,6 +275,66 @@ public final class Hooks1710 {
             return false;
         }
         return true;
+    }
+
+    /** Each atlas's pictures: where they are in it, and their files. */
+    private static final java.util.Map<String, java.util.List<Object[]>> ATLASES = new java.util.HashMap<>();
+
+    /**
+     * For a quad drawn from the items' or blocks' atlas: the file of the picture it is cut from, its corners `uv` turned into
+     * that file's; null when it is of no atlas, or of none of its files.
+     */
+    private static String atlasSprite(double[][] uv) {
+        String atlas = texture;
+        if (!atlas.equals("minecraft:textures/atlas/items.png") && !atlas.equals("minecraft:textures/atlas/blocks.png")) return null;
+        double u = 0, v = 0;
+        for (double[] c : uv) {
+            u += c[0] / 4;
+            v += c[1] / 4;
+        }
+        for (Object[] s : ATLASES.computeIfAbsent(atlas, Hooks1710::sprites)) {
+            double[] at = (double[]) s[0];
+            if (u < at[0] || u > at[1] || v < at[2] || v > at[3]) continue;
+            for (double[] c : uv) {
+                c[0] = Math.max(0, Math.min(1, (c[0] - at[0]) / (at[1] - at[0])));
+                // One that moves is a strip of its frames: the first.
+                c[1] = Math.max(0, Math.min(1, (c[1] - at[2]) / (at[3] - at[2]))) / (Integer) s[2];
+            }
+            return (String) s[1];
+        }
+        return null;
+    }
+
+    private static java.util.List<Object[]> sprites(String atlas) {
+        java.util.List<Object[]> out = new java.util.ArrayList<>();
+        try {
+            Object mc = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+            Object textures = Content1710.call(Content1710.named(mc.getClass(), "func_110434_K"), mc);
+            Class<?> location = World1710.type("net.minecraft.util.ResourceLocation");
+            Object map = Content1710.named(textures.getClass(), "func_110581_b", location).invoke(textures,
+                    location.getConstructor(String.class).newInstance(atlas));
+            Class<?> sprite = World1710.type("net.minecraft.client.renderer.texture.TextureAtlasSprite");
+            String folder = atlas.endsWith("items.png") ? "textures/items/" : "textures/blocks/";
+            for (Object one : ((java.util.Map<?, ?>) Content1710.field(map, "field_94252_e")).values()) {
+                String name = String.valueOf(Content1710.named(sprite, "func_94215_i").invoke(one));
+                int colon = name.indexOf(':');
+                String domain = colon < 0 ? "minecraft" : name.substring(0, colon), path = folder + name.substring(colon + 1) + ".png";
+                java.awt.image.BufferedImage image;
+                try (java.io.InputStream in = Hooks1710.class.getClassLoader().getResourceAsStream("assets/" + domain + "/" + path)) {
+                    if (in == null) continue;
+                    image = javax.imageio.ImageIO.read(in);
+                }
+                if (image == null) continue;
+                double[] at = new double[4];
+                int i = 0;
+                for (String edge : new String[] {"func_94209_e", "func_94212_f", "func_94206_g", "func_94210_h"})
+                    at[i++] = ((Number) Content1710.named(sprite, edge).invoke(one)).doubleValue();
+                if (at[1] > at[0] && at[3] > at[2]) out.add(new Object[] {at, domain + ":" + path, Math.max(1, image.getHeight() / Math.max(1, image.getWidth()))});
+            }
+        } catch (Throwable t) {
+            System.err.println("[horizon] the pictures of " + atlas + ": " + World1710.causeOf(t));
+        }
+        return out;
     }
 
     /** GL's current colour as ABGR, opaque. */

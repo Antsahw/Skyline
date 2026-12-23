@@ -39,6 +39,8 @@ pub struct Built {
     pub tints: BTreeMap<String, Vec<String>>,
     /// The mods' living entities: Horizon's entity type to the name the runtime spawns it by (`lotr:hobbit`, `lotr.Hobbit`).
     pub entities: BTreeMap<String, String>,
+    /// Entity type to the egg item of the mod's own that spawns it (what picking one gives).
+    pub eggs: BTreeMap<String, String>,
     /// The connecting blocks (fences, panes, walls, cables): block id to its kind.
     pub joins: BTreeMap<String, String>,
     /// The mods' full cubes, which the connecting blocks join.
@@ -78,6 +80,8 @@ pub struct Mapping {
     pub tints: BTreeMap<String, Vec<String>>,
     /// Horizon's entity type of a mod's living entity to the name the runtime spawns it by.
     pub entities: BTreeMap<String, String>,
+    /// Entity type to the egg item of the mod's own that spawns it (what picking one gives).
+    pub eggs: BTreeMap<String, String>,
     /// The connecting blocks: block id to its kind (`fence`, `pane`, `wall`, `cable`).
     pub joins: BTreeMap<String, String>,
     /// The mods' full cubes.
@@ -155,7 +159,8 @@ impl Mapping {
             v[key].as_array().into_iter().flatten().filter_map(|e| e.as_str().map(str::to_string)).collect()
         };
         let (crossbows, bolts) = (set("crossbows"), set("bolts"));
-        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids, tiled, doors, beds, waters, tops, bows, crossbows, bolts })
+        let eggs = v["eggs"].as_object().map(|o| o.iter().filter_map(|(k, e)| Some((k.clone(), e.as_str()?.to_string()))).collect()).unwrap_or_default();
+        Some(Mapping { forward, reverse, items, dimensions, biomes, tints, entities, joins, solids, tiled, doors, beds, waters, tops, bows, crossbows, bolts, eggs })
     }
 }
 
@@ -274,7 +279,7 @@ pub fn make(
             Ok(n) => log(format!("1.7.10 mods: {n} item(s) drawn as their mods' own code does")),
             Err(e) => log(format!("1.7.10 mods: the items their mods' own code draws have their icons: {e}")),
         }
-        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "joins": built.joins, "solids": built.solids, "tiled": built.tiled, "doors": built.doors, "beds": built.beds, "waters": built.waters, "tops": built.tops, "bows": built.bows, "crossbows": built.crossbows, "bolts": built.bolts});
+        let mapping = json!({"forward": built.forward, "reverse": built.reverse, "items": built.item_ids, "dimensions": dimensions, "biomes": built.biomes, "tints": built.tints, "entities": built.entities, "eggs": built.eggs, "joins": built.joins, "solids": built.solids, "tiled": built.tiled, "doors": built.doors, "beds": built.beds, "waters": built.waters, "tops": built.tops, "bows": built.bows, "crossbows": built.crossbows, "bolts": built.bolts});
         std::fs::write(cache.join("mapping.json"), mapping.to_string()).map_err(|e| format!("mapping: {e}"))?;
         std::fs::write(cache.join("stamp"), &now).map_err(|e| format!("stamp: {e}"))?;
         Ok(built.mods)
@@ -1386,6 +1391,8 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             }
         }
     }
+    // The creature (the runtime's name) to the egg that spawns it.
+    let mut egg_of: BTreeMap<String, String> = BTreeMap::new();
     for item in content["items"].as_array().into_iter().flatten() {
         let id = item["id"].as_str().unwrap_or_default();
         let (ns, name) = split(id);
@@ -1635,6 +1642,9 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             m.names.insert(format!("item.{ns}.{path}"), shown.unwrap_or_else(|| title(&path)));
             ids.insert((id.to_string(), meta_n), format!("{ns}:{path}"));
             built.item_ids.insert(format!("{id}|{meta_n}"), format!("{ns}:{path}"));
+            if let Some(creature) = meta["spawns"].as_str() {
+                egg_of.insert(creature.to_string(), format!("{ns}:{path}"));
+            }
             match item["ammo"].as_str() {
                 Some("bolt") => {
                     built.bolts.insert(format!("{ns}:{path}"));
@@ -1886,7 +1896,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
         m.write(&format!("data/{ns}/horizon/entity_type/{path}.json"), &declaration);
         // Its spawn egg (what picking it gives, and what spawns it): the egg's use makes the type, which the runtime then
         // makes as its own mob.
-        m.write(&format!("data/{ns}/horizon/item/{path}_spawn_egg.json"), &json!({"template": "minecraft:zombie_spawn_egg"}));
+        m.write(&format!("data/{ns}/horizon/item/{path}_spawn_egg.json"), &json!({"template": "minecraft:zombie_spawn_egg", "components": {"minecraft:entity_data": {"id": id}}}));
         // Its own egg, as their game draws it (its colours on the egg and spots), else a villager's.
         let own_egg = content["eggs"].get(name).and_then(Value::as_array).and_then(|e| {
             let (w, h) = (e.first()?.as_u64()? as u32, e.get(1)?.as_u64()? as u32);
@@ -1918,6 +1928,9 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             );
         }
         m.names.insert(format!("item.{ns}.{path}_spawn_egg"), format!("{} Spawn Egg", lang.get(&format!("entity.{name}.name")).cloned().unwrap_or_else(|| title(&path))));
+        if let Some(egg) = egg_of.get(name) {
+            built.eggs.insert(id.clone(), egg.clone());
+        }
         built.entities.insert(id, name.to_string());
     }
     // The mods' sounds: their `sounds.json` (the names get their namespace) and the files it names.

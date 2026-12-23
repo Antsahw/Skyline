@@ -194,6 +194,11 @@ public final class Recorder1710 {
     /** The square models are drawn in this time reaches x0..x1, y0..y1 (pixels, from the bottom) too. */
     private static void grow(int x0, int y0, int x1, int y1, float[] pr, int vw, int viewH) throws Exception {
         if (x1 <= x0 || y1 <= y0) return;
+        // Their models are drawn with the depth test (a head's back face over its face without it: they are not culled).
+        if (modelBox == null) depthWas = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_DEPTH_TEST);
+        org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_DEPTH_TEST);
+        org.lwjgl.opengl.GL11.glDepthFunc(org.lwjgl.opengl.GL11.GL_LEQUAL);
+        org.lwjgl.opengl.GL11.glDepthMask(true);
         // What the screen drew where the model goes is recorded already: the square starts see-through, so only the model is read.
         int[][] fresh = modelBox == null ? new int[][] {{x0, y0, x1, y1}} : new int[0][];
         // The box stays a rectangle: what it takes in beside this part starts see-through as well.
@@ -212,7 +217,7 @@ public final class Recorder1710 {
             for (int[] f : fresh) {
                 if (f[2] <= f[0] || f[3] <= f[1]) continue;
                 org.lwjgl.opengl.GL11.glScissor(f[0], f[1], f[2] - f[0], f[3] - f[1]);
-                org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT);
+                org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT | org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT);
             }
             org.lwjgl.opengl.GL11.glScissor((int) was.get(0), (int) was.get(1), (int) was.get(2), (int) was.get(3));
             if (!scissor) org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
@@ -252,6 +257,7 @@ public final class Recorder1710 {
     }
 
     private static int modelViewH;
+    private static boolean depthWas;
     /** The HUD's GUI scale (`ScaledResolution`'s), set as it is drawn: pixels per GUI unit. */
     static volatile int hudGuiScale;
     private static int modelImages;
@@ -296,6 +302,7 @@ public final class Recorder1710 {
         int[] box = modelBox;
         modelBox = null;
         if (box == null) return;
+        if (!depthWas) org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_DEPTH_TEST);
         try {
             int w = box[2] - box[0], h = box[3] - box[1];
             if (w <= 0 || h <= 0 || inHud && (w > 512 || h > 512)) return;
