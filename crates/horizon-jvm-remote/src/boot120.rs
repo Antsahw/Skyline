@@ -291,7 +291,7 @@ pub fn start(config: &Fabric120) -> Result<(Runtime120, String), String> {
         runtime_args: runtime_args(config, &launch),
         dir: config.game_dir.clone(),
         tcp: false,
-        connect_timeout: Duration::from_secs(60),
+        connect_timeout: Duration::from_secs(300),
         read_timeout: Some(config.timeout),
         log: config.log.clone(),
         gives_up: None,
