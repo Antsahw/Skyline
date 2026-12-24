@@ -1062,7 +1062,6 @@ fn filter_blocks(
     .unwrap_or(0) as usize;
     template.palettes()[palette]
         .blocks()
-        .iter()
         .filter(|b| {
             let name = resources
                 .registry
@@ -1087,7 +1086,7 @@ fn filter_blocks(
                     state: resources
                         .transforms
                         .rotate_at(b.state, pos, settings.rotation),
-                    nbt: b.nbt.clone(),
+                    nbt: b.nbt.cloned().map(Box::new),
                 })
         })
         .collect()

@@ -1418,7 +1418,7 @@ fn process_infos<W: PlacementContext>(
         let mut current = Some(BlockInfo {
             pos,
             state: info.state,
-            nbt: info.nbt.clone(),
+            nbt: info.nbt.cloned().map(Box::new),
         });
         let processors = settings.processors.clone();
         for processor in processors {
@@ -1429,7 +1429,7 @@ fn process_infos<W: PlacementContext>(
         }
         if let Some(value) = current {
             processed.push(value);
-            original.push(info.clone());
+            original.push(info.to_info());
         }
     }
     let processors = settings.processors.clone();
@@ -1512,7 +1512,7 @@ pub fn place_in_world<W: FeatureWorld + PlacementContext>(
         .unwrap_or(0) as usize,
     };
     let has_entities = !settings.ignore_entities && !template.entities.is_empty();
-    if (template.palettes()[palette].blocks().is_empty() && !has_entities)
+    if (template.palettes()[palette].blocks().len() == 0 && !has_entities)
         || template.size.iter().any(|s| *s < 1)
     {
         return Ok(false);
