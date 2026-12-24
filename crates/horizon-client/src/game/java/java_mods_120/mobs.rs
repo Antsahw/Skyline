@@ -118,8 +118,8 @@ fn encode_meshes(meshes: &[MeshIn]) -> Vec<u8> {
         out.extend_from_slice(&(vertices as u32).to_le_bytes());
         let (mut place, mut uv) = (0f32, 0f32);
         for v in mesh.v.chunks_exact(9) {
-            place = place.max(v[0].abs()).max(v[1].abs()).max(v[2].abs());
-            uv = uv.max(v[3].abs()).max(v[4].abs());
+            place = place.max(v[0].abs() as f32).max(v[1].abs() as f32).max(v[2].abs() as f32);
+            uv = uv.max(v[3].abs() as f32).max(v[4].abs() as f32);
         }
         let place = if place > 0.0 { place / 32767.0 } else { 1.0 };
         let uv = if uv > 0.0 { uv / 32767.0 } else { 1.0 };
@@ -128,10 +128,10 @@ fn encode_meshes(meshes: &[MeshIn]) -> Vec<u8> {
         let step = |value: f32, size: f32| ((value / size).round().clamp(-32767.0, 32767.0) as i16).to_le_bytes();
         for v in mesh.v.chunks_exact(9) {
             for i in 0..3 {
-                out.extend_from_slice(&step(v[i], place));
+                out.extend_from_slice(&step(v[i] as f32, place));
             }
             for i in 3..5 {
-                out.extend_from_slice(&step(v[i], uv));
+                out.extend_from_slice(&step(v[i] as f32, uv));
             }
             for i in 5..8 {
                 out.push(((v[i].clamp(-1.0, 1.0) * 127.0).round() as i8) as u8);
@@ -192,8 +192,8 @@ fn decode_meshes(mut b: &[u8]) -> Option<Vec<Mesh>> {
                         normal(10),
                         normal(11),
                         normal(12),
-                        // The colour as the JSON path has it (a whole number in an f32).
-                        colour as f32,
+                        // The colour as the JSON path has it.
+                        colour_bits(colour),
                     ]
                 })
                 .collect(),
@@ -360,7 +360,7 @@ struct MeshIn {
     tex: String,
     #[serde(default)]
     o: i64,
-    v: Vec<f32>,
+    v: Vec<f64>,
 }
 
 /// The mobs' reader: each tick's JSON into the window, off the frame's thread.
@@ -411,7 +411,7 @@ fn read_mobs() {
                             vertices: m
                                 .v
                                 .chunks_exact(9)
-                                .map(|c| std::array::from_fn(|i| c[i]))
+                                .map(|c| std::array::from_fn(|i| if i == 8 { colour_bits(c[i] as u32) } else { c[i] as f32 }))
                                 .collect(),
                         })
                         .collect()
@@ -470,6 +470,12 @@ fn overlay_code(packed: u32) -> u32 {
     }
 }
 
+/// An ARGB colour in a vertex's ninth slot: its bits, since an f32 as a number holds only 24
+/// of them (an opaque colour lost its blue).
+fn colour_bits(argb: u32) -> f32 {
+    f32::from_bits(argb)
+}
+
 /// Meshes as the runtime writes them (`[{"tex", "o", "v"}...]`).
 pub(in crate::game) fn parse_meshes(json: &Value) -> Vec<Mesh> {
     json.as_array()
@@ -482,7 +488,12 @@ pub(in crate::game) fn parse_meshes(json: &Value) -> Vec<Mesh> {
                 overlay: m["o"].as_u64().unwrap_or(0) as u32,
                 vertices: raw
                     .chunks_exact(9)
-                    .map(|c| std::array::from_fn(|i| c[i].as_f64().unwrap_or(0.0) as f32))
+                    .map(|c| {
+                        std::array::from_fn(|i| {
+                            let n = c[i].as_f64().unwrap_or(0.0);
+                            if i == 8 { colour_bits(n as u32) } else { n as f32 }
+                        })
+                    })
                     .collect(),
             })
         })
@@ -550,7 +561,7 @@ pub(in crate::game) fn push_meshes(
                     .to_array(),
                 uv: [r.u0 + (r.u1 - r.u0) * v[3], r.v0 + (r.v1 - r.v0) * v[4]],
                 layer: overlay,
-                color: abgr(v[8] as u32),
+                color: abgr(v[8].to_bits()),
                 light: packed,
                 normal: [n[0], n[1], n[2], -127],
                 glint_uv: [0.0, 0.0],
@@ -1319,7 +1330,7 @@ mod tests {
         assert!((read[0].vertices[0][2] - 2.0).abs() < 1e-4);
         assert!((read[0].vertices[0][4] - 0.25).abs() < 1e-4);
         assert!((read[0].vertices[0][6] - 1.0).abs() < 1e-6);
-        assert_eq!(read[0].vertices[0][8] as u32, 0xFF00_0000);
+        assert_eq!(read[0].vertices[0][8].to_bits(), 0xFF00_0000);
         assert!(decode_meshes(&meshes[..meshes.len() - 1]).is_none());
     }
 

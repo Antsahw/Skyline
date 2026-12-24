@@ -340,6 +340,93 @@ pub fn ingredient(v: &Value) -> Option<Value> {
     }
 }
 
+/// A mod's own load condition with no arguments is a switch in its settings (Farmer's Delight's
+/// vanilla crates), which only its code can answer and nothing here runs: it is
+/// taken as on, the way such a mod ships. Whether anything changed.
+fn assume_own_switches(recipe: &mut Value, id: &str) -> bool {
+    let Some(o) = recipe.as_object_mut() else {
+        return false;
+    };
+    let mut changed = false;
+    // Fabric names a condition's kind `condition`, NeoForge `type`.
+    for (key, kind) in [("fabric:load_conditions", "condition"), ("neoforge:conditions", "type")] {
+        let Some(list) = o.get_mut(key).and_then(Value::as_array_mut) else {
+            continue;
+        };
+        let before = list.len();
+        list.retain(|c| {
+            // One that takes arguments asks something else, not on or off.
+            c.as_object().is_none_or(|c| c.len() > 1)
+                || c[kind]
+                    .as_str()
+                    .and_then(|k| k.split_once(':'))
+                    .is_none_or(|(ns, _)| ns != id)
+        });
+        if list.len() != before {
+            changed = true;
+            if list.is_empty() {
+                o.remove(key);
+            }
+        }
+    }
+    changed
+}
+
+/// 26.3 takes no tag inside an ingredient's list: such a list becomes one tag of
+/// the mod's holding its members, added to `unions` (tag path to members).
+fn unite_tag_lists(recipe: &mut Value, id: &str, unions: &mut BTreeMap<String, Vec<String>>) {
+    if !recipe["type"]
+        .as_str()
+        .is_some_and(|t| t.starts_with("minecraft:"))
+    {
+        return;
+    }
+    let mut unite = |v: &mut Value| {
+        let Some(list) = v.as_array() else { return };
+        let members: Option<Vec<String>> = list
+            .iter()
+            .map(|x| match x {
+                Value::String(s) => Some(s.clone()),
+                _ => match ingredient(x)? {
+                    Value::String(s) => Some(s),
+                    _ => None,
+                },
+            })
+            .collect();
+        let Some(mut members) = members else { return };
+        if !members.iter().any(|m| m.starts_with('#')) {
+            return;
+        }
+        members.sort();
+        members.dedup();
+        let name: String = members
+            .join("-")
+            .chars()
+            .map(|c| match c {
+                'a'..='z' | '0'..='9' | '-' | '_' => c,
+                _ => '.',
+            })
+            .collect();
+        let path = format!("horizon_union/{name}");
+        *v = json!({"tag": format!("{id}:{path}")});
+        unions.insert(path, members);
+    };
+    let Some(o) = recipe.as_object_mut() else {
+        return;
+    };
+    if let Some(key) = o.get_mut("key").and_then(Value::as_object_mut) {
+        key.values_mut().for_each(&mut unite);
+    }
+    if let Some(list) = o.get_mut("ingredients").and_then(Value::as_array_mut) {
+        list.iter_mut().for_each(&mut unite);
+    }
+    for field in ["ingredient", "base", "addition", "template"] {
+        if let Some(v) = o.get_mut(field) {
+            unite(v);
+        }
+    }
+}
+
 /// A vanilla recipe upgraded in place; `false` (unchanged) when it is not
 /// a vanilla type or one of its ingredients has no 26.3 form.
 pub fn upgrade_recipe(recipe: &mut Value) -> bool {
@@ -1365,6 +1452,7 @@ pub fn carry(
     // The convention item tags the mod's own item tags include (`#c:dusts/redstone` in its
     // `c:dusts`): they need the loader's as much as a recipe naming them does.
     let mut item_tag_conventions = BTreeSet::new();
+    let mut unions = BTreeMap::new();
     let mut block_tag_conventions = BTreeSet::new();
     // Recipes of the mod's own types, by (zip entry, recipe file, json), for machine declarations.
     let mut machine_files: Vec<(String, String, Value)> = Vec::new();
@@ -1482,6 +1570,8 @@ pub fn carry(
                     tags_used(&recipe, &mut convention);
                     let from_120 = legacy.is_some() && crate::legacy120::recipe(&mut recipe);
                     let renamed = renamed_ids(&mut recipe);
+                    let switched = assume_own_switches(&mut recipe, id.as_str());
+                    unite_tag_lists(&mut recipe, id.as_str(), &mut unions);
                     // Kept, so its conditions passed (`recipe_off`): 26.3 has no use for them.
                     if recipe["type"]
                         .as_str()
@@ -1499,7 +1589,7 @@ pub fn carry(
                         report.recipes_old_result += usize::from(old_result);
                         report.recipes_kept.push(file.to_owned());
                     }
-                    if upgraded || renamed || from_120 {
+                    if upgraded || renamed || from_120 || switched {
                         bytes = serde_json::to_vec_pretty(&recipe).unwrap_or(bytes);
                     }
                     // A custom type of the mod's own is a machine's, if its
@@ -1893,6 +1983,17 @@ pub fn carry(
             report.items += 1;
         }
     }
+    for (path, members) in &unions {
+        // Optional: a member nothing defines mustn't fail the whole tag.
+        let values: Vec<Value> = members
+            .iter()
+            .map(|m| json!({"id": m, "required": false}))
+            .collect();
+        write(
+            &inside.join(format!("data/{id}/tags/item/{path}.json")),
+            &serde_json::to_vec_pretty(&json!({"values": values})).unwrap_or_default(),
+        )?;
+    }
     // The loader's own convention item tags the recipes and the mod's own item tags name
     // (NeoForge's `c:dusts/redstone`, whose members are vanilla's): the game has no loader, so
     // they come along with the convention tags they include, as NeoForge merges them with the
@@ -2085,7 +2186,12 @@ fn recipe_off(
     };
     match facts.filter(ran) {
         Some(f) => !f.recipes.contains_key(&format!("{prefix}{path}")),
-        None => !crate::lithostitched::conditions_pass(&recipe, loaded),
+        None => {
+            let mut recipe = recipe;
+            assume_own_switches(&mut recipe, ns);
+            recipe.get("neoforge:conditions").is_some()
+                && !crate::lithostitched::conditions_pass(&recipe, loaded)
+        }
     }
 }
 
@@ -3289,6 +3395,20 @@ mod tests {
     fn a_recipe_already_in_26_3_form_is_kept() {
         let list = json!(["minecraft:coal", "minecraft:charcoal"]);
         assert_eq!(ingredient(&list), Some(list.clone()));
+
+        let mut recipe = json!({"type": "minecraft:crafting_shapeless",
+            "ingredients": [[{"tag": "c:tomato"}, {"item": "m:x"}]],
+            "fabric:load_conditions": [{"condition": "m:crates"}]});
+        let mut unions = BTreeMap::new();
+        assert!(assume_own_switches(&mut recipe, "m"));
+        unite_tag_lists(&mut recipe, "m", &mut unions);
+        assert!(upgrade_recipe(&mut recipe));
+        assert!(recipe.get("fabric:load_conditions").is_none());
+        assert_eq!(recipe["ingredients"][0], "#m:horizon_union/.c.tomato-m.x");
+        assert_eq!(unions["horizon_union/.c.tomato-m.x"], ["#c:tomato", "m:x"]);
+        let mut neo = json!({"neoforge:conditions": [{"type": "m:crates"}, {"type": "neoforge:mod_loaded", "modid": "x"}]});
+        assert!(assume_own_switches(&mut neo, "m"));
+        assert_eq!(neo["neoforge:conditions"].as_array().map(Vec::len), Some(1));
         let mut torch = json!({"type": "minecraft:crafting_shaped", "pattern": ["X", "#"],
             "key": {"#": "minecraft:stick", "X": ["minecraft:coal", "minecraft:charcoal"]},
             "result": {"id": "m:torch", "count": 4}});

@@ -2077,6 +2077,10 @@ fn flattened(id: &str, meta: i64) -> Option<String> {
         "cooked_fished" => by(&["cooked_cod", "cooked_salmon"])?,
         "red_flower" => by(&["poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip", "orange_tulip", "white_tulip", "pink_tulip", "oxeye_daisy"])?,
         "golden_apple" => by(&["golden_apple", "enchanted_golden_apple"])?,
+        "noteblock" => "minecraft:note_block".into(),
+        // A skull by its kind; any (32767) as the skeleton's, the first.
+        "skull" => by(&["skeleton_skull", "wither_skeleton_skull", "zombie_head", "player_head", "creeper_head"])
+            .or_else(|| (meta == 32767 || meta < 0).then(|| "minecraft:skeleton_skull".into()))?,
         _ => return None,
     })
 }

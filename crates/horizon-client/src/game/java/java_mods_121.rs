@@ -726,6 +726,11 @@ pub(in crate::game) fn use_block(
 mod screens;
 #[path = "java_mods_121/drawn.rs"]
 mod drawn;
+
+/// A command put `state` at `pos` (see `drawn::placed`).
+pub(in crate::game) fn placed(pos: [i32; 3], state: u32) {
+    drawn::placed(pos, state);
+}
 #[path = "java_mods_121/hoppers.rs"]
 mod hoppers;
 #[path = "java_mods_121/loot.rs"]
@@ -868,6 +873,12 @@ impl super::Game<'_> {
                 positions.push([*x, *y, *z]);
             }
         }
+        // Those a command put down without one: their side makes it when asked there.
+        positions.extend(
+            drawn::take_placed()
+                .into_iter()
+                .filter(|&[x, y, z]| !self.world.block_entities.contains_key(&(x, y, z))),
+        );
         let dimension = self.dim.id().to_owned();
         let actor = self.java120_actor();
         let actor_name = self.acting_player_name().to_owned();

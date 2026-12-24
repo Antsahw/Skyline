@@ -1096,6 +1096,12 @@ impl super::Game<'_> {
                 positions.extend([*x, *y, *z]);
             }
         }
+        // Those a command put down without one: their side makes it when asked there.
+        for [x, y, z] in drawn::take_placed() {
+            if !self.world.block_entities.contains_key(&(x, y, z)) {
+                positions.extend([x, y, z]);
+            }
+        }
         if positions.is_empty() {
             return;
         }
@@ -1616,6 +1622,11 @@ pub(in crate::game) use fluids::{changed as fluid_changed, is_fluid};
 pub(in crate::game) mod config;
 #[path = "java_mods_120/drawn.rs"]
 mod drawn;
+
+/// A command put `state` at `pos` (see `drawn::placed`).
+pub(in crate::game) fn placed(pos: [i32; 3], state: u32) {
+    drawn::placed(pos, state);
+}
 #[path = "java_mods_120/effects.rs"]
 mod effects;
 #[path = "java_mods_120/mobs.rs"]

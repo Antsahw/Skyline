@@ -21,6 +21,26 @@ struct Server {
 
 static SERVER: Mutex<Option<Server>> = Mutex::new(None);
 
+/// The states drawn by code, once listed.
+static BY_CODE: std::sync::OnceLock<HashSet<u32>> = std::sync::OnceLock::new();
+/// Where a command put one of them.
+static PLACED: Mutex<Vec<[i32; 3]>> = Mutex::new(Vec::new());
+
+/// A command put `state` at `pos`: one drawn by code has a block entity, which only
+/// their side can make.
+pub(super) fn placed(pos: [i32; 3], state: u32) {
+    if BY_CODE.get().is_some_and(|s| s.contains(&state)) {
+        let mut placed = PLACED.lock().unwrap_or_else(|e| e.into_inner());
+        if placed.len() < 1 << 15 {
+            placed.push(pos);
+        }
+    }
+}
+
+pub(super) fn take_placed() -> Vec<[i32; 3]> {
+    std::mem::take(&mut *PLACED.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// A block was set: look on the next tick.
 static SOON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -75,6 +95,7 @@ impl super::super::Game<'_> {
             log::info!("1.21.1 mods: {} block state(s) drawn by their code", ids.len());
             let list: Vec<u32> = ids.iter().copied().collect();
             horizon_client::mesher::set_drawn_by_code(&list);
+            let _ = BY_CODE.set(ids.clone());
             server.states = Some(ids);
         }
         let states = server.states.as_ref().expect("set above");

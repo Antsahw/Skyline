@@ -3016,6 +3016,10 @@ impl Game<'_> {
             self.world.clear_block_stack_id(key);
         }
         let written = self.place_state_written(pos, state, strict, command);
+        #[cfg(feature = "java-mods-121")]
+        crate::game::java_mods_121::placed(pos, state.0);
+        #[cfg(feature = "java-mods-120")]
+        crate::game::java_mods_120::placed(pos, state.0);
         // A write that didn't happen leaves nothing for the next one.
         super::block_change_cause::stash_cleared(key, None);
         written
