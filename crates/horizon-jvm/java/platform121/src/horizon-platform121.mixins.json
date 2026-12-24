@@ -52,7 +52,9 @@
     "EntityRenderersAccess",
     "ClientPlayNetworkingMixin",
     "PlayerLookupMixin",
-    "KeyMappingAccess"
+    "KeyMappingAccess",
+    "CatnipItemMixin",
+    "CatnipBlockMixin"
   ],
   "injectors": {
     "defaultRequire": 1

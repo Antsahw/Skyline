@@ -400,6 +400,8 @@ final class NeoLoader121 implements Loader121 {
 
     @Override
     public boolean clientReceive(String channel, byte[] body) {
+        // NeoForge's own "open this menu's screen": Screens121 already shows it from the server's menu.
+        if (channel.equals("neoforge:advanced_open_screen")) return true;
         return handle(channel, body, null, PacketFlow.CLIENTBOUND);
     }
 

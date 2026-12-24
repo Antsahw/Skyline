@@ -161,7 +161,8 @@ final class Models121 {
                 models.put(state, model);
                 // Only a block with a block entity is asked for where it stands (Horizon draws
                 // by code per block entity); any other keeps its files' model (casings).
-                if (mod && state.hasBlockEntity() && Loader121.get().drawnByCode(model)) {
+                if (mod && state.hasBlockEntity() && state.getRenderShape() == net.minecraft.world.level.block.RenderShape.MODEL
+                        && Loader121.get().drawnByCode(model) && makesEntity(state)) {
                     drawnByCode.add(state);
                 }
             }
@@ -169,6 +170,19 @@ final class Models121 {
         shaper.replaceCache(models);
         System.out.println("Models121: " + baked.size() + " models baked, " + drawnByCode.size()
                 + " state(s) drawn by code, in " + (System.nanoTime() - started) / 1_000_000 + " ms");
+    }
+
+    /**
+     * Whether a block in `state` gets a block entity: what code draws is drawn where one stands,
+     * so a state without (a sliding door's upper half) keeps its files' model.
+     */
+    private static boolean makesEntity(BlockState state) {
+        try {
+            return state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock block
+                    && block.newBlockEntity(BlockPos.ZERO, state) != null;
+        } catch (RuntimeException | LinkageError e) {
+            return true;
+        }
     }
 
     /**

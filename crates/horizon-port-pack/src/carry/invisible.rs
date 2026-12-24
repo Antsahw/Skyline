@@ -1,10 +1,11 @@
-//! Blocks only their block entity's renderer draws (`RenderShape.INVISIBLE`).
+//! Block states only their block entity's renderer draws (any `RenderShape` but `MODEL`).
 use super::*;
 
-/// A block only its block entity's renderer draws (RenderShape.INVISIBLE: Chunk Loaders'
-/// floating core): its models carried empty (their particle kept), or Horizon drew them still
-/// under the moving one. The blockstate `v` of `ns:b` as it is carried then (its empty models
-/// written); `None` for another block, the file kept as it is.
+/// The states whose model Java never shows (Create's wheels; its doors while they slide): their
+/// variants carried with empty models (the particle kept), or Horizon drew them still under the
+/// moving ones. The blockstate `v` of `ns:b` as it is carried then (its empty models written);
+/// `None` when every model shows, the file kept as it is. A multipart file is emptied only when
+/// no state of the block shows it.
 pub(super) fn blockstate(
     facts: Option<&Facts>,
     ns: &str,
@@ -12,24 +13,46 @@ pub(super) fn blockstate(
     v: &Value,
     inside: &Path,
 ) -> Result<Option<Vec<u8>>, String> {
-    let invisible = facts
-        .and_then(|f| f.blocks.get(&format!("{ns}:{b}")))
-        .is_some_and(|block| {
-            !block.states.is_empty() && block.states.values().all(|s| s.invisible)
-        });
-    if invisible {
-        let mut hidden = v.clone();
-        let mut made = BTreeMap::new();
-        empty_models(&mut hidden, ns, &mut made);
-        for (model, parent) in &made {
-            let path = model.split_once(':').map_or(model.as_str(), |(_, p)| p);
-            let out = inside.join(format!("assets/{ns}/models/{path}.json"));
-            let json = json!({"parent": parent, "elements": []});
-            write(&out, &serde_json::to_vec_pretty(&json).unwrap_or_default())?;
-        }
-        return Ok(serde_json::to_vec_pretty(&hidden).ok());
+    let Some(block) = facts.and_then(|f| f.blocks.get(&format!("{ns}:{b}"))) else {
+        return Ok(None);
+    };
+    if !block.states.values().any(|s| s.invisible) {
+        return Ok(None);
     }
-    Ok(None)
+    let mut hidden = v.clone();
+    let mut made = BTreeMap::new();
+    if block.states.values().all(|s| s.invisible) {
+        empty_models(&mut hidden, ns, &mut made);
+    } else if let Some(variants) = hidden.get_mut("variants").and_then(Value::as_object_mut) {
+        for (key, models) in variants {
+            let mut matching = block
+                .states
+                .iter()
+                .filter(|(state, _)| matches(state, key))
+                .map(|(_, s)| s.invisible)
+                .peekable();
+            if matching.peek().is_some() && matching.all(|invisible| invisible) {
+                empty_models(models, ns, &mut made);
+            }
+        }
+    }
+    if made.is_empty() {
+        return Ok(None);
+    }
+    for (model, parent) in &made {
+        let path = model.split_once(':').map_or(model.as_str(), |(_, p)| p);
+        let out = inside.join(format!("assets/{ns}/models/{path}.json"));
+        let json = json!({"parent": parent, "elements": []});
+        write(&out, &serde_json::to_vec_pretty(&json).unwrap_or_default())?;
+    }
+    Ok(serde_json::to_vec_pretty(&hidden).ok())
+}
+
+/// Whether the state `a=1,b=2` is one the variant key (`b=2`, or empty for all) stands for.
+fn matches(state: &str, key: &str) -> bool {
+    key.split(',')
+        .filter(|p| !p.is_empty())
+        .all(|p| state.split(',').any(|s| s == p))
 }
 
 /// A blockstate's models replaced with empty children of them (`<ns>:block/horizon_invisible/...`,

@@ -21,7 +21,7 @@ use std::sync::Mutex;
 pub(in crate::game) const CHANNEL: &str = "horizon:java121_block_renders";
 
 /// How far from a player (horizontally, in blocks) a block entity is drawn.
-const RANGE: i32 = 48;
+const RANGE: i32 = 64;
 /// At most this many are drawn: the nearest first.
 const MOST: usize = 1024;
 /// Everything is sent again this often anyway (in ticks).

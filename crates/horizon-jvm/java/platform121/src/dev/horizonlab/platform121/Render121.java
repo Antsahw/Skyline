@@ -323,13 +323,18 @@ final class Render121 {
         /** Some of it changes by itself (a belt's scrolling): drawn again when there is time. */
         boolean live;
         long at;
+        /** Until then it is drawn every time: something about it just changed, so it may be moving. */
+        long hotUntil;
     }
 
     private static final Map<String, Drawn> DRAWN = new HashMap<>();
     /** How long one call draws before the rest wait for the next. */
     private static final long DRAW_NANOS = 25_000_000L;
-    /** What didn't change is drawn again this often anyway (in ticks). */
-    private static final long REDRAW_EVERY = 200;
+    /**
+     * What didn't change is drawn again this often anyway (in ticks): much of what a renderer
+     * draws isn't in the saved data (a door's slide, a press's stroke).
+     */
+    private static final long REDRAW_EVERY = 10;
     /** Set by a draw: some quads were neither still nor turning. */
     private static boolean drewLive;
 
@@ -366,13 +371,13 @@ final class Render121 {
             }
             keys.add(key);
             all.add(drawn);
-            if (drawn.state != entity.getBlockState() || drawn.data != data || drawn.live
-                    || now - drawn.at >= REDRAW_EVERY || now < drawn.at) {
+            if (drawn.state != entity.getBlockState() || drawn.data != data) drawn.hotUntil = now + 40;
+            if (drawn.live || now < drawn.hotUntil || now - drawn.at >= REDRAW_EVERY || now < drawn.at) {
                 due.add(new Due(drawn, entity, data));
             }
         }
         // Never drawn and changed ones before those only due again.
-        due.sort(java.util.Comparator.comparingLong(d -> d.drawn.data != d.data ? -1L : d.drawn.at));
+        due.sort(java.util.Comparator.comparingLong(d -> d.drawn.data != d.data ? -2L : now < d.drawn.hotUntil ? -1L : d.drawn.at));
         long start = System.nanoTime();
         for (Due d : due) {
             if (System.nanoTime() - start > DRAW_NANOS) break;
@@ -381,7 +386,9 @@ final class Render121 {
                     blockRenderers.get(d.entity.getType());
             drewLive = false;
             String json = blockMeshes(level, renderer, d.entity);
+            String before = d.drawn.json;
             d.drawn.json = json == null || json.equals("[]") ? "" : json;
+            if (!before.isEmpty() && !before.equals(d.drawn.json)) d.drawn.hotUntil = Math.max(d.drawn.hotUntil, now + 10);
             d.drawn.live = drewLive;
             d.drawn.state = d.entity.getBlockState();
             d.drawn.data = d.data;

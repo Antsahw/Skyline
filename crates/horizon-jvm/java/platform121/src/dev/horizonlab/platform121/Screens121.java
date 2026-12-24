@@ -342,12 +342,21 @@ public final class Screens121 {
         var screen = SCREENS.get(player.getUUID());
         Graphics121 recording = Graphics121.begin();
         try {
-            screen.render(recorder(), mouseX, mouseY, 0f);
+            drawing = recorder();
+            screen.render(drawing, mouseX, mouseY, 0f);
             if (screen.isPauseScreen()) recording.pausing();
             return recording.finish().toString();
         } finally {
             recording.finish();
+            drawing = null;
         }
+    }
+
+    /** The graphics a frame is being recorded from, for drawing that reaches past it (CatnipItemMixin). */
+    private static GuiGraphics drawing;
+
+    public static GuiGraphics drawing() {
+        return drawing;
     }
 
     /**

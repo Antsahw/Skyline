@@ -252,7 +252,9 @@ public final class Content121 {
                     json.name("requires_tool").value(state.requiresCorrectToolForDrops());
                     json.name("random_ticks").value(state.isRandomlyTicking());
                     json.name("can_occlude").value(state.canOcclude());
-                    if (state.getRenderShape() == RenderShape.INVISIBLE) json.name("invisible").value(true);
+                    // Only MODEL states show their model: the others are their renderer's to draw (Create's
+                    // wheels and gearboxes, its doors while they move), or nobody's.
+                    if (state.getRenderShape() != RenderShape.MODEL) json.name("invisible").value(true);
                     json.name("replaceable").value(state.canBeReplaced());
                     var color = state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
                     json.name("map_color").value(color.col);
