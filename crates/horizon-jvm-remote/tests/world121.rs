@@ -550,11 +550,8 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         let json = runtime
             .render_block_entities(&alone, overworld, &[40 + n as i32 * 2, 64, 0])
             .unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-        if parsed.as_object().is_some_and(|o| {
-            o.values()
-                .any(|m| m.as_array().is_some_and(|a| !a.is_empty()))
-        }) {
+        // A line each: the position, a tab and its meshes.
+        if json.lines().any(|l| l.contains("\t[{")) {
             drew.push(*id);
         }
     }

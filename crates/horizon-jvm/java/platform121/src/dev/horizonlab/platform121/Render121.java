@@ -251,12 +251,39 @@ final class Render121 {
      * Create's animation clock (catnip's, which its kinetic renderers turn by) counts client
      * ticks, and the parked client has none: it is set from the level's time before drawing.
      */
+    /**
+     * Create's buffers bake a shade into their colours, by lights the parked client leaves as
+     * they were, and Horizon then shades those quads itself: twice over, unlike its blocks. They
+     * skip it when a shader pack is in use (Flywheel's answer), so that is what they are told.
+     */
+    private static void noBakedShade() {
+        try {
+            Class<?> link = Class.forName("dev.engine_room.flywheel.lib.internal.FlwLibLink", true,
+                    Render121.class.getClassLoader());
+            var field = link.getField("INSTANCE");
+            Object real = field.get(null);
+            Object told = java.lang.reflect.Proxy.newProxyInstance(link.getClassLoader(), new Class<?>[] {link},
+                    (proxy, method, args) -> method.getName().equals("isShaderPackInUse")
+                            ? Boolean.TRUE : method.invoke(real, args));
+            // A constant of an interface: reflection alone won't set it.
+            var theUnsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe");
+            theUnsafe.setAccessible(true);
+            var unsafe = (sun.misc.Unsafe) theUnsafe.get(null);
+            unsafe.putObjectVolatile(unsafe.staticFieldBase(field), unsafe.staticFieldOffset(field), told);
+        } catch (ClassNotFoundException e) {
+            // Not installed.
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            System.out.println("Render121: Create's baked shade stays: " + e);
+        }
+    }
+
     private static java.lang.reflect.Field createTicks;
     private static boolean createLooked;
 
     private static void createClock(Level level) {
         try {
             if (!createLooked) {
+                noBakedShade();
                 createLooked = true;
                 createTicks = Class.forName("net.createmod.catnip.animation.AnimationTickHolder", true,
                         Render121.class.getClassLoader()).getDeclaredField("ticks");
@@ -288,45 +315,259 @@ final class Render121 {
         }
     }
 
+    /** A block entity as last drawn. */
+    private static final class Drawn {
+        net.minecraft.world.level.block.state.BlockState state;
+        int data;
+        String json = "";
+        /** Some of it changes by itself (a belt's scrolling): drawn again when there is time. */
+        boolean live;
+        long at;
+    }
+
+    private static final Map<String, Drawn> DRAWN = new HashMap<>();
+    /** How long one call draws before the rest wait for the next. */
+    private static final long DRAW_NANOS = 25_000_000L;
+    /** What didn't change is drawn again this often anyway (in ticks). */
+    private static final long REDRAW_EVERY = 200;
+    /** Set by a draw: some quads were neither still nor turning. */
+    private static boolean drewLive;
+
     /**
      * What the mods' block entities at `positions` (x, y, z each) look like, as their own
-     * renderers draw them: JSON {"x,y,z": [{"tex", "o", "v"}...]}, positions relative to the
-     * block's corner; those with no renderer (or nothing drawn) left out.
+     * renderers draw them: a line each, "x,y,z", a tab and [{"tex", "o", "v"}...], positions
+     * relative to the block's corner; those with no renderer (or nothing drawn) left out.
+     * One whose state and data are as last time is not drawn again, and drawing stops after
+     * {@link #DRAW_NANOS}: the longest waiting first, the others as they were.
      */
     static String renderBlockEntities(Level level, int[] positions) {
         setUp();
         hollowGui();
         createClock(level);
-        JsonObject out = new JsonObject();
-        if (blockRenderers.isEmpty()) return out.toString();
+        if (blockRenderers.isEmpty()) return "";
         blockDispatcher.prepare(level, camera, null);
+        String dimension = level.dimension().location().toString();
+        long now = level.getGameTime();
+        record Due(Drawn drawn, net.minecraft.world.level.block.entity.BlockEntity entity, int data) {}
+        java.util.List<Due> due = new java.util.ArrayList<>();
+        java.util.List<String> keys = new java.util.ArrayList<>();
+        java.util.List<Drawn> all = new java.util.ArrayList<>();
         for (int i = 0; i + 2 < positions.length; i += 3) {
             var pos = new net.minecraft.core.BlockPos(positions[i], positions[i + 1], positions[i + 2]);
             var entity = level.getBlockEntity(pos);
-            if (entity == null) continue;
+            if (entity == null || !blockRenderers.containsKey(entity.getType())) continue;
+            String key = pos.getX() + "," + pos.getY() + "," + pos.getZ();
+            Drawn drawn = DRAWN.computeIfAbsent(dimension + " " + key, k -> new Drawn());
+            int data;
+            try {
+                data = entity.saveWithoutMetadata(level.registryAccess()).hashCode();
+            } catch (RuntimeException | LinkageError e) {
+                data = (int) now;
+            }
+            keys.add(key);
+            all.add(drawn);
+            if (drawn.state != entity.getBlockState() || drawn.data != data || drawn.live
+                    || now - drawn.at >= REDRAW_EVERY || now < drawn.at) {
+                due.add(new Due(drawn, entity, data));
+            }
+        }
+        // Never drawn and changed ones before those only due again.
+        due.sort(java.util.Comparator.comparingLong(d -> d.drawn.data != d.data ? -1L : d.drawn.at));
+        long start = System.nanoTime();
+        for (Due d : due) {
+            if (System.nanoTime() - start > DRAW_NANOS) break;
             @SuppressWarnings("unchecked")
             var renderer = (net.minecraft.client.renderer.blockentity.BlockEntityRenderer<net.minecraft.world.level.block.entity.BlockEntity>)
-                    blockRenderers.get(entity.getType());
-            if (renderer == null) continue;
-            Capture capture = new Capture();
-            try {
-                renderer.render(entity, 1.0f, new PoseStack(), capture, 0xF000F0,
-                        net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY);
-            } catch (RuntimeException | LinkageError e) {
-                String type = String.valueOf(BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(entity.getType()));
-                if (FAILED.add(type)) {
-                    System.out.println("Render121: a " + type + " didn't draw: " + e);
-                    for (StackTraceElement at : e.getStackTrace()) {
-                        System.out.println("    at " + at);
-                        if (at.getClassName().startsWith("dev.horizonlab")) break;
-                    }
-                }
-                continue;
-            }
-            JsonArray meshes = capture.meshes();
-            if (!meshes.isEmpty()) out.add(pos.getX() + "," + pos.getY() + "," + pos.getZ(), meshes);
+                    blockRenderers.get(d.entity.getType());
+            drewLive = false;
+            String json = blockMeshes(level, renderer, d.entity);
+            d.drawn.json = json == null || json.equals("[]") ? "" : json;
+            d.drawn.live = drewLive;
+            d.drawn.state = d.entity.getBlockState();
+            d.drawn.data = d.data;
+            d.drawn.at = now;
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < keys.size(); i++) {
+            if (!all.get(i).json.isEmpty()) out.append(keys.get(i)).append('\t').append(all.get(i).json).append('\n');
         }
         return out.toString();
+    }
+
+    /**
+     * A block entity's meshes. What turns with Create's clock is told apart from the rest, so the
+     * window turns it every frame instead of being sent it again: drawn with the clock at 0 and at
+     * 1, a quad that only turned about an axis through the block's middle is written once, as at
+     * time 0, with "r": [axis, degrees a tick]. Quads that change otherwise (a belt's scrolling)
+     * are written as they are now.
+     */
+    private static String blockMeshes(Level level,
+            net.minecraft.client.renderer.blockentity.BlockEntityRenderer<net.minecraft.world.level.block.entity.BlockEntity> renderer,
+            net.minecraft.world.level.block.entity.BlockEntity entity) {
+        if (createTicks == null) {
+            Capture now = draw(renderer, entity);
+            return now == null ? null : now.meshes().toString();
+        }
+        try {
+            createTicks.setInt(null, 0);
+            Capture at0 = draw(renderer, entity);
+            createTicks.setInt(null, 1);
+            Capture at1 = draw(renderer, entity);
+            createClock(level);
+            if (at0 == null || at1 == null) return null;
+            var first = at0.split();
+            var second = at1.split();
+            float partial = Screens121.minecraft().getTimer().getGameTimeDeltaPartialTick(false);
+            Map<String, Mesh> still = new LinkedHashMap<>();
+            Map<String, Mesh> turning = new LinkedHashMap<>();
+            Map<String, double[]> spins = new HashMap<>();
+            Map<String, Mesh> live = null;
+            for (var e : first.entrySet()) {
+                Mesh a = e.getValue(), b = second.get(e.getKey());
+                // A part shown or hidden between the two: all of it as it is now.
+                if (b == null || b.size != a.size || a.size % 36 != 0) return now(renderer, entity);
+                for (int q = 0; q < a.size; q += 36) {
+                    double[] spin = spin(a.v, b.v, q);
+                    if (spin == null) {
+                        if (live == null) {
+                            Capture now = draw(renderer, entity);
+                            if (now == null) return null;
+                            live = now.split();
+                        }
+                        Mesh c = live.get(e.getKey());
+                        if (c == null || c.size != a.size) return now(renderer, entity);
+                        drewLive = true;
+                        append(still, e.getKey(), c, q);
+                    } else if (spin[1] == 0) {
+                        append(still, e.getKey(), a, q);
+                    } else {
+                        String key = e.getKey() + "\n" + (int) spin[0] + "\n" + spin[1];
+                        spins.put(key, spin);
+                        Mesh to = append(turning, key, a, q);
+                        // As at time 0, not at this partial tick.
+                        turn(to.v, to.size - 36, (int) spin[0], -spin[1] * partial);
+                    }
+                }
+            }
+            StringBuilder json = new StringBuilder("[");
+            for (var e : still.entrySet()) entry(json, e.getKey(), e.getValue(), null);
+            for (var e : turning.entrySet()) {
+                entry(json, e.getKey().substring(0, e.getKey().indexOf('\n')), e.getValue(), spins.get(e.getKey()));
+            }
+            return json.append(']').toString();
+        } catch (IllegalAccessException e) {
+            createTicks = null;
+            return null;
+        }
+    }
+
+    private static String now(
+            net.minecraft.client.renderer.blockentity.BlockEntityRenderer<net.minecraft.world.level.block.entity.BlockEntity> renderer,
+            net.minecraft.world.level.block.entity.BlockEntity entity) {
+        Capture now = draw(renderer, entity);
+        drewLive = true;
+        return now == null ? null : now.meshes().toString();
+    }
+
+    private static Capture draw(
+            net.minecraft.client.renderer.blockentity.BlockEntityRenderer<net.minecraft.world.level.block.entity.BlockEntity> renderer,
+            net.minecraft.world.level.block.entity.BlockEntity entity) {
+        Capture capture = new Capture();
+        try {
+            renderer.render(entity, 1.0f, new PoseStack(), capture, 0xF000F0,
+                    net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY);
+            return capture;
+        } catch (RuntimeException | LinkageError e) {
+            String type = String.valueOf(BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(entity.getType()));
+            if (FAILED.add(type)) {
+                System.out.println("Render121: a " + type + " didn't draw: " + e);
+                for (StackTraceElement at : e.getStackTrace()) {
+                    System.out.println("    at " + at);
+                    if (at.getClassName().startsWith("dev.horizonlab")) break;
+                }
+            }
+            return null;
+        }
+    }
+
+    /**
+     * How the quad at `q` went from `a` to `b`: {axis, degrees}, degrees 0 when it didn't move,
+     * or null when it is not a turn about the block's middle (or its texture moved).
+     */
+    private static double[] spin(double[] a, double[] b, int q) {
+        boolean same = true, shaded = false;
+        for (int i = q; i < q + 36; i++) {
+            if (Math.abs(a[i] - b[i]) > 1e-4) {
+                if (i % 9 == 3 || i % 9 == 4) return null;
+                // (The mods bake a face's shade into its colour: a turning face's changes, and
+                // the turned copy keeps the one it had at time 0.)
+                if (i % 9 == 8) shaded = true;
+                else same = false;
+            }
+        }
+        // Only the colour changes: something lighting up, not turning.
+        if (same) return shaded ? null : new double[] {0, 0};
+        for (int axis = 0; axis < 3; axis++) {
+            int u = (axis + 1) % 3, v = (axis + 2) % 3, far = q;
+            double most = -1;
+            for (int i = q; i < q + 36; i += 9) {
+                double r = Math.hypot(a[i + u] - 0.5, a[i + v] - 0.5);
+                if (r > most) {
+                    most = r;
+                    far = i;
+                }
+            }
+            if (most < 1e-3) continue;
+            double angle = Math.atan2(b[far + v] - 0.5, b[far + u] - 0.5)
+                    - Math.atan2(a[far + v] - 0.5, a[far + u] - 0.5);
+            double cos = Math.cos(angle), sin = Math.sin(angle);
+            boolean fits = true;
+            for (int i = q; i < q + 36 && fits; i += 9) {
+                double x = a[i + u] - 0.5, y = a[i + v] - 0.5;
+                fits = Math.abs(a[i + axis] - b[i + axis]) < 2e-3
+                        && Math.abs(x * cos - y * sin - (b[i + u] - 0.5)) < 2e-3
+                        && Math.abs(x * sin + y * cos - (b[i + v] - 0.5)) < 2e-3;
+            }
+            if (fits) {
+                double degrees = Math.IEEEremainder(Math.toDegrees(angle), 360);
+                return new double[] {axis, Math.round(degrees * 100) / 100.0};
+            }
+        }
+        return null;
+    }
+
+    /** Turns the quad at `q` about `axis` through the block's middle, its normals with it. */
+    private static void turn(double[] m, int q, int axis, double degrees) {
+        int u = (axis + 1) % 3, v = (axis + 2) % 3;
+        double cos = Math.cos(Math.toRadians(degrees)), sin = Math.sin(Math.toRadians(degrees));
+        for (int i = q; i < q + 36; i += 9) {
+            double x = m[i + u] - 0.5, y = m[i + v] - 0.5;
+            m[i + u] = 0.5 + x * cos - y * sin;
+            m[i + v] = 0.5 + x * sin + y * cos;
+            double nx = m[i + 5 + u], ny = m[i + 5 + v];
+            m[i + 5 + u] = nx * cos - ny * sin;
+            m[i + 5 + v] = nx * sin + ny * cos;
+        }
+    }
+
+    private static Mesh append(Map<String, Mesh> into, String key, Mesh from, int q) {
+        Mesh mesh = into.computeIfAbsent(key, k -> new Mesh());
+        mesh.overlay = from.overlay;
+        for (int i = q; i < q + 36; i++) mesh.add(from.v[i]);
+        return mesh;
+    }
+
+    private static void entry(StringBuilder out, String texture, Mesh mesh, double[] spin) {
+        if (out.length() > 1) out.append(',');
+        out.append("{\"tex\":\"").append(texture).append("\",\"o\":").append(mesh.overlay);
+        if (spin != null) out.append(",\"r\":[").append((int) spin[0]).append(',').append(spin[1]).append(']');
+        out.append(",\"v\":[");
+        for (int i = 0; i < mesh.size; i++) {
+            if (i > 0) out.append(',');
+            if (i % 9 == 8) out.append((long) mesh.v[i]);
+            else number(out, mesh.v[i]);
+        }
+        out.append("]}");
     }
 
     /**

@@ -873,12 +873,6 @@ impl super::Game<'_> {
                 positions.push([*x, *y, *z]);
             }
         }
-        // Those a command put down without one: their side makes it when asked there.
-        positions.extend(
-            drawn::take_placed()
-                .into_iter()
-                .filter(|&[x, y, z]| !self.world.block_entities.contains_key(&(x, y, z))),
-        );
         let dimension = self.dim.id().to_owned();
         let actor = self.java120_actor();
         let actor_name = self.acting_player_name().to_owned();
@@ -891,6 +885,13 @@ impl super::Game<'_> {
             let Some(runtime) = guard.as_mut() else {
                 return;
             };
+            // Those a command put down without one: their side makes it when asked there.
+            // Taken only once the runtime is ours, or a busy tick would lose them.
+            positions.extend(
+                drawn::take_placed()
+                    .into_iter()
+                    .filter(|&[x, y, z]| !self.world.block_entities.contains_key(&(x, y, z))),
+            );
             // The ticks the mods were waiting on when this level was last saved come back, once
             // per world and dimension.
             let root = self.world_root.clone();

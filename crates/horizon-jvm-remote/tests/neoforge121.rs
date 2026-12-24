@@ -965,13 +965,17 @@ fn neoforge_create_shafts_turn() {
                     .1,
             );
         }
-        drawn.push(
-            runtime
+        // One call draws for only so long: the first ones, cold, may not reach both.
+        let mut last = String::new();
+        for _ in 0..4 {
+            last = runtime
                 .render_block_entities(&world, overworld, &positions)
-                .unwrap(),
-        );
+                .unwrap();
+        }
+        drawn.push(last);
     }
     println!("drawn {} and {} bytes", drawn[0].len(), drawn[1].len());
     assert!(drawn[0].contains("1,64,0"), "the shaft isn't drawn: {}", drawn[0]);
-    assert_ne!(drawn[0], drawn[1], "nothing turned");
+    // Turning parts are sent once, with their axis and speed for the game to turn them by.
+    assert!(drawn[1].contains("\"r\":["), "nothing turns: {}", drawn[1]);
 }
