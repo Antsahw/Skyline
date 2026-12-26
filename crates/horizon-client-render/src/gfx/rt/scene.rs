@@ -829,6 +829,13 @@ impl RayScene {
                 return;
             }
         }
+        // Only trim the retained store once we know the TLAS will be rebuilt.
+        // The old TLAS may still address sections that left this frame.
+        if let Some(e) = &mut self.entities
+            && e.retained.shrink(device, encoder)
+        {
+            self.generation += 1;
+        }
         let mut builds: Vec<Build<'_>> = Vec::new();
         let mut deferred = Vec::new();
         // A part with nothing to build (most sections have no translucent quads) costs a
