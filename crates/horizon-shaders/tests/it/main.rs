@@ -13,6 +13,7 @@ mod local_constants;
 mod naga_glsl_atomics;
 mod naga_glsl_hidden_types;
 mod naga_glsl_overloads;
+mod naga_glsl_precision_members;
 mod naga_hlsl_offsets;
 mod naga_hlsl_zero_lod;
 mod naga_spv_bounded_loops;
