@@ -239,6 +239,11 @@ import() {
     "$bin" --json import-build --version "$base" --trust-unsigned "$game" |
         python3 -I -c 'import json,sys; print(json.load(sys.stdin)["imported"])'
 }
+# The launcher's "Horizon" instance taken off its list still holds the build it played: back while this runs.
+hidden="$(python3 -I -c '
+import json, sys
+print("yes" if json.load(open(sys.argv[1])).get("default_hidden") else "")' "$HORIZON_LAUNCHER_HOME/instances.json" 2> /dev/null || true)"
+[ -z "$hidden" ] || "$bin" instance restore > /dev/null
 # The instances that play an earlier Skyline of this script, or no version of their own (as the launcher's
 # "Horizon" one, which would hold an old build): they all move to this one.
 playing="$("$bin" --json instance list | python3 -I -c '
@@ -280,8 +285,9 @@ import json, sys
 print("\n".join(str(i.get("pinned")) for i in json.load(sys.stdin)))')"
 for old in "$HORIZON_LAUNCHER_HOME"/versions/imported-*; do
     old="$(basename "$old")"
-    grep -qxF "$old" <<< "$used" || "$bin" remove "$old" > /dev/null || true
+    grep -qxF "$old" <<< "$used" || "$bin" remove "$old" > /dev/null || echo "The earlier build $old stays installed."
 done
+[ -z "$hidden" ] || "$bin" instance delete horizon > /dev/null
 
 # ---- How to start it
 mine="# Starts the Skyline launcher (written by Skyline's install.sh)."
