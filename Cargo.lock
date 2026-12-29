@@ -3556,6 +3556,8 @@ dependencies = [
  "sha2 0.10.9",
  "toml",
  "zip 9.9.0",
+ "unicode-ident",
+ "zip",
 ]
 
 [[package]]
