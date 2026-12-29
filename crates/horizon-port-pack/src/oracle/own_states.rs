@@ -6,8 +6,6 @@ use super::*;
 #[derive(Debug, Default)]
 pub(super) struct ShapeIndex {
     exact: BTreeMap<(String, String), String>,
-    /// Each state's outline, collision and occlusion (JSON text), by its full name.
-    by_name: std::collections::HashMap<String, [String; 3]>,
     /// Each state, its outline's bounds and its collision's.
     all: Vec<(String, Option<[f64; 6]>, Option<[f64; 6]>)>,
     /// `all` with one entry per (outline bounds, collision bounds): the first name of each
@@ -78,17 +76,6 @@ impl Facts {
                 }
                 for (key, st) in &v.states {
                     let full = format!("{name}[{}]", state_key(key));
-                    index.by_name.insert(
-                        full.clone(),
-                        [
-                            st.outline.to_string(),
-                            st.collision.to_string(),
-                            st.occlusion
-                                .as_ref()
-                                .map(Value::to_string)
-                                .unwrap_or_default(),
-                        ],
-                    );
                     index
                         .exact
                         .entry((st.outline.to_string(), st.collision.to_string()))
@@ -114,7 +101,6 @@ impl Facts {
             exact,
             distinct,
             nearest,
-            by_name,
             ..
         } = self.shapes.get().expect("built above");
         let default = state_key(&block.default);
@@ -161,18 +147,15 @@ impl Facts {
                 .map(|(k, v)| (k, Value::String(v)))
                 .collect();
             let mut v = json!({"properties": properties, "shape": shape});
-            // Its own boxes where the vanilla state's differ: the nearest state's outline and
-            // collision are a guess, and a state's occlusion (the faces it hides) need not be
-            // its stand-in's (a basin on a full cube's hid the floor under it).
-            let like = by_name.get(&shape);
-            let differs = |i: usize, own: &Value| {
-                let own = own.to_string();
-                like.is_none_or(|l| l[i] != own)
-            };
-            if differs(0, &st.outline) {
+            // Its own boxes, always: the stand-in's are the oracle's, read beside the pack's mods, and one of them may
+            // have changed that vanilla block there (a chorus flower a quarter high made three layers of a mod's sand
+            // a full cube in Horizon).
+            // Not a full cube's, which so many vanilla blocks are.
+            let cube = Some([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+            let full = |own: &Value| own.as_array().is_some_and(|b| b.len() == 1) && bounds(own) == cube;
+            let exactly = exact.contains_key(&(st.outline.to_string(), st.collision.to_string()));
+            if !(exactly && full(&st.outline) && full(&st.collision)) {
                 v["outline"] = st.outline.clone();
-            }
-            if differs(1, &st.collision) {
                 v["collision"] = st.collision.clone();
             }
             // Its occlusion always: Horizon's table may not hold the stand-in's as the oracle

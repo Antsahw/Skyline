@@ -218,6 +218,8 @@ impl LaunchArguments {
                 | "--session-stdin"
                 | "--creative"
                 | "--test-terrain"
+                | "--dark-guis"
+                | "--old-exploits"
                 | "--no-pause"
                 | "--offscreen"
                 | "--headless"

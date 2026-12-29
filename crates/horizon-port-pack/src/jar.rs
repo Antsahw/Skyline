@@ -933,7 +933,7 @@ another line"}]"#,
     }
 
     #[test]
-    fn modern_fabric_metadata_still_rejects_literal_line_feeds() {
+    fn fabric_metadata_takes_literal_line_feeds_as_fabric_loader_does() {
         let jar = synthetic_jar(
             "fabric-multiline",
             &[(
@@ -942,9 +942,7 @@ another line"}]"#,
             )],
         );
 
-        let error = read_identity(&jar.0).unwrap_err();
-
-        assert!(error.starts_with("fabric.mod.json:"), "{error}");
+        assert_eq!(read_identity(&jar.0).unwrap().id, "example");
     }
 
     #[test]

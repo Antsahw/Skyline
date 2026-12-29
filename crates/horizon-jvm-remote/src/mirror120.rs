@@ -13,10 +13,70 @@ use crate::peer::{Handler, Peer};
 use crate::wire::Value;
 
 /// What the 1.20.1 runtime reads of Horizon's world.
+/// [`World120::changed`]'s answer.
+#[derive(Default, Debug)]
+pub struct Changed {
+    /// The numbers to ask from the next time: the blocks', the block entities'.
+    pub now: [i64; 2],
+    pub chunks: Vec<[i32; 2]>,
+    /// Block entities last written by the mods' own calls.
+    pub ours: Vec<[i32; 3]>,
+    /// Those written by anything else.
+    pub others: Vec<[i32; 3]>,
+}
+
+/// SNBT as Minecraft before 1.21.5 reads it: in a quoted string only the quote and the backslash are escaped, where
+/// Horizon's writes a line break as `\n`.
+pub fn old_snbt(text: String) -> String {
+    if !text.contains('\\') {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let hex = |chars: &mut std::str::Chars<'_>, n: usize| {
+            let digits: String = chars.by_ref().take(n).collect();
+            u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32).unwrap_or('\u{fffd}')
+        };
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some('b') => out.push('\u{8}'),
+            Some('f') => out.push('\u{c}'),
+            Some('s') => out.push(' '),
+            Some('x') => out.push(hex(&mut chars, 2)),
+            Some('u') => out.push(hex(&mut chars, 4)),
+            Some(other) => out.extend(['\\', other]),
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
 pub trait World120 {
     /// The block state at a position of `dimension` (`minecraft:overworld`), by name; `None`
     /// where Horizon has no chunk loaded (read as air).
     fn block_state(&self, dimension: &str, x: i32, y: i32, z: i32) -> Option<String>;
+
+    /// The block state's number, the same for the same [`Self::block_state`]; `None` where it isn't told.
+    fn state_number(&self, _dimension: &str, _x: i32, _y: i32, _z: i32) -> Option<u32> {
+        None
+    }
+    /// The numbers of a whole section, from its lowest corner by y, z and x, in one pass; false where it isn't read so.
+    fn section_numbers(&self, _dimension: &str, _corner: [i32; 3], _out: &mut [u32; 4096]) -> bool {
+        false
+    }
+
+    /// What changed in `dimension` since the numbers of an earlier answer: of `chunks`, those whose blocks did, and the
+    /// block entities. `None` where that isn't known (land being generated): nothing is to be kept.
+    fn changed(&self, _dimension: &str, _since: [i64; 2], _chunks: &[[i32; 2]]) -> Option<Changed> {
+        None
+    }
 
     /// The block entity at a position as vanilla saves it (`saveWithFullMetadata`: with `id`
     /// and the position), in SNBT; `None` where there is none. A 1.20.1 mod's own block
@@ -26,10 +86,43 @@ pub trait World120 {
         None
     }
 
+    /// The folder of what the mods keep in the world that is open (`openWorldData`'s): asked as a mod's block entity
+    /// loads, which may look in it, so that it is open before. `None`: nothing to open (a chunk being generated).
+    fn mods_data(&self) -> Option<String> {
+        None
+    }
+
+    /// The open world's seed: mods ask a level for it, and for the noises it makes.
+    fn world_seed(&self) -> Option<i64> {
+        None
+    }
+
     /// A heightmap's height at a column (`MOTION_BLOCKING`, ...): the y above its top block;
     /// `None` where Horizon doesn't say (the level's bottom, to the mods).
     fn height(&self, _dimension: &str, _heightmap: &str, _x: i32, _z: i32) -> Option<i32> {
         None
+    }
+
+    /// A chunk's heightmap whole, its 256 columns by z, then x.
+    fn heights(&self, dimension: &str, heightmap: &str, chunk: [i32; 2]) -> Option<Vec<i32>> {
+        (0..256)
+            .map(|i| self.height(dimension, heightmap, (chunk[0] << 4) + (i & 15), (chunk[1] << 4) + (i >> 4)))
+            .collect()
+    }
+
+    /// The bare terrain's height at a column anywhere in the level being generated.
+    fn base_height(&self, _dimension: &str, _heightmap: &str, _x: i32, _z: i32) -> Option<i32> {
+        None
+    }
+
+    /// The structures with a piece at a position (`StructureManager.getStructureWithPieceAt`), by id.
+    fn structures_at(&self, _dimension: &str, _pos: [i32; 3]) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Whether the structure being started may stand in the biome at its position.
+    fn takes_biome(&self, _pos: [i32; 3]) -> bool {
+        true
     }
 
     /// A sound the mods' code played (`ServerLevel.playSeededSound`): its event's name, where,
@@ -44,6 +137,38 @@ pub trait World120 {
     /// A vanilla mob the mods' code added to a level (`Level.addFreshEntity`: the cow a sheared
     /// moobloom becomes), as 1.20.1 saves it (SNBT, with `id`). It is Horizon's to keep.
     fn spawn_entity(&self, _dimension: &str, _snbt: &str) {}
+
+    /// Horizon's mobs and dropped items in a box, for the mods' code that looks (`entities_in`
+    /// with stacks as 1.20.1 saves them).
+    fn entities_in_120(&self, _dimension: &str, _bounds: [f64; 6]) -> Vec<NearEntity> {
+        Vec::new()
+    }
+
+    /// What the mods' code did to one of those (took the item, hurt the mob); stacks as 1.20.1 saves them.
+    fn entity_changed(&self, _dimension: &str, _change: crate::mirror121::EntityChange) {}
+
+    /// The mods' code moved a player this far (a belt).
+    fn player_carried(&self, _player: &str, _by: [f64; 3]) {}
+
+    /// The mods' code did something to a player (`PlayerWatch12x`'s JSON); stacks as 1.20.1 saves them, or 1.21.1
+    /// (`from_121`).
+    fn player_changed(&self, _player: &str, _json: &str, _from_121: bool) {}
+
+    /// The cracks a machine makes in a block (`ServerLevel.destroyBlockProgress`): who breaks it, how far (0 to 9, else none).
+    fn block_cracks(&self, _dimension: &str, _by: i32, _pos: [i32; 3], _progress: i32) {}
+
+    /// Whether each of these chunks (x, z each) is loaded.
+    fn chunks_loaded(&self, _dimension: &str, chunks: &[i32]) -> Vec<i32> {
+        vec![1; chunks.len() / 2]
+    }
+
+    /// Whether entities tick in each of these chunks (x, z each; `ServerLevel.isPositionEntityTicking`).
+    fn entities_tick(&self, _dimension: &str, chunks: &[i32]) -> Vec<i32> {
+        vec![1; chunks.len() / 2]
+    }
+
+    /// A mod keeps the chunk loaded, or lets go of it (`ServerLevel.setChunkForced`).
+    fn force_chunk(&self, _dimension: &str, _chunk: [i32; 2], _on: bool) {}
 
     /// A message the mods' code sent a player (`ServerPlayer.sendSystemMessage`: a command's
     /// answer, a mod's notice): the player's id (`UUID.toString()`), the message as 1.20.1's
@@ -77,6 +202,71 @@ pub struct NearEntity {
     pub stack: String,
 }
 
+/// A 16x16x16 section's states (`at` is its lowest corner): the different ones, and which of them each block is (two bytes
+/// each, low first; x fastest, then z, then y). A feature that looks through a chunk asks for thousands of blocks, and one
+/// answer of them costs little more than one of 64.
+pub(crate) fn section(at: [i32; 3], mut state: impl FnMut(i32, i32, i32) -> String) -> Vec<Value> {
+    let mut palette: Vec<String> = Vec::new();
+    let mut known: std::collections::HashMap<String, u16> = std::collections::HashMap::new();
+    let mut blocks = Vec::with_capacity(8192);
+    let mut last = 0u16;
+    for i in 0..4096 {
+        let name = state(at[0] + (i & 15), at[1] + (i >> 8), at[2] + (i >> 4 & 15));
+        // Most blocks are the one before.
+        if palette.get(usize::from(last)) != Some(&name) {
+            last = match known.get(&name) {
+                Some(index) => *index,
+                None => {
+                    let index = palette.len() as u16;
+                    known.insert(name.clone(), index);
+                    palette.push(name);
+                    index
+                }
+            };
+        }
+        blocks.extend_from_slice(&last.to_le_bytes());
+    }
+    vec![Value::Strs(palette), Value::Bytes(blocks)]
+}
+
+/// [`section`] of a world that numbers its states: each number is named once, and the rest are only compared. One without a
+/// number (outside what is loaded) goes by its name.
+pub(crate) fn section_numbered(
+    at: [i32; 3],
+    number: impl Fn(i32, i32, i32) -> Option<u32>,
+    name: impl Fn(i32, i32, i32) -> String,
+) -> Vec<Value> {
+    let mut palette: Vec<String> = Vec::new();
+    let mut numbers: std::collections::HashMap<Option<u32>, u16> = std::collections::HashMap::new();
+    let mut blocks = Vec::with_capacity(8192);
+    // The number before and its place in the palette: most blocks are the one before.
+    let mut last: Option<(u32, u16)> = None;
+    for i in 0..4096 {
+        let [x, y, z] = [at[0] + (i & 15), at[1] + (i >> 8), at[2] + (i >> 4 & 15)];
+        let of = number(x, y, z);
+        let index = match (of, last) {
+            (Some(n), Some((before, index))) if n == before => index,
+            _ => match of.and_then(|_| numbers.get(&of).copied()) {
+                Some(index) => index,
+                None => {
+                    let name = name(x, y, z);
+                    let index = palette.iter().position(|p| *p == name).unwrap_or_else(|| {
+                        palette.push(name);
+                        palette.len() - 1
+                    }) as u16;
+                    if of.is_some() {
+                        numbers.insert(of, index);
+                    }
+                    index
+                }
+            },
+        };
+        last = of.map(|n| (n, index));
+        blocks.extend_from_slice(&index.to_le_bytes());
+    }
+    vec![Value::Strs(palette), Value::Bytes(blocks)]
+}
+
 /// The chunks Horizon's generator is decorating, for a mod's feature placed in them
 /// ([`Runtime120::place_feature`]). Unlike [`World120`], what the feature sets goes in at once:
 /// the feature reads its own blocks and the heightmaps over them as it goes.
@@ -84,6 +274,14 @@ pub trait Region120 {
     /// The state at a position, by 26.3's name; `None` outside the region (air, to the mods).
     fn block_state(&mut self, x: i32, y: i32, z: i32) -> Option<String>;
     fn height(&mut self, heightmap: &str, x: i32, z: i32) -> Option<i32>;
+    /// The bare terrain's height at a column anywhere in the level being generated.
+    fn base_height(&mut self, _dimension: &str, _heightmap: &str, _x: i32, _z: i32) -> Option<i32> {
+        None
+    }
+    /// Whether the structure being started may stand in the biome at its position.
+    fn takes_biome(&mut self, _pos: [i32; 3]) -> bool {
+        true
+    }
     fn biome(&mut self, x: i32, y: i32, z: i32) -> Option<String>;
     /// Sets a state the mod set, by 1.20.1's name.
     fn set_block(&mut self, pos: [i32; 3], state: &str);
@@ -156,6 +354,9 @@ pub struct PlayerHere {
     pub uuid: String,
     pub name: String,
     pub pos: [f64; 3],
+    /// The keys they hold: `ServerboundPlayerInputPacket`'s flags (forward 1, backward 2, left 4, right 8,
+    /// jump 16, shift 32).
+    pub input: u8,
 }
 
 /// One of the mods' mobs a natural spawn made ([`Runtime120::spawn_natural`]).
@@ -174,6 +375,10 @@ pub struct EntitiesTicked {
     pub set: Vec<SetBlock>,
     pub block_entities: Vec<SetBlockEntity>,
     pub spawned: Vec<SpawnItem>,
+    /// The players on the mods' entities, by UUID, after their tick.
+    pub riding: Vec<(String, crate::riding::Riding)>,
+    /// What of the mods' entities players bump into and stand on.
+    pub solids: Vec<crate::riding::Solid>,
 }
 
 /// Where a mod's placed feature goes ([`Runtime120::place_feature`]): what seeds vanilla's
@@ -187,6 +392,11 @@ pub struct PlaceFeature {
     pub index: i32,
     pub step: i32,
     pub origin: [i32; 3],
+    /// The region's own number, which of its placements this is, and the sections written since the first (x, y, z and the
+    /// placement they were last written after): `horizon_world`'s `ForeignPlacement`. 0: nothing is kept for the next.
+    pub region: i64,
+    pub call: i32,
+    pub changed: Vec<i32>,
 }
 
 /// A mod's structure's start the runtime keeps ([`Runtime120::structure_start`]).
@@ -296,6 +506,15 @@ pub struct PacketProbe {
     pub server_got: Option<i32>,
     pub can_send_down: bool,
     pub can_send_up: bool,
+}
+
+static TICKS_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a mod's block asked for a tick (`scheduleTick`) since this was last asked, or a block
+/// entity waits to be told: the next
+/// [`Runtime120::server_tick`] is due even when no mod listens to ticks.
+pub fn take_ticks_asked() -> bool {
+    TICKS_ASKED.swap(false, std::sync::atomic::Ordering::Relaxed) || !left().is_empty()
 }
 
 /// What a server tick's events did ([`Runtime120::server_tick`]).
@@ -542,8 +761,21 @@ impl Handler for InRegion<'_> {
                     .collect();
                 Ok(vec![Value::Strs(states)])
             }
+            "baseHeight" => {
+                let (kind, x, z) = (text(&args, 1)?, int(&args, 2)?, int(&args, 3)?);
+                Ok(vec![self.region.base_height(text(&args, 0)?, kind, x, z).map_or(Value::Null, Value::I32)])
+            }
+            "section" => {
+                let at = [int(&args, 1)?, int(&args, 2)?, int(&args, 3)?];
+                Ok(section(at, |x, y, z| self.region.block_state(x, y, z).unwrap_or_default()))
+            }
             // A new chunk has none but what the generator put there, which the mods don't read.
             "blockEntity" => Ok(vec![Value::Null]),
+            "worldData" => Ok(vec![Value::Str(String::new())]),
+            "structureTakes" => {
+                let pos = [int(&args, 1)?, int(&args, 2)?, int(&args, 3)?];
+                Ok(vec![Value::Bool(self.region.takes_biome(pos))])
+            }
             "height" => {
                 let heightmap = text(&args, 1)?;
                 let (x, z) = (int(&args, 2)?, int(&args, 3)?);
@@ -572,12 +804,14 @@ impl Handler for InRegion<'_> {
             Ok([int(args, 1)?, int(args, 2)?, int(args, 3)?])
         };
         match method {
+            "ticksAsked" => TICKS_ASKED.store(true, std::sync::atomic::Ordering::Relaxed),
             "log" => {
                 if let Some(line) = args.first().and_then(Value::as_str) {
                     (self.log)(&format!("[fabric-1.20.1] {line}"));
                 }
             }
             "teleport" => teleported(&args, &self.log),
+            "sleep" => slept(&args, &self.log),
             "setBlock" => match (at(&args), text(&args, 4)) {
                 (Ok(pos), Ok(state)) => self.region.set_block(pos, state),
                 _ => (self.log)("[fabric-1.20.1] a feature's setBlock unread"),
@@ -610,18 +844,35 @@ pub fn take_teleports() -> Vec<Teleport> {
     std::mem::take(&mut *TELEPORTS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// The players the mods' code put to bed (`Mirror12x.slept`): the place is the bed's head.
+static SLEPT: std::sync::Mutex<Vec<Teleport>> = std::sync::Mutex::new(Vec::new());
+
+/// Those put to bed since the last take.
+pub fn take_slept() -> Vec<Teleport> {
+    std::mem::take(&mut *SLEPT.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+pub(crate) fn slept(args: &[Value], log: &Log) {
+    match placed(args) {
+        Ok(t) => SLEPT.lock().unwrap_or_else(|e| e.into_inner()).push(t),
+        Err(e) => log(&format!("[mods] a sleeper unread: {e}")),
+    }
+}
+
+/// A player and a place: uuid, dimension, x, y, z, yaw, pitch.
+fn placed(args: &[Value]) -> Result<Teleport, String> {
+    Ok(Teleport {
+        uuid: text(args, 0)?.to_owned(),
+        dimension: text(args, 1)?.to_owned(),
+        pos: [float(args, 2)?, float(args, 3)?, float(args, 4)?],
+        yaw: float(args, 5)? as f32,
+        pitch: float(args, 6)? as f32,
+    })
+}
+
 /// A `teleport` event's arguments, kept for Horizon ([`take_teleports`]).
 pub(crate) fn teleported(args: &[Value], log: &Log) {
-    let parsed = (|| -> Result<Teleport, String> {
-        Ok(Teleport {
-            uuid: text(args, 0)?.to_owned(),
-            dimension: text(args, 1)?.to_owned(),
-            pos: [float(args, 2)?, float(args, 3)?, float(args, 4)?],
-            yaw: float(args, 5)? as f32,
-            pitch: float(args, 6)? as f32,
-        })
-    })();
-    match parsed {
+    match placed(args) {
         Ok(t) => TELEPORTS.lock().unwrap_or_else(|e| e.into_inner()).push(t),
         Err(e) => log(&format!("[1.20.1] a teleport unread: {e}")),
     }
@@ -634,6 +885,37 @@ struct InWorld<'a> {
     block_entities: Vec<SetBlockEntity>,
     spawned: Vec<SpawnItem>,
     log: Log,
+}
+
+/// Block entities the runtime sent during a call whose answer has no place for them (a shape, a
+/// HUD, a signal): its side holds them as told, so they wait here for the next
+/// [`Runtime120::server_tick`] of their level. The last of each position.
+static LEFT: std::sync::Mutex<Vec<SetBlockEntity>> = std::sync::Mutex::new(Vec::new());
+
+fn left() -> std::sync::MutexGuard<'static, Vec<SetBlockEntity>> {
+    LEFT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl InWorld<'_> {
+    /// The block entities this call sent, for its answer; an older one left at the same place is
+    /// out of date.
+    fn take_block_entities(&mut self) -> Vec<SetBlockEntity> {
+        let taken = std::mem::take(&mut self.block_entities);
+        if !taken.is_empty() {
+            left().retain(|l| !taken.iter().any(|t| t.pos == l.pos && t.dimension == l.dimension));
+        }
+        taken
+    }
+}
+
+impl Drop for InWorld<'_> {
+    fn drop(&mut self) {
+        let mut left = left();
+        for entity in self.block_entities.drain(..) {
+            left.retain(|l| l.pos != entity.pos || l.dimension != entity.dimension);
+            left.push(entity);
+        }
+    }
 }
 
 fn int(args: &[Value], i: usize) -> Result<i32, String> {
@@ -699,6 +981,17 @@ impl Handler for InWorld<'_> {
                 }
                 Ok(vec![Value::Strs(states)])
             }
+            "structuresAt" => {
+                let pos = [int(&args, 1)?, int(&args, 2)?, int(&args, 3)?];
+                Ok(vec![Value::Strs(self.world.structures_at(text(&args, 0)?, pos))])
+            }
+            "section" => {
+                let dimension = text(&args, 0)?;
+                let at = [int(&args, 1)?, int(&args, 2)?, int(&args, 3)?];
+                Ok(section(at, |x, y, z| self.world.block_state(dimension, x, y, z).unwrap_or_default()))
+            }
+            "worldData" => Ok(vec![Value::Str(self.world.mods_data().unwrap_or_default())]),
+            "worldSeed" => Ok(self.world.world_seed().map(Value::I64).into_iter().collect()),
             "blockEntity" => {
                 let dimension = text(&args, 0)?;
                 let (x, y, z) = (int(&args, 1)?, int(&args, 2)?, int(&args, 3)?);
@@ -708,6 +1001,10 @@ impl Handler for InWorld<'_> {
                         .map_or(Value::Null, Value::Str),
                 ])
             }
+            "structureTakes" => {
+                let pos = [int(&args, 1)?, int(&args, 2)?, int(&args, 3)?];
+                Ok(vec![Value::Bool(self.world.takes_biome(pos))])
+            }
             "height" => {
                 let (dimension, heightmap) = (text(&args, 0)?, text(&args, 1)?);
                 let (x, z) = (int(&args, 2)?, int(&args, 3)?);
@@ -715,6 +1012,19 @@ impl Handler for InWorld<'_> {
                     self.world
                         .height(dimension, heightmap, x, z)
                         .map_or(Value::Null, Value::I32),
+                ])
+            }
+            "entitiesIn" => {
+                let mut bounds = [0.0; 6];
+                for (i, b) in bounds.iter_mut().enumerate() {
+                    *b = float(&args, i + 1)?;
+                }
+                let near = self.world.entities_in_120(text(&args, 0)?, bounds);
+                Ok(vec![
+                    Value::I32s(near.iter().map(|e| e.id).collect()),
+                    Value::Strs(near.iter().map(|e| e.kind.clone()).collect()),
+                    Value::F64s(near.iter().flat_map(|e| [e.pos[0], e.pos[1], e.pos[2], f64::from(e.health)]).collect()),
+                    Value::Strs(near.into_iter().map(|e| e.stack).collect()),
                 ])
             }
             "biome" => {
@@ -732,12 +1042,14 @@ impl Handler for InWorld<'_> {
 
     fn event(&mut self, _: &mut Peer, method: &str, args: Vec<Value>) {
         match method {
+            "ticksAsked" => TICKS_ASKED.store(true, std::sync::atomic::Ordering::Relaxed),
             "log" => {
                 if let Some(line) = args.first().and_then(Value::as_str) {
                     (self.log)(&format!("[fabric-1.20.1] {line}"));
                 }
             }
             "teleport" => teleported(&args, &self.log),
+            "sleep" => slept(&args, &self.log),
             "setBlock" => {
                 let parsed = (|| -> Result<SetBlock, String> {
                     Ok(SetBlock {
@@ -820,6 +1132,41 @@ impl Handler for InWorld<'_> {
                 (Ok(player), Ok(json), Ok(overlay)) => self.world.tell(player, json, overlay != 0),
                 _ => (self.log)("[fabric-1.20.1] a message unread"),
             },
+            "entityRemoved" | "entityItem" | "entityHurt" | "entityMoved" => {
+                use crate::mirror121::EntityChange;
+                let parsed = (|| -> Result<EntityChange, String> {
+                    let id = int(&args, 1)?;
+                    Ok(match method {
+                        "entityRemoved" => EntityChange::Removed(id),
+                        "entityItem" => EntityChange::Item(id, text(&args, 2)?.to_owned()),
+                        "entityHurt" => EntityChange::Hurt(id, float(&args, 2)? as f32, text(&args, 3)?.to_owned()),
+                        _ => EntityChange::Moved(
+                            id,
+                            [float(&args, 2)?, float(&args, 3)?, float(&args, 4)?],
+                            [float(&args, 5)?, float(&args, 6)?, float(&args, 7)?],
+                        ),
+                    })
+                })();
+                match (text(&args, 0), parsed) {
+                    (Ok(dimension), Ok(change)) => self.world.entity_changed(dimension, change),
+                    (_, Err(e)) | (Err(e), _) => (self.log)(&format!("[fabric-1.20.1] an {method} unread: {e}")),
+                }
+            }
+            "forceChunk" => {
+                if let (Ok(dimension), Ok(x), Ok(z)) = (text(&args, 0), int(&args, 1), int(&args, 2)) {
+                    self.world.force_chunk(dimension, [x, z], matches!(args.get(3), Some(Value::Bool(true))));
+                }
+            }
+            "playerCarried" => {
+                if let (Ok(player), Ok(x), Ok(y), Ok(z)) = (text(&args, 0), float(&args, 1), float(&args, 2), float(&args, 3)) {
+                    self.world.player_carried(player, [x, y, z]);
+                }
+            }
+            "playerChanged" => {
+                if let (Ok(player), Ok(json)) = (text(&args, 0), text(&args, 1)) {
+                    self.world.player_changed(player, json, false);
+                }
+            }
             "spawnEntity" => match (text(&args, 0), text(&args, 1)) {
                 (Ok(dimension), Ok(snbt)) => self.world.spawn_entity(dimension, snbt),
                 _ => (self.log)("[fabric-1.20.1] a spawnEntity unread"),
@@ -845,19 +1192,30 @@ impl Handler for InWorld<'_> {
     }
 }
 
+/// What the mods' server half did for an input ([`Runtime120::client_input`]).
+#[derive(Default)]
+pub struct InputDone {
+    pub set: Vec<SetBlock>,
+    pub block_entities: Vec<SetBlockEntity>,
+    pub spawned: Vec<SpawnItem>,
+}
+
 impl Runtime120 {
     /// One tick of the mods' block entities at `positions` of `dimension`: their own ticking
     /// code (a cooking pot cooking), run in the runtime on `world`. What it set, changed and
     /// dropped comes back for Horizon to apply, as a right-click's does.
+    /// `missing`: those of them Horizon has no block entity for, which their side makes anew.
     pub fn tick_block_entities(
         &mut self,
         world: &dyn World120,
         dimension: &str,
         positions: &[i32],
+        missing: &[i32],
     ) -> Result<Ticked, String> {
         let args = [
             Value::Str(dimension.to_owned()),
             Value::I32s(positions.to_vec()),
+            Value::I32s(missing.to_vec()),
         ];
         let mut handler = InWorld {
             world,
@@ -872,10 +1230,139 @@ impl Runtime120 {
                 Some(Value::I32(v)) => *v,
                 other => return Err(format!("tickBlockEntities: answer 0 is {other:?}")),
             },
-            set: handler.set,
-            block_entities: handler.block_entities,
-            spawned: handler.spawned,
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
         })
+    }
+
+    /// Horizon's items, mobs and players in or on the mods' blocks this tick, each with whether it
+    /// stands on the ground: the blocks' own code answers (a basin takes the item that landed in it).
+    pub fn entities_touch(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        entities: &[(NearEntity, bool)],
+        players: &[(PlayerHere, bool)],
+    ) -> Result<Ticked, String> {
+        let on = |ground: bool| f64::from(u8::from(ground));
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::I32s(entities.iter().map(|(e, _)| e.id).collect()),
+            Value::Strs(entities.iter().map(|(e, _)| e.kind.clone()).collect()),
+            Value::F64s(
+                entities
+                    .iter()
+                    .flat_map(|(e, g)| [e.pos[0], e.pos[1], e.pos[2], f64::from(e.health), on(*g)])
+                    .collect(),
+            ),
+            Value::Strs(entities.iter().map(|(e, _)| e.stack.clone()).collect()),
+            Value::Strs(players.iter().map(|(p, _)| p.uuid.clone()).collect()),
+            Value::Strs(players.iter().map(|(p, _)| p.name.clone()).collect()),
+            Value::F64s(players.iter().flat_map(|(p, g)| [p.pos[0], p.pos[1], p.pos[2], on(*g)]).collect()),
+        ];
+        let mut handler = InWorld {
+            world,
+            set: Vec::new(),
+            block_entities: Vec::new(),
+            spawned: Vec::new(),
+            log: self.log.clone(),
+        };
+        self.call_values("entitiesTouch", &args, &mut handler)?;
+        Ok(Ticked {
+            ticked: entities.len() as i32,
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
+        })
+    }
+
+    /// Horizon replaced a mod's block at `pos` itself (a command, a piston): its own going runs, with
+    /// its block entity as Horizon last held it ("" for none).
+    pub fn block_removed(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        pos: [i32; 3],
+        old: &str,
+        new: &str,
+        entity: &str,
+    ) -> Result<Ticked, String> {
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::I32(pos[0]),
+            Value::I32(pos[1]),
+            Value::I32(pos[2]),
+            Value::Str(old.to_owned()),
+            Value::Str(new.to_owned()),
+            Value::Str(entity.to_owned()),
+        ];
+        let mut handler = InWorld {
+            world,
+            set: Vec::new(),
+            block_entities: Vec::new(),
+            spawned: Vec::new(),
+            log: self.log.clone(),
+        };
+        self.call_values("removed", &args, &mut handler)?;
+        Ok(Ticked {
+            ticked: 1,
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
+        })
+    }
+
+    /// The mods' blocks a command put down at `positions`, each with the data it gave ("" for none):
+    /// their code is told, as when a chunk sets one, and their block entities take the data.
+    pub fn blocks_placed(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        positions: &[[i32; 3]],
+        data: &[String],
+    ) -> Result<Ticked, String> {
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::I32s(positions.iter().flatten().copied().collect()),
+            Value::Strs(data.to_vec()),
+        ];
+        let mut handler = InWorld {
+            world,
+            set: Vec::new(),
+            block_entities: Vec::new(),
+            spawned: Vec::new(),
+            log: self.log.clone(),
+        };
+        self.call_values("blocksPlaced", &args, &mut handler)?;
+        Ok(Ticked {
+            ticked: positions.len() as i32,
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
+        })
+    }
+
+    /// The world open now keeps the mods' own data (`SavedData`) in `folder`: read from there, and
+    /// written there by [`Self::save_world_data`].
+    pub fn open_world_data(&mut self, world: &dyn World120, folder: &str) -> Result<(), String> {
+        self.world_data(world, "openWorldData", &[Value::Str(folder.to_owned())])
+    }
+
+    /// Writes the mods' own data of the open world.
+    pub fn save_world_data(&mut self, world: &dyn World120) -> Result<(), String> {
+        self.world_data(world, "saveWorldData", &[])
+    }
+
+    fn world_data(&mut self, world: &dyn World120, command: &str, args: &[Value]) -> Result<(), String> {
+        let mut handler = InWorld {
+            world,
+            set: Vec::new(),
+            block_entities: Vec::new(),
+            spawned: Vec::new(),
+            log: self.log.clone(),
+        };
+        self.call_values(command, args, &mut handler).map(|_| ())
     }
 
     /// Horizon updated the neighbours of `positions` (x, y, z each) with a mod's block among
@@ -905,9 +1392,9 @@ impl Runtime120 {
                 Some(Value::I32(v)) => *v,
                 other => return Err(format!("neighbours: answer 0 is {other:?}")),
             },
-            set: handler.set,
-            block_entities: handler.block_entities,
-            spawned: handler.spawned,
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
         })
     }
 
@@ -930,7 +1417,41 @@ impl Runtime120 {
         mouse_x: i32,
         mouse_y: i32,
     ) -> Result<Option<String>, String> {
-        let args = [
+        self.frame_by("screenFrame", world, player, inventory, at, width, height, mouse_x, mouse_y, &[])
+    }
+
+    /// What the mods draw beside Horizon's own inventory (a recipe viewer's list), as a frame of a screen.
+    #[allow(clippy::too_many_arguments)]
+    pub fn overlay_frame(
+        &mut self,
+        world: &dyn World120,
+        player: &str,
+        inventory: &str,
+        at: [f64; 3],
+        width: i32,
+        height: i32,
+        mouse_x: i32,
+        mouse_y: i32,
+        panel: [i32; 4],
+    ) -> Result<Option<String>, String> {
+        self.frame_by("overlayFrame", world, player, inventory, at, width, height, mouse_x, mouse_y, &panel)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn frame_by(
+        &mut self,
+        command: &str,
+        world: &dyn World120,
+        player: &str,
+        inventory: &str,
+        at: [f64; 3],
+        width: i32,
+        height: i32,
+        mouse_x: i32,
+        mouse_y: i32,
+        more: &[i32],
+    ) -> Result<Option<String>, String> {
+        let mut args = vec![
             Value::Str(player.to_owned()),
             Value::Str(inventory.to_owned()),
             Value::F64(at[0]),
@@ -941,6 +1462,7 @@ impl Runtime120 {
             Value::I32(mouse_x),
             Value::I32(mouse_y),
         ];
+        args.extend(more.iter().map(|v| Value::I32(*v)));
         // A screen reads the world as it draws (a cooking pot asks whether the block under it
         // is hot, for its flame), so a frame is a call in the world like any other.
         let mut handler = InWorld {
@@ -950,7 +1472,7 @@ impl Runtime120 {
             spawned: Vec::new(),
             log: self.log.clone(),
         };
-        let values = self.call_values("screenFrame", &args, &mut handler)?;
+        let values = self.call_values(command, &args, &mut handler)?;
         let frame = values.first().and_then(Value::as_str).unwrap_or_default();
         Ok((!frame.is_empty()).then(|| frame.to_owned()))
     }
@@ -968,7 +1490,7 @@ impl Runtime120 {
         state: &str,
         width: i32,
         height: i32,
-    ) -> Result<String, String> {
+    ) -> Result<(String, InputDone), String> {
         let args = [
             Value::Str(player.to_owned()),
             Value::Str(name.to_owned()),
@@ -984,11 +1506,18 @@ impl Runtime120 {
             log: self.log.clone(),
         };
         let values = self.call_values("hud", &args, &mut handler)?;
-        Ok(values
+        let frame = values
             .first()
             .and_then(Value::as_str)
             .unwrap_or("[]")
-            .to_owned())
+            .to_owned();
+        // The client half ticked, and what it sent its server half was done there and then.
+        let done = InputDone {
+            set: std::mem::take(&mut handler.set),
+            block_entities: std::mem::take(&mut handler.block_entities),
+            spawned: std::mem::take(&mut handler.spawned),
+        };
+        Ok((frame, done))
     }
 
     /// One input of `player`'s on their open screen: `input` is a JSON object with `kind`
@@ -998,6 +1527,28 @@ impl Runtime120 {
     /// `inventory` is the player's 36 main slots as Horizon has them ([`inventory_json`]).
     pub fn screen_input(
         &mut self,
+        world: &dyn World120,
+        player: &str,
+        inventory: &str,
+        input: &str,
+    ) -> Result<ScreenInput, String> {
+        self.input_by("screenInput", world, player, inventory, input)
+    }
+
+    /// An input for what lies beside Horizon's inventory ([`Self::overlay_frame`]).
+    pub fn overlay_input(
+        &mut self,
+        world: &dyn World120,
+        player: &str,
+        inventory: &str,
+        input: &str,
+    ) -> Result<ScreenInput, String> {
+        self.input_by("overlayInput", world, player, inventory, input)
+    }
+
+    fn input_by(
+        &mut self,
+        command: &str,
         world: &dyn World120,
         player: &str,
         inventory: &str,
@@ -1015,10 +1566,10 @@ impl Runtime120 {
             spawned: Vec::new(),
             log: self.log.clone(),
         };
-        let values = self.call_values("screenInput", &args, &mut handler)?;
+        let values = self.call_values(command, &args, &mut handler)?;
         let open = match values.first() {
             Some(Value::Bool(open)) => *open,
-            other => return Err(format!("screenInput: answer 0 is {other:?}")),
+            other => return Err(format!("{command}: answer 0 is {other:?}")),
         };
         let changed = values.get(1).and_then(Value::as_str).unwrap_or("{}");
         let changed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(changed)
@@ -1037,9 +1588,9 @@ impl Runtime120 {
         Ok(ScreenInput {
             open,
             slots,
-            set: handler.set,
-            block_entities: handler.block_entities,
-            spawned: handler.spawned,
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
         })
     }
 
@@ -1147,9 +1698,9 @@ impl Runtime120 {
                 Some(Value::I32(v)) => *v,
                 other => return Err(format!("fluidTicks: answer 0 is {other:?}")),
             },
-            set: handler.set,
-            block_entities: handler.block_entities,
-            spawned: handler.spawned,
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
         })
     }
 
@@ -1163,7 +1714,18 @@ impl Runtime120 {
         dimension: &str,
         game_time: i64,
     ) -> Result<ServerTicked, String> {
-        let args = [Value::Str(dimension.to_owned()), Value::I64(game_time)];
+        self.server_tick_under(world, dimension, game_time, (game_time, 0))
+    }
+
+    /// [`Self::server_tick`] at a time of day, in a weather (1 for rain, 2 for thunder).
+    pub fn server_tick_under(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        game_time: i64,
+        (day_time, weather): (i64, i32),
+    ) -> Result<ServerTicked, String> {
+        let args = [Value::Str(dimension.to_owned()), Value::I64(game_time), Value::I64(day_time), Value::I32(weather)];
         let mut handler = InWorld {
             world,
             set: Vec::new(),
@@ -1172,15 +1734,22 @@ impl Runtime120 {
             log: self.log.clone(),
         };
         let values = self.call_values("serverTick", &args, &mut handler)?;
+        let mut block_entities = handler.take_block_entities();
+        {
+            let mut left = left();
+            let (here, others) = left.drain(..).partition(|l| l.dimension == dimension);
+            *left = others;
+            block_entities.splice(0..0, here);
+        }
         let listening = match values.first() {
             Some(Value::Bool(b)) => *b,
             other => return Err(format!("serverTick: answer 0 is {other:?}")),
         };
         Ok(ServerTicked {
             listening,
-            set: handler.set,
-            block_entities: handler.block_entities,
-            spawned: handler.spawned,
+            set: std::mem::take(&mut handler.set),
+            block_entities,
+            spawned: std::mem::take(&mut handler.spawned),
         })
     }
 
@@ -1434,18 +2003,19 @@ impl Runtime120 {
     /// What the mods add to a stack's tooltip (phase 5n): `(hover, after)`, each a JSON list
     /// of components. `hover` is a mod item's own lines (`appendHoverText`, under the name),
     /// `after` what tooltip mods append to any stack (Fabric's `ItemTooltipCallback`). `snbt`
-    /// is the stack as 1.20.1 saves it (`{id,Count,tag}`); `advanced`: F3+H's tooltips.
+    /// is the stack as 1.20.1 saves it (`{id,Count,tag}`); `flags`: 1 F3+H's tooltips, 2 shift
+    /// held, 4 control, 8 alt.
     ///
     /// The third is a mod item's tooltip image (`getTooltipImage`) as JSON `{w, h, ops}`: its
     /// size and the drawing operations of its `renderImage` at the origin; empty when none.
     pub fn tooltip(
         &mut self,
         snbt: &str,
-        advanced: bool,
+        flags: u8,
     ) -> Result<(String, String, String), String> {
         let answers = self.call_answers(
             "tooltip",
-            &[Value::Str(snbt.to_owned()), Value::I32(i32::from(advanced))],
+            &[Value::Str(snbt.to_owned()), Value::I32(i32::from(flags))],
         )?;
         match answers.as_slice() {
             [Value::Str(hover), Value::Str(after), Value::Str(image)] => {
@@ -1521,6 +2091,7 @@ impl Runtime120 {
         dimension: &str,
         permission: i32,
         line: &str,
+        each: bool,
     ) -> Result<CommandRun, String> {
         let args = [
             Value::Str(uuid.to_owned()),
@@ -1536,11 +2107,11 @@ impl Runtime120 {
             spawned: Vec::new(),
             log: self.log.clone(),
         };
-        self.call_values("command", &args, &mut handler)?;
+        self.call_values(if each { "commandEach" } else { "command" }, &args, &mut handler)?;
         Ok(CommandRun {
-            set: handler.set,
-            block_entities: handler.block_entities,
-            spawned: handler.spawned,
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
         })
     }
 
@@ -1586,8 +2157,9 @@ impl Runtime120 {
         world: &dyn World120,
         dimension: &str,
         players: &[PlayerHere],
+        others: &[[f64; 3]],
     ) -> Result<EntitiesTicked, String> {
-        self.tick_entities_as("tickEntities", world, dimension, players).map(|(ticked, _)| ticked)
+        self.tick_entities_as("tickEntities", world, dimension, players, others).map(|(ticked, _)| ticked)
     }
 
     /// [`Self::tick_entities`] and then, when there are any, [`Self::render_entities_bin`]'s looks, in
@@ -1597,8 +2169,9 @@ impl Runtime120 {
         world: &dyn World120,
         dimension: &str,
         players: &[PlayerHere],
+        others: &[[f64; 3]],
     ) -> Result<(EntitiesTicked, Vec<u8>), String> {
-        self.tick_entities_as("tickEntitiesAndLooks", world, dimension, players)
+        self.tick_entities_as("tickEntitiesAndLooks", world, dimension, players, others)
     }
 
     fn tick_entities_as(
@@ -1607,6 +2180,7 @@ impl Runtime120 {
         world: &dyn World120,
         dimension: &str,
         players: &[PlayerHere],
+        others: &[[f64; 3]],
     ) -> Result<(EntitiesTicked, Vec<u8>), String> {
         let mut handler = InWorld {
             world,
@@ -1620,9 +2194,19 @@ impl Runtime120 {
             Value::Strs(players.iter().map(|p| p.uuid.clone()).collect()),
             Value::Strs(players.iter().map(|p| p.name.clone()).collect()),
             Value::F64s(players.iter().flat_map(|p| p.pos).collect()),
+            Value::I32s(players.iter().map(|p| i32::from(p.input)).collect()),
+            Value::F64s(others.concat()),
         ];
         let mut values = self.call_values(command, &args, &mut handler)?;
-        let looks = match values.get_mut(3) {
+        let riding = match values.get(3) {
+            Some(Value::Str(json)) => crate::riding::riding(json)?,
+            _ => Vec::new(),
+        };
+        let solids = match values.get(4) {
+            Some(Value::F64s(boxes)) => crate::riding::solids(boxes),
+            _ => Vec::new(),
+        };
+        let looks = match values.get_mut(5) {
             Some(Value::Bytes(bytes)) => std::mem::take(bytes),
             _ => Vec::new(),
         };
@@ -1649,10 +2233,12 @@ impl Runtime120 {
             .collect();
         Ok((
             EntitiesTicked {
+                riding,
+                solids,
                 entities,
-                set: handler.set,
-                block_entities: handler.block_entities,
-                spawned: handler.spawned,
+                set: std::mem::take(&mut handler.set),
+                block_entities: handler.take_block_entities(),
+                spawned: std::mem::take(&mut handler.spawned),
             },
             looks,
         ))
@@ -1711,15 +2297,16 @@ impl Runtime120 {
     }
 
     /// What the mods' block entities at `positions` (x, y, z each) look like, as their own
-    /// block entity renderers draw them (`Render120.renderBlockEntities`): JSON
-    /// `{"x,y,z": [{"tex", "o", "v"}...]}`, vertices as [`Self::render_entities`]' but relative
-    /// to the block's corner; those without a renderer are left out.
+    /// block entity renderers draw them (`Render120.renderBlockEntities`): a line each, `x,y,z`, a
+    /// tab and `[{"tex", "o", "r", "v"}...]`, vertices as [`Self::render_entities`]' but relative
+    /// to the block's corner; those without a renderer are left out. And what the drawing left for
+    /// Horizon (a block entity made there for a block placed without one), to apply.
     pub fn render_block_entities(
         &mut self,
         world: &dyn World120,
         dimension: &str,
         positions: &[i32],
-    ) -> Result<String, String> {
+    ) -> Result<(String, Ticked), String> {
         let mut handler = InWorld {
             world,
             set: Vec::new(),
@@ -1731,13 +2318,18 @@ impl Runtime120 {
             Value::Str(dimension.to_owned()),
             Value::I32s(positions.to_vec()),
         ];
-        match self
-            .call_values("renderBlockEntities", &args, &mut handler)?
-            .first()
-        {
-            Some(Value::Str(json)) => Ok(json.clone()),
-            other => Err(format!("renderBlockEntities: answer 0 is {other:?}")),
-        }
+        let values = self.call_values("renderBlockEntities", &args, &mut handler)?;
+        let lines = match values.first() {
+            Some(Value::Str(lines)) => lines.clone(),
+            other => return Err(format!("renderBlockEntities: answer 0 is {other:?}")),
+        };
+        let left = Ticked {
+            ticked: 0,
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
+        };
+        Ok((lines, left))
     }
 
     /// `Block.animateTick` of the blocks at `positions` (x, y, z each), as a client calls it on
@@ -1802,6 +2394,14 @@ impl Runtime120 {
 
     /// Whether `chunk` is a start chunk of the mods' structure set `set`, by its placement's own
     /// `isStructureChunk`.
+    /// Whether a mod's block lasts on that ground (`canSurvive`), air around it.
+    pub fn lasts_on(&mut self, plant: &str, ground: &str) -> Result<bool, String> {
+        match self.call_answers("lastsOn", &[Value::Str(plant.to_owned()), Value::Str(ground.to_owned())])?.first() {
+            Some(Value::Str(b)) => Ok(b == "true"),
+            other => Err(format!("lastsOn: answer 0 is {other:?}")),
+        }
+    }
+
     pub fn placement_chunk(
         &mut self,
         set: &str,
@@ -1970,6 +2570,122 @@ impl Runtime120 {
             .map(|_| ())
     }
 
+    /// A player's click, wheel or key for the mods' client half (`Input120`), before the game does
+    /// anything with it: whether a mod took it, whether the arm swings then, and what its server
+    /// half did (`state` and `input` as platform121's).
+    pub fn client_input(
+        &mut self,
+        world: &dyn World120,
+        uuid: &str,
+        name: &str,
+        state: &str,
+        input: &str,
+    ) -> Result<(bool, bool, InputDone), String> {
+        let mut handler = InWorld {
+            world,
+            set: Vec::new(),
+            block_entities: Vec::new(),
+            spawned: Vec::new(),
+            log: self.log.clone(),
+        };
+        let args = [uuid, name, state, input].map(|a| Value::Str(a.into()));
+        let values = self.call_values("clientInput", &args, &mut handler)?;
+        let done = InputDone {
+            set: std::mem::take(&mut handler.set),
+            block_entities: std::mem::take(&mut handler.block_entities),
+            spawned: std::mem::take(&mut handler.spawned),
+        };
+        match values.as_slice() {
+            [Value::Bool(taken), Value::Bool(swing)] => Ok((*taken, *swing, done)),
+            other => Err(format!("clientInput: unexpected answer {other:?}")),
+        }
+    }
+
+    /// `player` goes on using what they hold (a bow drawn), or lets go of it: whether they still use it, and the
+    /// inventory slots that changed (40 the off hand; `None`: empty).
+    #[allow(clippy::type_complexity)]
+    /// The tooltip mods' lines ([`Self::tooltip`]) as a player holds `key` (GLFW's) over the stack in a screen, one
+    /// tick of it (Ponder counts them).
+    pub fn tooltip_held(
+        &mut self,
+        world: &dyn World120,
+        player: (&str, &str),
+        dimension: &str,
+        snbt: &str,
+        flags: u8,
+        key: i32,
+    ) -> Result<(String, String, InputDone), String> {
+        let mut handler = InWorld {
+            world,
+            set: Vec::new(),
+            block_entities: Vec::new(),
+            spawned: Vec::new(),
+            log: self.log.clone(),
+        };
+        let mut args = [player.0, player.1, dimension, snbt].map(|a| Value::Str(a.into())).to_vec();
+        args.extend([Value::I32(i32::from(flags)), Value::I32(key)]);
+        let values = self.call_values("tooltipHeld", &args, &mut handler)?;
+        let done = InputDone {
+            set: std::mem::take(&mut handler.set),
+            block_entities: std::mem::take(&mut handler.block_entities),
+            spawned: std::mem::take(&mut handler.spawned),
+        };
+        match values.as_slice() {
+            [Value::Str(hover), Value::Str(after), ..] => Ok((hover.clone(), after.clone(), done)),
+            other => Err(format!("tooltipHeld: answer {other:?}")),
+        }
+    }
+
+    pub fn use_held(
+        &mut self,
+        world: &dyn World120,
+        player: (&str, &str),
+        dimension: &str,
+        state: &str,
+        release: bool,
+    ) -> Result<(bool, Vec<(usize, Option<String>)>, InputDone), String> {
+        let mut handler = InWorld {
+            world,
+            set: Vec::new(),
+            block_entities: Vec::new(),
+            spawned: Vec::new(),
+            log: self.log.clone(),
+        };
+        let args = [
+            Value::Str(player.0.into()),
+            Value::Str(player.1.into()),
+            Value::Str(dimension.into()),
+            Value::Str(state.into()),
+            Value::Bool(release),
+        ];
+        let values = self.call_values("useHeld", &args, &mut handler)?;
+        let done = InputDone {
+            set: std::mem::take(&mut handler.set),
+            block_entities: std::mem::take(&mut handler.block_entities),
+            spawned: std::mem::take(&mut handler.spawned),
+        };
+        match values.as_slice() {
+            [Value::Str(using), Value::Str(changed)] => {
+                let changed: std::collections::BTreeMap<String, String> =
+                    serde_json::from_str(changed).map_err(|e| format!("useHeld: {e}"))?;
+                let slots = changed
+                    .into_iter()
+                    .filter_map(|(slot, stack)| Some((slot.parse().ok()?, (!stack.is_empty()).then_some(stack))))
+                    .collect();
+                Ok((using == "true", slots, done))
+            }
+            other => Err(format!("useHeld: unexpected answer {other:?}")),
+        }
+    }
+
+    /// Whether the mods' client half hears clicks, buttons and the wheel.
+    pub fn hears_input(&mut self) -> bool {
+        matches!(
+            self.call_answers("hearsInput", &[]).as_deref(),
+            Ok([Value::Bool(true)])
+        )
+    }
+
     /// For tests: registers (once) a key binding on K and a client-tick listener counting its
     /// clicks, through Fabric's own API; gives the clicks counted so far.
     pub fn key_probe(&mut self, world: &dyn World120) -> Result<i32, String> {
@@ -2077,7 +2793,7 @@ impl Runtime120 {
             ],
             &mut handler,
         )?;
-        Ok(handler.spawned)
+        Ok(std::mem::take(&mut handler.spawned))
     }
 
     /// A player died of `damage_type`: what mods inject into its `die`. How many handlers ran.
@@ -2115,6 +2831,55 @@ impl Runtime120 {
     /// Horizon's player `uuid` left the game: their screen closes, the mods hear Fabric's
     /// `ServerPlayConnectionEvents.DISCONNECT`, and the mirror forgets them. False when the
     /// mods never met them.
+    /// The game tests the mods bring whose name has `only` in it (`GameTests120`), in `world`, which
+    /// should be empty: a line each, `PASS name` or `FAIL name: why`.
+    pub fn game_tests(&mut self, world: &dyn World120, only: &str) -> Result<Vec<String>, String> {
+        let mut handler = InWorld {
+            world,
+            set: Vec::new(),
+            block_entities: Vec::new(),
+            spawned: Vec::new(),
+            log: self.log.clone(),
+        };
+        let values =
+            self.call_values("gameTests", &[Value::Str(only.to_owned())], &mut handler)?;
+        match values.first() {
+            Some(Value::Str(lines)) => Ok(lines.lines().map(str::to_owned).collect()),
+            other => Err(format!("gameTests: answer 0 is {other:?}")),
+        }
+    }
+
+    /// A player goes from one dimension to another: about to (`before`), or there. What the mods made of it, as JSON:
+    /// `cancel`, the `slots` they changed, the `mode`.
+    pub fn player_travels(
+        &mut self,
+        world: &dyn World120,
+        player: (&str, &str),
+        (from, to): (&str, &str),
+        before: bool,
+        state: &str,
+    ) -> Result<(String, InputDone), String> {
+        let mut handler = InWorld {
+            world,
+            set: Vec::new(),
+            block_entities: Vec::new(),
+            spawned: Vec::new(),
+            log: self.log.clone(),
+        };
+        let mut args = [player.0, player.1, from, to].map(|a| Value::Str(a.into())).to_vec();
+        args.extend([Value::Bool(before), Value::Str(state.into())]);
+        let values = self.call_values("playerTravels", &args, &mut handler)?;
+        let done = InputDone {
+            set: std::mem::take(&mut handler.set),
+            block_entities: std::mem::take(&mut handler.block_entities),
+            spawned: std::mem::take(&mut handler.spawned),
+        };
+        match values.into_iter().next() {
+            Some(Value::Str(json)) => Ok((json, done)),
+            other => Err(format!("playerTravels: answer {other:?}")),
+        }
+    }
+
     pub fn player_left(&mut self, world: &dyn World120, uuid: &str) -> Result<bool, String> {
         let mut handler = InWorld {
             world,
@@ -2214,9 +2979,9 @@ impl Runtime120 {
                 Some(Value::Strs(given)) => given.clone(),
                 _ => Vec::new(),
             },
-            set: handler.set,
-            block_entities: handler.block_entities,
-            spawned: handler.spawned,
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
         })
     }
 
@@ -2262,9 +3027,9 @@ impl Runtime120 {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned(),
-            set: handler.set,
-            block_entities: handler.block_entities,
-            spawned: handler.spawned,
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
         })
     }
 
@@ -2301,9 +3066,9 @@ impl Runtime120 {
                 Some(Value::I32(n)) => *n,
                 _ => 0,
             },
-            set: handler.set,
-            block_entities: handler.block_entities,
-            spawned: handler.spawned,
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
         })
     }
 
@@ -2344,9 +3109,9 @@ impl Runtime120 {
         };
         Ok(Moved {
             hopper,
-            set: handler.set,
-            block_entities: handler.block_entities,
-            spawned: handler.spawned,
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
         })
     }
 
@@ -2388,9 +3153,9 @@ impl Runtime120 {
         };
         Ok(Moved {
             hopper,
-            set: handler.set,
-            block_entities: handler.block_entities,
-            spawned: handler.spawned,
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
         })
     }
 
@@ -2556,9 +3321,9 @@ impl Runtime120 {
                 .to_owned(),
             count: int_at(2)?,
             damage: int_at(3)?,
-            set: handler.set,
-            block_entities: handler.block_entities,
-            spawned: handler.spawned,
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
             opened: values
                 .get(4)
                 .and_then(Value::as_str)
@@ -2572,5 +3337,70 @@ impl Runtime120 {
                         .to_owned(),
                 }),
         })
+    }
+}
+
+#[cfg(test)]
+mod section_tests {
+    use super::*;
+
+    /// Each block of the answer is the one that stands there, whatever order the kinds come in.
+    #[test]
+    fn a_section_names_every_block_of_it() {
+        let stands = |x: i32, y: i32, z: i32| match (x, y, z) {
+            (-15, 65, 32) => "minecraft:chest[facing=east]".to_owned(),
+            (_, y, _) if y < 70 => "minecraft:stone".to_owned(),
+            (x, _, z) if (x + z) % 2 == 0 => "minecraft:vine".to_owned(),
+            _ => "minecraft:air".to_owned(),
+        };
+        let [Value::Strs(kinds), Value::Bytes(blocks)] = &section([-16, 64, 32], stands)[..] else {
+            panic!("the kinds and the blocks");
+        };
+        assert_eq!(kinds.len(), 4);
+        let mut i = 0;
+        for y in 64..80 {
+            for z in 32..48 {
+                for x in -16..0 {
+                    let kind = usize::from(u16::from_le_bytes([blocks[i], blocks[i + 1]]));
+                    assert_eq!(kinds[kind], stands(x, y, z), "{x} {y} {z}");
+                    i += 2;
+                }
+            }
+        }
+        assert_eq!(i, blocks.len());
+    }
+}
+
+#[cfg(test)]
+mod old_snbt_tests {
+    #[test]
+    fn a_line_break_is_itself_and_the_quote_stays_escaped() {
+        let old = |s: &str| super::old_snbt(s.to_owned());
+        assert_eq!(old(r#"{text:"a\nb\\n \"c\" \u0041"}"#), "{text:\"a\nb\\\\n \\\"c\\\" A\"}");
+        assert_eq!(old("{a:1}"), "{a:1}");
+    }
+}
+
+#[cfg(test)]
+mod numbered_section_tests {
+    use super::{section, section_numbered};
+
+    /// A section read by numbers says the same blocks as one read by names, two numbers of one name and places without a
+    /// number among them, and asks each number's name once.
+    #[test]
+    fn a_section_by_numbers_is_the_one_by_names() {
+        let number = |x: i32, y: i32, z: i32| (x != 15).then(|| ((x / 3 + y * z) % 5) as u32);
+        let name = |x, y, z| match number(x, y, z) {
+            None => "minecraft:air".to_owned(),
+            Some(n @ 0..=2) => format!("minecraft:block_{n}[axis=y]"),
+            Some(_) => "minecraft:stone".to_owned(),
+        };
+        let asked = std::cell::Cell::new(0);
+        let by_numbers = section_numbered([0, 0, 0], number, |x, y, z| {
+            asked.set(asked.get() + u32::from(number(x, y, z).is_some()));
+            name(x, y, z)
+        });
+        assert_eq!(by_numbers, section([0, 0, 0], name));
+        assert_eq!(asked.get(), 5);
     }
 }

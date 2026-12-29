@@ -391,6 +391,14 @@ impl RenderAssets {
         for name in MATERIALS {
             sprites.insert(&format!("minecraft:block/{name}"))?;
         }
+        // So many textures (a large pack of mods) that every one is made small: sheets are cut into cells of that size.
+        if draws {
+            let theirs = crate::mesher::mod_block_sprites(root.prepared()).len() + crate::mesher::mod_block_sprites_in(root.source()).len();
+            let size = crate::sprites::Sprites::crowded_size(theirs);
+            if size < 128 {
+                sprites.cut_at(size);
+            }
+        }
         if draws {
             for id in root.runtime_block_sprites() {
                 sprites.insert(id)?;
@@ -534,6 +542,16 @@ impl RenderAssets {
             // (Traveler's Backpack's `backpackTexture`) is in no model file.
             for name in crate::mesher::mod_block_sprites_in(root.source()) {
                 let _ = sprites.insert(&name);
+            }
+            for name in crate::mesher::mod_atlas_sprites_in(root.source()) {
+                let _ = sprites.insert(&name);
+            }
+            let sheets = (crate::mesher::mod_block_sprites(root.prepared()).into_iter())
+                .chain(crate::mesher::mod_block_sprites_in(root.source()));
+            let most = crate::gfx::most_sprite_layers() - 64;
+            let cut = sprites.cut_all(sheets, most);
+            if cut > 0 {
+                log::info!("Horizon: {cut} large block textures cut into cells, {} layers", sprites.count());
             }
         }
         sprites.save_disk_cache();

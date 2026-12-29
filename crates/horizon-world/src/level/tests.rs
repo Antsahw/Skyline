@@ -119,6 +119,8 @@ pub(crate) struct TestLevel {
     pub disable_carpet_duplication: bool,
     /// `server.toml` `[exploits] disable_tnt_duplication`.
     pub disable_tnt_duplication: bool,
+    /// `server.toml` `[exploits] restore_tripwire_duplication`.
+    pub restore_tripwire_duplication: bool,
 }
 impl TestLevel {
     pub(super) fn new(b: &Behaviours) -> Self {
@@ -180,6 +182,7 @@ impl TestLevel {
             disable_rail_duplication: false,
             disable_carpet_duplication: false,
             disable_tnt_duplication: false,
+            restore_tripwire_duplication: false,
         }
     }
 }
@@ -196,6 +199,9 @@ impl LevelAccess for TestLevel {
     }
     fn disable_tnt_duplication(&self) -> bool {
         self.disable_tnt_duplication
+    }
+    fn restore_tripwire_duplication(&self) -> bool {
+        self.restore_tripwire_duplication
     }
     fn cake_can_eat(&self, vanilla: bool) -> bool {
         self.cake_asks.set(self.cake_asks.get() + 1);
@@ -944,7 +950,7 @@ fn a_set_block_names_the_position_whose_neighbours_it_updates() {
         }
     }
     impl crate::level::BlockEntityNeighbors for Observer {}
-    let Some(f) = fixture() else { return };
+    let f = fixture();
     let b = &f.behaviours;
     let mut level = Observer {
         inner: TestLevel::new(b),

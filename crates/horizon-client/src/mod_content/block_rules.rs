@@ -157,6 +157,22 @@ fn declared_solid(force_solid_on: bool, force_solid_off: bool, shape: &VoxelShap
     .calculate_solid(Some(shape))
 }
 
+impl NewBlock<'_> {
+    /// Which of its states hold water, counted from its first: of the declared combinations, or of its own states (a Java
+    /// mod's block).
+    fn wet_states(&self) -> Vec<usize> {
+        (self.sources().iter().enumerate())
+            .filter(|(_, (_, combo, own))| is_wet_combo(own.map_or(*combo, |o| &self.own[o].properties)))
+            .map(|(index, _)| index)
+            .collect()
+    }
+}
+
+/// Whether one of a block's own states holds water, and another doesn't: it can be waterlogged.
+pub(super) fn own_waterlogged(own: &[super::own_states::OwnState]) -> bool {
+    own.iter().any(|s| is_wet_combo(&s.properties)) && !own.iter().all(|s| is_wet_combo(&s.properties))
+}
+
 fn is_wet_combo(combo: &[(String, String)]) -> bool {
     combo
         .iter()
@@ -178,9 +194,8 @@ pub(super) fn patch_facts(blocks: &[NewBlock<'_>], doc: &mut J) {
         if !b.declared_waterlogged {
             continue;
         }
-        for (index, (_, combo)) in b.state_combinations().enumerate() {
-            if is_wet_combo(combo)
-                && let Some(J::Arr(row)) = list.get_mut(b.rename.first as usize + index)
+        for index in b.wet_states() {
+            if let Some(J::Arr(row)) = list.get_mut(b.rename.first as usize + index)
                 && matches!(row.get(2), Some(J::Bool(_)))
             {
                 row[2] = J::Bool(true);
@@ -210,9 +225,8 @@ pub(super) fn patch_behaviours_states(blocks: &[NewBlock<'_>], doc: &mut J) {
             }
         }
         if b.declared_waterlogged {
-            for (index, (_, combo)) in b.state_combinations().enumerate() {
-                if is_wet_combo(combo)
-                    && let Some(J::Arr(row)) = state_rows.get_mut(b.rename.first as usize + index)
+            for index in b.wet_states() {
+                if let Some(J::Arr(row)) = state_rows.get_mut(b.rename.first as usize + index)
                     && row.len() >= 5
                 {
                     row[2] = J::Num(water_ord.into());
@@ -260,9 +274,8 @@ pub(super) fn patch_mob_data(blocks: &[NewBlock<'_>], doc: &mut J) {
         if !b.declared_waterlogged {
             continue;
         }
-        for (index, (_, combo)) in b.state_combinations().enumerate() {
-            if is_wet_combo(combo)
-                && let Some(J::Arr(row)) = list.get_mut(b.rename.first as usize + index)
+        for index in b.wet_states() {
+            if let Some(J::Arr(row)) = list.get_mut(b.rename.first as usize + index)
             {
                 if row.first().and_then(J::as_str) == Some("OPEN") {
                     row[0] = J::Str("WATER".into());
@@ -286,9 +299,8 @@ pub(super) fn patch_block_flags(blocks: &[NewBlock<'_>], doc: &mut J) {
         if !b.declared_waterlogged {
             continue;
         }
-        for (index, (_, combo)) in b.state_combinations().enumerate() {
-            if is_wet_combo(combo)
-                && let Some(J::Arr(row)) = list.get_mut(b.rename.first as usize + index)
+        for index in b.wet_states() {
+            if let Some(J::Arr(row)) = list.get_mut(b.rename.first as usize + index)
                 && matches!(row.get(1), Some(J::Bool(_)))
             {
                 row[1] = J::Bool(true);

@@ -238,6 +238,21 @@ final class Gui1710 {
         }
     }
 
+    /** Its own "Press Shift to dismount" is Horizon's to say (it does, as its player mounts). */
+    private static void quietMount(Object ingame) {
+        try {
+            Object said = Content1710.field(ingame, "field_73838_g");
+            if (said == null || String.valueOf(said).isEmpty()) return;
+            Object pattern = Content1710.named(World1710.type("net.minecraft.client.resources.I18n"), "func_135052_a", String.class, Object[].class)
+                    .invoke(null, "mount.onboard", new Object[] {"\u0001"});
+            String[] around = String.valueOf(pattern).split("\u0001", -1);
+            String line = String.valueOf(said);
+            if (around.length == 2 && line.startsWith(around[0]) && line.endsWith(around[1])) Content1710.setField(ingame, "field_73845_h", 0);
+        } catch (Throwable t) {
+            // shown, then
+        }
+    }
+
     /** The client's own HUD drawn too (its events are the mods' HUD's too), vanilla's parts cancelled; then what was drawn since `open`. */
     private static void finishHud() {
         String drawn = "@[]";
@@ -253,6 +268,7 @@ final class Gui1710 {
                 float partial = timer == null ? 0f : ((Number) Content1710.field(timer, "field_74281_c")).floatValue();
                 // The viewer stands where Horizon's player stands, looking as it looks (the HUD's place, direction, biome).
                 followBridgePlayer(mc);
+                quietMount(ingame);
                 try {
                     Class<?> resolution = World1710.type("net.minecraft.client.gui.ScaledResolution");
                     Object sr = resolution.getConstructor(mcType, int.class, int.class)
@@ -419,6 +435,17 @@ final class Gui1710 {
             }
         }
         return "";
+    }
+
+    /** `job` by their render thread at its next frame, not waited for. */
+    static void later(java.util.concurrent.Callable<Object> job) {
+        try {
+            register();
+        } catch (Exception e) {
+            System.err.println("[horizon] nothing is drawn: " + e);
+            return;
+        }
+        task(new java.util.concurrent.FutureTask<>(job));
     }
 
     /** Runs `job` on the render thread (before its next frame) and waits for its answer. */
@@ -779,6 +806,9 @@ final class Gui1710 {
         if (!(a instanceof Object[] src) || !(b instanceof Object[] dst)) return;
         Method copy = Content1710.named(World1710.type("net.minecraft.item.ItemStack"), "func_77946_l");
         for (int i = 0; i < Math.min(src.length, dst.length); i++) dst[i] = src[i] == null ? null : copy.invoke(src[i]);
+        // And which of them is in the hand: a machine takes the item held as it is clicked (a lamp its bulb).
+        Object held = Content1710.field(Content1710.field(from, "field_71071_by"), "field_70461_c");
+        if (held != null) Content1710.setField(Content1710.field(to, "field_71071_by"), "field_70461_c", held);
     }
 
     /**
@@ -818,7 +848,7 @@ final class Gui1710 {
         try {
             join();
             if (viewer == null) return "";
-            if (!screen().isEmpty()) close();
+            closeFirst();
             onRender(() -> {
                 Class<?> game = World1710.type("net.minecraft.client.Minecraft");
                 Object mc = Content1710.named(game, "func_71410_x").invoke(null);
@@ -836,7 +866,7 @@ final class Gui1710 {
                 return null;
             });
             String opened = awaitScreen(600);
-            return opened.isEmpty() ? "" : capture();
+            return opened.isEmpty() ? "" : first();
         } finally {
             Hooks1710.joining = false;
         }
@@ -870,7 +900,7 @@ final class Gui1710 {
     private static String openEntityNow(int id) throws Exception {
         join();
         if (viewer == null) return "";
-        if (!screen().isEmpty()) close();
+        closeFirst();
         World1710.follow(viewer);
         awaitThere(mc -> Content1710.named(World1710.type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(Content1710.field(mc, "field_71441_e"), id) != null);
         Object owner = World1710.playerObject();
@@ -903,7 +933,22 @@ final class Gui1710 {
             });
             return "ride:" + World1710.ride(((Number) rode).intValue());
         }
-        String opened = awaitScreen(Boolean.TRUE.equals(clicked) ? 2500 : 600);
+        String opened = awaitScreen(Boolean.TRUE.equals(clicked) ? 2500 : 100);
+        // The client clicks it too, as in the game: some screens are its own to open (LOTR's traders and captains ask there
+        // whether they deal with the player; the server's half only says the click is done with).
+        if (opened.isEmpty() && !Boolean.TRUE.equals(clicked)) {
+            onRender(() -> {
+                Object mc = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+                Object me = Content1710.field(mc, "field_71439_g"), there = Content1710.field(mc, "field_71441_e");
+                Object e = there == null ? null
+                        : Content1710.named(World1710.type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(there, id);
+                if (me == null || e == null) return null;
+                Content1710.named(World1710.type("net.minecraft.entity.player.EntityPlayer"), "func_70998_m", World1710.type("net.minecraft.entity.Entity"))
+                        .invoke(me, e);
+                return null;
+            });
+            opened = awaitScreen(500);
+        }
         System.err.println("[horizon] gui entity " + id + ": clicked " + clicked + ", client screen '" + opened + "'");
         if (opened.isEmpty()) {
             World1710.onServer(() -> {
@@ -913,13 +958,16 @@ final class Gui1710 {
             return Boolean.TRUE.equals(clicked) ? "-" : "";
         }
         blockScreen = true;
-        return capture();
+        return first();
     }
+
+    /** The click is made a second time. */
+    private static boolean again;
 
     private static String openBlockNow(int x, int y, int z, int side) throws Exception {
         join();
         if (viewer == null) return "";
-        if (!screen().isEmpty()) close();
+        closeFirst();
         World1710.follow(viewer);
         // The client gets the chunk (and the block's tile entity) where its player now stands before the screen opens.
         boolean tiled = Boolean.TRUE.equals(World1710.onServer(() -> World1710.tileAt(World1710.here(), x, y, z) != null));
@@ -947,10 +995,20 @@ final class Gui1710 {
             return null;
         });
         String opened = awaitScreen(5000);
+        if (opened.isEmpty() && !again && Boolean.TRUE.equals(World1710.onServer(() -> Content1710.field(viewer, "field_71070_bA") != Content1710.field(viewer, "field_71069_bz")))) {
+            // Their server opened a container their client shows nothing of (its packet came amid another screen's going): once more.
+            close();
+            again = true;
+            try {
+                return openBlockNow(x, y, z, side);
+            } finally {
+                again = false;
+            }
+        }
         System.err.println("[horizon] gui block " + x + "," + y + "," + z + ": client screen '" + opened + "', server " + World1710.onServer(() -> Content1710.field(viewer, "field_71070_bA")) + " at " + World1710.onServer(() -> Content1710.field(viewer, "field_70165_t") + "," + Content1710.field(viewer, "field_70163_u") + "," + Content1710.field(viewer, "field_70161_v") + " dim " + Content1710.field(viewer, "field_71093_bK")));
         if (opened.isEmpty()) return "";
         blockScreen = true;
-        return capture();
+        return first();
     }
 
     private static volatile String sized = "";
@@ -988,7 +1046,7 @@ final class Gui1710 {
     /** The client's player uses block (x, y, z); the screen that opens, or "". */
     static String useBlock(int x, int y, int z, int side) throws Exception {
         join();
-        if (!screen().isEmpty()) close();
+        closeFirst();
         asViewer(x + 0.5, y + 1.0, z + 0.5, () -> {
             Object block = World1710.blockAt(x, y, z);
             Class<?> w = World1710.type("net.minecraft.world.World");
@@ -1011,6 +1069,7 @@ final class Gui1710 {
             // Only the client's screen goes; the server's window stays until the next one opens over it (a close told
             // back and forth here lost the client every window after). The inventory goes back to Horizon's player.
             Object owner = World1710.playerObject();
+            sayWindows("at close");
             String done = closeScreenOnly();
             // Not waited for: their server thread in a long tick (a row of chunks made) held the close for seconds, and
             // Horizon's turn with it. Queued, it is done before anything asked of the server after it.
@@ -1022,6 +1081,23 @@ final class Gui1710 {
             return done;
         }
         return closeNow();
+    }
+
+    /** The first picture of a screen just opened: opened amid a frame, that one has it half drawn, or as pixels only. */
+    private static String first() throws Exception {
+        String shown = capture();
+        return shown.startsWith("@") ? shown : capture();
+    }
+
+    /** Whatever screen is open closed, and seen gone: a close still to come would shut the one opened next. */
+    private static void closeFirst() throws Exception {
+        if (screen().isEmpty()) return;
+        close();
+        long until = System.currentTimeMillis() + 500;
+        while (!screen().isEmpty() && System.currentTimeMillis() < until) {
+            wake();
+            Thread.sleep(5);
+        }
     }
 
     private static String closeScreenOnly() throws Exception {
@@ -1081,8 +1157,31 @@ final class Gui1710 {
     }
 
     /** A mouse event on the open screen at (fx, fy) of its frame (0..1): `press`, `release`, `drag` or `move`; the frame after it. */
-    static String mouse(String kind, double fx, double fy, int button) throws Exception {
+    /** What the server and the client each have open for the screen, and in the hand of whom (`HORIZON_1710_DEBUG_GUI`). */
+    private static void sayWindows(String when) {
+        if (System.getenv("HORIZON_1710_DEBUG_GUI") == null || viewer == null) return;
+        try {
+            Object mc = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+            Object me = Content1710.field(mc, "field_71439_g");
+            StringBuilder out = new StringBuilder("[horizon] windows " + when + ":");
+            for (Object p : new Object[] {viewer, me, World1710.playerObject()}) {
+                Object c = Content1710.field(p, "field_71070_bA");
+                Object[] main = (Object[]) Content1710.field(Content1710.field(p, "field_71071_by"), "field_70462_a");
+                out.append(" [").append(c.getClass().getSimpleName()).append(" #").append(Content1710.field(c, "field_75152_c"))
+                        .append(" free ").append(Content1710.named(c.getClass(), "func_75129_b", World1710.type("net.minecraft.entity.player.EntityPlayer")).invoke(c, p))
+                        .append(' ').append(main[0]).append(' ').append(main[1]).append(']');
+            }
+            System.err.println(out);
+        } catch (Throwable t) {
+            System.err.println("[horizon] windows: " + t);
+        }
+    }
+
+    static String mouse(String kind, double fx, double fy, int buttonAndHeld) throws Exception {
+        // The keys held with it (1 shift, 2 control, 4 alt) come above the button.
+        int button = buttonAndHeld & 255, held = buttonAndHeld >> 8;
         register();
+        if (!kind.equals("move") && !kind.equals("drag")) sayWindows("before " + kind);
         task(() -> {
             try {
                 Class<?> game = World1710.type("net.minecraft.client.Minecraft");
@@ -1118,6 +1217,7 @@ final class Gui1710 {
                     // another window's kind
                 }
                 Class<?> gs = World1710.type("net.minecraft.client.gui.GuiScreen");
+                Hooks1710.modifiers = held;
                 if (kind.equals("press")) Hooks1710.buttons |= 1 << button;
                 if (kind.equals("release")) Hooks1710.buttons &= ~(1 << button);
                 switch (kind) {
@@ -1228,20 +1328,50 @@ final class Gui1710 {
     }
 
     /** A key typed on the open screen (`keyTyped(char, LWJGL key code)`); the frame after it. */
-    static String key(int ch, int code) throws Exception {
+    /** The characters of LWJGL's key codes, each at its code (a US keyboard's), alone and with shift. */
+    private static final String KEYS = "\0\0" + "1234567890-=" + "\0\0" + "qwertyuiop[]" + "\0\0" + "asdfghjkl;'`" + "\0" + "\\zxcvbnm,./" + "\0\0\0" + " ";
+    private static final String SHIFTED = "\0\0" + "!@#$%^&*()_+" + "\0\0" + "QWERTYUIOP{}" + "\0\0" + "ASDFGHJKL:\"~" + "\0" + "|ZXCVBNM<>?";
+
+    static String key(int typed, int pressed) throws Exception {
         register();
+        // A character comes from some key: with none, a text field takes nothing.
+        int at = pressed == 0 && typed > 0 ? KEYS.indexOf(Character.toLowerCase((char) typed)) : -1;
+        int shifted = pressed == 0 && typed > 0 ? SHIFTED.indexOf((char) typed) : -1;
+        int code = pressed != 0 ? pressed : at >= 0 ? at : shifted >= 0 ? shifted : typed > 0 ? 57 : 0;
+        // Those keys that type a character of their own, as LWJGL gives it with them (a text field ends on Enter's).
+        int ch = typed != 0 ? typed : code == 28 || code == 156 ? '\r' : code == 14 ? '\b' : code == 15 ? '\t' : 0;
         task(() -> {
             try {
                 Class<?> game = World1710.type("net.minecraft.client.Minecraft");
                 Object mc = Content1710.named(game, "func_71410_x").invoke(null);
                 Object screen = Content1710.field(mc, "field_71462_r");
                 if (screen == null) return;
-                Content1710.named(World1710.type("net.minecraft.client.gui.GuiScreen"), "func_73869_a", char.class, int.class).invoke(screen, (char) ch, code);
+                StringBuilder text = typed >= 32 && typed != 127 ? textBuffer() : null;
+                if (text != null) text.append((char) typed);
+                try {
+                    Content1710.named(World1710.type("net.minecraft.client.gui.GuiScreen"), "func_73869_a", char.class, int.class).invoke(screen, (char) ch, code);
+                } finally {
+                    if (text != null) text.setLength(0);
+                }
             } catch (Throwable t) {
                 System.err.println("[horizon] gui key: " + t);
             }
         });
         return capture();
+    }
+
+    /**
+     * Where lwjgl3ify keeps what is typed until a text field asks for it, in place of the key's own character; null
+     * without it. Emptied: only what is typed now goes in.
+     */
+    private static StringBuilder textBuffer() {
+        try {
+            StringBuilder buffer = (StringBuilder) World1710.type("me.eigenraven.lwjgl3ify.client.TextFieldHandler").getField("textBuffer").get(null);
+            buffer.setLength(0);
+            return buffer;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /** The next frame the client draws. */

@@ -16,7 +16,7 @@ const PART_WORDS: u32 = 25u;
 // A job (16 words): first model vertex, vertex count, first part, first output
 // vertex, the texture rect (4 floats), scroll, colour, light, overlay,
 // whether the overlay is the armour glint (its model UV in `glint_uv`), the mode
-// (`SkinJob::mode`: 0 a model, 1 an item's quads, 2 flat, 3 a flat model),
+// (`SkinJob::mode`: 0 a model, 1 an item's quads, 2 flat, 3 a flat model, 4 a mod's mesh),
 // whether its quads cull back faces (`SkinJob::cull`), 1 spare (0: `keep`'s).
 const JOB_WORDS: u32 = 16u;
 // `mesher::Vertex` (11 words): pos (3), uv (2), layer, color, light, normal
@@ -103,7 +103,9 @@ fn skin(
         let p = vec3(f(model[v]), f(model[v + 1u]), f(model[v + 2u]));
         let uv = vec2(f(model[v + 3u]), f(model[v + 4u]));
         let axis = model[v + 5u];
-        let part = first_part + model[v + 6u];
+        // A mod's mesh (4): one part, and a colour and a normal of each vertex in those words.
+        let mesh = mode == 4u;
+        let part = first_part + select(model[v + 6u], 0u, mesh);
         // glam's Mat4::transform_point3, in its order, each operation rounded.
         var pos = r3(vec3(part_f(part, 0u), part_f(part, 1u), part_f(part, 2u)) * p.x);
         pos = r3(r3(vec3(part_f(part, 4u), part_f(part, 5u), part_f(part, 6u)) * p.y) + pos);
@@ -125,6 +127,15 @@ fn skin(
         if mode == 1u {
             vertex_color = parts[part * PART_WORDS + 16u + axis];
             normal = 1u << 24u;
+        } else if mesh {
+            vertex_color = axis;
+            let own = bitcast<vec4<i32>>(vec4(model[v + 6u]) << vec4(24u, 16u, 8u, 0u)) >> vec4(24u);
+            let turned = vec3(part_f(part, 0u), part_f(part, 1u), part_f(part, 2u)) * f32(own.x)
+                + vec3(part_f(part, 4u), part_f(part, 5u), part_f(part, 6u)) * f32(own.y)
+                + vec3(part_f(part, 8u), part_f(part, 9u), part_f(part, 10u)) * f32(own.z);
+            let b = vec3<i32>(clamp(turned, vec3(-127.0), vec3(127.0)));
+            normal = (u32(b.x) & 0xffu) | ((u32(b.y) & 0xffu) << 8u) | ((u32(b.z) & 0xffu) << 16u)
+                | (model[v + 6u] & 0xff000000u);
         } else if mode == 2u || mode == 3u {
             // Eyes and outlines have no normal.
             normal = 0u;

@@ -189,18 +189,7 @@ fast: prefer them to cloud runs for big packs.
    Research done (2026-11-04, `bridge-neoforge-research`): FML starts in the bridge's JVM and
    loads mods (server half); the plan and first steps are in
    [java-bridge-neoforge.md](java-bridge-neoforge.md). Next: split the platform (step 1 there).
-6. **1.12 (SkyFactory 4 and its packs): a committed goal, not a maybe** (the user, 2026-11-03:
-   "it has to happen"; mods called too hard on day one run now). After NeoForge. The likely
-   shape: Forge 1.12.2 mods on Cleanroom (a maintained 1.12.2 Forge on modern Java) in the
-   bridge's JVM, against a 1.12 mirror of Horizon's 26.3 world: blocks and items translated
-   both ways (pre-flattening ids and metadata ↔ 26.3 states), entities and NBT likewise, the
-   1.12 client's GL rendering captured as today's GPU path does for 26.3. Start with a research
-   round: what SkyFactory 4's mods touch (worldgen, tile entities, capabilities, GUIs), and
-   a first 1.12 mod's block placed in Horizon. **Research done (2026-11-04):**
-   [java-bridge-112.md](java-bridge-112.md) has the measured needs and eight phases; phase 1
-   is `boot112`. Old-mod translation in general (remapping renames,
-   a shim library, local only: many mods are all rights reserved) is the other route for
-   1.20–1.21 mods.
+6. Forge 1.12 (SkyFactory 4): dropped (the user, 2026-12-24).
 
 ## State after merge-batch8 (2026-11-04)
 

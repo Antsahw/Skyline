@@ -48,6 +48,12 @@ pub(in crate::game) struct MobEntry {
     pub(in crate::game) meshes: Option<Arc<[u8]>>,
 }
 
+/// How far a mob is drawn (`Entity.shouldRenderAtSqrDistance`): 64 times its box's mean edge, by the Entity Distance option
+/// and the render distance (`Game::view_scale`).
+fn drawn_within(size: [f32; 2], scale: f64) -> f64 {
+    f64::from(size[0] * 2.0 + size[1]) / 3.0 * 64.0 * scale
+}
+
 impl MobEntry {
     /// An entry from its head's fields.
     pub(in crate::game) fn new(id: i32, head: &serde_json::Value, meshes: Option<Arc<[u8]>>) -> Self {
@@ -58,14 +64,23 @@ impl MobEntry {
 }
 
 /// `renderEntitiesBin`'s answer (per entity: id i32, length i32, its meshes): each entity's
-/// meshes, still binary, by id.
-pub(in crate::game) fn split_looks(bytes: &[u8]) -> HashMap<i32, Arc<[u8]>> {
+/// meshes, still binary, by id. A length of -1: as `last` has them.
+pub(in crate::game) fn split_looks(bytes: &[u8], last: &[MobEntry]) -> HashMap<i32, Arc<[u8]>> {
+    let mut before: Option<HashMap<i32, &Arc<[u8]>>> = None;
     let mut out = HashMap::new();
     let mut at = 0;
     while at + 8 <= bytes.len() {
         let id = i32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
         let len = u32::from_le_bytes([bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]]) as usize;
         at += 8;
+        if len == u32::MAX as usize {
+            let before = before
+                .get_or_insert_with(|| last.iter().filter_map(|e| Some((e.id, e.meshes.as_ref()?))).collect());
+            if let Some(&meshes) = before.get(&id) {
+                out.insert(id, meshes.clone());
+            }
+            continue;
+        }
         let Some(meshes) = bytes.get(at..at + len) else {
             break;
         };
@@ -209,7 +224,7 @@ fn last_count() -> &'static Mutex<usize> {
 
 /// The mods' entities' ids (`Entities120.FIRST_ID` and up): Horizon's own are below, the 26.3
 /// bridge's (`java_entities::FIRST_ID`) above.
-pub(in crate::game) const IDS: std::ops::Range<i32> = 0x7ffe_0000..0x7fff_0000;
+pub(in crate::game) const IDS: std::ops::Range<i32> = 0x7b00_0000..0x7d00_0000;
 
 /// The server half: each dimension's mobs after its last tick (a click's range check, the
 /// mob caps' count), by runtime.
@@ -279,6 +294,15 @@ fn held() -> &'static Mutex<Option<(PathBuf, HashSet<String>)>> {
     &HELDS[super::current().index()]
 }
 
+/// What the mods keep in a world itself (`SavedData`), a folder a loader in it.
+pub(super) fn world_data_at(root: &std::path::Path) -> std::path::PathBuf {
+    let root = std::path::absolute(root).unwrap_or_else(|_| root.to_owned());
+    root.join("data/skyline/mods120").join(match super::current() {
+        horizon_jvm_remote::boot120::Loader::Fabric => "fabric",
+        horizon_jvm_remote::boot120::Loader::Forge => "forge",
+    })
+}
+
 /// Where a dimension's mobs are kept, beside its other data (`raids.dat`): the Fabric runtime's
 /// and the Forge one's each in a file of its own.
 fn kept_at(root: &Path, dimension: &str) -> PathBuf {
@@ -300,6 +324,8 @@ struct Mob {
     health: Option<f64>,
     pos: [f64; 3],
     size: [f32; 2],
+    /// Where it looks: pitch and head yaw.
+    view: (f32, f32),
     meshes: Vec<Mesh>,
 }
 
@@ -309,21 +335,64 @@ pub(in crate::game) struct Mesh {
     sprite: String,
     overlay: u32,
     /// Per vertex: x, y, z (relative to the mob), u, v, the normal, ARGB.
-    vertices: Vec<[f32; 9]>,
+    pub(in crate::game) vertices: Vec<[f32; 9]>,
 }
 
-/// The window: the mobs of the last two ticks, by id.
+impl Mesh {
+    pub(in crate::game) fn sprite(&self) -> &str {
+        &self.sprite
+    }
+}
+
+/// The window: the mobs of the server's last two ticks, by id.
 #[derive(Default)]
 struct Window {
     now: HashMap<i32, Mob>,
     before: HashMap<i32, Mob>,
+    /// When `now` came, and how long after the one before it they come of late, in seconds.
+    came: Option<std::time::Instant>,
+    apart: f64,
+}
+
+impl Window {
+    /// The server's next tick is here.
+    fn next(&mut self, now: HashMap<i32, Mob>, at: std::time::Instant) {
+        // A pause is no slow server.
+        if let Some(gap) = self.came.map(|came| at.saturating_duration_since(came).as_secs_f64()).filter(|gap| *gap < 1.0) {
+            self.apart = if self.apart == 0.0 { gap } else { self.apart + (gap - self.apart) * 0.2 };
+        }
+        self.came = Some(at);
+        self.before = std::mem::replace(&mut self.now, now);
+    }
+
+    /// How far from `before` to `now` they are at `at`: once from the one to the other in the time the server takes for
+    /// a tick, then they wait for the next. By this game's own ticks, faster than those of a server that lags, the same
+    /// way was gone again and again: a contraption sprang back at each.
+    fn part(&self, at: std::time::Instant) -> f64 {
+        let Some(came) = self.came else {
+            return 1.0;
+        };
+        (at.saturating_duration_since(came).as_secs_f64() / self.apart.clamp(0.05, 0.4)).min(1.0)
+    }
 }
 
 static WINDOW: Mutex<Option<Window>> = Mutex::new(None);
 
-/// The latest tick's mobs not read yet ([`read_mobs`]): a newer one replaces it unread.
-static MOBS_IN: (Mutex<Option<Vec<u8>>>, std::sync::Condvar) =
-    (Mutex::new(None), std::sync::Condvar::new());
+/// Another world: the last one's mobs aren't in it.
+pub(in crate::game) fn forget_seen() {
+    *WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// The ticks' mobs not read yet ([`read_mobs`]), the oldest first. Each is read: how a mob looks is in one of them
+/// alone, and the next say it is as it was.
+static MOBS_IN: (Mutex<std::collections::VecDeque<Vec<u8>>>, std::sync::Condvar) =
+    (Mutex::new(std::collections::VecDeque::new()), std::sync::Condvar::new());
+/// More ticks than these behind, the oldest go unread ([`LOOKS_AGAIN`] mends what they had).
+const MOST_UNREAD: usize = 60;
+/// Every so many ticks a mob's meshes are sent though they are the same: a game that missed them draws nothing for it.
+const LOOKS_AGAIN: u64 = 100;
+/// Who was told of the mobs last: another one has seen none of them.
+static TOLD: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 /// A tick's mobs as the server sends them (`{"e": [...]}`).
 #[derive(serde::Deserialize)]
@@ -331,8 +400,8 @@ struct MobsIn {
     e: Vec<MobIn>,
 }
 
-/// The hash of each mob's meshes as last sent to the players' games (`tick_java120_mobs`).
-static SENT_MESHES: std::sync::LazyLock<Mutex<HashMap<i64, u64>>> = std::sync::LazyLock::new(Default::default);
+/// Each mob's meshes as last sent to the players' games (`tick_java120_mobs`).
+static SENT_MESHES: std::sync::LazyLock<Mutex<HashMap<i64, Arc<[u8]>>>> = std::sync::LazyLock::new(Default::default);
 
 #[derive(serde::Deserialize)]
 struct MobIn {
@@ -341,6 +410,9 @@ struct MobIn {
     kind: String,
     #[serde(default)]
     p: [f64; 3],
+    /// Yaw, pitch, head yaw, body yaw.
+    #[serde(default)]
+    r: [f32; 4],
     #[serde(default)]
     s: [f32; 2],
     #[serde(default)]
@@ -370,7 +442,7 @@ fn read_mobs() {
         let data = {
             let mut waiting = slot.lock().unwrap_or_else(|e| e.into_inner());
             loop {
-                if let Some(data) = waiting.take() {
+                if let Some(data) = waiting.pop_front() {
                     break data;
                 }
                 waiting = ready.wait(waiting).unwrap_or_else(|e| e.into_inner());
@@ -423,6 +495,7 @@ fn read_mobs() {
                         health: e.h,
                         pos: e.p,
                         size: e.s,
+                        view: (e.r[1], e.r[2]),
                         meshes,
                     },
                 )
@@ -430,8 +503,26 @@ fn read_mobs() {
             .collect();
         let mut window = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
         let window = window.get_or_insert_with(Window::default);
-        window.before = std::mem::replace(&mut window.now, now);
+        window.next(now, std::time::Instant::now());
     }
+}
+
+/// Vanilla's entity pictures the mods' versions have and 26.3 hasn't, where the content builds put them.
+static OLD_PICTURES: std::sync::RwLock<Option<HashMap<String, String>>> = std::sync::RwLock::new(None);
+
+/// The content mods of a loader are known: with the old pictures among them.
+pub(in crate::game) fn remember_old_pictures(folders: &[std::path::PathBuf]) {
+    OLD_PICTURES
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .extend(horizon_jvm_remote::content120::old_picture_names(folders));
+}
+
+/// Where vanilla's old picture `id` (`minecraft:block/chain`) is now, when 26.3 has it no more.
+pub(in crate::game) fn old_picture(id: &str) -> Option<String> {
+    let old = OLD_PICTURES.read().unwrap_or_else(|e| e.into_inner());
+    old.as_ref()?.get(id.strip_prefix("minecraft:").unwrap_or(id)).cloned()
 }
 
 /// A texture's name (`ns:textures/entity/x.png`) as the GUI atlas keys it (`ns:entity/x`).
@@ -441,7 +532,10 @@ fn sprite_key(id: &str) -> String {
         .trim_start_matches("textures/")
         .trim_end_matches(".png");
     if ns == "minecraft" {
-        path.to_owned()
+        let old = OLD_PICTURES.read().unwrap_or_else(|e| e.into_inner());
+        old.as_ref()
+            .and_then(|old| old.get(path))
+            .map_or_else(|| path.to_owned(), Clone::clone)
     } else {
         format!("{ns}:{path}")
     }
@@ -458,8 +552,18 @@ fn abgr(argb: u32) -> u32 {
     a << 24 | b << 16 | g << 8 | r
 }
 
+/// A bit of a mesh's overlay that no overlay has: its quads are drawn from the front alone, as the
+/// mod's render type has it (`Render121.FRONT_ONLY`).
+const FRONT_ONLY: u32 = 1 << 30;
+
+/// The last of a vertex's normal (`Vertex::normal`): shaded from both sides, or seen from one.
+fn sides(overlay: u32) -> i8 {
+    if overlay & FRONT_ONLY != 0 { horizon_client::mesher::SHADED_CULL_W } else { -127 }
+}
+
 /// Java's packed overlay as Horizon's overlay code: v below 8 is the hurt flash's red.
 fn overlay_code(packed: u32) -> u32 {
+    let packed = packed & !FRONT_ONLY;
     let (u, v) = (packed & 0xFFFF, packed >> 16);
     if v < 8 {
         1
@@ -504,7 +608,7 @@ pub(in crate::game) fn parse_meshes(json: &Value) -> Vec<Mesh> {
 /// are the same quads (each mesh's sprite and vertex count): a mob's limbs and head move
 /// smoothly between ticks, as vanilla's renderer poses them at the partial tick. `None` when the
 /// mob's quads changed (a part shown or hidden), to draw `to` as it is.
-pub(super) fn lerp_meshes(from: &[Mesh], to: &[Mesh], t: f32) -> Option<Vec<Mesh>> {
+pub(in crate::game) fn lerp_meshes(from: &[Mesh], to: &[Mesh], t: f32) -> Option<Vec<Mesh>> {
     if from.len() != to.len()
         || from
             .iter()
@@ -536,8 +640,110 @@ pub(super) fn lerp_meshes(from: &[Mesh], to: &[Mesh], t: f32) -> Option<Vec<Mesh
     )
 }
 
+/// Whether a quad's texture coordinates leave its texture: there it repeats, in an atlas it would run
+/// into the neighbours.
+fn repeats(quad: &[[f32; 9]]) -> bool {
+    quad.iter().any(|v| v[3..5].iter().any(|c| !(-1.0e-3..=1.001).contains(c)))
+}
+
+/// `vertices` with every quad whose texture repeats (an outline's checkers) cut into one per repeat.
+fn tiled(vertices: &[[f32; 9]]) -> Vec<[f32; 9]> {
+    /// More repeats than this stay one quad, its texture stretched over it.
+    const MOST: f32 = 1024.0;
+    let mut out = Vec::with_capacity(vertices.len());
+    for quad in vertices.chunks_exact(4) {
+        if !repeats(quad) {
+            out.extend_from_slice(quad);
+            continue;
+        }
+        let range = |i: usize| {
+            quad.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v[i]), hi.max(v[i])))
+        };
+        let ((u0, u1), (v0, v1)) = (range(3), range(4));
+        let (wide, tall) = ((u1 - u0).max(1.0e-6), (v1 - v0).max(1.0e-6));
+        // How far along each corner is: 0 or 1 both ways for a rectangle of texture.
+        let at = |v: &[f32; 9]| [(v[3] - u0) / wide, (v[4] - v0) / tall];
+        let corner = |s: f32, t: f32| {
+            quad.iter().find(|v| (at(v)[0] - s).abs() < 0.01 && (at(v)[1] - t).abs() < 0.01)
+        };
+        let corners = [corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0), corner(1.0, 1.0)];
+        let ([Some(a), Some(b), Some(c), Some(d)], true) = (corners, wide * tall <= MOST) else {
+            out.extend(quad.iter().map(|v| {
+                let mut v = *v;
+                [v[3], v[4]] = at(&v);
+                v
+            }));
+            continue;
+        };
+        for y in v0.floor() as i32..(v1 - 1.0e-4).ceil() as i32 {
+            for x in u0.floor() as i32..(u1 - 1.0e-4).ceil() as i32 {
+                let (x, y) = (x as f32, y as f32);
+                for v in quad {
+                    let [s, t] = at(v);
+                    let u = if s > 0.5 { u1.min(x + 1.0) } else { u0.max(x) };
+                    let w = if t > 0.5 { v1.min(y + 1.0) } else { v0.max(y) };
+                    let (s, t) = ((u - u0) / wide, (w - v0) / tall);
+                    let mut made = *v;
+                    for i in 0..3 {
+                        let (top, bottom) = (a[i] + (b[i] - a[i]) * s, c[i] + (d[i] - c[i]) * s);
+                        made[i] = top + (bottom - top) * t;
+                    }
+                    [made[3], made[4]] = [u - x, w - y];
+                    out.push(made);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// `meshes` drawn with their origin at `at` (relative to the camera), lit by `light` (Horizon's
 /// sky << 4 | block), with the GUI atlas' sprites.
+/// A mesh's vertices as they are drawn, at the origin and unlit, and how wide and tall its sprite is in the atlas: made once
+/// for what stays as it is, where each frame only moves and lights it. None while its picture isn't known.
+pub(in crate::game) fn baked(atlas: &horizon_client::hud::HudAtlas, m: &Mesh) -> Option<(Vec<Vertex>, [f32; 2])> {
+    let r = atlas.sprites.get(&m.sprite)?;
+    let mut out = Vec::with_capacity(m.vertices.len());
+    push_meshes(atlas, std::slice::from_ref(m), glam::Vec3::ZERO, 0, &mut out);
+    Some((out, [r.u1 - r.u0, r.v1 - r.v0]))
+}
+
+/// A mesh as the graphics card poses it (`SkinJob::MESH`): what tells it from another, its vertices, its overlay. None
+/// for one with a see-through colour, whose drawing has an order.
+pub(in crate::game) fn posed(m: &Mesh) -> Option<(u64, Vec<horizon_client::gfx::entity_skin::SkinVertex>, u32)> {
+    use std::hash::{Hash, Hasher};
+    let tiles = m.vertices.chunks_exact(4).any(repeats).then(|| tiled(&m.vertices));
+    let vertices = tiles.as_ref().unwrap_or(&m.vertices);
+    if vertices.is_empty() || vertices.len() % 4 != 0 || vertices.iter().any(|v| v[8].to_bits() >> 24 != 255) {
+        return None;
+    }
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    sides(m.overlay).hash(&mut hash);
+    let out = (vertices.iter())
+        .map(|v| {
+            v.map(f32::to_bits).hash(&mut hash);
+            let n = [v[5], v[6], v[7]].map(|c| (c.clamp(-1.0, 1.0) * 127.0) as i8 as u8);
+            horizon_client::gfx::entity_skin::SkinVertex {
+                pos: [v[0], v[1], v[2]],
+                uv: [v[3], v[4]],
+                axis: abgr(v[8].to_bits()),
+                part: u32::from_le_bytes([n[0], n[1], n[2], sides(m.overlay) as u8]),
+            }
+        })
+        .collect();
+    Some((hash.finish(), out, overlay_code(m.overlay)))
+}
+
+/// The light of vertices as [`push_meshes`] packs it.
+pub(in crate::game) fn packed_light(light: u8) -> u32 {
+    (u32::from(light & 15) * 16) | ((u32::from(light >> 4) * 16) << 8)
+}
+
+/// Where a mesh's sprite is in the atlas: what [`baked`] was made with, to tell another atlas by.
+pub(in crate::game) fn sprite_at(atlas: &horizon_client::hud::HudAtlas, m: &Mesh) -> Option<[u32; 4]> {
+    atlas.sprites.get(&m.sprite).map(|r| [r.u0, r.v0, r.u1, r.v1].map(f32::to_bits))
+}
+
 pub(in crate::game) fn push_meshes(
     atlas: &horizon_client::hud::HudAtlas,
     meshes: &[Mesh],
@@ -550,10 +756,12 @@ pub(in crate::game) fn push_meshes(
     let base = glam::Mat4::from_translation(at);
     for m in meshes {
         let Some(r) = atlas.sprites.get(&m.sprite) else {
+            super::drawn::unknown_picture(&m.sprite);
             continue;
         };
         let overlay = overlay_code(m.overlay);
-        for v in &m.vertices {
+        let tiles = m.vertices.chunks_exact(4).any(repeats).then(|| tiled(&m.vertices));
+        for v in tiles.as_ref().unwrap_or(&m.vertices) {
             let n = [v[5], v[6], v[7]].map(|c| (c.clamp(-1.0, 1.0) * 127.0) as i8);
             out.push(Vertex {
                 pos: base
@@ -563,7 +771,7 @@ pub(in crate::game) fn push_meshes(
                 layer: overlay,
                 color: abgr(v[8].to_bits()),
                 light: packed,
-                normal: [n[0], n[1], n[2], -127],
+                normal: [n[0], n[1], n[2], sides(m.overlay)],
                 glint_uv: [0.0, 0.0],
             });
         }
@@ -588,10 +796,21 @@ impl Game<'_> {
         // A mob whose meshes are the ones sent last (standing still, a far one between its draws) is sent without them,
         // `"k":1`: the players' games keep what they have (`read_mobs`).
         let mut sent = SENT_MESHES.lock().unwrap_or_else(|e| e.into_inner());
+        let conns: Vec<u32> = self.lan.as_ref().map_or_else(Vec::new, |host| {
+            let here = &host.hub.config.dimension;
+            (host.hub.guests.iter()).filter(|g| g.placed && g.dimension == *here).map(|g| g.conn).collect()
+        });
+        {
+            let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+            if *told != conns {
+                sent.clear();
+                told.clone_from(&conns);
+            }
+        }
+        let ticks = self.ticks;
         let mut still: HashSet<i64> = HashSet::new();
         let mut push = |body: &mut String, blob: &mut Vec<u8>, entry: &MobEntry| {
             use std::fmt::Write as _;
-            use std::hash::{Hash, Hasher};
             if !body.is_empty() {
                 body.push(',');
             }
@@ -600,12 +819,11 @@ impl Game<'_> {
                 body.push_str(",\"m\":null}");
                 return;
             };
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            meshes.hash(&mut h);
-            let h = h.finish();
             let id = i64::from(entry.id);
             still.insert(id);
-            if sent.insert(id, h) == Some(h) {
+            let before = sent.insert(id, meshes.clone());
+            let again = (ticks + u64::from(entry.id as u32)).is_multiple_of(LOOKS_AGAIN);
+            if !again && before.is_some_and(|b| Arc::ptr_eq(&b, meshes) || b == *meshes) {
                 body.push_str(",\"k\":1}");
                 return;
             }
@@ -654,14 +872,6 @@ impl Game<'_> {
         let Some(host) = self.lan.as_mut() else {
             return;
         };
-        let here = host.hub.config.dimension.clone();
-        let conns: Vec<u32> = host
-            .hub
-            .guests
-            .iter()
-            .filter(|g| g.placed && g.dimension == here)
-            .map(|g| g.conn)
-            .collect();
         for conn in conns {
             host.hub.send_to(
                 conn,
@@ -687,15 +897,25 @@ impl Game<'_> {
             let level = Level(self);
             self.java120_bring_mobs(runtime, &level, &dimension);
             let idle = *last_count().lock().unwrap_or_else(|e| e.into_inner()) == 0;
+            #[cfg(feature = "java-mods-121")]
+            let idle = idle && !super::super::java_mods_121::riding::may_be_born(1 + super::current().index() as u8);
             if idle && !self.ticks.is_multiple_of(IDLE_EVERY) {
                 return None;
             }
             // Ticked and drawn in one round trip; a platform jar older than that call (not rebuilt since:
             // tools/java_bridge/build120.sh, build120forge.sh) is asked the old way.
             let players = self.java120_players_here();
+            #[cfg(feature = "java-mods-121")]
+            let others = {
+                let mut theirs: Vec<_> = seen_in(&dimension).iter().map(|s| (s.id, s.pos)).collect();
+                theirs.extend(super::super::java_mods_121::riding::take_born(1 + super::current().index() as u8));
+                self.java121_may_stand(&theirs)
+            };
+            #[cfg(not(feature = "java-mods-121"))]
+            let others = Vec::new();
             let combined = OLD_PLATFORM[super::current().index()].load(std::sync::atomic::Ordering::Relaxed) == 0;
             let first = if combined {
-                runtime.tick_entities_and_looks(&level, &dimension, &players).map(|(t, l)| (t, split_looks(&l)))
+                runtime.tick_entities_and_looks(&level, &dimension, &players, &others).map(|(t, l)| (t, split_looks(&l, &[])))
             } else {
                 Err(String::new())
             };
@@ -704,14 +924,14 @@ impl Game<'_> {
                     if combined {
                         old_platform_said(super::current().index(), 1);
                     }
-                    runtime.tick_entities(&level, &dimension, &players).and_then(|ticked| {
+                    runtime.tick_entities(&level, &dimension, &players, &others).and_then(|ticked| {
                         if ticked.entities.is_empty() {
                             return Ok((ticked, HashMap::new()));
                         }
                         let index = super::current().index();
                         if OLD_PLATFORM[index].load(std::sync::atomic::Ordering::Relaxed) < 2 {
                             match runtime.render_entities_bin(&level, &dimension) {
-                                Ok(bytes) => return Ok((ticked, split_looks(&bytes))),
+                                Ok(bytes) => return Ok((ticked, split_looks(&bytes, &[]))),
                                 Err(e) if stale_platform(&e) => old_platform_said(index, 2),
                                 Err(e) => return Err(e),
                             }
@@ -740,6 +960,8 @@ impl Game<'_> {
             &ticked.block_entities,
             &ticked.spawned,
         );
+        #[cfg(feature = "java-mods-121")]
+        self.java121_seat_riders(1 + super::current().index() as u8, &ticked.riding, &ticked.solids);
         SEEN.lock()
             .unwrap_or_else(|e| e.into_inner())
             .get_or_insert_with(HashMap::new)
@@ -802,6 +1024,13 @@ impl Game<'_> {
             *last_count().lock().unwrap_or_else(|e| e.into_inner()) = 0;
             *held = None;
         }
+        if held.is_none() {
+            // What the mods keep in the world itself (train networks), before anything of theirs runs in it.
+            let folder = world_data_at(&self.world_root).display().to_string();
+            if let Err(e) = runtime.open_world_data(level, &folder) {
+                log::warn!("1.20.1 mods: what they keep in this world wasn't opened: {e}");
+            }
+        }
         let (_, loaded) = held.get_or_insert_with(|| (self.world_root.clone(), HashSet::new()));
         if !loaded.insert(dimension.to_owned()) {
             return;
@@ -851,6 +1080,9 @@ impl Game<'_> {
             let Some(runtime) = guard.as_mut() else {
                 return;
             };
+            if let Err(e) = runtime.save_world_data(&Level(self)) {
+                log::warn!("1.20.1 mods: what they keep in this world wasn't saved: {e}");
+            }
             runtime.save_entities(&Level(self), &dimension)
         };
         let saved = match saved {
@@ -936,6 +1168,7 @@ impl Game<'_> {
                             uuid,
                             name: g.name.clone(),
                             pos: g.position,
+                            input: g.input,
                         }
                     })
             })
@@ -1071,7 +1304,13 @@ impl Game<'_> {
     /// them here held a frame every tick (350 frames a second that felt like 50).
     pub(in crate::game) fn remote_java120_mobs(&mut self, data: &[u8]) {
         let (slot, ready) = &MOBS_IN;
-        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(data.to_vec());
+        {
+            let mut waiting = slot.lock().unwrap_or_else(|e| e.into_inner());
+            if waiting.len() >= MOST_UNREAD {
+                waiting.pop_front();
+            }
+            waiting.push_back(data.to_vec());
+        }
         ready.notify_one();
         static READER: std::sync::Once = std::sync::Once::new();
         READER.call_once(|| {
@@ -1092,18 +1331,22 @@ impl Game<'_> {
         alpha: f64,
         out: &mut Vec<Vertex>,
     ) {
+        if !self.java120_mobs_shown() {
+            return;
+        }
         let window = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
         let Some(window) = window.as_ref() else {
             return;
         };
         let atlas = &self.gui.atlas;
+        // (A game that holds still, for a picture or a replay, says how far it is itself.)
+        let alpha = if self.replay.playing() { alpha } else { window.part(std::time::Instant::now()) };
+        let scale = self.view_scale();
         for (id, mob) in &window.now {
             let from = window.before.get(id).map_or(mob.pos, |b| b.pos);
             let at: [f64; 3] = std::array::from_fn(|i| from[i] + (mob.pos[i] - from[i]) * alpha);
             let d = glam::DVec3::from_array(at) - camera;
-            // Entity.shouldRenderAtSqrDistance: 64 times the box's mean edge.
-            let range = f64::from(mob.size[0] * 2.0 + mob.size[1]) / 3.0 * 64.0;
-            if d.length_squared() >= range * range {
+            if d.length_squared() >= drawn_within(mob.size, scale).powi(2) {
                 continue;
             }
             let light = self.world.light(
@@ -1126,6 +1369,39 @@ impl Game<'_> {
                 out,
             );
             self.drop_unseen(out, start);
+        }
+    }
+
+    /// Whether the window is in a world whose server has these mobs: what was seen last stays when one leaves it, and
+    /// the title screen's land isn't theirs.
+    fn java120_mobs_shown(&self) -> bool {
+        self.remote.is_some()
+    }
+
+    /// The window: each mob's box for F3+B (id, feet, width and height, where it looks, whether it lives).
+    pub(in crate::game) fn java120_mob_boxes(&self, mut each: impl FnMut(i32, [f64; 3], [f32; 2], (f32, f32), bool)) {
+        if !self.java120_mobs_shown() {
+            return;
+        }
+        let window = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(window) = window.as_ref() else {
+            return;
+        };
+        let part = window.part(std::time::Instant::now());
+        let camera = if self.studio.flying() {
+            Some(self.studio.freecam.position)
+        } else {
+            self.eye_position().map(glam::DVec3::from_array)
+        };
+        let scale = self.view_scale();
+        for (&id, mob) in &window.now {
+            let from = window.before.get(&id).map_or(mob.pos, |b| b.pos);
+            let at = std::array::from_fn(|i| from[i] + (mob.pos[i] - from[i]) * part);
+            // A box is a drawn mob's: none in the sky where the mob itself is too far to see.
+            if camera.is_some_and(|c| (glam::DVec3::from_array(at) - c).length_squared() >= drawn_within(mob.size, scale).powi(2)) {
+                continue;
+            }
+            each(id, at, mob.size, mob.view, mob.health.is_some());
         }
     }
 
@@ -1187,7 +1463,7 @@ impl Game<'_> {
         used: Option<&Interact>,
     ) -> bool {
         #[cfg(feature = "java-mods-121")]
-        if id >= super::super::java_mods_121::mobs::FIRST_ID {
+        if super::super::java_mods_121::mobs::IDS.contains(&id) {
             return self.java121_entity_action(conn, id, used);
         }
         if !IDS.contains(&id) {
@@ -1301,6 +1577,37 @@ mod tests {
         assert!(read.e[1].m.is_none() && read.e[1].h.is_none());
     }
 
+    /// A server at twelve ticks a second and a game at twenty: they never go back on the way.
+    #[test]
+    fn a_slow_servers_mobs_go_each_way_once() {
+        use std::time::Duration;
+        let start = std::time::Instant::now();
+        let mut window = super::Window::default();
+        for tick in 0..10u32 {
+            window.next(Default::default(), start + Duration::from_millis(80) * tick);
+        }
+        let last = start + Duration::from_millis(80) * 9;
+        let parts: Vec<f64> = (0..=8).map(|i| window.part(last + Duration::from_millis(10) * i)).collect();
+        assert!(parts.windows(2).all(|p| p[0] <= p[1]), "{parts:?}");
+        assert!(parts[0] < 0.01 && (parts[4] - 0.5).abs() < 0.05 && parts[8] > 0.95, "{parts:?}");
+        assert_eq!(window.part(last + Duration::from_secs(5)), 1.0, "none comes: they stay where they were last");
+    }
+
+    #[test]
+    fn a_look_said_to_be_as_before_is_the_last_one() {
+        let last = [super::MobEntry { id: 7, head: String::new(), meshes: Some(std::sync::Arc::from([1u8, 2, 3])) }];
+        let mut answer = Vec::new();
+        for (id, len) in [(7i32, -1i32), (8, -1), (9, 2)] {
+            answer.extend(id.to_le_bytes());
+            answer.extend(len.to_le_bytes());
+        }
+        answer.extend([4, 5]);
+        let looks = super::split_looks(&answer, &last);
+        assert_eq!(looks.get(&7).map(|m| m.to_vec()), Some(vec![1, 2, 3]));
+        assert!(!looks.contains_key(&8), "never told: none until it is drawn");
+        assert_eq!(looks.get(&9).map(|m| m.to_vec()), Some(vec![4, 5]));
+    }
+
     #[test]
     fn binary_looks_read_as_render120_writes_them() {
         let tex = b"alexsmobs:textures/entity/seal.png";
@@ -1322,7 +1629,7 @@ mod tests {
         answer.extend_from_slice(&7i32.to_le_bytes());
         answer.extend_from_slice(&(meshes.len() as u32).to_le_bytes());
         answer.extend_from_slice(&meshes);
-        let looks = split_looks(&answer);
+        let looks = split_looks(&answer, &[]);
         let read = decode_meshes(&looks[&7]).unwrap();
         assert_eq!(read.len(), 1);
         assert_eq!(read[0].sprite, "alexsmobs:entity/seal");
@@ -1340,6 +1647,25 @@ mod tests {
             overlay: 0,
             vertices: vec![[x, 1.0, 0.0, 0.5, 0.5, 0.0, 1.0, 0.0, -1.0]],
         }
+    }
+
+    #[test]
+    fn a_repeating_texture_is_cut_at_its_edges() {
+        let v = |x: f32, y: f32, u: f32, t: f32| [x, y, 0.0, u, t, 0.0, 0.0, 1.0, 0.0];
+        // Three wide, one and a half tall, one block for each repeat.
+        let quad = [v(0.0, 0.0, 0.0, 0.0), v(0.0, 1.5, 0.0, 1.5), v(3.0, 1.5, 3.0, 1.5), v(3.0, 0.0, 3.0, 0.0)];
+        let cut = super::tiled(&quad);
+        assert_eq!(cut.len(), 3 * 2 * 4);
+        for piece in cut.chunks_exact(4) {
+            assert!(!super::repeats(piece), "{piece:?}");
+            for corner in piece {
+                // Where a repeat starts, its texture does.
+                assert!((corner[0] - corner[3]).fract().abs() < 1e-5 && (corner[1] - corner[4]).fract().abs() < 1e-5);
+            }
+        }
+        let top = cut.iter().map(|c| c[1]).fold(0.0, f32::max);
+        assert!((top - 1.5).abs() < 1e-5);
+        assert_eq!(super::tiled(&quad[..0]).len(), 0);
     }
 
     #[test]

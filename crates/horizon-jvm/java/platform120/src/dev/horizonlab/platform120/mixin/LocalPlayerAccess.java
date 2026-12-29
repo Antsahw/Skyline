@@ -16,4 +16,8 @@ public interface LocalPlayerAccess {
     @org.spongepowered.asm.mixin.Mutable
     @Accessor("connection")
     void horizon$setConnection(net.minecraft.client.multiplayer.ClientPacketListener connection);
+
+    @org.spongepowered.asm.mixin.Mutable
+    @org.spongepowered.asm.mixin.gen.Accessor("minecraft")
+    void horizon$setMinecraft(net.minecraft.client.Minecraft minecraft);
 }

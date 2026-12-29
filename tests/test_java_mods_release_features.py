@@ -1,6 +1,6 @@
 """The Fabric mods release builds (java-mods-release.yml, package_java_variant.sh) build the game with
 `java-mods` alone: never `java-mods-dev` (the HORIZON_JAVA_MODS=1 opt-in that skips the owner
-record, horizon-jvm's gate.rs) nor `java-mods-prototypes` (NeoForge, Forge 1.12), and `java-mods`
+record, horizon-jvm's gate.rs) nor `java-mods-prototypes` (NeoForge), and `java-mods`
 itself pulls in neither (docs/java-bridge.md, "Ownership")."""
 import re
 import tomllib

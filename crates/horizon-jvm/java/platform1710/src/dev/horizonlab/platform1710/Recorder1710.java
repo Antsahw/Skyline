@@ -57,10 +57,49 @@ public final class Recorder1710 {
         ops.clear();
         cropsThisFrame.clear();
         shadowPending = false;
+        clip = null;
+        clipScale = 0;
         if (!inHud) {
             modelBox = null;
             modelImages = 0;
         }
+    }
+
+    /** The part of the screen drawn to (`glScissor`: a map's frame, a list's), in GUI units; null for all of it. */
+    private static int[] clip, hudClip;
+    private static int clipScale, clipHeight;
+
+    /** An operation, inside whatever part of the screen GL draws to now. */
+    private static void draw(String op) {
+        int[] now = null;
+        try {
+            if (org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST)) {
+                if (clipScale == 0) {
+                    Class<?> game = World1710.type("net.minecraft.client.Minecraft");
+                    Object mc = Content1710.named(game, "func_71410_x").invoke(null);
+                    int w = ((Number) Content1710.field(mc, "field_71443_c")).intValue();
+                    clipHeight = ((Number) Content1710.field(mc, "field_71440_d")).intValue();
+                    Class<?> resolution = World1710.type("net.minecraft.client.gui.ScaledResolution");
+                    Object sr = resolution.getConstructor(game, int.class, int.class).newInstance(mc, w, clipHeight);
+                    clipScale = ((Number) Content1710.named(resolution, "func_78325_e").invoke(sr)).intValue();
+                }
+                FloatBuffer box = org.lwjgl.BufferUtils.createFloatBuffer(16);
+                Hooks1710.getMatrix().invoke(null, org.lwjgl.opengl.GL11.GL_SCISSOR_BOX, box);
+                // GL's counts from the bottom.
+                int x = (int) box.get(0), y = (int) box.get(1), w = (int) box.get(2), h = (int) box.get(3);
+                now = new int[] {x / clipScale, (clipHeight - y - h) / clipScale, (x + w) / clipScale, (clipHeight - y) / clipScale};
+            }
+        } catch (Throwable t) {
+            // drawn whole
+        }
+        if (!java.util.Arrays.equals(now, clip)) {
+            if (clip != null) ops.add("{\"op\":\"unscissor\"}");
+            if (now != null) {
+                ops.add("{\"op\":\"scissor\",\"x0\":" + now[0] + ",\"y0\":" + now[1] + ",\"x1\":" + now[2] + ",\"y1\":" + now[3] + "}");
+            }
+            clip = now;
+        }
+        ops.add(op);
     }
 
     /** This frame's operations (a JSON array's items), or null when it must be pixels. */
@@ -119,6 +158,7 @@ public final class Recorder1710 {
         b = failed; failed = hudFailed; hudFailed = b;
         b = shadowPending; shadowPending = hudShadow; hudShadow = b;
         int n = inside; inside = hudInside; hudInside = n;
+        int[] c = clip; clip = hudClip; hudClip = c;
     }
 
     /** From here until `hudClose` what the client draws is the HUD's (the mods' draw it at the end of a frame). */
@@ -362,7 +402,7 @@ public final class Recorder1710 {
                     + Base64.getEncoder().encodeToString(rgba) + "\"}");
             float k = hudGuiScale > 0 ? hudGuiScale : modelScale <= 0 ? 1 : modelScale;
             float gx0 = box[0] / k, gx1 = box[2] / k, gy0 = (modelViewH - box[3]) / k, gy1 = (modelViewH - box[1]) / k;
-            ops.add("{\"op\":\"blit\",\"texture\":\"" + name + "\",\"u0\":0,\"v0\":0,\"u1\":1,\"v1\":1,\"color\":4294967295,\"x0\":" + gx0
+            draw("{\"op\":\"blit\",\"texture\":\"" + name + "\",\"u0\":0,\"v0\":0,\"u1\":1,\"v1\":1,\"color\":4294967295,\"x0\":" + gx0
                     + ",\"y0\":" + gy0 + ",\"x1\":" + gx1 + ",\"y1\":" + gy1 + ",\"pose\":[1.0,0.0,0.0,1.0,0.0,0.0],\"model\":" + (System.nanoTime() / 1_000_000) + "}");
         } catch (Throwable t) {
             // left out
@@ -399,7 +439,7 @@ public final class Recorder1710 {
         }
         float k = modelScale <= 0 ? 1 : modelScale;
         float x0 = (box[0] + minX) / k, y0 = (modelViewH - box[3] + minY) / k;
-        ops.add("{\"op\":\"blit\",\"texture\":\"" + name + "\",\"u0\":0,\"v0\":0,\"u1\":1,\"v1\":1,\"color\":4294967295,\"x0\":" + x0
+        draw("{\"op\":\"blit\",\"texture\":\"" + name + "\",\"u0\":0,\"v0\":0,\"u1\":1,\"v1\":1,\"color\":4294967295,\"x0\":" + x0
                 + ",\"y0\":" + y0 + ",\"x1\":" + (x0 + ow * step / k) + ",\"y1\":" + (y0 + oh * step / k)
                 + ",\"pose\":[1.0,0.0,0.0,1.0,0.0,0.0],\"model\":" + (hash & 0x7fffffff) + "}");
     }
@@ -546,7 +586,7 @@ public final class Recorder1710 {
                 }
                 o.append(",\"x0\":").append(minX).append(",\"y0\":").append(minY).append(",\"x1\":").append(maxX).append(",\"y1\":").append(maxY)
                         .append(",\"pose\":").append(pose).append('}');
-                ops.add(o.toString());
+                draw(o.toString());
             }
         } catch (Throwable e) {
             fail();
@@ -622,7 +662,7 @@ public final class Recorder1710 {
             return;
         }
         try {
-            ops.add("{\"op\":\"text\",\"json\":" + Runtime1710.quote(legacyJson(String.valueOf(text))) + ",\"x\":" + x + ",\"y\":" + y + ",\"color\":"
+            draw("{\"op\":\"text\",\"json\":" + Runtime1710.quote(legacyJson(String.valueOf(text))) + ",\"x\":" + x + ",\"y\":" + y + ",\"color\":"
                     + (colour & 0xFFFFFFFFL) + ",\"shadow\":" + shadowPending + ",\"pose\":" + pose() + "}");
         } catch (Throwable e) {
             fail();
@@ -638,7 +678,7 @@ public final class Recorder1710 {
         if (!on || inside > 1 || failed || stack == null) return;
         try {
             String[] s = stackOf(stack);
-            ops.add("{\"op\":\"item\",\"name\":" + Runtime1710.quote(s[0]) + ",\"meta\":" + s[1] + ",\"count\":" + s[2] + ",\"x\":" + x + ",\"y\":" + y
+            draw("{\"op\":\"item\",\"name\":" + Runtime1710.quote(s[0]) + ",\"meta\":" + s[1] + ",\"count\":" + s[2] + ",\"x\":" + x + ",\"y\":" + y
                     + ",\"pose\":" + pose() + "}");
         } catch (Throwable e) {
             fail();
@@ -654,7 +694,7 @@ public final class Recorder1710 {
         try {
             String[] s = stackOf(stack);
             String count = text != null ? String.valueOf(text) : Integer.parseInt(s[2]) > 1 ? s[2] : null;
-            ops.add("{\"op\":\"decorations\",\"name\":" + Runtime1710.quote(s[0]) + ",\"meta\":" + s[1] + ",\"count\":" + s[2] + ",\"text\":"
+            draw("{\"op\":\"decorations\",\"name\":" + Runtime1710.quote(s[0]) + ",\"meta\":" + s[1] + ",\"count\":" + s[2] + ",\"text\":"
                     + (count == null ? "null" : Runtime1710.quote(count)) + ",\"x\":" + x + ",\"y\":" + y + ",\"pose\":" + pose() + "}");
         } catch (Throwable e) {
             fail();

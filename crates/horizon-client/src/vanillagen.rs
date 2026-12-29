@@ -776,6 +776,10 @@ impl VanillaTerrain {
         if let Some(cached) = self.cached_starts_at(x, z) {
             return cached;
         }
+        // Asked by the game's thread: none until the mods' structures are known, rather than a game that stands still.
+        if horizon_world::worldgen::foreign::foreign_is_pending() {
+            return Vec::new();
+        }
         let mut worker = self.query.lock().unwrap_or_else(|e| e.into_inner());
         let worker = worker.get_or_insert_with(|| self.generator.worker());
         worker.structure_starts(ChunkPos::new(x, z))
@@ -1133,6 +1137,15 @@ pub fn shared_data_with(
     }) {
         return Ok(data.clone());
     }
+    // Loaded for these packs, but not found: what of it is another (a pack opened anew, another biome table).
+    for (path, o, data) in cache.iter().filter(|(_, o, _)| o.is_empty() == overrides.is_empty()) {
+        log::info!(
+            "Horizon: worldgen data loaded again: {}{}{}",
+            if path == dir { "" } else { "another folder; " },
+            if std::ptr::eq(data.registry(), registry) { "" } else { "another block registry; " },
+            o.differs(overrides)
+        );
+    }
     let _step = crate::spans::startup::step("worldgen.data");
     let started = std::time::Instant::now();
     let modified = biome_modifiers_over_packs(dir, overrides);
@@ -1155,7 +1168,10 @@ pub fn shared_data_with(
 impl ChunkGenerator for VanillaTerrain {
     type Worker = GeneratorWorker;
     fn waits_outside(&self) -> bool {
-        self.waits_outside
+        self.waits_outside || horizon_world::worldgen::foreign::foreign_is_pending()
+    }
+    fn decoration_waits_outside(&self) -> bool {
+        horizon_world::worldgen::foreign::foreign_is_pending()
     }
     fn set_saved_starts(
         &self,
@@ -1203,6 +1219,10 @@ impl ChunkGenerator for VanillaTerrain {
     /// spawning or a mob asks which structures hold a position (a village
     /// start took 70 to 110 ms there, one tick each, after a world loaded).
     fn prepare_loaded(&self, worker: &mut GeneratorWorker, chunk: &Chunk) {
+        // The mods' structures aren't known yet: a saved chunk doesn't wait for them, its starts are read when asked for.
+        if horizon_world::worldgen::foreign::foreign_is_pending() {
+            return;
+        }
         let mut starts: Vec<(i32, i32)> = chunk.structure_refs.iter().map(|(_, at)| *at).collect();
         starts.sort_unstable();
         starts.dedup();

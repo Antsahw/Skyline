@@ -211,6 +211,7 @@ pub fn start(config: &Forge120) -> Result<(Runtime120, String), String> {
     prepare(&config.game_dir, &config.platform, &config.mods)?;
     let mut jvm_args = vec![format!("-Xmx{}", config.max_heap)];
     jvm_args.extend(launch.jvm_args.iter().cloned());
+    jvm_args.extend(child::no_display_args(&config.install));
     jvm_args.extend(config.jvm_args.iter().cloned());
     let child_config = child::Config {
         name: "forge-1.20.1".into(),

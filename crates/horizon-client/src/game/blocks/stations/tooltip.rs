@@ -79,7 +79,9 @@ impl Game<'_> {
         x: f32,
         y: f32,
     ) {
+        crate::game::justenoughitems_defer::tooltip_begins(batch.vertices.len());
         self.draw_stack_tooltip_with(batch, stack, false, x, y, Vec::new());
+        crate::game::justenoughitems_defer::tooltip_ends(batch.vertices.len());
     }
     /// [`Self::draw_stack_tooltip`] with `TooltipFlag.isCreative` set when
     /// `creative` (a creative tab's own slot), and `after_name` inserted from
@@ -325,6 +327,10 @@ impl Game<'_> {
         &self,
         stack: &ItemStack,
     ) -> Vec<String> {
+        // Of every item at once: the mods aren't asked about each.
+        #[cfg(feature = "java-mods-120")]
+        let lines = crate::game::java_mods_120::tooltips::unasked(|| self.stack_tooltip_lines(stack, false, true));
+        #[cfg(not(feature = "java-mods-120"))]
         let lines = self.stack_tooltip_lines(stack, false, true);
         match self.gather_tooltip_components(stack, lines, Vec::new(), (0.0, 0.0)) {
             Some(elements) => elements

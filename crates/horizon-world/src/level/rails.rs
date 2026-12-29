@@ -712,6 +712,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let Some(direction) = b.table.dir(state, p.facing) else {
             return;
         };
+        let old = self.level.restore_tripwire_duplication();
         let was_attached = b.table.bool(state, p.attached);
         let was_powered = b.table.bool(state, p.powered);
         let block = b.block(state);
@@ -758,7 +759,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             let opposite = direction.opposite();
             self.set_block_and_update(test, b.table.set_dir(new_state, p.facing, opposite));
             self.tripwire_hook_notify(block, test, opposite);
-            if !b.is_block(self.state(pos), b.named.tripwire_hook) {
+            if !old && !b.is_block(self.state(pos), b.named.tripwire_hook) {
                 self.tripwire_hook_removed(pos, new_state);
                 return;
             }
@@ -776,7 +777,9 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                 let test = pos.offset(dx * i, dy * i, dz * i);
                 if let Some(wire) = wires[i as usize] {
                     let current = self.state(test);
-                    if b.is_block(current, b.named.tripwire)
+                    // (Up to 1.21.1 over whatever came there, as water; air left alone, as NeoForge had it.)
+                    if old && current != b.air()
+                        || b.is_block(current, b.named.tripwire)
                         || b.is_block(current, b.named.tripwire_hook)
                     {
                         let next = b

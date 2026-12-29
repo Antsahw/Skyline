@@ -22,18 +22,69 @@ import net.minecraft.server.level.ServerPlayer;
  * it), and what that client half sends back ({@link #receive}) is decoded with the mod's codec and
  * handed to the receiver the mod registered, as a server's packet listener would.
  */
-final class FabricPackets121 {
+public final class FabricPackets121 {
     private FabricPackets121() {}
+
+    /** Receivers of one connection only (registerReceiver, usually as it begins), before the global ones. */
+    private static final java.util.Map<Object, java.util.Map<ResourceLocation, ServerPlayNetworking.PlayPayloadHandler<?>>> SERVER_OWN =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static final java.util.Map<ResourceLocation, net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.PlayPayloadHandler<?>> CLIENT_OWN =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Whether it is the first of its channel, as Fabric answers. */
+    public static boolean own(Object connection, ResourceLocation id, ServerPlayNetworking.PlayPayloadHandler<?> handler) {
+        return SERVER_OWN.computeIfAbsent(connection, c -> new java.util.concurrent.ConcurrentHashMap<>()).putIfAbsent(id, handler) == null;
+    }
+
+    public static ServerPlayNetworking.PlayPayloadHandler<?> disown(Object connection, ResourceLocation id) {
+        var own = SERVER_OWN.get(connection);
+        return own == null ? null : own.remove(id);
+    }
+
+    public static boolean ownOfClient(ResourceLocation id, net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.PlayPayloadHandler<?> handler) {
+        return CLIENT_OWN.putIfAbsent(id, handler) == null;
+    }
+
+    public static net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.PlayPayloadHandler<?> disownOfClient(ResourceLocation id) {
+        return CLIENT_OWN.remove(id);
+    }
+
+    static void forget(ServerPlayer player) {
+        SERVER_OWN.remove(player.connection);
+        CLIENT_OWN.clear();
+    }
+
+    /** What the client half answers with: to the server half, as ClientPlayNetworking.send. */
+    static PacketSender toServer() {
+        return new PacketSender() {
+            @Override
+            public Packet<?> createPacket(CustomPacketPayload p) {
+                return new net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket(p);
+            }
+
+            @Override
+            public void sendPacket(Packet<?> packet, PacketSendListener listener) {
+                if (packet instanceof net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket custom) Mirror121.clientSend(custom.payload());
+                else Dropped121.note(Dropped121.Kind.EXPECTED, "packet to the server " + packet.type().id(), "vanilla's own");
+            }
+
+            @Override
+            public void disconnect(Component reason) {}
+        };
+    }
 
     /** A packet a mod sent {@code player}: only custom payloads travel; the rest is Horizon's own. */
     @SuppressWarnings({"unchecked", "rawtypes"})
     static void sent(ServerPlayer player, Packet<?> packet) {
-        if (!(packet instanceof ClientboundCustomPayloadPacket custom)) return;
+        if (!(packet instanceof ClientboundCustomPayloadPacket custom)) {
+            Dropped121.note(Dropped121.Kind.EXPECTED, "packet to the client " + packet.type().id(), "vanilla's own");
+            return;
+        }
         CustomPacketPayload payload = custom.payload();
         ResourceLocation id = payload.type().id();
         var registered = PayloadTypeRegistryImpl.PLAY_S2C.get(id);
         if (registered == null) {
-            System.err.println("Mirror121: a payload " + id + " was sent with no S2C type registered");
+            Dropped121.note(Dropped121.Kind.LOST, "packet to the client " + id, "no type of it is registered");
             return;
         }
         var buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), Server121.registries());
@@ -50,7 +101,8 @@ final class FabricPackets121 {
     @SuppressWarnings({"unchecked", "rawtypes"})
     static boolean receive(ServerPlayer player, String channel, byte[] body) {
         ResourceLocation id = ResourceLocation.parse(channel);
-        var handler = (ServerPlayNetworking.PlayPayloadHandler) ServerNetworkingImpl.PLAY.getHandler(id);
+        var own = SERVER_OWN.getOrDefault(player.connection, java.util.Map.of()).get(id);
+        ServerPlayNetworking.PlayPayloadHandler handler = own != null ? own : (ServerPlayNetworking.PlayPayloadHandler) ServerNetworkingImpl.PLAY.getHandler(id);
         var registered = PayloadTypeRegistryImpl.PLAY_C2S.get(id);
         if (handler == null || registered == null) return false;
         var buf = new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(body), Server121.registries());
@@ -119,7 +171,8 @@ final class FabricPackets121 {
     @SuppressWarnings({"unchecked", "rawtypes"})
     static boolean clientReceive(String channel, byte[] body) {
         ResourceLocation id = ResourceLocation.parse(channel);
-        var handler = (net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.PlayPayloadHandler)
+        var own = CLIENT_OWN.get(id);
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.PlayPayloadHandler handler = own != null ? own : (net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.PlayPayloadHandler)
                 net.fabricmc.fabric.impl.networking.client.ClientNetworkingImpl.PLAY.getHandler(id);
         var registered = PayloadTypeRegistryImpl.PLAY_S2C.get(id);
         if (handler == null || registered == null) return false;
@@ -133,23 +186,12 @@ final class FabricPackets121 {
 
             @Override
             public net.minecraft.client.player.LocalPlayer player() {
-                return null;
+                return Screens121.minecraft().player;
             }
 
             @Override
             public PacketSender responseSender() {
-                return new PacketSender() {
-                    @Override
-                    public Packet<?> createPacket(CustomPacketPayload p) {
-                        return ServerNetworkingImpl.createS2CPacket(p);
-                    }
-
-                    @Override
-                    public void sendPacket(Packet<?> packet, PacketSendListener listener) {}
-
-                    @Override
-                    public void disconnect(Component reason) {}
-                };
+                return toServer();
             }
         });
         return true;

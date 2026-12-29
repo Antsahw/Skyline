@@ -91,6 +91,9 @@ impl SkinJob {
     /// as [`SkinJob::MODEL`] does: the eyes render type's layers, which entity.wgsl
     /// leaves unshaded, and a model's glowing outline.
     pub const FLAT_MODEL: u32 = 3;
+    /// A mod's own mesh (a machine's turning wheel), of any shape: each vertex has its colour where the others have their
+    /// axis, and its normal (4 x i8) where they have their part; the job's part poses them all.
+    pub const MESH: u32 = 4;
 }
 
 const _: () = assert!(std::mem::size_of::<Vertex>() == 44);
@@ -548,7 +551,8 @@ fn expand_jobs(
             && r[1] < r[3];
         for k in 0..job.count {
             let v = model[(job.first + k) as usize];
-            let part = &frame.parts[(job.part + v.part) as usize];
+            let mesh = job.mode == SkinJob::MESH;
+            let part = &frame.parts[(job.part + if mesh { 0 } else { v.part }) as usize];
             let m = glam::Mat4::from_cols_array(&part.matrix);
             let pos = m.transform_point3(glam::Vec3::from_array(v.pos));
             let c = (v.axis % 3) as usize * 3;
@@ -563,6 +567,10 @@ fn expand_jobs(
             let (color, normal) = if job.mode == SkinJob::ITEM {
                 let color = part.normal[v.axis as usize].to_bits();
                 (color, crate::mesher::CULL_BACK)
+            } else if mesh {
+                let [x, y, z, w] = v.part.to_le_bytes().map(|b| b as i8);
+                let n = glam::Mat3::from_mat4(m) * glam::Vec3::new(f32::from(x), f32::from(y), f32::from(z));
+                (v.axis, [n.x as i8, n.y as i8, n.z as i8, w])
             } else if matches!(job.mode, SkinJob::FLAT | SkinJob::FLAT_MODEL) {
                 (job.color, [0; 4])
             } else {
@@ -709,7 +717,13 @@ mod tests {
             crate::gfx::test_gpu::skip_or_fail(format_args!("no compute shaders"));
             return;
         };
-        let model: Vec<SkinVertex> = cube(0).into_iter().chain(cube(1)).collect();
+        // A mod's mesh: a colour and a slanted normal where the others have an axis and a part.
+        let mesh = cube(0).into_iter().enumerate().map(|(i, v)| SkinVertex {
+            axis: 0xff00_0000 | (i as u32 * 0x0007_0b05),
+            part: u32::from_le_bytes([(i as i8 * 5 - 60) as u8, 90, (i as i8 * -3) as u8, -127_i8 as u8]),
+            ..v
+        });
+        let model: Vec<SkinVertex> = cube(0).into_iter().chain(cube(1)).chain(mesh).collect();
         let turn =
             glam::Mat4::from_quat(glam::Quat::from_euler(glam::EulerRot::ZYX, 0.3, -1.1, 2.0));
         let base = glam::Mat4::from_translation(glam::Vec3::new(-3.7, 1.25, 9.1)) * turn;
@@ -817,6 +831,17 @@ mod tests {
         frame.vertices = 192;
         frame.outline_since(4, 0xff20_c0e0);
         assert_eq!(frame.outline_vertices, 72);
+        frame.jobs.push(SkinJob {
+            first: 48,
+            count: 24,
+            part: 0,
+            dst: 192,
+            rect: [0.25, 0.5, 0.375, 0.5625],
+            light: 0x30_70,
+            mode: SkinJob::MESH,
+            ..Default::default()
+        });
+        frame.vertices = 216;
         let expected = expand(&model, &frame);
         let outline = expand_outline(&model, &frame);
         // The posed vertices land after 5 others, which they leave alone, and the

@@ -28,6 +28,8 @@ pub struct DataPack {
     source: ResourceSource,
     /// The generator reads only its structures' files (`structures_only`).
     structures_only: bool,
+    /// Written for an older version and converted ([`set_upgrader`]).
+    upgraded: bool,
     /// Presentation and selection supplied by an additional repository source.
     pub selection: Option<crate::pack_screen::PackInfo>,
 }
@@ -38,6 +40,11 @@ impl DataPack {
             .as_ref()
             .is_some_and(|info| info.source == crate::pack_screen::Source::Feature)
     }
+    /// Whether this pack was written for an older version ([`set_upgrader`]) or is an old mod's data: a file of
+    /// it that can't be read is left out, where one of this version's packs stops the world.
+    pub fn is_older(&self) -> bool {
+        self.upgraded || self.id.starts_with("mod/")
+    }
     /// A named resource layer, retaining its open source for lazy reads.
     pub fn from_source(id: String, source: ResourceSource) -> Self {
         Self {
@@ -45,6 +52,7 @@ impl DataPack {
             source,
             selection: None,
             structures_only: false,
+            upgraded: false,
         }
     }
     pub fn source(&self) -> &ResourceSource {
@@ -117,6 +125,7 @@ impl DataPack {
             source: source.open()?,
             selection: None,
             structures_only: false,
+            upgraded: false,
         })
     }
     /// The built-in `vanilla` pack: the game's own data directory.
@@ -125,10 +134,75 @@ impl DataPack {
             id: "vanilla".into(),
             source: ResourceSource::directory(root.to_path_buf()),
             structures_only: false,
+            upgraded: false,
             selection: None,
         }
     }
 }
+/// How a pack written for an older version is read: which format to read it at, when its `pack.mcmeta` is
+/// such a pack's, and its files in this version's formats.
+pub struct Upgrader {
+    pub older: fn(&serde_json::Value) -> Option<i64>,
+    pub upgrade: fn(BTreeMap<String, Vec<u8>>, i64) -> BTreeMap<String, Vec<u8>>,
+}
+static UPGRADER: std::sync::OnceLock<Upgrader> = std::sync::OnceLock::new();
+
+/// From now on packs for older versions are converted as they are found, in memory: their files stay as they
+/// are. (Vanilla reads them as this version's, and refuses the world when it can't.)
+pub fn set_upgrader(upgrader: Upgrader) {
+    let _ = UPGRADER.set(upgrader);
+}
+
+/// The pack at `path` converted, when it is for an older version. Kept until its files change.
+fn upgraded_source(id: &str, path: &Path, source: &ResourceSource, meta: &serde_json::Value) -> Option<ResourceSource> {
+    type Kept = std::collections::HashMap<PathBuf, (u64, ResourceSource)>;
+    static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    let upgrader = UPGRADER.get()?;
+    let format = (upgrader.older)(meta)?;
+    let stamp = files_stamp(path);
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = kept.get_or_insert_default();
+    if let Some((_, source)) = kept.get(path).filter(|(of, _)| *of == stamp) {
+        return Some(source.clone());
+    }
+    let last_pre_minor = 81;
+    let overlays = crate::packs::overlays_at(meta, (format, 0), last_pre_minor)
+        .inspect_err(|error| log::warn!("Data pack {id}: its overlays are not used: {error}"))
+        .unwrap_or_default();
+    let whole = ResourceSource::overlaid(source.clone(), &overlays).ok()?;
+    let files: BTreeMap<String, Vec<u8>> = whole
+        .list("data/")
+        .into_iter()
+        .chain(std::iter::once("pack.mcmeta".to_owned()))
+        .filter_map(|name| Some((name.clone(), whole.read(&name).ok()?)))
+        .collect();
+    let files = (upgrader.upgrade)(files, format);
+    log::info!("Data pack {id} is for an older version (format {format}): {} files read in this version's formats", files.len());
+    let files = files.into_iter().map(|(name, bytes)| (name, horizon_assets::resource_source::Resource::bytes(bytes)));
+    let source = ResourceSource::indexed(files.collect());
+    kept.insert(path.to_owned(), (stamp, source.clone()));
+    Some(source)
+}
+
+/// Changes when a file at or below `path` does.
+fn files_stamp(path: &Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::hash::DefaultHasher::new();
+    let mut stack = vec![path.to_owned()];
+    while let Some(at) = stack.pop() {
+        let Ok(meta) = std::fs::metadata(&at) else {
+            continue;
+        };
+        (&at, meta.len(), meta.modified().ok()).hash(&mut hash);
+        if meta.is_dir() {
+            let mut inside: Vec<_> = std::fs::read_dir(&at).into_iter().flatten().flatten().map(|e| e.path()).collect();
+            inside.sort();
+            stack.extend(inside);
+        }
+    }
+    hash.finish()
+}
+
 /// The packs in `<world>/datapacks`, sorted by name.
 pub fn discover(world: &Path) -> Vec<DataPack> {
     discover_folder(&world.join("datapacks"))
@@ -186,11 +260,14 @@ pub(crate) fn discover_folder_with(
         } else {
             continue;
         };
-        if let Some(source) = with_overlays(&id, source, Some(&meta)) {
+        let older = upgraded_source(&id, &e.path(), &source, &meta);
+        let upgraded = older.is_some();
+        if let Some(source) = older.or_else(|| with_overlays(&id, source, Some(&meta))) {
             packs.push(DataPack {
                 id,
                 source,
                 structures_only: false,
+                upgraded,
                 selection: None,
             });
         }
@@ -315,6 +392,7 @@ pub fn feature_packs(resources: &Path) -> Vec<DataPack> {
                 id,
                 source,
                 structures_only: false,
+            upgraded: false,
                 selection: None,
             };
             let (description, description_style) =
@@ -1857,6 +1935,43 @@ pub fn worldgen_overrides_over(
     packs: &[&DataPack],
     biomes: impl Fn(&str) -> bool,
 ) -> (WorldgenOverrides, Vec<String>) {
+    let (mut out, not_read, mut warnings) = worldgen_files(mods, packs);
+    warnings.extend(out.finish(biomes));
+    for (kind, files) in not_read {
+        warnings.push(format!("{kind}: {files} files the generator does not read"));
+    }
+    (out, warnings)
+}
+
+/// The packs' worldgen files as read, before a world's biomes are asked, what the generator doesn't read of them, and what
+/// was wrong.
+type WorldgenFiles = (WorldgenOverrides, BTreeMap<String, usize>, Vec<String>);
+/// The last read, for the same opened packs: a world that opens asks for them half a dozen times, and a big modpack has
+/// thousands of files. Let go of when it is open ([`forget_worldgen_files`]).
+static WORLDGEN_FILES: std::sync::Mutex<Option<(Vec<DataPack>, WorldgenFiles)>> = std::sync::Mutex::new(None);
+
+pub fn forget_worldgen_files() {
+    *WORLDGEN_FILES.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn worldgen_files(mods: &[overrides::ModDimension], packs: &[&DataPack]) -> WorldgenFiles {
+    // The levels mods registered are the process's own, but for tests.
+    let shared = std::ptr::eq(mods, overrides::mod_dimensions()) && !packs.is_empty();
+    let mut last = WORLDGEN_FILES.lock().unwrap_or_else(|e| e.into_inner());
+    if shared
+        && let Some((of, read)) = last.as_ref()
+        && of.iter().eq(packs.iter().copied())
+    {
+        return read.clone();
+    }
+    let read = read_worldgen_files(mods, packs);
+    if shared {
+        *last = Some((packs.iter().map(|p| (*p).clone()).collect(), read.clone()));
+    }
+    read
+}
+
+fn read_worldgen_files(mods: &[overrides::ModDimension], packs: &[&DataPack]) -> WorldgenFiles {
     let mut out = WorldgenOverrides::default();
     for dimension in mods {
         out.add_mod_dimension(dimension);
@@ -1888,11 +2003,7 @@ pub fn worldgen_overrides_over(
             PackFile::Unreadable => warnings.push(format!("{}: {file}: unreadable", pack.id)),
         }
     }
-    warnings.extend(out.finish(biomes));
-    for (kind, files) in not_read {
-        warnings.push(format!("{kind}: {files} files the generator does not read"));
-    }
-    (out, warnings)
+    (out, not_read, warnings)
 }
 
 #[cfg(test)]

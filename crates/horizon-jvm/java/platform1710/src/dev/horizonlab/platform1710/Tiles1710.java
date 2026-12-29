@@ -65,6 +65,8 @@ public final class Tiles1710 {
     private static Object clientWorld;
     private static volatile long ticks;
     private static volatile boolean queued;
+    /** Some in sight were never drawn: nothing is seen there until they are. */
+    private static volatile boolean waiting;
     private static long lookedAt = -10;
     private static int failures;
 
@@ -74,7 +76,7 @@ public final class Tiles1710 {
     static void tick() {
         ticks++;
         // Not while the client logs in: only once it has a world to draw from.
-        if (queued || (ticks & 1) != 0 || Gui1710.joined().isEmpty()) return;
+        if (queued || (ticks & 1) != 0 && !waiting || Gui1710.joined().isEmpty()) return;
         queued = true;
         Gui1710.renderLater(() -> {
             try {
@@ -99,11 +101,11 @@ public final class Tiles1710 {
         }
         if (world == null || viewer == null || bridge == null) return;
         long now = ticks;
-        if (now - lookedAt >= 10) {
+        if (now - lookedAt >= 4) {
             lookedAt = now;
             look(world, viewer, bridge);
         }
-        long until = System.nanoTime() + 4_000_000L;
+        long start = System.nanoTime();
         // Never drawn first, then those due: one that keeps changing (a turbine, a clock) more often than one at rest.
         List<Slot> due = new ArrayList<>();
         for (Slot s : SLOTS.values()) {
@@ -113,7 +115,9 @@ public final class Tiles1710 {
         due.sort(java.util.Comparator.comparingLong(s -> s.drawnAt));
         boolean first = true;
         for (Slot s : due) {
-            if (!first && System.nanoTime() > until) break;
+            // Those not seen yet get most of a tick (a base walked up to stands there at once), a new look of one a little.
+            long spent = System.nanoTime() - start;
+            if (!first && spent > (s.drawnAt == Long.MIN_VALUE ? 30_000_000L : 4_000_000L)) break;
             if (first) World1710.renderInfo();
             first = false;
             s.drawnAt = now;
@@ -135,6 +139,9 @@ public final class Tiles1710 {
             s.told = false;
             s.flip = !s.flip;
         }
+        boolean left = false;
+        for (Slot s : SLOTS.values()) left |= s.drawnAt == Long.MIN_VALUE;
+        waiting = left;
     }
 
     private static long hash(String s) {

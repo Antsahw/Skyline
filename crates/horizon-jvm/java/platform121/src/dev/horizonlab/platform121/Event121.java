@@ -105,6 +105,12 @@ public final class Event121 {
     }
 
     /** Horizon's mob {@code id} of type {@code type} in {@code level}, as its stand-in. */
+    /** Horizon's id of a stand-in; null for any other entity. */
+    static synchronized Integer idOf(Entity entity) {
+        for (var kept : STAND_INS.entrySet()) if (kept.getValue() == entity) return kept.getKey();
+        return null;
+    }
+
     static synchronized Entity standIn(ServerLevel level, int id, String type) {
         var kept = STAND_INS.get(id);
         if (kept != null && kept.level() == level && BuiltInRegistries.ENTITY_TYPE.getKey(kept.getType()).toString().equals(type)) return kept;

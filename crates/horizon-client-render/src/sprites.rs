@@ -341,6 +341,8 @@ pub struct Sprites {
     /// Each layer's frames at the texture's own resolution, its longer side first, and the
     /// frame shown first. Square unless `shapes` names the layer.
     native: Vec<(u32, Arc<Vec<Vec<u8>>>, usize)>,
+    /// See [`Sprites::cut_at`].
+    cut: Option<u32>,
     /// Per-layer 2D prefix sums of non-opaque texels across all frames, built lazily for
     /// [`Sprites::region_opaque`] and cleared by [`Sprites::finish`].
     alpha_prefix: Vec<std::sync::OnceLock<Box<[u32]>>>,
@@ -492,6 +494,38 @@ fn side_within(start: u32, layers: u64, bytes: u64) -> u32 {
     side_within_scaled(start, layers, bytes, false)
 }
 /// Same as [`side_within`], but accounts for the ~33% extra memory of a full mipmap chain.
+/// The name of cell `tile` of `name`'s texture cut `across` cells wide.
+fn piece_name(name: &str, across: u32, tile: u32) -> String {
+    format!("cut/{across}/{}#{tile}", name.replace(':', "/"))
+}
+/// The one cell of a texture `across` cells wide that `uv` lies in.
+fn cell_of(uv: &[[f32; 2]; 4], across: u32) -> Option<u32> {
+    let axis = |axis: usize| {
+        let at = uv.map(|p| p[axis] * across as f32);
+        let (lo, hi) = (at.iter().copied().fold(f32::INFINITY, f32::min), at.iter().copied().fold(f32::NEG_INFINITY, f32::max));
+        let cell = (lo + 0.01).floor();
+        (cell >= 0.0 && cell < across as f32 && hi <= cell + 1.01).then_some(cell as u32)
+    };
+    Some(axis(1)? * across + axis(0)?)
+}
+fn into_cell(uv: &mut [[f32; 2]; 4], across: u32, tile: u32) {
+    let corner = [(tile % across) as f32, (tile / across) as f32];
+    for p in uv {
+        for (v, corner) in p.iter_mut().zip(corner) {
+            *v = (*v * across as f32 - corner).clamp(0.0, 1.0);
+        }
+    }
+}
+/// The layer of the cell of `sprite` that `uv` lies in, `uv` made the cell's, among the `layers` loaded: `None` when the
+/// texture wasn't cut ([`Sprites::cut_all`]) or more than a cell of it shows.
+pub fn loaded_piece(layers: &BTreeMap<String, u32>, sprite: &str, uv: &mut [[f32; 2]; 4]) -> Option<u32> {
+    [2, 4, 8, 16].into_iter().find_map(|across| {
+        let tile = cell_of(uv, across)?;
+        let layer = *layers.get(&piece_name(sprite, across, tile))?;
+        into_cell(uv, across, tile);
+        Some(layer)
+    })
+}
 fn side_within_mipped(start: u32, layers: u64, bytes: u64) -> u32 {
     side_within_scaled(start, layers, bytes, true)
 }
@@ -1311,6 +1345,84 @@ impl Sprites {
         }
         Ok(tiles)
     }
+    /// From now on a texture wider than `cell` pixels is cut into cells of that size where a face shows no more than one
+    /// ([`Self::piece`]): with so many textures that every layer is made that small, a sheet of many small pictures
+    /// (Create's connected casings, 64 in 128 x 128) would be squeezed whole into one.
+    pub fn cut_at(&mut self, cell: u32) {
+        self.cut = Some(cell);
+    }
+    /// The size every layer would have were there `layers` of them, the largest at least 128 pixels wide.
+    pub fn crowded_size(layers: usize) -> u32 {
+        side_within_mipped(128, layers as u64, TEXTURE_BUDGET.load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// How many cells a side of `name`'s texture is cut into: one that stands still, square, and of whole cells.
+    fn cut_of(&self, name: &str) -> Option<(usize, u32)> {
+        let cell = self.cut?;
+        let layer = *self.layers.get(name)?;
+        if Some(layer) == self.overflow_layer || self.shapes.contains_key(&layer) {
+            return None;
+        }
+        let (side, frames, _) = self.native.get(layer as usize)?;
+        let whole = *side > cell && side.is_multiple_of(cell) && (*side / cell).is_power_of_two() && *side / cell <= 16;
+        (whole && frames.len() == 1).then_some((layer as usize, *side / cell))
+    }
+    /// The layer of the cell of `name` that `uv` lies in, `uv` made the cell's; `None` when it shows more than one.
+    pub fn piece(&mut self, name: &str, uv: &mut [[f32; 2]; 4]) -> Option<u32> {
+        let (_, across) = self.cut_of(name)?;
+        let tile = cell_of(uv, across)?;
+        let layer = self.insert_piece(name, tile)?;
+        into_cell(uv, across, tile);
+        Some(layer)
+    }
+    fn insert_piece(&mut self, name: &str, tile: u32) -> Option<u32> {
+        let (sheet, across) = self.cut_of(name)?;
+        let own = piece_name(name, across, tile);
+        if let Some(layer) = self.layers.get(&own) {
+            return Some(*layer);
+        }
+        let side = self.native[sheet].0 / across;
+        let (x, y) = (tile % across * side, tile / across * side);
+        let width = self.native[sheet].0;
+        let pixels: Vec<u8> = (y..y + side)
+            .flat_map(|row| {
+                let start = ((row * width + x) * 4) as usize;
+                self.native[sheet].1[0][start..start + side as usize * 4].iter().copied()
+            })
+            .collect();
+        let alphas = || pixels.iter().skip(3).step_by(4);
+        let decoded = Decoded {
+            side,
+            frame_size: [side, side],
+            animation: None,
+            strategy: self.mips[sheet].strategy,
+            alpha_cutoff_bias: self.mips[sheet].alpha_cutoff_bias,
+            has_transparent: alphas().any(|&a| a == 0),
+            opaque: alphas().all(|&a| a == 255),
+            translucent: alphas().any(|&a| a != 0 && a != 255),
+            frames: Arc::new(vec![pixels]),
+        };
+        self.register(&own, decoded).ok()
+    }
+    /// Every cell of the textures `names`, the largest first, while there are fewer than `most` layers: a face a mod's
+    /// code makes names any of them later. How many textures were cut.
+    pub fn cut_all(&mut self, names: impl IntoIterator<Item = String>, most: usize) -> usize {
+        let mut sheets: Vec<(u32, String)> = (names.into_iter())
+            .filter_map(|name| self.cut_of(&name).map(|(_, across)| (across, name)))
+            .collect();
+        sheets.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        sheets.dedup();
+        let mut cut = 0;
+        for (across, name) in sheets {
+            if self.native.len() + (across * across) as usize > most {
+                continue;
+            }
+            cut += 1;
+            for tile in 0..across * across {
+                self.insert_piece(&name, tile);
+            }
+        }
+        cut
+    }
     /// Layer `layer` shows what `source` does, and is no longer the layer of its old pixels.
     fn show_as(&mut self, layer: u32, source: u32) {
         self.still.retain(|_, l| *l != layer);
@@ -1579,7 +1691,7 @@ impl Sprites {
                         .map(|(side, frames)| (side, Arc::new(frames)))
                 })
             }
-            None if labpbr_maps() && !name.starts_with("fusion/") => ["_n", "_s"].map(|suffix| {
+            None if labpbr_maps() && !name.starts_with("fusion/") && !name.starts_with("cut/") => ["_n", "_s"].map(|suffix| {
                 pbr_map(&self.source, name, suffix, count, animation.as_ref())
                     .map(|(side, frames)| (side, Arc::new(frames)))
             }),
@@ -3663,5 +3775,17 @@ mod png_size_tests {
         sprites.show_as(0, 2);
         assert!(sprites.alpha_prefix[0].get().is_none());
         assert!(sprites.region_opaque(0, &uv_box(0.0, 0.0, 1.0, 1.0)));
+    }
+
+    #[test]
+    fn a_face_on_one_cell_of_a_sheet_is_that_cells_and_one_on_two_is_not() {
+        let quad = |u0: f32, v0: f32, u1: f32, v1: f32| [[u0, v0], [u0, v1], [u1, v1], [u1, v0]];
+        // The third cell of the second row of 4 x 4: its left half.
+        let mut uv = quad(0.5, 0.25, 0.625, 0.5);
+        assert_eq!(super::cell_of(&uv, 4), Some(6));
+        super::into_cell(&mut uv, 4, 6);
+        assert_eq!(uv, quad(0.0, 0.0, 0.5, 1.0));
+        assert_eq!(super::cell_of(&quad(0.0, 0.0, 0.5, 0.25), 4), None);
+        assert_eq!(super::cell_of(&quad(0.0, 0.0, 1.0, 1.0), 4), None);
     }
 }

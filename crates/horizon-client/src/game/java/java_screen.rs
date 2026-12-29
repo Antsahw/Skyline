@@ -59,9 +59,13 @@ pub(super) const KEY_MAPPINGS: &str = "horizon:java_key_mappings";
 /// The 1.7.10 mods' key bindings, as [`KEY_MAPPINGS`]' JSON: rows of their own on the Controls page, beside the 26.3 mods'.
 pub(super) const KEY_MAPPINGS_1710: &str = "horizon:java1710_key_mappings";
 
+/// The 1.20.1 and 1.21.1 mods', the same; the game tells the keys it has them on
+/// (`{"kind": "bind", "chosen": {name: key}}` on [`INPUT`]) before the first press after a change.
+pub(super) const KEY_MAPPINGS_OLD: &str = "horizon:java120_key_mappings";
+
 /// Server to game: the player's field of view as the Java mods make it (`Camera.calculateFov`'s
 /// hooks: a zoom mod's), over vanilla's: a number, the scale the camera takes (1: none), sent
-/// when it changes.
+/// when it changes. The older versions' mods: `[scale, movement keys they took]`.
 pub(super) const VIEW: &str = "horizon:java_view";
 
 /// The keys a server's Java mods bind, and which of them this game told it are down.
@@ -71,9 +75,13 @@ pub(super) struct JavaBinds {
     /// The Controls' rows each bridge told ([`KEY_MAPPINGS`], [`KEY_MAPPINGS_1710`]), shown together.
     mods263: Vec<horizon_client::keybinds::ModKey>,
     mods1710: Vec<horizon_client::keybinds::ModKey>,
+    mods_old: Vec<horizon_client::keybinds::ModKey>,
+    /// The keys last told the server for `mods_old`.
+    chosen: Option<Value>,
     /// The 1.20.1 mods' ([`KEYS_120`]).
     pub(super) keys120: std::collections::HashSet<i32>,
-    down: std::collections::HashSet<i32>,
+    /// Those down, each with its SDL key code (0 for a button).
+    down: std::collections::HashMap<i32, i32>,
 }
 
 /// The Java mods' field-of-view scale ([`VIEW`]): the last told, and the two ticks it eases
@@ -82,6 +90,9 @@ pub(super) struct JavaView {
     target: f32,
     old: f32,
     now: f32,
+    /// The movement keys the mods took (a remote control's: `PlayerInput`'s bits): the player's
+    /// own body doesn't hear them, the server does.
+    let_go: u8,
 }
 impl Default for JavaView {
     fn default() -> Self {
@@ -89,10 +100,36 @@ impl Default for JavaView {
             target: 1.0,
             old: 1.0,
             now: 1.0,
+            let_go: 0,
         }
     }
 }
 impl JavaView {
+    /// `keys` without those the mods took.
+    pub(super) fn without_taken(&self, mut keys: horizon_client::sprint::Keys) -> horizon_client::sprint::Keys {
+        if self.let_go == 0 {
+            return keys;
+        }
+        for (bit, key) in [
+            &mut keys.forward,
+            &mut keys.backward,
+            &mut keys.left,
+            &mut keys.right,
+            &mut keys.jump,
+            &mut keys.shift,
+            &mut keys.sprint,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            *key &= self.let_go >> bit & 1 == 0;
+        }
+        if self.let_go & 0b1111 != 0 {
+            keys.analog = None;
+            keys.stick = None;
+        }
+        keys
+    }
     /// A client tick: the scale told since is this tick's.
     pub(super) fn tick(&mut self) {
         self.old = self.now;
@@ -179,11 +216,15 @@ pub(super) struct JavaOverlay {
     sent_mouse_at: Option<std::time::Instant>,
     /// The GUI size and scale last sent.
     sent_size: Option<(i32, i32, i32)>,
+    /// Where the inventory's window was last said to be: left, top, width, height.
+    sent_panel: Option<[i32; 4]>,
+    /// The mods' side lays out beside that window, whichever it is (the creative inventory's too).
+    any_panel: bool,
     typing: bool,
     /// A press went to the overlay: its drags and release go there too.
     pressed: bool,
     /// A client-only screen opened over the inventory (a recipe view): closing it goes back.
-    back: bool,
+    back: Option<Screen>,
     /// A mod's settings screen opened from the Mods page: closing it (Done) goes back there,
     /// as Mod Menu's list is the screen's parent.
     mods_page: bool,
@@ -308,6 +349,36 @@ impl Game<'_> {
         })
     }
 
+    /// HORIZON_SCREEN_DUMP=1: what the mods draw on the HUD and where its textures are in the atlas, in `hud-ops.json`,
+    /// with the atlas as it was uploaded beside it (`hud-atlas.png`), once.
+    fn dump_java_hud(&self, ops: &[Value]) {
+        static DONE: std::sync::Once = std::sync::Once::new();
+        if ops.is_empty() || std::env::var("HORIZON_SCREEN_DUMP").as_deref() != Ok("1") {
+            return;
+        }
+        DONE.call_once(|| {
+            let atlas = &self.gui.atlas;
+            let at: serde_json::Map<String, Value> = ops
+                .iter()
+                .filter_map(|o| o.get("texture").and_then(Value::as_str))
+                .filter_map(|t| {
+                    let r = atlas.sprites.get(&texture_key(t))?;
+                    Some((t.to_owned(), json!([r.u0 * atlas.width as f32, r.v0 * atlas.height as f32, r.w, r.h])))
+                })
+                .collect();
+            let _ = std::fs::write("hud-ops.json", json!({"ops": ops, "at": at}).to_string());
+            let pixels = atlas.pixels();
+            if let Ok(file) = std::fs::File::create("hud-atlas.png") {
+                let mut png = png::Encoder::new(std::io::BufWriter::new(file), atlas.width, atlas.height);
+                png.set_color(png::ColorType::Rgba);
+                png.set_compression(png::Compression::Fast);
+                if let Ok(mut writer) = png.write_header() {
+                    let _ = writer.write_image_data(&pixels);
+                }
+            }
+        });
+    }
+
     fn java_screen_report(&self, ops: &[Value]) {
         let mut seen = SCREEN_REPORTED.lock().unwrap_or_else(|e| e.into_inner());
         let seen = seen.get_or_insert_with(Default::default);
@@ -332,6 +403,30 @@ impl Game<'_> {
                 log::info!("mod screen: {} operation(s) written to screen-ops.json", ops.len());
             }
         }
+    }
+}
+
+/// A mod's texts name vanilla's by the keys of its own version ("attribute.name.generic.armor"):
+/// one this version has retired falls back to what it said.
+fn older_words(component: &mut Value) {
+    match component {
+        Value::Array(parts) => parts.iter_mut().for_each(older_words),
+        Value::Object(fields) => {
+            if !fields.contains_key("fallback")
+                && let Some(words) = fields
+                    .get("translate")
+                    .and_then(Value::as_str)
+                    .and_then(horizon_client::lang::retired)
+            {
+                fields.insert("fallback".into(), words.into());
+            }
+            for inner in ["with", "extra"] {
+                if let Some(parts) = fields.get_mut(inner) {
+                    older_words(parts);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -372,6 +467,44 @@ fn texture_key(id: &str) -> String {
 fn sprite_key(id: &str) -> String {
     let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
     texture_key(&format!("{ns}:gui/sprites/{path}"))
+}
+
+/// Quads as they lie on the screen, `[z, argb, (x, y, u, v) x 4]` each under their texture
+/// (`ScreenMesh121`): the far ones first, whatever their texture, as a GUI has no depth buffer.
+fn draw_mesh(batch: &mut HudBatch, atlas: &horizon_client::hud::HudAtlas, o: &Value) {
+    let mut quads: Vec<([f32; 18], Option<horizon_client::hud::Rect>, u32)> = Vec::new();
+    for m in o.get("m").and_then(Value::as_array).into_iter().flatten() {
+        let key = m.get("tex").and_then(Value::as_str).map(texture_key).unwrap_or_default();
+        // None: plain colour.
+        let sprite = atlas.sprites.get(&key).copied();
+        if sprite.is_none() && !key.ends_with("misc/white") {
+            continue;
+        }
+        let Some(raw) = m.get("q").and_then(Value::as_array) else {
+            continue;
+        };
+        quads.extend(raw.chunks_exact(18).map(|c| {
+            let color = argb(c[1].as_i64().unwrap_or(-1));
+            (std::array::from_fn(|i| c[i].as_f64().unwrap_or(0.0) as f32), sprite, color)
+        }));
+    }
+    quads.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+    for (q, r, color) in quads {
+        let corner = |c: usize| &q[2 + c * 4..6 + c * 4];
+        let corners = std::array::from_fn(|c| [corner(c)[0], corner(c)[1]]);
+        let Some(r) = r else {
+            batch.fill_quad(atlas, corners, color);
+            continue;
+        };
+        batch.quad(
+            corners,
+            std::array::from_fn(|c| {
+                let (u, v) = (corner(c)[2].clamp(0.0, 1.0), corner(c)[3].clamp(0.0, 1.0));
+                [r.u0 + (r.u1 - r.u0) * u, r.v0 + (r.v1 - r.v0) * v]
+            }),
+            color,
+        );
+    }
 }
 
 fn stack(o: &Value) -> Option<ItemStack> {
@@ -421,15 +554,56 @@ impl Game<'_> {
         }
     }
 
+    /// The 1.20.1 and 1.21.1 mods' key bindings ([`KEY_MAPPINGS_OLD`]), the same.
+    pub(super) fn remote_java_old_key_mappings(&mut self, data: &[u8]) {
+        if let Some(mods) = mod_keys(data) {
+            self.java.binds.mods_old = mods;
+            self.java.binds.chosen = None;
+            self.set_java_mod_keys();
+        }
+    }
+
+    /// Tells the server the keys the Controls have the older mods' bindings on, when they changed.
+    fn tell_chosen_keys(&mut self) {
+        let binds = &self.java.binds;
+        if binds.mods_old.is_empty() {
+            return;
+        }
+        let chosen: serde_json::Map<String, Value> = binds
+            .mods_old
+            .iter()
+            .map(|m| (m.name.to_owned(), self.settings.keys.get(m.name).into()))
+            .collect();
+        let chosen = Value::Object(chosen);
+        if binds.chosen.as_ref() == Some(&chosen) {
+            return;
+        }
+        let data = json!({"kind": "bind", "chosen": &chosen}).to_string().into_bytes();
+        self.java.binds.chosen = Some(chosen);
+        self.send(S::CustomPayload(CustomPayload {
+            channel: INPUT.into(),
+            data,
+        }));
+    }
+
     fn set_java_mod_keys(&mut self) {
         let mut all = self.java.binds.mods263.clone();
-        all.extend(self.java.binds.mods1710.iter().cloned());
+        for more in [&self.java.binds.mods1710, &self.java.binds.mods_old] {
+            for m in more {
+                if !all.iter().any(|a| a.name == m.name) {
+                    all.push(m.clone());
+                }
+            }
+        }
         self.settings.keys.set_mods(all);
     }
 
     /// The field-of-view scale the server's Java mods make ([`VIEW`]).
     pub(super) fn remote_java_view(&mut self, data: &[u8]) {
-        if let Ok(scale) = serde_json::from_slice::<f32>(data) {
+        let told = serde_json::from_slice::<(f32, u8)>(data).map(|(scale, keys)| (scale, Some(keys)));
+        let told = told.or_else(|_| serde_json::from_slice::<f32>(data).map(|scale| (scale, None)));
+        if let Ok((scale, let_go)) = told {
+            self.java.view.let_go = let_go.unwrap_or(self.java.view.let_go);
             self.java.view.target = if scale.is_finite() && scale > 0.0 {
                 scale
             } else {
@@ -497,12 +671,17 @@ impl Game<'_> {
         {
             return;
         }
+        #[cfg(feature = "java-mods-120")]
+        if self.java.binds.keys120.contains(&code) && (self.screen != Screen::Playing || !pressed) {
+            self.java120_tooltip_key(code, pressed);
+        }
         let send = if pressed {
-            self.screen == Screen::Playing && self.java.binds.down.insert(code)
+            self.screen == Screen::Playing && self.java.binds.down.insert(code, sdl_keycode(key, code)).is_none()
         } else {
-            self.java.binds.down.remove(&code)
+            self.java.binds.down.remove(&code).is_some()
         };
         if send {
+            self.tell_chosen_keys();
             let mut mods = 0;
             if self.has_shift_down() {
                 mods |= SHIFT;
@@ -532,12 +711,40 @@ impl Game<'_> {
         }
     }
 
+    /// A screen is open: the mods' keys and buttons still down go up, as vanilla lets go of every key
+    /// when one opens (`Minecraft.setScreen`'s `KeyMapping.releaseAll`). The release itself goes to the
+    /// screen, and a mod that never heard of it kept the button down for good.
+    pub(super) fn java_binds_let_go(&mut self) {
+        if self.screen == Screen::Playing || self.java.binds.down.is_empty() {
+            return;
+        }
+        for (code, keycode) in std::mem::take(&mut self.java.binds.down) {
+            let input = if code <= -100 {
+                json!({"kind": "bind", "mouse": -100 - code, "down": false})
+            } else {
+                Game::java_own_key(code, keycode, 0, false);
+                json!({"kind": "bind", "key": code, "keycode": keycode, "mods": 0, "down": false})
+            };
+            if Self::own_client_takes(&input) {
+                self.own_client_input(&input);
+                continue;
+            }
+            if Self::own_client_also(&input) {
+                self.own_client_input(&input);
+            }
+            self.send(S::CustomPayload(CustomPayload {
+                channel: INPUT.into(),
+                data: input.to_string().into_bytes(),
+            }));
+        }
+    }
+
     /// The mouse wheel while playing, for Java mods that take it (`MouseHandler.onScroll`'s
     /// injections: Create's schematic tools, a train's throttle), sent when they bound `-200`.
     /// The hotbar moves at once as vanilla's would; `slot` is where it was, which Java puts
     /// back when a mod takes the turn.
     pub(super) fn java_bind_scroll(&mut self, x: f64, y: f64, slot: usize) {
-        if !self.java.binds.keys.contains(&-200) || self.remote.is_none() {
+        if !(self.java.binds.keys.contains(&-200) || self.java.binds.keys120.contains(&-200)) || self.remote.is_none() {
             return;
         }
         let data = json!({"kind": "bind", "scroll": y, "x": x, "slot": slot})
@@ -554,7 +761,9 @@ impl Game<'_> {
     /// `-100 - button` is bound ([`KEYS`]), released after it was sent down.
     pub(super) fn java_bind_mouse(&mut self, button: winit::event::MouseButton, pressed: bool) {
         use winit::event::MouseButton as B;
-        if (self.java.binds.keys.is_empty() && self.settings.keys.mod_keys().is_empty())
+        if (self.java.binds.keys.is_empty()
+            && self.java.binds.keys120.is_empty()
+            && self.settings.keys.mod_keys().is_empty())
             || self.remote.is_none()
         {
             return;
@@ -570,15 +779,19 @@ impl Game<'_> {
             B::Other(n) => i32::from(n),
         };
         let code = -100 - number;
-        if !self.java.binds.keys.contains(&code) && mappings.as_ref().is_none_or(Vec::is_empty) {
+        if !self.java.binds.keys.contains(&code)
+            && !self.java.binds.keys120.contains(&code)
+            && mappings.as_ref().is_none_or(Vec::is_empty)
+        {
             return;
         }
         let send = if pressed {
-            self.screen == Screen::Playing && self.java.binds.down.insert(code)
+            self.screen == Screen::Playing && self.java.binds.down.insert(code, 0).is_none()
         } else {
-            self.java.binds.down.remove(&code)
+            self.java.binds.down.remove(&code).is_some()
         };
         if send {
+            self.tell_chosen_keys();
             let mut input = json!({"kind": "bind", "mouse": number, "down": pressed});
             if let Some(mappings) = mappings {
                 input["mappings"] = json!(mappings);
@@ -659,7 +872,7 @@ impl Game<'_> {
             }
             // Open already (empty), so it is drawn and its size sent this frame.
             if window == CLIENT_WINDOW && self.screen != Screen::JavaMod {
-                self.java.overlay.back = self.screen == Screen::Inventory;
+                self.java.overlay.back = matches!(self.screen, Screen::Inventory | Screen::Creative).then_some(self.screen);
                 self.screen = Screen::JavaMod;
                 self.capture(false);
             }
@@ -686,7 +899,7 @@ impl Game<'_> {
         }
         // A client-only screen is a screen of its own, over the world (or what was open).
         if window == CLIENT_WINDOW && self.screen != Screen::JavaMod {
-            self.java.overlay.back = self.screen == Screen::Inventory;
+            self.java.overlay.back = matches!(self.screen, Screen::Inventory | Screen::Creative).then_some(self.screen);
             self.screen = Screen::JavaMod;
             self.capture(false);
         }
@@ -729,6 +942,9 @@ impl Game<'_> {
         let ops = self.take_java_images(&ops);
         let overlay = &mut self.java.overlay;
         overlay.enabled = true;
+        overlay.any_panel |= ops
+            .iter()
+            .any(|op| op.get("op").and_then(Value::as_str) == Some("panel"));
         overlay.typing = ops
             .iter()
             .any(|op| op.get("op").and_then(Value::as_str) == Some("typing"));
@@ -740,8 +956,14 @@ impl Game<'_> {
     fn java_overlay_on(&self) -> bool {
         self.java.overlay.enabled
             && self.remote.is_some()
-            && self.screen == Screen::Inventory
+            && (self.screen == Screen::Inventory
+                || self.screen == Screen::Creative && self.java.overlay.any_panel)
             && self.java_screen_window().is_none()
+    }
+
+    /// A text box the mods drew beside the inventory has the keyboard.
+    pub(super) fn java_overlay_typing(&self) -> bool {
+        self.java.overlay.typing && self.java_overlay_on()
     }
 
     /// Draws the mods' overlay over the inventory, each frame: the server hears the inventory
@@ -763,11 +985,15 @@ impl Game<'_> {
         let size = (batch.width as i32, batch.height as i32);
         let scale = batch.scale;
         let mouse = (self.cursor.input().0 as i32, self.cursor.input().1 as i32);
+        let image = self.container_image(batch);
+        let panel = [image.left, image.top, image.width, image.height];
         let overlay = &mut self.java.overlay;
         let open = !overlay.open;
         let send_size = !open && overlay.sent_size != Some((size.0, size.1, scale as i32));
         let now = std::time::Instant::now();
         let send_mouse = move_due(overlay.sent_mouse, overlay.sent_mouse_at, mouse, now);
+        let send_panel = open || overlay.sent_panel != Some(panel);
+        overlay.sent_panel = Some(panel);
         overlay.open = true;
         overlay.sent_size = Some((size.0, size.1, scale as i32));
         if send_mouse {
@@ -783,6 +1009,9 @@ impl Game<'_> {
         }
         if send_size {
             self.send_java_screen_input(OVERLAY_WINDOW, self.java_size_input(size, scale));
+        }
+        if send_panel && self.java.overlay.any_panel {
+            self.send_java_screen_input(OVERLAY_WINDOW, json!({"kind": "panel", "panel": panel}));
         }
         if send_mouse {
             self.send_java_screen_input(
@@ -805,6 +1034,19 @@ impl Game<'_> {
         }
     }
 
+    /// Whether the mouse is on what Horizon's own inventory draws outside its window: the creative
+    /// inventory's tabs and page buttons, the recipe book's tabs. Those clicks stay Horizon's.
+    fn beside_window_hovered(&self) -> bool {
+        let Some(r) = self.renderer.as_ref() else {
+            return false;
+        };
+        let batch = HudBatch::new([r.config.width, r.config.height], self.settings.gui_scale_inputs());
+        match self.screen {
+            Screen::Creative => self.creative_beside_hovered(&batch),
+            _ => self.recipe_book_tab_hovered(&batch),
+        }
+    }
+
     /// The window mouse input goes to: the open mod screen's, else the inventory overlay's for
     /// a press outside the inventory's window with nothing carried (and that press's drags and
     /// release).
@@ -817,7 +1059,7 @@ impl Game<'_> {
         }
         let take = match kind {
             "press" => {
-                let outside = self.carried.is_none() && self.inventory_target().1;
+                let outside = self.carried.is_none() && self.inventory_target().1 && !self.beside_window_hovered();
                 self.java.overlay.pressed = outside;
                 outside
             }
@@ -892,6 +1134,7 @@ impl Game<'_> {
         if !ops.is_empty() {
             self.draw_java_ops(batch, &ops);
         }
+        self.dump_java_hud(&ops);
         if let Some(hud) = self.java.hud.as_mut() {
             hud.ops = ops;
         }
@@ -899,12 +1142,18 @@ impl Game<'_> {
 
     /// Back to the world from a client-only screen.
     fn leave_java_screen(&mut self) {
-        if std::mem::take(&mut self.java.overlay.back) {
-            self.screen = Screen::Inventory;
+        if let Some(screen) = self.java.overlay.back.take() {
+            self.screen = screen;
             return;
         }
         if std::mem::take(&mut self.java.overlay.mods_page) {
-            self.open_options_at(false, horizon_client::options_ui::Page::Mods);
+            // To the list it was opened from: Mod Menu's, or the Options' own.
+            if horizon_client::title::mod_menu::came_from_menu() {
+                horizon_client::title::mod_menu::reopen();
+                self.open_options(false);
+            } else {
+                self.open_options_at(false, horizon_client::options_ui::Page::Mods);
+            }
             return;
         }
         self.screen = Screen::Playing;
@@ -1022,11 +1271,14 @@ impl Game<'_> {
                 "fill" => {
                     let (x, y, w, h) = rect();
                     let color = argb(o.get("color").and_then(Value::as_i64).unwrap_or(0));
+                    let color = atlas.recolored.colors.as_ref().map_or(color, |c| c.fill(color));
                     batch.fill(atlas, x, y, w, h, color);
                 }
+                "mesh" => draw_mesh(batch, atlas, o),
                 "gradient" => {
                     let top = argb(o.get("top").and_then(Value::as_i64).unwrap_or(0));
                     let bottom = argb(o.get("bottom").and_then(Value::as_i64).unwrap_or(0));
+                    let [top, bottom] = [top, bottom].map(|color| atlas.recolored.colors.as_ref().map_or(color, |c| c.fill(color)));
                     batch.fill_gradient(atlas, rect(), top, bottom);
                 }
                 "blit"
@@ -1108,8 +1360,13 @@ impl Game<'_> {
                         continue;
                     };
                     let (u, v) = (sprite.u1 - sprite.u0, sprite.v1 - sprite.v0);
-                    let (u0, u1) = (int(o, "u0"), o.get("u1").map_or(1.0, |_| int(o, "u1")));
-                    let (v0, v1) = (int(o, "v0"), o.get("v1").map_or(1.0, |_| int(o, "v1")));
+                    // From the repeat of the texture it lies in (1.0 to 2.0 is all of it, once more).
+                    let within = |a: f32, b: f32| {
+                        let whole = (a.min(b) + 1e-4).floor();
+                        (a - whole, b - whole)
+                    };
+                    let (u0, u1) = within(int(o, "u0"), o.get("u1").map_or(1.0, |_| int(o, "u1")));
+                    let (v0, v1) = within(int(o, "v0"), o.get("v1").map_or(1.0, |_| int(o, "v1")));
                     let color = o
                         .get("color")
                         .and_then(Value::as_i64)
@@ -1118,7 +1375,8 @@ impl Game<'_> {
                     // UVs past the texture repeat it (a menu background's 32x32 tile across
                     // the screen): one quad per repeat, as the atlas can't wrap.
                     let (du, dv) = (u1 - u0, v1 - v0);
-                    let wraps = du.abs() > 1.0 || dv.abs() > 1.0 || u0 < 0.0 || v0 < 0.0;
+                    let past = |a: f32, b: f32| a.max(b) > 1.0 + 1e-4;
+                    let wraps = past(u0, u1) || past(v0, v1);
                     if !wraps {
                         let mut r = sprite;
                         r.u0 = sprite.u0 + u0 * u;
@@ -1166,12 +1424,15 @@ impl Game<'_> {
                     };
                     let color = argb(raw);
                     let shadow = o.get("shadow").and_then(Value::as_bool).unwrap_or(false);
+                    // (Where it is once posed: what it is written on is there already.)
+                    let posed = [pose[0] * x + pose[2] * y + pose[4], pose[1] * x + pose[3] * y + pose[5]];
+                    let color = batch.label_color(atlas, posed, color, shadow);
                     if let Some(text) = o.get("text").and_then(Value::as_str) {
                         batch.text(atlas, text, x, y, color, shadow);
                     } else if let Some(json) = o.get("json").and_then(Value::as_str)
                         && let Ok(value) = serde_json::from_str::<Value>(json)
                     {
-                        let text = self.translated(horizon_client::scoreboard::comp_text(&value));
+                        let text = self.translated(value);
                         batch.text_styled(atlas, &text, x, y, color, shadow);
                     }
                 }
@@ -1230,7 +1491,7 @@ impl Game<'_> {
                         .into_iter()
                         .flatten()
                         .filter_map(|l| serde_json::from_str::<Value>(l.as_str()?).ok())
-                        .map(|v| self.translated(horizon_client::scoreboard::comp_text(&v)))
+                        .map(|v| self.translated(v))
                         .collect();
                     lines_tooltip = Some(lines);
                 }
@@ -1292,10 +1553,14 @@ impl Game<'_> {
         ) else {
             return;
         };
+        let mut rgba = rgba;
         let (w, h) = (int(o, "width") as u32, int(o, "height") as u32);
         if w == 0 || h == 0 || rgba.len() < (w * h * 4) as usize {
             return;
         }
+        // A window's picture sent by the 1.7.10 mods' client (`Recorder1710`): dark when the game's own are.
+        let window = name.starts_with("horizon:dynamic/t1710_");
+        let recolored = window && self.gui.atlas.recolored.colors.as_ref().is_some_and(|c| w <= 512 && h <= 512 && c.apply(name, w, h, &mut rgba));
         use horizon_client::hud::{
             JAVA_BIG_IMAGE_SIZE, JAVA_BIG_IMAGE_SLOTS, JAVA_IMAGE_SIZE, JAVA_IMAGE_SLOTS,
             java_image_slot,
@@ -1343,9 +1608,10 @@ impl Game<'_> {
         };
         images.push((name.to_owned(), slot, w, h));
         let (sprite_name, side) = java_image_slot(slot);
-        if !self.gui.atlas.sprites.contains_key(&sprite_name) {
+        let Some(place) = self.gui.atlas.sprites.get(&sprite_name).copied() else {
             return;
-        }
+        };
+        self.gui.atlas.recolored.set(place, recolored);
         // Nearest-neighbour into the slot's square (the part the image fills).
         let (sw, sh) = (w.min(side), h.min(side));
         let mut out = vec![0u8; (side * side * 4) as usize];
@@ -1392,8 +1658,9 @@ impl Game<'_> {
     }
 
     /// A component as the screen shows it: its translations resolved in the game's language.
-    fn translated(&self, text: horizon_client::text::Text) -> horizon_client::text::Text {
-        text.resolve_legacy()
+    fn translated(&self, mut component: Value) -> horizon_client::text::Text {
+        older_words(&mut component);
+        horizon_client::scoreboard::comp_text(&component).resolve_legacy()
     }
 
     /// A size input: the GUI's size and scale, and the framebuffer's (mods' full-screen
@@ -1415,7 +1682,9 @@ impl Game<'_> {
         // A 1.7.10 mod's container screen (java_mods_1710) takes its own input.
         #[cfg(feature = "java-mods-1710")]
         {
-            if window == CLIENT_WINDOW && Game::java1710_screen_open() {
+            // (Here only for a game that is its own server: a player of one, single player's too, sends it, and the server
+            // acts as them, or what a click did to their items was done to this game's copy of them.)
+            if window == CLIENT_WINDOW && self.remote.is_none() && Game::java1710_screen_open() {
                 self.java1710_screen_input(&input);
                 return;
             }

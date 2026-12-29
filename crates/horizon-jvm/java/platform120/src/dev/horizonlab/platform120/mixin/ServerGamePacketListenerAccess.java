@@ -16,4 +16,7 @@ public interface ServerGamePacketListenerAccess {
     @Mutable
     @Accessor("connection")
     void horizon$setConnection(Connection connection);
+
+    @Accessor("connection")
+    Connection horizon$getConnection();
 }

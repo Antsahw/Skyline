@@ -26,6 +26,8 @@ impl Game<'_> {
         world_partial_tick: f32,
         partial_tick: f32,
     ) {
+        crate::game::justenoughitems_glue::frame(self);
+        crate::game::justenoughitems_options::frame(self);
         self.fire_render_frame_pre(elapsed, world_partial_tick, partial_tick);
     }
 }

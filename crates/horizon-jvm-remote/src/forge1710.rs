@@ -214,7 +214,14 @@ fn use_packs(game_dir: &Path, jars: &[PathBuf]) {
     // server's view distance: the chunks kept loaded, and made, around their player (12, 1.7.10's default, is 625 chunks
     // and a row of 25 made at once each time the player crosses a chunk: seconds a row in Middle-earth). 8 is vanilla's
     // mob-spawning reach; Horizon asks for the chunks it shows on its own (chunkAsk).
-    const HIDDEN: [&str; 4] = ["mipmapLevels:0", "anisotropicFiltering:1", "soundCategory_master:0.0", "renderDistance:8"];
+    // Its window is never in front: it would stop with its pause menu, which Horizon then showed as a mod's screen.
+    const HIDDEN: [&str; 5] = [
+        "mipmapLevels:0",
+        "anisotropicFiltering:1",
+        "soundCategory_master:0.0",
+        "renderDistance:8",
+        "pauseOnLostFocus:false",
+    ];
     let keys: Vec<&str> = HIDDEN.iter().filter_map(|o| o.split_once(':').map(|(k, _)| k)).collect();
     let mut lines: Vec<String> = old
         .lines()

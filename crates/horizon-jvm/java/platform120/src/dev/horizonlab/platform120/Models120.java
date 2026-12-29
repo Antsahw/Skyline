@@ -62,6 +62,44 @@ final class Models120 {
         return models;
     }
 
+    /** The models a multipart or weighted one of the game is made of, for `state`; none for any other. */
+    static java.util.List<BakedModel> parts(BakedModel model, BlockState state) {
+        if (!(model instanceof net.minecraft.client.resources.model.MultiPartBakedModel)
+                && !(model instanceof net.minecraft.client.resources.model.WeightedBakedModel)) return java.util.List.of();
+        var out = new java.util.ArrayList<BakedModel>();
+        try {
+            for (var field : model.getClass().getDeclaredFields()) {
+                if (field.getType() != java.util.List.class || java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                field.setAccessible(true);
+                for (Object part : (java.util.List<?>) field.get(model)) {
+                    if (part instanceof org.apache.commons.lang3.tuple.Pair<?, ?> pair && pair.getRight() instanceof BakedModel m) {
+                        @SuppressWarnings("unchecked")
+                        var when = (java.util.function.Predicate<BlockState>) pair.getLeft();
+                        if (when.test(state)) out.add(m);
+                    } else if (part instanceof net.minecraft.util.random.WeightedEntry.Wrapper<?> w && w.getData() instanceof BakedModel m) {
+                        out.add(m);
+                    }
+                }
+            }
+        } catch (ReflectiveOperationException e) {
+            return java.util.List.of();
+        }
+        return out;
+    }
+
+    /**
+     * Whether a block in `state` gets a block entity: what code draws is drawn where one stands,
+     * so a state without (a straight track, a sliding door's upper half) keeps its files' model.
+     */
+    static boolean makesEntity(BlockState state) {
+        try {
+            return state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock block
+                    && block.newBlockEntity(BlockPos.ZERO, state) != null;
+        } catch (RuntimeException | LinkageError e) {
+            return true;
+        }
+    }
+
     /** The mods' states drawn by code, as Horizon names states. Bakes the models first. */
     static synchronized String[] drawnByCode() {
         bake();
@@ -69,6 +107,9 @@ final class Models120 {
         for (int i = 0; i < out.length; i++) out[i] = net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(drawnByCode.get(i));
         return out;
     }
+
+    /** The client's block renderer while the models are baked, before Render120 makes the one that stays. */
+    static net.minecraft.client.renderer.block.BlockRenderDispatcher early;
 
     private static void bake() {
         if (models != null) return;
@@ -78,7 +119,28 @@ final class Models120 {
             ((dev.horizonlab.platform120.mixin.MinecraftAccess) client).horizon$setBlockColors(
                     net.minecraft.client.color.block.BlockColors.createDefault());
         }
+        // What a mod's listener makes as it loads asks OpenGL its limits (Moonlight's atlas of map markers): the whole
+        // runtime ended there.
+        Gl120.here();
+        // A model asks the client's block renderer for its shaper as it bakes (Supplementaries' rope knot): one over a
+        // model cache that is filled when the baking is done.
+        var shaper = new BlockModelShaper(null);
+        if (client.getBlockRenderer() == null) {
+            early = new net.minecraft.client.renderer.block.BlockRenderDispatcher(shaper, null, client.getBlockColors());
+            ((dev.horizonlab.platform120.mixin.MinecraftAccess) client).horizon$setBlockRenderer(early);
+        }
+        // What mods register their own textures with as the client begins (Reborn Core's atlas for its screens).
+        if (client.getTextureManager() == null) {
+            Allocate.put(client, net.minecraft.client.Minecraft.class, net.minecraft.client.renderer.texture.TextureManager.class,
+                    Allocate.make(net.minecraft.client.renderer.texture.TextureManager.class));
+        }
+        Constructed120.clientBegins(client);
         MultiPackResourceManager resources = clientResources();
+        // The client's own manager reads them too: a model loader opens its files through it
+        // (Porting Lib's .obj models).
+        if ((Object) client.getResourceManager() instanceof dev.horizonlab.platform120.mixin.ReloadableResourceManagerAccess own) {
+            own.horizon$setResources(resources);
+        }
         var executor = net.minecraft.Util.backgroundExecutor();
         Map<ResourceLocation, BlockModel> blockModels =
                 dev.horizonlab.platform120.mixin.ModelManagerAccess.horizon$loadBlockModels(resources, executor).join();
@@ -117,21 +179,73 @@ final class Models120 {
                 // Only a block with a block entity is asked for where it stands (Horizon draws
                 // by code per block entity); any other keeps its files' model (casings).
                 if (mod && state.hasBlockEntity() && model instanceof net.fabricmc.fabric.api.renderer.v1.model.FabricBakedModel fabric
-                        && !fabric.isVanillaAdapter()) {
+                        && !fabric.isVanillaAdapter() && makesEntity(state)) {
                     drawnByCode.add(state);
                 }
             }
         }
+        shaper.replaceCache(models);
         Mirror120.log("the client's block models baked in " + (System.nanoTime() - started) / 1_000_000 + " ms: "
                 + models.size() + " states, " + drawnByCode.size() + " of the mods' drawn by code");
+        reloaded(resources);
     }
 
-    /** Vanilla's and the mods' client resource packs, as a client loads them. */
-    static MultiPackResourceManager clientResources() {
+    /**
+     * The mods' client reload listeners (Fabric's `ResourceManagerHelper.registerReloadListener`),
+     * run once over the client's resources with the models baked, as a client's first reload ends:
+     * a library that hands out extra models fills them here (Flywheel's partial models). Each by
+     * itself, so one that needs a real client stops no other.
+     */
+    @SuppressWarnings("unchecked")
+    private static void reloaded(MultiPackResourceManager resources) {
+        List<net.minecraft.server.packs.resources.PreparableReloadListener> listeners;
+        try {
+            Class<?> helper = Class.forName("net.fabricmc.fabric.impl.resource.loader.ResourceManagerHelperImpl");
+            Object instance = helper.getMethod("get", PackType.class).invoke(null, PackType.CLIENT_RESOURCES);
+            var added = helper.getDeclaredField("addedListeners");
+            added.setAccessible(true);
+            listeners = new ArrayList<>((java.util.Set<net.minecraft.server.packs.resources.PreparableReloadListener>) added.get(instance));
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            Mirror120.log("the mods' client reload listeners can't be listed: " + e);
+            return;
+        }
+        var barrier = new net.minecraft.server.packs.resources.PreparableReloadListener.PreparationBarrier() {
+            @Override
+            public <T> java.util.concurrent.CompletableFuture<T> wait(T prepared) {
+                return java.util.concurrent.CompletableFuture.completedFuture(prepared);
+            }
+        };
+        var client = net.minecraft.client.Minecraft.getInstance();
+        if (client.getLanguageManager() == null) {
+            ((dev.horizonlab.platform120.mixin.MinecraftAccess) client).horizon$setLanguageManager(
+                    new net.minecraft.client.resources.language.LanguageManager("en_us"));
+        }
+        int ran = 0;
+        for (var listener : listeners) {
+            try {
+                listener.reload(barrier, resources, NoProfiler.INSTANCE, NoProfiler.INSTANCE, Runnable::run, Runnable::run)
+                        .get(20, java.util.concurrent.TimeUnit.SECONDS);
+                ran++;
+            } catch (Exception | LinkageError e) {
+                Mirror120.log("the client reload listener " + listener.getName() + " failed: " + Render120.cause(e));
+            }
+        }
+        Mirror120.log(ran + " of " + listeners.size() + " mod client reload listener(s) ran");
+    }
+
+    private static MultiPackResourceManager opened;
+
+    /**
+     * Vanilla's and the mods' client resource packs, as a client loads them: opened once (nobody closes them), through the
+     * client's own resource manager, as whose loading begins mods make packs of their own (Moonlight's, for Every Compat).
+     */
+    static synchronized MultiPackResourceManager clientResources() {
+        if (opened != null) return opened;
         List<RepositorySource> sources = new ArrayList<>();
         sources.add(new net.minecraft.client.resources.ClientPackSource(java.nio.file.Path.of("assets-index-unused")));
         RepositorySource mods = Loader120.get().modPacks(PackType.CLIENT_RESOURCES);
         if (mods != null) sources.add(mods);
+        sources.addAll(AddedPacks120.client());
         PackRepository repository = new PackRepository(sources.toArray(new RepositorySource[0]));
         repository.reload();
         List<String> selected = new ArrayList<>();
@@ -148,7 +262,18 @@ final class Models120 {
             }
         }
         repository.setSelected(selected);
-        return new MultiPackResourceManager(PackType.CLIENT_RESOURCES, repository.openAllSelected());
+        var packs = repository.openAllSelected();
+        opened = new MultiPackResourceManager(PackType.CLIENT_RESOURCES, packs);
+        try {
+            // All of it here: a mod's listener on another thread may ask for a sprite, whose maker may be what waits here.
+            Gl120.here();
+            java.util.concurrent.Executor executor = Runnable::run;
+            new net.minecraft.server.packs.resources.ReloadableResourceManager(PackType.CLIENT_RESOURCES).createReload(executor, executor,
+                    java.util.concurrent.CompletableFuture.completedFuture(net.minecraft.util.Unit.INSTANCE), packs).done().join();
+        } catch (RuntimeException | LinkageError e) {
+            Mirror120.log("a mod's listener failed as the client's resources were first loaded (each runs again by itself): " + e);
+        }
+        return opened;
     }
 
     /**
@@ -169,7 +294,7 @@ final class Models120 {
             Boolean ao = options == null ? null : options.ambientOcclusion().get();
             if (options != null) options.ambientOcclusion().set(false);
             try {
-                context.render(new View(level), model, state, pos, new PoseStack(), capture, false,
+                context.render(new AttachedView120(level), model, state, pos, new PoseStack(), capture, false,
                         RandomSource.create(), state.getSeed(pos), net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY);
             } catch (RuntimeException | LinkageError e) {
                 // A crash report wraps the mod's own failure: say that, and where it was.
@@ -213,7 +338,13 @@ final class Models120 {
     }
 
     /** The world a block draws in: the mirror level's blocks, full light, no shading of its own. */
-    record View(Level level) implements BlockAndTintGetter {
+    static class View implements BlockAndTintGetter {
+        private final Level level;
+
+        View(Level level) {
+            this.level = level;
+        }
+
         @Override public float getShade(Direction side, boolean shade) { return 1.0f; }
         @Override public LevelLightEngine getLightEngine() { return null; }
         @Override public int getBrightness(LightLayer layer, BlockPos pos) { return 15; }

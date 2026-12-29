@@ -166,7 +166,7 @@ public final class Worldgen121 {
         random.setFeatureSeed(seed, index, step);
         placing = true;
         try {
-            return feature.placeWithBiomeCheck(level, generator, random, origin);
+            return feature.placeWithBiomeCheck(Region121.of(level, chunkX, chunkZ), generator, random, origin);
         } catch (RuntimeException | LinkageError e) {
             System.out.println("Worldgen121: feature " + id + " failed at " + origin.toShortString() + ": " + e);
             if (FAILED_ONCE.add(id.replaceAll("[a-z_]*:", "").replaceAll("_.*", ""))) {
@@ -284,6 +284,8 @@ public final class Worldgen121 {
 
     static synchronized net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess storage() {
         if (storage == null) {
+            // Until a world opens (worldFolder).
+            new java.io.File("horizon-mirror").mkdirs();
             storage = Mirror121.make(net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess.class);
             var access = (dev.horizonlab.platform121.mixin.LevelStorageAccessAccess) storage;
             access.horizon$setLevelDirectory(new net.minecraft.world.level.storage.LevelStorageSource.LevelDirectory(
@@ -326,6 +328,8 @@ public final class Worldgen121 {
             return none;
         }
         if (stub.isEmpty()) return none;
+        // As vanilla: where the biome isn't one of its own, its pieces are never made (a mod's arch works out its whole shape).
+        if (!Mirror121.structureTakes(level, stub.get().position())) return none;
         var pieces = stub.get().getPiecesBuilder().build();
         if (pieces.isEmpty()) return none;
         var start = new net.minecraft.world.level.levelgen.structure.StructureStart(structure, chunk, 0, pieces);

@@ -1292,6 +1292,7 @@ impl Game<'_> {
         draw: &mut HudBatch,
         screen: &ScreenView<'_>,
     ) {
+        crate::game::justenoughitems_options::render(self, draw, screen);
         self.fire_screen_render_post(draw, screen);
     }
     /// A mouse button went down over the open screen
@@ -1320,6 +1321,12 @@ impl Game<'_> {
         modifiers: u32,
         canceled: &mut bool,
     ) {
+        if !*canceled
+            && (crate::game::justenoughitems_options::pressed(self, screen, button)
+                || crate::game::justenoughitems_glue::pressed(self, screen, button, modifiers))
+        {
+            *canceled = true;
+        }
         self.fire_screen_mouse_button_pressed_pre(screen, button, modifiers, canceled);
     }
     /// A mouse button went up over the open screen
@@ -1341,6 +1348,11 @@ impl Game<'_> {
         modifiers: u32,
         canceled: &mut bool,
     ) {
+        // Both hear it: a button let go ends either's drag.
+        let config = crate::game::justenoughitems_options::released(self, screen, button);
+        if config || crate::game::justenoughitems_glue::released(self, screen, button) {
+            *canceled = true;
+        }
         self.fire_screen_mouse_button_released_pre(screen, button, modifiers, canceled);
     }
     /// Before a real held-button movement reaches screen drag handlers.
@@ -1354,6 +1366,9 @@ impl Game<'_> {
         modifiers: u32,
         canceled: &mut bool,
     ) {
+        if crate::game::justenoughitems_options::dragged(self, screen) {
+            *canceled = true;
+        }
         self.fire_screen_mouse_dragged_pre(screen, button, delta, modifiers, canceled);
     }
     /// Before pointer motion with no button held reaches screen handlers.
@@ -1408,6 +1423,12 @@ impl Game<'_> {
         modifiers: u32,
         canceled: &mut bool,
     ) {
+        if !*canceled
+            && (crate::game::justenoughitems_options::scrolled(self, screen, scroll)
+                || crate::game::justenoughitems_glue::scrolled(self, screen, scroll))
+        {
+            *canceled = true;
+        }
         self.fire_screen_mouse_scrolled_pre(screen, scroll, modifiers, canceled);
     }
     /// A key went down over the open screen (`ScreenEvent.KeyPressed.Pre`,
@@ -1439,6 +1460,12 @@ impl Game<'_> {
         modifiers: u32,
         canceled: &mut bool,
     ) {
+        if !*canceled
+            && (crate::game::justenoughitems_options::key_pressed(self, screen, key, modifiers)
+                || crate::game::justenoughitems_glue::key_pressed(self, screen, key, modifiers))
+        {
+            *canceled = true;
+        }
         self.fire_screen_key_pressed_pre(screen, key, repeat, modifiers, canceled);
     }
     /// Before an open screen handles a named key's release (same screen gate as key presses).
@@ -1450,6 +1477,9 @@ impl Game<'_> {
         modifiers: u32,
         canceled: &mut bool,
     ) {
+        if crate::game::justenoughitems_options::key_released(self, screen) {
+            *canceled = true;
+        }
         self.fire_screen_key_released_pre(screen, key, modifiers, canceled);
     }
     /// A character was typed at the open screen
@@ -1495,6 +1525,12 @@ impl Game<'_> {
         field: &mut Option<mod_api::client::widgets::TextEdit>,
         canceled: &mut bool,
     ) {
+        if !*canceled
+            && (crate::game::justenoughitems_options::char_typed(self, screen, c)
+                || crate::game::justenoughitems_glue::char_typed(self, screen, c))
+        {
+            *canceled = true;
+        }
         self.fire_screen_char_typed_pre(screen, c, modifiers, field, canceled);
     }
     /// A left or right (`right`) press at `at` (GUI pixels from the screen's
@@ -1728,7 +1764,7 @@ impl Game<'_> {
         to: &str,
     ) {
         #[cfg(feature = "java-mods-121")]
-        self.java121_player_event("changedDimension", player, name, serde_json::json!({"from": from, "to": to}));
+        self.java_player_travels(from, to, false);
         self.fire_player_changed_dimension(player, name, from, to);
     }
     /// A player's client started (`flying`) or stopped flying (vanilla's
@@ -3396,6 +3432,7 @@ impl Game<'_> {
     /// tooltip shows, never for one the stack hides or a crossbow's loaded
     /// projectile.
     pub(in crate::game) fn native_tooltip(&self, stack: &ItemStack, lines: &mut Vec<(Text, u32)>) {
+        crate::game::justenoughitems_glue::tooltip(stack, lines);
         self.fire_tooltip(stack, lines);
     }
     /// Client-side image component for this stack's tooltip. Answer its width/height

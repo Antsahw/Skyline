@@ -4,7 +4,7 @@ use super::{PackedImage, walk};
 
 /// Atlas slots for Java mods' dynamic textures (images they draw in memory: Chunk Loaders'
 /// chunk maps; game/java_screen.rs), each [`JAVA_IMAGE_SIZE`] square; bigger images are shrunk.
-pub const JAVA_IMAGE_SLOTS: usize = 128;
+pub const JAVA_IMAGE_SLOTS: usize = 256;
 pub const JAVA_IMAGE_SIZE: u32 = 64;
 /// Bigger slots for Java mods' images that a 64-pixel slot would blur: what they draw with
 /// the GPU (Xaero's minimap, a picture in picture at the GUI scale; a full-screen map, sent
@@ -43,9 +43,10 @@ pub(super) fn java_slots(images: &mut Vec<PackedImage>) {
     }
 }
 
-/// A Java mod's texture folder its screens or HUD may draw from: any but those other atlases
-/// or no GUI use (items, models, armour, the world's own textures), and those packed apart
-/// (block, entity, particle, gui: walked by their own rule).
+/// A Java mod's texture folder its screens, HUD or renderers may draw from: any but those other
+/// atlases use (items, worn armour, the world's own textures), and those packed apart
+/// (block, entity, particle, gui: walked by their own rule). A mod's `model/` and `misc/` are
+/// what its block entities are drawn with (Botania's avatar and bellows).
 fn java_gui_folder(name: &str) -> bool {
     !matches!(
         name,
@@ -56,17 +57,12 @@ fn java_gui_folder(name: &str) -> bool {
             | "entity"
             | "particle"
             | "gui"
-            | "models"
-            | "model"
             | "armor"
             | "trims"
             | "painting"
             | "colormap"
             | "environment"
-            | "effect"
             | "mob_effect"
-            | "map"
-            | "misc"
             | "font"
             | "shaders"
     )
@@ -108,6 +104,7 @@ pub(super) fn walk_java_textures(
             }
             // Any other folder their screens and HUD may blit from (Simple Voice Chat's
             // `textures/icons/`, `textures/hud/`).
+            Some(("models", file)) if file.starts_with("armor/") => {}
             Some((folder, _)) if java_gui_folder(folder) => files.push(name.clone()),
             _ => {}
         }

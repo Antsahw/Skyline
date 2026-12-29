@@ -315,6 +315,8 @@ impl Game<'_> {
                 // environment sample depends only on the biome, the clocks and
                 // the weather, not on where in a chunk the mob is.
                 let mut cached_moon: Vec<(u16, Option<f32>)> = Vec::new();
+                // The clock every difficulty of this borrow of the level reads.
+                let overworld_clock = self.named_clock_time("minecraft:overworld");
                 while cursor < turns {
                     let slot = cursor;
                     let i = match &positions {
@@ -635,7 +637,13 @@ impl Game<'_> {
                                 }
                                 None => None,
                             };
-                            let difficulty = self.local_difficulty_with_moon(at, moon);
+                            let difficulty = super::local_difficulty_in(
+                                &self.world,
+                                self.dimension_type(),
+                                at,
+                                overworld_clock,
+                                moon,
+                            );
                             cached_difficulty = Some((chunk_key, difficulty));
                             difficulty
                         }

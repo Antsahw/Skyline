@@ -1310,6 +1310,8 @@ impl Game<'_> {
         ]
         .into_iter()
         .any(mod_api::__private::listened)
+            // JEI's settings (game/jei/) are drawn by the last of them.
+            || crate::game::justenoughitems_options::covers(self)
     }
     /// `Render.Pre`: whether the screen draws. The screen owns its later phases.
     pub(super) fn screen_render_begin(&self, draw: &mut HudBatch, screen: &ScreenView<'_>) -> bool {
@@ -1617,9 +1619,7 @@ impl Game<'_> {
     /// False when no screen of the hooks' is open, and for a key with no
     /// vanilla name.
     pub(super) fn screen_key_pressed(&self, key: KeyCode, repeat: bool) -> bool {
-        if !mod_api::__private::listened(mod_api::HookId::ScreenKeyPressedPre) {
-            return false;
-        }
+        // Not gated on a listener: JEI (game/jei/), part of the game, hears `native_screen_key_pressed_pre` itself.
         let Some(name) = keybinds::key_name(key) else {
             return false;
         };
@@ -1637,9 +1637,6 @@ impl Game<'_> {
         canceled
     }
     pub(super) fn screen_key_released(&self, key: KeyCode) -> bool {
-        if !mod_api::__private::listened(mod_api::HookId::ScreenKeyReleasedPre) {
-            return false;
-        }
         let Some(name) = keybinds::key_name(key) else {
             return false;
         };
@@ -4425,6 +4422,19 @@ impl Game<'_> {
             .mods
             .installed
             .retain(|row| !rows.iter().any(|code| code.id == row.id));
+        // JEI is part of the game: its row and page, where its settings open.
+        use crate::game::justenoughitems as jei;
+        if !rows.iter().any(|row| row.id == jei::ID) {
+            self.settings.mods.installed.retain(|row| row.id != jei::ID);
+            rows.push(Installed {
+                id: jei::ID.into(),
+                title: format!("{} {}", jei::NAME, jei::VERSION),
+                description: horizon_client::lang::get("horizon.mods.jei.description").to_owned(),
+                problem: None,
+                dev: false,
+                native: None,
+            });
+        }
         for mut row in rows {
             let settings = self.native_page_settings(&row.id);
             let mappings: Vec<KeyMapping> = registered

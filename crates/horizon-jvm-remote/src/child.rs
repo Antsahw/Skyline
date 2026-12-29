@@ -66,6 +66,24 @@ pub struct Config {
     pub env: Vec<(String, String)>,
 }
 
+/// What a client of the mods' needs to start on a machine with no display (a server's): a GLFW that draws with no window
+/// system at all (`tools/java_bridge/fetch_glfw.py`), in place of the game's own. Nothing where there is a display.
+pub fn no_display_args(install: &std::path::Path) -> Vec<String> {
+    let set = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    if !cfg!(target_os = "linux") || set("DISPLAY") || set("WAYLAND_DISPLAY") {
+        return Vec::new();
+    }
+    let glfw = install.join("no-display/libglfw.so");
+    if !glfw.is_file() {
+        eprintln!(
+            "no display here, and no {}: what these mods draw will be missing (python3 -I tools/java_bridge/fetch_glfw.py)",
+            glfw.display()
+        );
+        return Vec::new();
+    }
+    vec![format!("-Dorg.lwjgl.glfw.libname={}", glfw.display())]
+}
+
 /// A ModLauncher game (Forge, NeoForge) that failed to load its mods: it saves a crash report
 /// and shows its error screen, which no one sees in the hidden client.
 pub fn crash_report(line: &str) -> bool {
@@ -75,8 +93,12 @@ pub fn crash_report(line: &str) -> bool {
 /// The lines that say why a ModLauncher game failed: its loader's FATAL lines, and its crash
 /// report's description and exception.
 fn why_line(line: &str) -> bool {
+    // (The hidden game has no window to give an icon.)
+    if line.contains("icons/icon_") {
+        return false;
+    }
     if line.contains("/FATAL]") {
-        return !line.contains("Crash report saved to");
+        return !line.contains("Crash report saved to") && !line.contains("Preparing crash report");
     }
     if line.starts_with("Description: ") {
         return true;
@@ -231,6 +253,7 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
         .args(pause_options(&jvm_args))
         .args(share_options(&jvm_args))
         .args(trim_options(&jvm_args))
+        .args(network_options(&jvm_args))
         .args(class_data_options(config))
         .args(&jvm_args)
         .arg("-cp")
@@ -442,6 +465,11 @@ impl Child {
             .collect()
     }
 
+    /// The process's id (another for each runtime started).
+    pub fn id(&self) -> u32 {
+        self.process.id()
+    }
+
     /// Whether the process still runs.
     pub fn running(&mut self) -> bool {
         matches!(self.process.try_wait(), Ok(None))
@@ -646,6 +674,16 @@ fn trim_options(given: &[String]) -> Vec<String> {
         return Vec::new();
     }
     vec!["-XX:+IgnoreUnrecognizedVMOptions".into(), "-XX:TrimNativeHeapInterval=30000".into()]
+}
+
+/// How long a mod's web lookup waits when it sets no limit itself. Java waits for ever, and mods do it on the game's
+/// thread: three lists of supporters read as a player joined stood the game still for 20 seconds on a slow answer.
+fn network_options(given: &[String]) -> Vec<String> {
+    [("sun.net.client.defaultConnectTimeout", 2000), ("sun.net.client.defaultReadTimeout", 3000)]
+        .iter()
+        .filter(|(name, _)| !given.iter().any(|a| a.starts_with(&format!("-D{name}="))))
+        .map(|(name, ms)| format!("-D{name}={ms}"))
+        .collect()
 }
 
 /// When the machine runs out of memory, the kernel ends a runtime before the game (R9): the bridge says the runtime

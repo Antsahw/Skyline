@@ -53,6 +53,10 @@ impl Game<'_> {
         let now = client_millis();
         // LevelLoadingScreen.tick.
         self.tick_load_progress();
+        #[cfg(feature = "java-mods-1710")]
+        if crate::game::java_mods_1710::starting() {
+            return;
+        }
         let Some(r) = self.remote.as_mut() else {
             return;
         };
@@ -95,6 +99,8 @@ impl Game<'_> {
         // The tooltips asked of the 1.20.1 mods, to the server.
         #[cfg(feature = "java-mods-120")]
         self.ask_java120_tooltips();
+        #[cfg(feature = "java-mods-120")]
+        self.tell_java120_tooltip_key();
         // Their fluids' looks (this process's server).
         #[cfg(feature = "java-mods-120")]
         self.java120_fluid_looks();
@@ -268,14 +274,18 @@ impl Game<'_> {
             .as_ref()
             .is_some_and(|r| r.level_load.is_active());
         let playing = self.screen == Screen::Playing && !loading && !self.dialog_open();
+        #[cfg(feature = "java-mods-121")]
+        self.java121_free_camera();
         let external_server = self.input_is_external_multiplayer();
-        let (stick, bypass_square_movement, stick_keys) = if playing {
+        // A mod's free camera has the movement keys: the player stays where they are.
+        let moves = playing && !self.studio.by_mod;
+        let (stick, bypass_square_movement, stick_keys) = if moves {
             self.input_move_for_tick(external_server)
         } else {
             self.input_move_rest();
             (None, false, None)
         };
-        let held = |action| playing && self.keys.held(action);
+        let held = |action| moves && self.keys.held(action);
         let mut keys = Keys {
             forward: held(Action::Forward),
             backward: held(Action::Back),
@@ -304,6 +314,14 @@ impl Game<'_> {
             | u8::from(keys.jump) << 4
             | u8::from(keys.shift) << 5
             | u8::from(keys.sprint) << 6;
+        // The server heard them all; a mod's remote control in hand keeps some from the player's
+        // feet. A rider's go to the vehicle, whose own mod reads them.
+        #[cfg(feature = "java-mods-120")]
+        let keys = if self.riding.is_none() {
+            self.java.view.without_taken(keys)
+        } else {
+            keys
+        };
         // LocalPlayer.applyInput and aiStep: watching through another
         // entity, the player does not move itself; its keys still reach the
         // server, whose sneak check lets go of the camera.
@@ -348,6 +366,27 @@ impl Game<'_> {
         if !riding && !self.replay.playing() {
             self.previous_position = player.position;
         }
+        // With what of a mod's they stand on (a lift, a train's floor), or out of its way.
+        #[cfg(all(feature = "java-mods-121", feature = "java-mods"))]
+        {
+            let [carry, belt] = self.java121_take_carry();
+            if !riding && carry != Vec3::ZERO && let Some(player) = self.player.as_mut() {
+                player.position = player.position.add_vector(carry);
+            }
+            if !riding && belt != Vec3::ZERO {
+                self.java121_belt(belt)?;
+            }
+            let push = self.java121_take_push();
+            if !riding && push != Vec3::ZERO && let Some(player) = self.player.as_mut() && !player.flying {
+                player.velocity = player.velocity.add_vector(push);
+            }
+            if *crate::game::java_mods_121::riding::DEBUG && let Some(player) = self.player.as_ref() && !player.collision_exclusions.is_empty() {
+                log::info!("riding: at {:?}, speed {:?}, belt {belt:?}, pushed {push:?}", player.position, player.velocity);
+            }
+        }
+        let Some(player) = self.player.as_mut() else {
+            return Ok(());
+        };
         let before = (
             player.ground.on_ground,
             [player.velocity.x, player.velocity.y, player.velocity.z],

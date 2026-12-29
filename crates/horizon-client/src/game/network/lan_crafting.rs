@@ -1265,6 +1265,30 @@ impl Game<'_> {
         Some(menu.check_transfer(&env, id))
     }
 
+    /// Puts `stacks` into a player's own 2x2 crafting grid (slot 0 to 3, its new stack), as a Java
+    /// mod's code left them there (a recipe viewer moves a recipe's items in), and shows them.
+    #[cfg(feature = "java-mods-120")]
+    pub(in crate::game) fn lan_set_craft_grid(
+        &mut self,
+        conn: u32,
+        stacks: Vec<(usize, Option<ItemStack>)>,
+    ) {
+        let Some(gi) = self
+            .lan
+            .as_ref()
+            .and_then(|h| h.hub.guests.iter().position(|g| g.conn == conn))
+        else {
+            return;
+        };
+        self.lan_apply_recipe(gi, 0, |menu, env| {
+            for (slot, stack) in stacks {
+                if slot < 4 {
+                    menu.set_slot(env, 1 + slot, stack);
+                }
+            }
+        });
+    }
+
     fn lan_apply_recipe<R>(
         &mut self,
         gi: usize,

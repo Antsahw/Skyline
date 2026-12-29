@@ -27,4 +27,19 @@ public abstract class RenderSystemMixin {
         if (!dev.horizonlab.platform121.Loader121.headless()) return;
         ci.cancel();
     }
+
+    /**
+     * The texture a draw through a BufferBuilder will sample, while a frame is recorded
+     * (BufferUploaderMixin turns its quads into blits of it).
+     */
+    @Inject(method = "setShaderTexture(ILnet/minecraft/resources/ResourceLocation;)V", at = @At("HEAD"))
+    private static void horizon$shaderTexture(int slot, net.minecraft.resources.ResourceLocation texture, CallbackInfo ci) {
+        if (slot == 0) dev.horizonlab.platform121.Graphics121.shaderTexture = texture;
+    }
+
+    /** The mods' client half runs on the thread that answers Horizon, which draws for them. */
+    @Inject(method = "isOnRenderThread", at = @At("HEAD"), cancellable = true)
+    private static void horizon$onRenderThread(org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        if (dev.horizonlab.platform121.Loader121.headless()) cir.setReturnValue(true);
+    }
 }

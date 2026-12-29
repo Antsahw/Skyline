@@ -16,29 +16,83 @@ const EVERY: u64 = 10;
 #[derive(Default)]
 struct Server {
     states: Option<HashSet<u32>>,
-    drawn: HashMap<[i32; 3], u64>,
+    /// By dimension on a dedicated server, whose levels take turns; the game's own window has one at a time, and is
+    /// told all of the next as it changes ("").
+    drawn: HashMap<String, HashMap<[i32; 3], Drew>>,
+}
+
+/// What a block was when it was drawn.
+#[derive(Clone, Copy, PartialEq)]
+struct Drew {
+    state: u32,
+    /// Its block entity's revision: the same, and what it holds needs no look.
+    revision: Option<u64>,
+    /// What it held, hashed.
+    held: u64,
 }
 
 static SERVER: Mutex<Option<Server>> = Mutex::new(None);
 
-/// The states drawn by code, once listed.
-static BY_CODE: std::sync::OnceLock<HashSet<u32>> = std::sync::OnceLock::new();
-/// Where a command put one of them.
-static PLACED: Mutex<Vec<[i32; 3]>> = Mutex::new(Vec::new());
+/// By block state id: the mods' own states, once listed.
+static THEIRS: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+/// Where a command put a block, and its state: the mods' own, or any until those are known (the
+/// first seconds in a world, while their runtime starts).
+static PLACED: Mutex<Vec<([i32; 3], u32)>> = Mutex::new(Vec::new());
 
-/// A command put `state` at `pos`: one drawn by code has a block entity, which only
-/// their side can make.
+/// A command put `state` at `pos`: a mod's block with a block entity needs it to tick and
+/// draw, and only their side can make it.
 pub(super) fn placed(pos: [i32; 3], state: u32) {
-    if BY_CODE.get().is_some_and(|s| s.contains(&state)) {
+    if THEIRS.get().is_none_or(|s| s.get(state as usize) == Some(&true)) {
         let mut placed = PLACED.lock().unwrap_or_else(|e| e.into_inner());
-        if placed.len() < 1 << 15 {
-            placed.push(pos);
+        if placed.len() < 1 << 17 {
+            placed.push((pos, state));
         }
     }
 }
 
+/// The data a command gave the blocks in [`PLACED`], as SNBT.
+static PLACED_DATA: Mutex<Vec<([i32; 3], String)>> = Mutex::new(Vec::new());
+
+pub(super) fn placed_data(pos: [i32; 3], snbt: String) {
+    if PLACED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(at, _)| *at == pos) {
+        let mut data = PLACED_DATA.lock().unwrap_or_else(|e| e.into_inner());
+        data.retain(|(at, _)| *at != pos);
+        data.push((pos, snbt));
+    }
+}
+
+/// Of each of `placed`, the data it was given ("" for none).
+pub(super) fn take_placed_data(placed: &[[i32; 3]]) -> Vec<String> {
+    let data = std::mem::take(&mut *PLACED_DATA.lock().unwrap_or_else(|e| e.into_inner()));
+    placed
+        .iter()
+        .map(|pos| data.iter().find(|(at, _)| at == pos).map(|(_, snbt)| snbt.clone()).unwrap_or_default())
+        .collect()
+}
+
+/// The mods' blocks put down since the last call; none while which are theirs isn't known.
 pub(super) fn take_placed() -> Vec<[i32; 3]> {
+    let Some(theirs) = THEIRS.get() else {
+        return Vec::new();
+    };
     std::mem::take(&mut *PLACED.lock().unwrap_or_else(|e| e.into_inner()))
+        .into_iter()
+        .filter(|(_, state)| theirs.get(*state as usize) == Some(&true))
+        .map(|(pos, _)| pos)
+        .collect()
+}
+
+/// The states drawn by code as the runtime said them while it started ([`learn`]).
+static LEARNED: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+/// Asks which of their states their code draws, before the game's thread has the runtime: it takes a while.
+pub(super) fn learn(runtime: &mut horizon_jvm_remote::boot121::Runtime121) {
+    *LEARNED.lock().unwrap_or_else(|e| e.into_inner()) = runtime.drawn_by_code().ok();
+}
+
+/// Whether `state` is one of the 1.21.1 mods' (false until those are known).
+pub(super) fn theirs(state: u32) -> bool {
+    THEIRS.get().is_some_and(|s| s.get(state as usize) == Some(&true))
 }
 
 /// A block was set: look on the next tick.
@@ -49,9 +103,13 @@ pub(super) fn soon() {
 }
 
 /// Drawn by the server half, for the window: a position's quads, or `None` (gone).
-type Drawn = ([i32; 3], Option<Vec<CodeQuad>>);
+use super::super::java_mods_120::drawn_sent::{Drawn, DrawnSent};
+static SENT: DrawnSent = DrawnSent::new(1);
 /// Sections to mesh again after a model drawn by code came in: (section, ticks left).
 static REMESH: std::sync::Mutex<Vec<((i32, i32, i32), u8)>> = std::sync::Mutex::new(Vec::new());
+
+/// How often in a row each block drew nothing.
+static EMPTY: Mutex<Option<HashMap<[i32; 3], u8>>> = Mutex::new(None);
 
 static PENDING: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
 
@@ -62,7 +120,8 @@ impl super::super::Game<'_> {
         if self.remote.is_some() {
             return;
         }
-        if !self.ticks.is_multiple_of(EVERY) && !SOON.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        let whole = self.ticks.is_multiple_of(EVERY);
+        if !whole && (!self.ticks.is_multiple_of(3) || !SOON.swap(false, std::sync::atomic::Ordering::Relaxed)) {
             return;
         }
         let mut guard = SERVER.lock().unwrap_or_else(|e| e.into_inner());
@@ -75,7 +134,8 @@ impl super::super::Game<'_> {
                 let Some(runtime) = runtime.as_mut() else {
                     return;
                 };
-                match runtime.drawn_by_code() {
+                let learned = LEARNED.lock().unwrap_or_else(|e| e.into_inner()).take();
+                match learned.map_or_else(|| runtime.drawn_by_code(), Ok) {
                     Ok(theirs) => theirs,
                     Err(e) => {
                         log::warn!("1.21.1 mods: the blocks their code draws can't be listed: {e}");
@@ -95,7 +155,12 @@ impl super::super::Game<'_> {
             log::info!("1.21.1 mods: {} block state(s) drawn by their code", ids.len());
             let list: Vec<u32> = ids.iter().copied().collect();
             horizon_client::mesher::set_drawn_by_code(&list);
-            let _ = BY_CODE.set(ids.clone());
+            SENT.set_states(&list);
+            let _ = THEIRS.set(
+                (0..registry.len() as u32)
+                    .map(|id| super::owns_state(registry, horizon_world::registry::BlockStateId(id)))
+                    .collect(),
+            );
             server.states = Some(ids);
         }
         let states = server.states.as_ref().expect("set above");
@@ -103,6 +168,10 @@ impl super::super::Game<'_> {
             return;
         }
         let dimension = self.dim.id().to_owned();
+        let level_drawn = server
+            .drawn
+            .entry(if self.is_dedicated_server() { dimension.clone() } else { String::new() })
+            .or_default();
         let here: Vec<[i32; 3]> = self
             .world
             .block_entities
@@ -114,14 +183,23 @@ impl super::super::Game<'_> {
         let mut changed = Vec::new();
         for pos in &here {
             let [x, y, z] = *pos;
+            let state = self.world.block(x, y, z).0;
+            let revision = self.world.block_entities.revision(&(x, y, z));
+            let before = level_drawn.get(pos).copied();
+            // The same to the revision; or in another tick than the half second's, when a machine at work has only
+            // what it holds changed (each tick, all of a factory's were written out to be compared).
+            if before.is_some_and(|b| b.state == state && (b.revision == revision || !whole)) {
+                continue;
+            }
             let key = {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
-                self.world.block(x, y, z).0.hash(&mut h);
                 level.block_entity(&dimension, x, y, z).hash(&mut h);
-                h.finish()
+                Drew { state, revision, held: h.finish() }
             };
-            if server.drawn.get(pos) != Some(&key) {
+            if before.is_some_and(|b| b.state == state && b.held == key.held) {
+                level_drawn.insert(*pos, key);
+            } else {
                 // The runtime whose block it is draws it (both 1.21.1 runtimes may run).
                 let name = super::super::java_mods_120::state_name(
                     self.pack.assets.registry,
@@ -130,15 +208,17 @@ impl super::super::Game<'_> {
                 changed.push((*pos, key, name));
             }
         }
-        let gone: Vec<[i32; 3]> = server
-            .drawn
+        let there: HashSet<[i32; 3]> = here.iter().copied().collect();
+        let gone: Vec<[i32; 3]> = level_drawn
             .keys()
-            .filter(|p| !here.contains(p))
+            .filter(|p| !there.contains(*p))
             .copied()
             .collect();
         let mut out = Vec::new();
+        let mut outcomes = Vec::new();
+        EMPTY.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default();
         for pos in gone {
-            server.drawn.remove(&pos);
+            level_drawn.remove(&pos);
             out.push((pos, None));
         }
         // A busy runtime draws them next time; the blocks gone are taken out all the same.
@@ -146,24 +226,47 @@ impl super::super::Game<'_> {
             && let Some(runtime) = runtime.as_mut()
         {
             for (pos, key, name) in changed {
-                server.drawn.insert(pos, key);
+                level_drawn.insert(pos, key);
                 runtime.for_id(&name);
                 match runtime.render_block_in_world(&level, &dimension, pos) {
                     // Nothing drawn (its block entity not there yet): asked again next time.
-                    Ok(quads) if quads.is_empty() => {
-                        server.drawn.remove(&pos);
+                    Ok((quads, outcome)) => {
+                        outcomes.push(outcome);
+                        // (Then it stays so until it changes: asked every tick for ever, some are never anything.)
+                        let tries = EMPTY.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map_or(0, |e| {
+                            let tries = e.entry(pos).or_insert(0u8);
+                            *tries = if quads.is_empty() { tries.saturating_add(1) } else { 0 };
+                            *tries
+                        });
+                        if quads.is_empty() {
+                            if tries < 20 {
+                                level_drawn.remove(&pos);
+                            }
+                        } else {
+                            out.push((pos, Some(quads)));
+                        }
                     }
-                    Ok(quads) => out.push((pos, Some(quads))),
                     Err(e) => log::warn!("1.21.1 mods: the block at {pos:?} didn't draw: {e}"),
                 }
             }
         }
-        if !out.is_empty() {
+        self.send_drawn_by_code(&SENT, &out);
+        if !out.is_empty() && !self.is_dedicated_server() {
             PENDING
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .extend(out);
         }
+        drop(guard);
+        for outcome in &outcomes {
+            self.apply_java121(&dimension, outcome);
+        }
+    }
+
+    /// A joined player's window: what the server's mods drew.
+    pub(in crate::game) fn remote_java121_drawn(&mut self, data: &[u8]) {
+        let drawn = self.take_drawn_by_code(&SENT, data);
+        PENDING.lock().unwrap_or_else(|e| e.into_inner()).extend(drawn);
     }
 
     /// The window: the blocks drawn by code since, into the mesher, their sections meshed again.
@@ -209,12 +312,16 @@ impl super::super::Game<'_> {
             .iter()
             .map(|q| {
                 let positions = q.corners.map(|c| [c[0], c[1], c[2]]);
-                let layer = layers.get(&q.sprite).copied().unwrap_or(missing);
+                let layer = layers.get(&q.sprite).copied().unwrap_or_else(|| {
+                    super::super::java_mods_120::drawn::moved_sprite(layers, &q.sprite).unwrap_or(missing)
+                });
+                let mut uv = q.corners.map(|c| [c[3], c[4]]);
+                let layer = horizon_client::sprites::loaded_piece(layers, &q.sprite, &mut uv).unwrap_or(layer);
                 let color = q.colors[0];
                 BakedFace::new(
                     ModelQuad {
                         positions,
-                        uv: q.corners.map(|c| [c[3], c[4]]),
+                        uv,
                         facing: facing(&positions),
                         cull: None,
                         material: horizon_assets::model::Material {

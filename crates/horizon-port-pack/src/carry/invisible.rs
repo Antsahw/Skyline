@@ -42,7 +42,8 @@ pub(super) fn blockstate(
     for (model, parent) in &made {
         let path = model.split_once(':').map_or(model.as_str(), |(_, p)| p);
         let out = inside.join(format!("assets/{ns}/models/{path}.json"));
-        let json = json!({"parent": parent, "elements": []});
+        // (`empty`: a model file the parent names itself, an `.obj`, is taken over by its child otherwise.)
+        let json = json!({"parent": parent, "loader": "neoforge:empty", "elements": []});
         write(&out, &serde_json::to_vec_pretty(&json).unwrap_or_default())?;
     }
     Ok(serde_json::to_vec_pretty(&hidden).ok())

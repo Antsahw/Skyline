@@ -364,18 +364,30 @@ impl WorldRequest {
         }
         // Bone meal's and saplings' features, over the world's data packs like its generator:
         // a pack's tree is a feature here too. The same entries, so the bundle loads once.
+        let live_step = startup::step("world.live_features");
+        // The world's biome table, for all that follows: its modifiers go over every biome of every mod.
+        let biomes = packed_biomes(
+            &save_root,
+            &options.resources,
+            res.biomes(),
+            &level.enabled_features,
+            &pack.additional_data,
+        );
         growth::install_live_features(
             res,
             pack,
             options,
-            &live_feature_overrides(
+            &worldgen_overrides_of(
                 &save_root,
                 &options.resources,
-                res.biomes(),
+                &biomes,
                 &level.enabled_features,
                 &pack.additional_data,
-            ),
+            )
+            .0,
         );
+        drop(live_step);
+        let shapes_step = startup::step("world.level_shapes");
         let shapes = level_shapes(
             &save_root,
             &options.resources,
@@ -398,15 +410,9 @@ impl WorldRequest {
         // A world saved in a mod's dimension waits for the mods to say what it is.
         let dim = super::java_mods::level_named(&level.dimension);
         let shape = shapes.get(dim.id());
+        drop(shapes_step);
         let streaming_step = startup::step("world.make_streaming");
         let loot = horizon_client::structure_blocks::LootSnapshot::default();
-        let biomes = packed_biomes(
-            &save_root,
-            &options.resources,
-            res.biomes(),
-            &level.enabled_features,
-            &pack.additional_data,
-        );
         let (mut streaming, save, locator, generator_type) = make_streaming(
             res,
             pack,
@@ -714,13 +720,9 @@ pub(super) fn preload_launch_world(
             let enabled_features = horizon_client::save::Level::read(&world_root)
                 .map(|l| l.enabled_features)
                 .unwrap_or_default();
-            let (overrides, _) = worldgen_overrides_of(
-                &world_root,
-                &resources,
-                &biomes,
-                &enabled_features,
-                &additional,
-            );
+            // Over the packs' own biomes too, as the opening asks: else it is another bundle.
+            let overrides =
+                live_feature_overrides(&world_root, &resources, &biomes, &enabled_features, &additional);
             if let Ok(data) = horizon_client::vanillagen::shared_data_from(
                 &resources.join("worldgen"),
                 &overrides,
@@ -729,7 +731,18 @@ pub(super) fn preload_launch_world(
             ) {
                 let preset = horizon_client::save::WorldGen::preset(&world_root);
                 let _step = startup::step("worldgen.decoration");
-                let _ = data.prepare_decoration(preset, "minecraft:overworld");
+                let regions = horizon_client::save::biome_regions::layout(&world_root, "minecraft:overworld");
+                let regions = regions.ok().flatten();
+                let stem = horizon_client::save::world_gen_settings(&world_root)
+                    .and_then(|s| s.get("dimensions")?.get("minecraft:overworld").cloned())
+                    .map(|stem| horizon_client::scoreboard::tag_to_json(&stem));
+                let _ = data.prepare_decoration_with(
+                    preset,
+                    "minecraft:overworld",
+                    stem.as_ref(),
+                    regions.as_deref(),
+                );
+                let _ = growth::live_features_of(&resources, registry, &data_source, &overrides);
             }
             // As in `preload_world_data`: the loot data and the server's
             // data share one read of the recipe folder.
@@ -1665,11 +1678,11 @@ pub(super) fn make_streaming(
         // generator can't build (a mod's own carver type) leaves the world as it would be
         // without it, rather than unplayable.
         let mut overrides = overrides;
-        if let Err(e) = &built
+        while let Err(e) = &built
             && refuse_mod_worldgen_packs()
         {
             log::warn!(
-                "1.20.1 mods: their world generation can't be built ({e}): the world generates without it"
+                "older mods: their world generation can't be built ({e}): the world generates without that part"
             );
             overrides =
                 world_worldgen_overrides(
@@ -2859,23 +2872,38 @@ mod unused_feature_preservation_tests {
     }
 }
 
-/// The 1.20.1 mods' world generation pack was refused for this run: the generator can't build it.
-static MOD_WORLDGEN_REFUSED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+/// What of the older mods' world generation was refused for this run, as the generator can't build it: 1 the
+/// structures they add, 2 their changes to vanilla's too.
+static MOD_WORLDGEN_REFUSED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// The 1.20.1 mods' world generation as a data pack, below the world's packs.
+/// The older mods' world generation as data packs, below the world's packs: their structures, then the 1.20.1 mods'
+/// changes to vanilla's.
 pub(super) fn mod_worldgen_packs() -> Vec<horizon_client::datapack::DataPack> {
-    if MOD_WORLDGEN_REFUSED.load(std::sync::atomic::Ordering::Relaxed) {
-        return Vec::new();
-    }
     #[cfg(feature = "java-mods-120")]
-    return super::java_mods_120::worldgen_packs();
+    {
+        let refused = MOD_WORLDGEN_REFUSED.load(std::sync::atomic::Ordering::Relaxed);
+        let mut packs = Vec::new();
+        if refused < 1 {
+            packs.extend(super::java_mods_120::structure_packs());
+        }
+        if refused < 2 {
+            packs.extend(super::java_mods_120::worldgen_packs());
+        }
+        packs
+    }
     #[cfg(not(feature = "java-mods-120"))]
     Vec::new()
 }
 
-/// Leaves the 1.20.1 mods' world generation pack out from now on; whether there was one to leave.
+/// Leaves the next part of the older mods' world generation out from now on; whether there was one to leave.
 fn refuse_mod_worldgen_packs() -> bool {
-    !mod_worldgen_packs().is_empty()
-        && !MOD_WORLDGEN_REFUSED.swap(true, std::sync::atomic::Ordering::Relaxed)
+    use std::sync::atomic::Ordering::Relaxed;
+    let before = mod_worldgen_packs().len();
+    while MOD_WORLDGEN_REFUSED.load(Relaxed) < 2 {
+        MOD_WORLDGEN_REFUSED.fetch_add(1, Relaxed);
+        if mod_worldgen_packs().len() < before {
+            return true;
+        }
+    }
+    false
 }

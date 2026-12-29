@@ -18,8 +18,19 @@ pub(super) fn changed(positions: impl IntoIterator<Item = [i32; 3]>) {
     all.truncate(4096);
 }
 
+/// The states that give redstone as the runtime said them while it started ([`learn`]).
+static LEARNED: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+/// Asks which of their states give redstone, before the game's thread has the runtime: it takes a while.
+pub(super) fn learn(runtime: &mut horizon_jvm_remote::boot121::Runtime121) {
+    if let Ok(names) = runtime.signal_sources() {
+        *LEARNED.lock().unwrap_or_else(|e| e.into_inner()) = Some(names);
+    }
+}
+
 /// The runtime started again: its sources are asked again.
 pub(super) fn forget() {
+    *LEARNED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     SOURCES_KNOWN.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
@@ -37,7 +48,8 @@ impl super::super::Game<'_> {
             let Some(runtime) = guard.as_mut() else {
                 return;
             };
-            let names = runtime.signal_sources().unwrap_or_else(|e| {
+            let learned = LEARNED.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let names = learned.map_or_else(|| runtime.signal_sources(), Ok).unwrap_or_else(|e| {
                 log::warn!("1.21.1 mods: which of their blocks give redstone: {e}");
                 Vec::new()
             });
@@ -107,6 +119,32 @@ impl super::super::Game<'_> {
 static OURS: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
 /// The positions whose neighbours Horizon updated with one of their blocks among them.
 static UPDATED: Mutex<Vec<[i32; 3]>> = Mutex::new(Vec::new());
+/// Their blocks that heard a neighbour, by themselves.
+static ALONE: Mutex<Vec<[i32; 3]>> = Mutex::new(Vec::new());
+
+/// Whether `state` is a block of the 1.21.1 mods', once their runtime is up.
+pub(crate) fn theirs(state: horizon_world::registry::BlockStateId) -> bool {
+    OURS.get().is_some_and(|ours| ours.get(state.0 as usize) == Some(&true))
+}
+
+/// `LevelAccess::foreign_neighbor_changed`: one of the 1.21.1 mods' blocks at `pos` hears a
+/// neighbour, by its own code at the next tick. Kept here too, as an update of one block alone
+/// (a repeater's output) is no [`UPDATED`] source. That block alone hears it: told as a change beside it, the pipes around
+/// it heard one too, and Create's worked out their whole network again, every tick.
+pub(crate) fn hears(pos: horizon_core::position::BlockPos, state: horizon_world::registry::BlockStateId) -> bool {
+    if !OURS.get().is_some_and(|o| o.get(state.0 as usize) == Some(&true)) {
+        return false;
+    }
+    let mut alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    if alone.len() >= 1 << 16 {
+        return false;
+    }
+    let p = [pos.x, pos.y, pos.z];
+    if alone.last() != Some(&p) {
+        alone.push(p);
+    }
+    true
+}
 
 impl super::super::Game<'_> {
     /// `LevelAccess::observe_neighbours_updated`: kept when a neighbour of `source` is one of
@@ -150,7 +188,7 @@ impl super::super::Game<'_> {
         }
         let positions: Vec<[i32; 3]> = {
             let mut updated = UPDATED.lock().unwrap_or_else(|e| e.into_inner());
-            if updated.is_empty() {
+            if updated.is_empty() && ALONE.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
                 return;
             }
             let mut positions = std::mem::take(&mut *updated);
@@ -159,16 +197,32 @@ impl super::super::Game<'_> {
             positions
         };
         let dimension = self.dim.id().to_owned();
+        // Those one of the changes tells already hear it from there.
+        let alone: Vec<[i32; 3]> = {
+            let mut alone = std::mem::take(&mut *ALONE.lock().unwrap_or_else(|e| e.into_inner()));
+            alone.sort_unstable();
+            alone.dedup();
+            let beside = |a: &[i32; 3]| {
+                (0..3).any(|i| [-1, 1].iter().any(|d| {
+                    let mut b = *a;
+                    b[i] += d;
+                    positions.binary_search(&b).is_ok()
+                }))
+            };
+            alone.retain(|a| !beside(a));
+            alone
+        };
         let flat: Vec<i32> = positions.iter().flatten().copied().collect();
         let heard = {
             let Some(mut guard) = super::lock_runtime_for(std::time::Duration::from_millis(20)) else {
                 UPDATED.lock().unwrap_or_else(|e| e.into_inner()).extend(positions);
+                ALONE.lock().unwrap_or_else(|e| e.into_inner()).extend(alone);
                 return;
             };
             let Some(runtime) = guard.as_mut() else {
                 return;
             };
-            runtime.neighbours_in_world(&super::Level121(super::super::java_mods_120::Level(self)), &dimension, &flat)
+            runtime.neighbours_in_world(&super::Level121(super::super::java_mods_120::Level(self)), &dimension, &flat, &alone.concat())
         };
         match heard {
             Ok((_, outcome)) => self.apply_java121(&dimension, &outcome),

@@ -48,12 +48,13 @@ name = "Soft Light"
 version = "1.0.0"
 api = "0.2"                # the shader API line the WGSL is written for
 post_opaque = true         # optional, let post passes read the world before translucent terrain
+blocks = true              # optional, needs [[post]] or [[before_world]]: `block_at`, the blocks around the camera, in the passes that name it
 description = "..."        # optional, like authors and license
 shared = ["common.wgsl"]   # optional: WGSL put before every stage's file, in order
 
 [sky]                      # each stage is optional, but a pack has at least one
 file = "sky.wgsl"
-clouds = true              # optional: false when the pack draws its own clouds
+clouds = true              # optional: false, an option id (on while non-zero), or { option = "clouds", values = [1] }
 sun = true                 # optional: false when the pack draws its own sun
 moon = true                # optional: false when the pack draws its own moon
 stars = true               # optional: false when the pack draws its own stars
@@ -238,6 +239,9 @@ keeps drawing. What a pack works with:
   returned alpha, translucent terrain is cut on the texture's alpha too and takes the returned alpha as its opacity,
   and the check refuses a `discard` reachable from `material`. Under `"pack"` the returned alpha drives the alpha
   test and the stage may `discard`.
+- **`[material] translucent_coverage`**: `"engine"` or `"pack"`, `coverage` for translucent terrain only; when absent
+  it is `coverage`. `coverage = "engine"` with `translucent_coverage = "pack"` keeps solid terrain on the engine's
+  alpha test and depth pre-pass while the stage cuts holes in translucent terrain.
 - **`[entity] coverage`**: the same for the entity stage. Under `"engine"` (the default) an entity keeps Horizon's
   coverage: the texture's alpha times the layer's opacity is cut below 0.1 and blends, the returned alpha is ignored,
   and the check refuses a `discard` reachable from `entity`. Under `"pack"` the returned alpha is cut and blends, and
@@ -266,6 +270,7 @@ file = "tonemap.wgsl"
 [material]
 file = "material.wgsl"
 coverage = "engine"        # optional: engine (default) or pack, when the material cuts its own holes
+translucent_coverage = "engine"  # optional: engine or pack, for translucent terrain only; the default is coverage's value
 surface_material = true    # optional, default false: `set_surface` packs smoothness, reflectance, porosity, emission, data and the id into the surface target, and the stage gets `set_surface_material`
 surface_albedo = true      # optional, default false: terrain (and, under `[entity] surface`, entities) writes the albedo/light/ao target the post's `albedo_at` reads; terrain draws single-sampled
 
@@ -335,6 +340,23 @@ An overlay showing what each pass draws (F3 already shows what each costs).
 
 ## Changelog
 
+- 2026-12-21: API 0.2 (addition, experimental): `[material] translucent_coverage`.
+- 2026-12-20: API 0.2 (addition, experimental): `blocks = true` at the manifest root gives the post, compute and
+  `[[before_world]]` passes whose files name them the blocks around the camera (`block_at`, `block_cell`,
+  `block_corner`, `block_grid`, bindings 85 and 86), over a 128³ grid moved in 16-block steps (#25548). An older 0.2
+  build refuses a pack with the key.
+- 2026-12-20: API 0.2 (change, experimental; an older 0.2 build refuses a pack past 128 options): a pack may declare
+  1024 options (was 128) (#25547).
+- 2026-12-20: API 0.2 (addition, experimental; an older 0.2 build refuses a pack that uses it): a kept buffer's
+  `element` may be `"atomic<f32>"`, for light splatted by many invocations at once (#25315). A compute pass that writes
+  such a buffer `x` gets `x_add(i, value)`, `x_load(i)` and `x_store(i, value)` in place of the array, and a stage that
+  reads it has `array<f32>`. The add is the GPU's own where it has one (Vulkan and Metal), and a compare-and-swap loop
+  where it doesn't, as on DirectX 12: the pack's WGSL is the same on both, and `frame.has_float_atomics` tells them
+  apart. A pack without such a buffer is built from the same WGSL as before, a test holds.
+- 2026-12-19: API 0.2 (addition): `[sky] clouds` now also accepts an option id (`clouds = "<option>"`,
+  keeping Minecraft's clouds while the option is non-zero) or a table (`clouds = { option = "<option>", values = [1] }`,
+  keeping them when an `int` or `choice` option matches one of the listed values) (#25321). Boolean `true` and
+  `false` keep their existing behavior, and an option referenced only by `[sky] clouds` needs no `override`.
 - 2026-12-19: API 0.2 (change, experimental; an older 0.2 build refuses a pack past 16 `[[resource]]` entries, 4
   `[[before_world]]` entries or 32 MiB of buffers): a pack may declare 32 `[[resource]]` entries (was 16), still from
   binding 96 of group 3, two bindings each, now up to 159; 8 `[[before_world]]` entries (was 4), as many as compute

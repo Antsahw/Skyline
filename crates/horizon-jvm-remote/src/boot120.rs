@@ -256,6 +256,10 @@ struct Phase1 {
 
 impl Handler for Phase1 {
     fn call(&mut self, _: &mut Peer, method: &str, _: Vec<Value>) -> Result<Vec<Value>, String> {
+        // Nothing stands anywhere yet (an item's picture that draws a machine asks what is around it).
+        if method == "blockState" {
+            return Ok(vec![Value::Null]);
+        }
         Err(format!("Horizon has no {method} yet (phase 1: no world)"))
     }
 

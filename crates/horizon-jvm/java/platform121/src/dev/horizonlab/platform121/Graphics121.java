@@ -16,6 +16,9 @@ import net.minecraft.world.item.ItemStack;
 public final class Graphics121 {
     private static Graphics121 current;
 
+    /** What a draw through a BufferBuilder samples (RenderSystemMixin, BufferUploaderMixin). */
+    public static volatile ResourceLocation shaderTexture;
+
     private final JsonArray ops = new JsonArray();
 
     /** Starts recording; what was recorded before is dropped. */
@@ -26,6 +29,7 @@ public final class Graphics121 {
 
     /** Stops recording and gives what was drawn, in drawing order. */
     public JsonArray finish() {
+        empty();
         if (current == this) current = null;
         return ops;
     }
@@ -35,16 +39,118 @@ public final class Graphics121 {
         return current;
     }
 
+    /** A text box in this frame has the keyboard. */
+    void typing() {
+        op("typing");
+    }
+
     /** The screen stops a single-player world while open (Screen.isPauseScreen): a menu's does not. */
     public void pausing() {
         op("pausing");
     }
 
+    /** What a mod drew through the graphics' buffers (GuiGraphics.bufferSource: Jade's panel) and nobody has flushed. */
+    static net.minecraft.client.renderer.MultiBufferSource.BufferSource batched;
+    private static boolean emptying;
+
+    /** That, drawn now: before the next thing is, as it would have been. */
+    public static void empty() {
+        if (batched == null || emptying) return;
+        emptying = true;
+        try {
+            batched.endBatch();
+        } finally {
+            emptying = false;
+        }
+    }
+
+    /** The pose the next operation is drawn through, when it does more than move it (a mod's half-size text). */
+    private float[] pose;
+
+    /** Where text or an item asked for at (x, y) under `m` goes: moved there, or as asked with the pose sent along. */
+    public int[] placed(org.joml.Matrix4f m, float x, float y) {
+        pose = null;
+        if (m == null) return new int[] {Math.round(x), Math.round(y)};
+        if (Math.abs(m.m00() - 1) < 1e-3 && Math.abs(m.m11() - 1) < 1e-3 && Math.abs(m.m01()) < 1e-3 && Math.abs(m.m10()) < 1e-3) {
+            return new int[] {Math.round(m.m00() * x + m.m10() * y + m.m30()), Math.round(m.m01() * x + m.m11() * y + m.m31())};
+        }
+        pose = new float[] {m.m00(), m.m01(), m.m10(), m.m11(), m.m30(), m.m31()};
+        return new int[] {Math.round(x), Math.round(y)};
+    }
+
     private JsonObject op(String name) {
+        empty();
         JsonObject o = new JsonObject();
         o.addProperty("op", name);
+        // (What drew nothing, a null text, leaves its pose for no other.)
+        if (pose != null && (name.equals("text") || name.equals("item") || name.equals("decorations"))) {
+            JsonArray through = new JsonArray();
+            for (float f : pose) through.add(f);
+            o.add("pose", through);
+        }
+        pose = null;
+        // Clipping is kept whoever set it: a mod's drawing inside vanilla's clip stays inside.
+        if (modsOnly && !name.endsWith("scissor") && !drawnByMod()) {
+            dropped++;
+            return o;
+        }
         ops.add(o);
         return o;
+    }
+
+    /**
+     * Only what the mods draw is kept (the HUD: vanilla's parts are Horizon's, and run only for
+     * the mods' drawing injected into them). An operation is a mod's when, going out from the
+     * drawing call, a mod's frame comes before this glue's: a class of a mod, or a mod's mixin
+     * handler merged into a vanilla class. Fabric's own handlers are vanilla's here: its HUD
+     * callback's invoker hands on to the mods' callbacks, which are further up. As the 26.3
+     * bridge's HorizonGraphics does.
+     */
+    boolean modsOnly;
+    /** Operations left out as vanilla's ({@link #modsOnly}). */
+    int dropped;
+
+    private static final java.util.Map<String, Boolean> MOD_FRAMES = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final StackWalker WALKER = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+
+    private static boolean drawnByMod() {
+        return WALKER.walk(frames -> {
+            var it = frames.iterator();
+            while (it.hasNext()) {
+                var frame = it.next();
+                Class<?> owner = frame.getDeclaringClass();
+                String name = owner.getName();
+                // The recorder, and GuiGraphics with this glue's handlers merged into it.
+                if (name.startsWith("dev.horizonlab.platform121.Graphics121")
+                        || owner == net.minecraft.client.gui.GuiGraphics.class) {
+                    continue;
+                }
+                if (name.startsWith("dev.horizonlab.")) return false;
+                if (MOD_FRAMES.computeIfAbsent(name + "#" + frame.getMethodName() + frame.getDescriptor(),
+                        k -> isModFrame(owner, frame))) {
+                    return true;
+                }
+            }
+            return false;
+        });
+    }
+
+    private static boolean isModFrame(Class<?> owner, StackWalker.StackFrame frame) {
+        String name = owner.getName();
+        boolean platform = name.startsWith("net.minecraft.") || name.startsWith("com.mojang.")
+                || name.startsWith("net.fabricmc.") || name.startsWith("java.") || name.startsWith("jdk.")
+                || name.startsWith("sun.") || name.startsWith("org.joml.") || name.startsWith("com.google.")
+                || name.startsWith("it.unimi.") || name.startsWith("org.spongepowered.");
+        if (!platform) return true;
+        if (!frame.getMethodName().contains("$")) return false;
+        try {
+            var method = owner.getDeclaredMethod(frame.getMethodName(), frame.getMethodType().parameterArray());
+            var merged = method.getAnnotation(org.spongepowered.asm.mixin.transformer.meta.MixinMerged.class);
+            return merged != null && !merged.mixin().startsWith("net.fabricmc.")
+                    && !merged.mixin().startsWith("dev.horizonlab.");
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return false;
+        }
     }
 
     private static void rect(JsonObject o, int x, int y, int width, int height) {
@@ -87,6 +193,19 @@ public final class Graphics121 {
         o.addProperty("color", shaded(color));
     }
 
+    /** Quads that are no upright rectangles (ScreenMesh121), sorted with those just drawn before them. */
+    void mesh(Render121.Capture capture) {
+        if (modsOnly && !drawnByMod()) return;
+        JsonObject last = ops.isEmpty() ? null : ops.get(ops.size() - 1).getAsJsonObject();
+        if (last == null || !last.has("m") || !"mesh".equals(last.get("op").getAsString())) {
+            last = new JsonObject();
+            last.addProperty("op", "mesh");
+            last.add("m", new JsonArray());
+            ops.add(last);
+        }
+        ScreenMesh121.add(last, capture);
+    }
+
     public void gradient(int x0, int y0, int x1, int y1, int top, int bottom) {
         JsonObject o = op("gradient");
         rect(o, Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
@@ -104,6 +223,16 @@ public final class Graphics121 {
     public void blitUv(ResourceLocation texture, int x, int y, int width, int height,
             float u0, float v0, float u1, float v1, int tint) {
         if (texture == null) return;
+        // From an atlas: the picture there, by itself (JEI draws its sprites by their corners).
+        var within = Sprites121.drawnAt(texture, (u0 + u1) / 2, (v0 + v1) / 2);
+        if (within != null) {
+            float us = (float) within[1], du = (float) within[2], vs = (float) within[3], dv = (float) within[4];
+            texture = (ResourceLocation) within[0];
+            u0 = (u0 - us) / du;
+            u1 = (u1 - us) / du;
+            v0 = (v0 - vs) / dv;
+            v1 = (v1 - vs) / dv;
+        }
         JsonObject o = op("blit");
         o.addProperty("texture", texture.toString());
         rect(o, x, y, width, height);
@@ -183,10 +312,9 @@ public final class Graphics121 {
         }
     }
 
-    /** A GUI sprite: its picture is {@code textures/gui/sprites/<name>.png} in the resource packs. */
+    /** A GUI sprite's picture in the resource packs ({@link Sprites121#guiFile}). */
     public static ResourceLocation spriteTexture(ResourceLocation sprite) {
-        return ResourceLocation.fromNamespaceAndPath(sprite.getNamespace(),
-                "textures/gui/sprites/" + sprite.getPath() + ".png");
+        return Sprites121.guiFile(sprite).withPath(p -> "textures/" + p + ".png");
     }
 
     public void text(Component text, int x, int y, int color, boolean shadow) {
@@ -201,7 +329,7 @@ public final class Graphics121 {
 
     public void text(FormattedCharSequence text, int x, int y, int color, boolean shadow) {
         if (text == null) return;
-        text(plain(text), x, y, color, shadow);
+        text(styled(text), x, y, color, shadow);
     }
 
     public void text(String text, int x, int y, int color, boolean shadow) {
@@ -214,13 +342,22 @@ public final class Graphics121 {
         o.addProperty("text", text);
     }
 
-    private static String plain(FormattedCharSequence text) {
-        StringBuilder out = new StringBuilder();
+    /** Shaped text back as a component, each run in its style (a tooltip's colours, its icons' font). */
+    private static Component styled(FormattedCharSequence text) {
+        var out = Component.empty();
+        var run = new StringBuilder();
+        net.minecraft.network.chat.Style[] of = {net.minecraft.network.chat.Style.EMPTY};
         text.accept((index, style, codePoint) -> {
-            out.appendCodePoint(codePoint);
+            if (!style.equals(of[0]) && !run.isEmpty()) {
+                out.append(Component.literal(run.toString()).withStyle(of[0]));
+                run.setLength(0);
+            }
+            of[0] = style;
+            run.appendCodePoint(codePoint);
             return true;
         });
-        return out.toString();
+        if (!run.isEmpty()) out.append(Component.literal(run.toString()).withStyle(of[0]));
+        return out;
     }
 
     /** Whether what is drawn now is the stack on the cursor (renderFloatingItem). */
@@ -260,7 +397,7 @@ public final class Graphics121 {
     public void tooltipChars(java.util.List<? extends FormattedCharSequence> lines) {
         if (lines == null || lines.isEmpty()) return;
         java.util.List<Component> plain = new java.util.ArrayList<>();
-        for (FormattedCharSequence line : lines) plain.add(Component.literal(plain(line)));
+        for (FormattedCharSequence line : lines) plain.add(styled(line));
         tooltip(plain);
     }
 

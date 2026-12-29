@@ -25,6 +25,22 @@ public abstract class BlockableEventLoopMixin {
     private static boolean horizon$running;
     private static boolean horizon$cutSaid;
 
+    /**
+     * Work left for the loop's next turn (how a mod opens its screens): now, as there may be none for a
+     * while; but a task's own is for the client's next tick (Screens120.turn), as one waiting for
+     * something asks for itself again and again.
+     */
+    @Inject(method = "tell(Ljava/lang/Runnable;)V", at = @At("HEAD"), cancellable = true)
+    private void horizon$tell(Runnable task, CallbackInfo ci) {
+        if (horizon$running && (Object) this == net.minecraft.client.Minecraft.getInstance()
+                && dev.horizonlab.platform120.Loader120.headless()) {
+            ci.cancel();
+            dev.horizonlab.platform120.Screens120.nextTurn(task);
+            return;
+        }
+        horizon$now(task, ci);
+    }
+
     @Inject(method = "execute(Ljava/lang/Runnable;)V", at = @At("HEAD"), cancellable = true)
     private void horizon$now(Runnable task, CallbackInfo ci) {
         Object self = this;

@@ -19,6 +19,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[path = "java_mods_1710/sent.rs"]
+pub(in crate::game) mod sent;
+#[path = "java_mods_1710/commands.rs"]
+mod commands;
+
 /// The running Forge 1.7.10 with the mods' world (once it is up).
 static RUNTIME: Mutex<Option<forge1710::Runtime1710>> = Mutex::new(None);
 
@@ -220,6 +225,8 @@ static ARMOR: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static USING: Mutex<Option<(usize, i64)>> = Mutex::new(None);
 /// Horizon's other players for the next turn (`others`): `uuid,name,dim,x,y,z,yaw,pitch;...`.
 static OTHERS: Mutex<Option<String>> = Mutex::new(None);
+/// The name of the player whose turn it is, which their runtime's player goes by.
+static PLAYER_NAME: Mutex<String> = Mutex::new(String::new());
 /// Blows their mobs struck the other players' ghosts, by player, not yet taken here.
 static PLAYER_HURTS: Mutex<Vec<(u128, f32)>> = Mutex::new(Vec::new());
 /// The look each stand-in's model was read for (`lookOf`: the mob's own skin, what it wears and holds).
@@ -301,6 +308,25 @@ pub(crate) fn broken(pos: [i32; 3]) {
     if b.len() < 4096 {
         b.insert(pos);
     }
+}
+
+/// What commands put where (`/fill`, `/setblock`), for the mods' own dimensions, whose terrain the runtime has.
+static COMMANDED: Mutex<std::collections::VecDeque<([i32; 3], u32)>> = Mutex::new(std::collections::VecDeque::new());
+
+/// A command put `state` at `pos` (`Game::place_state_command`).
+pub(crate) fn placed(pos: [i32; 3], state: u32) {
+    let mut all = COMMANDED.lock().unwrap_or_else(|e| e.into_inner());
+    if all.len() < 100_000 {
+        all.push_back((pos, state));
+    }
+}
+
+/// The data a command summoned a mob with, by the mob's id, until its own is made of it (`java1710_summoned`).
+static SUMMONED_WITH: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+
+/// Mob `id` was just summoned with `nbt` (`Game::summon_with_nbt`): one of the mods' own is made with it.
+pub(crate) fn summoned_with(id: u32, nbt: &str) {
+    SUMMONED_WITH.lock().unwrap_or_else(|e| e.into_inner()).push((id, nbt.to_owned()));
 }
 
 /// The blocks of theirs Horizon has, by place (a map: the scan near the player asks of thousands of places a time).
@@ -652,8 +678,24 @@ fn make_content(_base: &Path) -> Vec<PathBuf> {
     }
 }
 
+/// The level of the water that `state` is (0 a source, 1 to 7 further from it, from 8 falling); none for anything else.
+fn water_level(registry: &horizon_world::registry::BlockRegistry, state: BlockStateId) -> Option<i32> {
+    let state = registry.state(state).filter(|s| s.name.as_str() == "minecraft:water")?;
+    state.properties.iter().find(|(k, _)| k.as_str() == "level").and_then(|(_, v)| v.as_str().parse().ok())
+}
+
+/// Since when the runtime starts; none once it is up, or didn't come up.
+static STARTING: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// Whether their code is about to run: what it draws isn't there yet and a click on it is lost, so a world's loading
+/// screen waits for it (a minute at most).
+pub(in crate::game) fn starting() -> bool {
+    STARTING.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|since| since.elapsed().as_secs() < 60)
+}
+
 /// Starts the runtime on a thread of its own; it is the game's once its world is up.
 fn start_runtime(config: fn() -> forge1710::Forge1710) {
+    *STARTING.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
     let started = std::thread::Builder::new().name("1.7.10 runtime start".into()).spawn(move || {
         match forge1710::start(&config()).and_then(|(mut runtime, _)| runtime.call("world").map(|_| runtime)) {
             Ok(runtime) => {
@@ -662,8 +704,10 @@ fn start_runtime(config: fn() -> forge1710::Forge1710) {
             }
             Err(e) => log::warn!("1.7.10 mods: their code doesn't run: {e}"),
         }
+        *STARTING.lock().unwrap_or_else(|e| e.into_inner()) = None;
     });
     if let Err(e) = started {
+        *STARTING.lock().unwrap_or_else(|e| e.into_inner()) = None;
         log::warn!("1.7.10 mods: their code doesn't run: {e}");
     }
 }
@@ -870,6 +914,19 @@ impl super::Game<'_> {
         }
     }
 
+    /// Whose turn a server's is: the mods know one player, who takes the place, the items and the screen of this one.
+    /// The one with a screen of theirs open while it is (its frames and what is moved in it are that player's), else the
+    /// first.
+    fn java1710_turns_player(&self) -> Option<u32> {
+        let guests = &self.lan.as_ref()?.hub.guests;
+        let at_screen = Self::java1710_screen_open().then(|| *SCREEN_CONN.lock().unwrap_or_else(|e| e.into_inner())).flatten();
+        guests
+            .iter()
+            .find(|g| g.placed && Some(g.conn) == at_screen)
+            .or_else(|| guests.iter().find(|g| g.placed))
+            .map(|g| g.conn)
+    }
+
     pub(in crate::game) fn tick_java1710(&mut self) {
         if self.remote.is_some() {
             return;
@@ -879,10 +936,13 @@ impl super::Game<'_> {
         // The other players (all but the one whose turn it is): ghosts in the mods' world, sent on the turn.
         if self.world.game_time % 5 == 0 {
             let turn = if self.player.is_none() {
-                self.lan.as_ref().and_then(|h| h.hub.guests.iter().find(|g| g.placed).map(|g| g.conn))
+                self.java1710_turns_player()
             } else {
                 None
             };
+            if let Some(name) = self.lan.iter().flat_map(|h| h.hub.guests.iter()).find(|g| Some(g.conn) == turn).map(|g| g.name.clone()) {
+                *PLAYER_NAME.lock().unwrap_or_else(|e| e.into_inner()) = name;
+            }
             let list: String = self
                 .lan
                 .as_ref()
@@ -910,12 +970,14 @@ impl super::Game<'_> {
             }
         }
         if self.player.is_none()
-            && let Some(conn) = self.lan.as_ref().and_then(|h| h.hub.guests.iter().find(|g| g.placed).map(|g| g.conn))
+            && let Some(conn) = self.java1710_turns_player()
         {
             let _ = self.for_player(super::commands::Target::Guest(conn), |game| game.tick_java1710_turn());
+            self.java1710_send_drawn();
             return;
         }
         self.tick_java1710_turn();
+        self.java1710_send_drawn();
     }
 
     fn tick_java1710_turn(&mut self) {
@@ -970,7 +1032,7 @@ impl super::Game<'_> {
                 restarts.0 += 1;
                 restarts.1 = Some(std::time::Instant::now());
                 log::warn!("1.7.10 mods: starting the runtime again ({} of 3)", restarts.0);
-                self.chat_line(horizon_client::text::Text::literal("The 1.7.10 mods crashed; starting them again..."));
+                self.java1710_say("The 1.7.10 mods crashed; starting them again...");
                 start_runtime(*config);
             }
             return;
@@ -1019,6 +1081,16 @@ impl super::Game<'_> {
         {
             log::warn!("1.7.10 mods: the other players not shown to them: {e}");
         }
+        {
+            // Told once a runtime (by its process) and name.
+            static TOLD: Mutex<Option<(u32, String)>> = Mutex::new(None);
+            let name = PLAYER_NAME.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let now = Some((runtime.child.id(), name.clone()));
+            let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+            if !name.is_empty() && *told != now && runtime.call_with("named", &[horizon_jvm_remote::wire::Value::Str(name)]).is_ok_and(|n| !n.is_empty()) {
+                *told = now;
+            }
+        }
         spans.mark("world, screens, use, others");
         // Horizon's dropped items in the mods' world (their code may look for them, or take them).
         self.java1710_items(runtime);
@@ -1047,6 +1119,28 @@ impl super::Game<'_> {
         // was changed by their code (a sapling grown, leaves fallen), only a player's break is Horizon's to tell.
         let own_dim = !matches!(self.java1710_dimension(), 0 | i32::MIN);
         let broken: std::collections::HashSet<[i32; 3]> = std::mem::take(&mut *BROKEN.lock().unwrap_or_else(|e| e.into_inner()));
+        {
+            // Elsewhere what commands put is found as any other block is. A few hundred a turn: a big `/fill` spreads out.
+            use horizon_jvm_remote::wire::Value::{I32, Str};
+            let mut all = COMMANDED.lock().unwrap_or_else(|e| e.into_inner());
+            if !own_dim {
+                all.clear();
+            }
+            let some = all.len().min(400);
+            for (pos, state) in all.drain(..some) {
+                let state = BlockStateId(state);
+                if !self.world.loaded(pos[0], pos[2]) || self.world.block(pos[0], pos[1], pos[2]) != state {
+                    continue;
+                }
+                let (name, meta) = match link.to_runtime.get(&state) {
+                    Some((name, meta)) => (name.clone(), *meta),
+                    None if state == link.air => ("minecraft:air".to_owned(), 0),
+                    // One 1.7.10 has nothing for: solid, as `java1710_ground` has it.
+                    None => ("minecraft:stone".to_owned(), 0),
+                };
+                let _ = runtime.call_with("set", &[I32(pos[0]), I32(pos[1]), I32(pos[2]), Str(name), I32(meta as i32)]);
+            }
+        }
         let tick = self.world.game_time;
         // Far from the player, a block of theirs is let go now and then (found again when the player comes back near it):
         // the map stays the size of the land around the player, not of all the land walked.
@@ -1115,6 +1209,59 @@ impl super::Game<'_> {
             }
             let _ = runtime.call_with("set", &[x, y, z, horizon_jvm_remote::wire::Value::Str("minecraft:air".into()), I32(0)]);
             removed.push(pos);
+        }
+        // A block with a tile of theirs whose place is empty here, and which was not seen going (taken away just after the
+        // world opened, before the blocks around the player were known): gone there too, or it works and is drawn on.
+        if tick % 40 == 7 && self.java1710_dimension() == 0 {
+            let mut lost: Vec<[i32; 3]> = Vec::new();
+            if let Some(t) = TILES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                t.retain(|pos, _| {
+                    let gone = !known.contains_key(pos)
+                        && self.world.loaded(pos[0], pos[2])
+                        && self.world.block(pos[0], pos[1], pos[2]) == link.air;
+                    if gone {
+                        lost.push(*pos);
+                    }
+                    !gone
+                });
+            }
+            for pos in lost {
+                let [x, y, z] = ints(pos);
+                let _ = runtime.call_with("set", &[x, y, z, horizon_jvm_remote::wire::Value::Str("minecraft:air".into()), I32(0)]);
+                removed.push(pos);
+            }
+        }
+        // Water around what has a tile of theirs (a water turbine's stream), as it comes, changes and goes.
+        if tick % 20 == 3 && self.java1710_dimension() == 0 {
+            static WET: Mutex<Option<HashMap<[i32; 3], i32>>> = Mutex::new(None);
+            let mut wet = WET.lock().unwrap_or_else(|e| e.into_inner());
+            let wet = wet.get_or_insert_with(HashMap::new);
+            let tiles = TILES.lock().unwrap_or_else(|e| e.into_inner());
+            let mut now: HashMap<[i32; 3], i32> = HashMap::new();
+            for pos in tiles.iter().flat_map(|t| t.keys()) {
+                if near.is_none_or(|[px, pz]| (pos[0] - px).abs() > 48 || (pos[2] - pz).abs() > 48) {
+                    continue;
+                }
+                for at in (0..27).map(|i| [pos[0] + i % 3 - 1, pos[1] + i / 3 % 3 - 1, pos[2] + i / 9 - 1]) {
+                    if self.world.loaded(at[0], at[2])
+                        && let Some(level) = water_level(registry, self.world.block(at[0], at[1], at[2]))
+                    {
+                        now.insert(at, level);
+                    }
+                }
+            }
+            drop(tiles);
+            let mut told = String::new();
+            for (p, level) in now.iter().filter(|(p, level)| wet.get(*p) != Some(*level)) {
+                told.push_str(&format!("{},{},{},0,minecraft:water|{level};", p[0], p[1], p[2]));
+            }
+            for p in wet.keys().filter(|p| !now.contains_key(*p) && self.world.loaded(p[0], p[2])) {
+                told.push_str(&format!("{},{},{},0,;", p[0], p[1], p[2]));
+            }
+            if !told.is_empty() {
+                let _ = runtime.call_with("grounds", &[horizon_jvm_remote::wire::Value::Str(told)]);
+            }
+            *wet = now;
         }
         // A player's break of a block of the game's own in a dimension of theirs (the dirt under their grass, an oak log of
         // their tree): their world has it gone too.
@@ -1220,6 +1367,9 @@ impl super::Game<'_> {
             self.java1710_generate(runtime, link, here);
         }
         spans.mark("generators");
+        if self.world.game_time % 5 == 4 {
+            self.java1710_sides(runtime);
+        }
         // Their tile entities' data, kept with the world.
         if self.world.game_time % 100 == 53 {
             self.java1710_tiles(runtime);
@@ -1304,12 +1454,15 @@ impl super::Game<'_> {
             }
         }
         spans.mark("riding, screen, travel");
+        if self.world.game_time % 20 == 7 {
+            self.java1710_commands(runtime);
+        }
         // What their code said to the player (a probe's reading, a trader's words): the game's chat.
         if self.world.game_time % 5 == 1
             && let Ok(said) = runtime.call_with("chat", &[])
         {
             for line in said.lines().filter(|l| !l.is_empty()) {
-                self.chat_line(horizon_client::text::Text::literal(line));
+                self.java1710_say(line);
             }
         }
         // What lies in their world (a killed mob's drops): dropped in Horizon's, near the player; far ones are let go.
@@ -1347,7 +1500,7 @@ impl super::Game<'_> {
         spans.mark("spawning");
         // Their mobs: where they are every tick (as a mob of Horizon's moves, the players' games smoothing it between).
         if self.world.game_time % 2 == 0 {
-            self.java1710_summoned(runtime);
+            self.java1710_summoned(runtime, link);
         }
         spans.mark("summoned");
         self.java1710_mobs(runtime, link);
@@ -1388,7 +1541,20 @@ impl super::Game<'_> {
                 return;
             }
         };
-        for entry in dirty.split(';').filter(|e| !e.is_empty()).take(256) {
+        // So many a tick, the rest at the next ones: their generators change thousands of blocks at once, and what a
+        // player placed among them was lost with those past the limit.
+        const A_TICK: usize = 4096;
+        static WAITING: Mutex<(Option<std::path::PathBuf>, std::collections::VecDeque<String>)> = Mutex::new((None, std::collections::VecDeque::new()));
+        let now: Vec<String> = {
+            let mut waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+            if waiting.0.as_ref() != Some(&self.world_root) {
+                *waiting = (Some(self.world_root.clone()), Default::default());
+            }
+            waiting.1.extend(dirty.split(';').filter(|e| !e.is_empty()).map(str::to_owned));
+            let n = waiting.1.len().min(A_TICK);
+            waiting.1.drain(..n).collect()
+        };
+        for entry in now.iter().map(String::as_str) {
             let Some((at, now)) = entry.split_once('=') else {
                 continue;
             };
@@ -1404,6 +1570,24 @@ impl super::Game<'_> {
                 if self.world.block(x, y, z) != bed {
                     let _ = self.world.set(x, y, z, bed);
                     NATIVE_BEDS.lock().unwrap_or_else(|e| e.into_inner()).push(([x, y, z], bed));
+                }
+                continue;
+            }
+            // Light alone, put in the air before a lamp of theirs: this game's own light block, taken away with theirs.
+            let registry = self.pack.assets.registry;
+            let light = now.strip_prefix("minecraft:light|");
+            let lit = registry.state(self.world.block(x, y, z)).is_some_and(|s| s.name.as_str() == "minecraft:light");
+            if light.is_some() || lit && now.starts_with("minecraft:air|") {
+                let want = match light {
+                    Some(level) => super::render_control::parse_state(registry, &format!("minecraft:light[level={level}]")).ok(),
+                    None => Some(link.air),
+                };
+                let here = self.world.block(x, y, z);
+                if let Some(want) = want
+                    && here != want
+                    && (lit || here == link.air)
+                {
+                    let _ = self.world.set(x, y, z, want);
                 }
                 continue;
             }
@@ -1506,6 +1690,10 @@ impl super::Game<'_> {
         }
         let runtime_id = PROXIES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, m)| **m as i32 == mob).map(|(k, _)| *k)?;
         note(&format!("a click on their mob {runtime_id} (stand-in {mob}), a screen of theirs open: {}", CLIENT_GUI.load(std::sync::atomic::Ordering::Relaxed)));
+        // A click is heard twice (at a place on the mob, then on it): the first opened its screen.
+        if CLIENT_GUI.load(std::sync::atomic::Ordering::Relaxed) {
+            return Some(true);
+        }
         let mut guard = lock_interactive()?;
         let runtime = guard.as_mut()?;
         self.java1710_sync_in(runtime);
@@ -1541,6 +1729,49 @@ impl super::Game<'_> {
             opened = true;
         }
         (used || opened).then_some(true)
+    }
+
+    /// The faces the mods' six nodes have a part on (Electrical Age's cables and lamps), as their blocks' states: what a
+    /// player can aim at.
+    fn java1710_sides(&mut self, runtime: &mut forge1710::Runtime1710) {
+        if self.java1710_dimension() != 0 {
+            return;
+        }
+        let Ok(told) = runtime.call("sides") else {
+            return;
+        };
+        for entry in told.split(';') {
+            let Some((at, faces)) = entry.split_once('=') else {
+                continue;
+            };
+            let at: Vec<i32> = at.split(',').filter_map(|n| n.parse().ok()).collect();
+            let [x, y, z] = at[..] else {
+                continue;
+            };
+            if !self.world.loaded(x, z) {
+                continue;
+            }
+            let now = self.world.block(x, y, z);
+            let name = self.res.facts().get(now).name.to_string();
+            if !name.ends_with(":six_node") {
+                continue;
+            }
+            let (faces, glow) = faces.split_once(',').unwrap_or((faces, "0"));
+            let has = |face: &str| faces.contains(&face[..1]);
+            let states: Vec<String> = ["down", "east", "north", "south", "up", "volume", "west"]
+                .iter()
+                .map(|face| format!("{face}={}", has(face)))
+                .chain([format!("glow={glow}")])
+                .collect();
+            let want = super::render_control::parse_state(self.pack.assets.registry, &format!("{name}[{}]", states.join(",")));
+            if let Ok(want) = want
+                && want != now
+            {
+                self.with_level(|b, level, ticks| {
+                    b.set_block(level, ticks, horizon_core::position::BlockPos::new(x, y, z), want, 2);
+                });
+            }
+        }
     }
 
     /// Reads every tile entity's data from the runtime and writes the file when it changed.
@@ -1681,6 +1912,7 @@ impl super::Game<'_> {
         let mut dying: Vec<u32> = Vec::new();
         let now = self.world.game_time as i64;
         let mut hurts: Vec<(i32, f32, bool, bool)> = Vec::new();
+        let mut moves: Vec<(i32, Vec3)> = Vec::new();
         let mut names: Vec<(i32, String)> = Vec::new();
         let mut leads: Vec<(i32, String)> = Vec::new();
         for entry in list.split(';').filter(|e| !e.is_empty()) {
@@ -1700,6 +1932,8 @@ impl super::Game<'_> {
                 shown_now.insert(id);
                 let had = SHOWN.lock().unwrap_or_else(|e| e.into_inner()).get(&id).map(|s| (s.pitch, s.model.clone()));
                 let ask = had.as_ref().is_none_or(|(pitch, model)| model.is_none() || (pitch - v[4]).abs() > 4.0)
+                    // (The mods' own particles are one model, another each tick.)
+                    || f[1] == "horizon.particles"
                     || (self.world.game_time + i64::from(id)) % 40 == 0;
                 let model = if ask { self.java1710_model(runtime, id, f[1], true) } else { None };
                 let (pitch, model) = match (ask, had) {
@@ -1887,7 +2121,20 @@ impl super::Game<'_> {
             lap("looks and models", &mut took);
             let mut hurt = false;
             if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mine) {
-                // Where the runtime's mob is this tick.
+                // Where the runtime's mob is this tick; unless something here put the stand-in elsewhere since (`/tp`): the
+                // runtime's goes there.
+                static PUT_AT: std::sync::LazyLock<Mutex<HashMap<u32, Vec3>>> = std::sync::LazyLock::new(Default::default);
+                let mut put_at = PUT_AT.lock().unwrap_or_else(|e| e.into_inner());
+                if put_at.len() > 4096 {
+                    put_at.clear();
+                }
+                let taken = put_at.get(&mine).is_some_and(|was| m.position.subtract(*was).length() > PUT_ELSEWHERE);
+                let at = if taken { m.position } else { at };
+                if taken {
+                    moves.push((id, at));
+                }
+                put_at.insert(mine, at);
+                drop(put_at);
                 m.previous = m.position;
                 m.position = at;
                 m.velocity = Vec3::new(0.0, 0.0, 0.0);
@@ -1937,14 +2184,7 @@ impl super::Game<'_> {
                         use horizon_client::mobs::DamageKind as K;
                         let damage = m.last_damage.as_ref().map(|(d, _)| d);
                         let kill = damage.is_some_and(|d| matches!(d.kind, K::GenericKill | K::OutOfWorld));
-                        let dealt = damage.is_some_and(|d| {
-                            d.attacker.is_some()
-                                || matches!(
-                                    d.kind,
-                                    K::Arrow | K::Thrown | K::Fireball | K::Explosion | K::Magic | K::IndirectMagic | K::Thorns | K::SonicBoom
-                                        | K::LightningBolt | K::Fireworks | K::FallingAnvil | K::Spit | K::GenericKill | K::OutOfWorld
-                                )
-                        });
+                        let dealt = damage.is_some_and(dealt_by_something);
                         if dealt {
                             let by_player = damage.is_some_and(|d| matches!(d.attacker, Some(horizon_client::mobs::Who::Player)));
                             hurts.push((id, shown - m.health, by_player, kill));
@@ -1987,7 +2227,8 @@ impl super::Game<'_> {
                 SIZES.lock().unwrap_or_else(|e| e.into_inner()).insert(mine, OwnSize { width: v[6] as f32, height: v[7] as f32, thing });
                 own_size(m);
                 if !living && m.health < FULL - 0.01 {
-                    hurt = true;
+                    // (Not what its own place does to the stand-in: one on a wall is half inside it, and "suffocates".)
+                    hurt = m.last_damage.as_ref().is_some_and(|(d, _)| dealt_by_something(d));
                     m.health = FULL;
                 }
             }
@@ -2004,6 +2245,12 @@ impl super::Game<'_> {
         lap("moves", &mut took);
         for (id, lead) in leads {
             let _ = runtime.call_with("leash", &[I32(id), horizon_jvm_remote::wire::Value::Str(lead)]);
+        }
+        for (id, to) in moves {
+            use horizon_jvm_remote::wire::Value::F64;
+            // The ground there first, or it falls through it.
+            self.java1710_ground(runtime, link, [to.x.floor() as i32, to.y.floor() as i32, to.z.floor() as i32]);
+            let _ = runtime.call_with("place", &[I32(id), F64(to.x), F64(to.y), F64(to.z)]);
         }
         for (id, name) in names {
             let _ = runtime.call_with("name", &[I32(id), horizon_jvm_remote::wire::Value::Str(name)]);
@@ -2109,9 +2356,10 @@ impl super::Game<'_> {
 
     /// A mod's mob made here (summoned, from an egg): its entity type is a stand-in, and the runtime's entity is the mob, made
     /// where the type stands (then shown as any of theirs).
-    fn java1710_summoned(&mut self, runtime: &mut forge1710::Runtime1710) {
+    fn java1710_summoned(&mut self, runtime: &mut forge1710::Runtime1710, link: &Link) {
         use horizon_jvm_remote::wire::Value::{F64, Str};
         let names = MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.entities.clone()).unwrap_or_default();
+        let with = std::mem::take(&mut *SUMMONED_WITH.lock().unwrap_or_else(|e| e.into_inner()));
         if names.is_empty() {
             return;
         }
@@ -2125,7 +2373,12 @@ impl super::Game<'_> {
             .collect();
         for (id, name, at) in made {
             self.remove_mob_now(id, true);
-            let made = runtime.call_with("spawn", &[Str(name.clone()), F64(at[0]), F64(at[1]), F64(at[2])]);
+            // The ground there first, or it falls through it (their own terrain is another).
+            self.java1710_ground(runtime, link, at.map(|c| c.floor() as i32));
+            let made = {
+                let data = with.iter().find(|(of, _)| *of == id).map(|(_, nbt)| nbt.clone()).unwrap_or_default();
+                runtime.call_with("spawn", &[Str(name.clone()), F64(at[0]), F64(at[1]), F64(at[2]), Str(data)])
+            };
             note(&format!("summoned {name} at {at:?}: the runtime made {made:?}"));
         }
     }
@@ -2445,7 +2698,21 @@ impl super::Game<'_> {
             root.to_string_lossy().hash(&mut h);
             h.finish() as u32
         };
-        let name = format!("{folder}-{hash:08x}");
+        // Kept in the world, so it stays its own when the folder is renamed, and a new world of a deleted one's name
+        // doesn't get the old one's blocks. A world from before that has what they wrote in it goes on by its path.
+        let kept = root.join("horizon_1710_save.txt");
+        let name = std::fs::read_to_string(&kept).ok().map(|n| n.trim().to_owned()).filter(|n| {
+            !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        });
+        let name = name.unwrap_or_else(|| {
+            let played = ["horizon_1710_tiles.txt", "horizon_1710_generated.txt"].iter().any(|f| root.join(f).exists());
+            let own = if played { hash } else { horizon_client::save::random_uuid()[0] as u32 };
+            let name = format!("{folder}-{own:08x}");
+            if let Err(e) = std::fs::write(&kept, &name) {
+                log::warn!("1.7.10 mods: {} was not written: {e}", kept.display());
+            }
+            name
+        });
         // Opened off the call (their save takes seconds to open): the turn waits a tick at a time until it is.
         let asked = runtime.call_with("openWorldAsk", &[Str(name.clone())]).and_then(|a| match a.strip_prefix('!') {
             Some(failed) => Err(failed.to_string()),
@@ -3638,6 +3905,10 @@ fn horizon_stack(name: &str, meta: i64, count: i64, data: &str) -> Option<horizo
     horizon_items::item_nbt::item_from_nbt(&tag)
 }
 
+/// What closes their screen in a window (`java_screen::CLIENT_WINDOW`).
+const CLOSE_FRAME: &[u8] = br#"{"window":-1,"close":true}"#;
+/// Whose stacks those are (`java1710_holder`), once any were put in.
+static HOLDER: Mutex<Option<Option<u32>>> = Mutex::new(None);
 /// The stacks put into the runtime's player, by slot: each with the metadata and data it was sent as. Their stacks say
 /// only name, metadata, count and data, so what comes back is laid over these (enchantments, names, wear stay).
 static SENT: Mutex<Vec<Option<(horizon_items::items::ItemStack, i32, String)>>> = Mutex::new(Vec::new());
@@ -3675,10 +3946,16 @@ fn keep_own(
 }
 
 impl super::Game<'_> {
+    /// Whose stacks the runtime's player holds: the connection acted for (none: the game's own player).
+    fn java1710_holder(&self) -> Option<u32> {
+        self.lan_acting
+    }
+
     /// Puts the player's inventory stacks the runtime knows into its player (the rest stay out of
     /// its reach), remembering which slots went.
     fn java1710_sync_in(&mut self, runtime: &mut forge1710::Runtime1710) {
         use horizon_jvm_remote::wire::Value::{I32, Str};
+        self.java1710_close_others(runtime);
         let mut synced = vec![false; 36];
         let mut sent = vec![None; 36];
         for slot in 0..36usize {
@@ -3701,13 +3978,48 @@ impl super::Game<'_> {
                 let _ = runtime.call_with("setSlot", &[I32(slot as i32), Str(String::new()), I32(0), I32(0)]);
             }
         }
+        *HOLDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.java1710_holder());
         *SYNCED.lock().unwrap_or_else(|e| e.into_inner()) = synced;
         *SENT.lock().unwrap_or_else(|e| e.into_inner()) = sent;
+    }
+
+    /// The mods know one player with one screen: one another player has open is closed as they would close it, what they
+    /// moved in it theirs, before this player's stacks go in. (Closed later, their items were this one's, and what they had
+    /// put in a machine was in their hands as well.)
+    fn java1710_close_others(&mut self, runtime: &mut forge1710::Runtime1710) {
+        let Some(Some(other)) = *HOLDER.lock().unwrap_or_else(|e| e.into_inner()) else {
+            return;
+        };
+        if self.lan_acting == Some(other)
+            || !Self::java1710_screen_open()
+            || *SCREEN_CONN.lock().unwrap_or_else(|e| e.into_inner()) != Some(other)
+        {
+            return;
+        }
+        let closed = self.as_guest(other, |game| {
+            if CLIENT_GUI.load(std::sync::atomic::Ordering::Relaxed) {
+                game.java1710_gui_closed(runtime);
+            } else {
+                game.java1710_sync_out(runtime);
+                *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                let _ = runtime.call_with("closeContainer", &[]);
+            }
+            game.java1710_frame_to(other, CLOSE_FRAME);
+        });
+        if closed.is_some() {
+            SCREEN_CONN.lock().unwrap_or_else(|e| e.into_inner()).take();
+        }
     }
 
     /// Takes the runtime player's inventory back into the player's: the slots that went in, and
     /// the empty ones the screen's moves put something in.
     fn java1710_sync_out(&mut self, runtime: &mut forge1710::Runtime1710) {
+        // Another player's were put in since (they clicked a machine while this one had a screen open): those stay
+        // theirs, and this one's go in again. Nothing of this one's waited there: it is taken out after every move.
+        if HOLDER.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|h| h != self.java1710_holder()) {
+            self.java1710_sync_in(runtime);
+            return;
+        }
         let Ok(inv) = runtime.call_with("inventory", &[]) else {
             return;
         };
@@ -4006,12 +4318,13 @@ impl super::Game<'_> {
                 return;
             }
             "press" | "release" | "move" => {
+                let held = input.get("mods").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32 & 7;
                 let pressed = kind == "press";
                 if pressed || kind == "release" {
                     DOWN.store(pressed, std::sync::atomic::Ordering::Relaxed);
                 }
                 let sent = if kind == "move" && DOWN.load(std::sync::atomic::Ordering::Relaxed) { "drag" } else { kind };
-                runtime.call_with("guiMouse", &[Str(sent.into()), F64(at("x") / gw), F64(at("y") / gh), I32(button)])
+                runtime.call_with("guiMouse", &[Str(sent.into()), F64(at("x") / gw), F64(at("y") / gh), I32(button | held << 8)])
             }
             "key" => {
                 let code = lwjgl_key(input.get("key").and_then(serde_json::Value::as_i64).unwrap_or(-1) as i32);
@@ -4180,13 +4493,61 @@ impl super::Game<'_> {
         self.java1710_frame_out(frame.to_string().as_bytes());
     }
 
+    /// A player's game's input on the mods' screen shown to them (`java_screen::INPUT`): taken as them, so what it moves is
+    /// moved between their own items and the machine. False when it is for another bridge's screen.
+    pub(in crate::game) fn java1710_screen_packet(&mut self, conn: u32, data: &[u8]) -> bool {
+        use serde_json::Value;
+        let Ok(input) = serde_json::from_slice::<Value>(data) else {
+            return false;
+        };
+        if input.get("window").and_then(Value::as_i64) != Some(i64::from(super::java_screen::CLIENT_WINDOW))
+            || *SCREEN_CONN.lock().unwrap_or_else(|e| e.into_inner()) != Some(conn)
+        {
+            return false;
+        }
+        let kind = input.get("kind").and_then(Value::as_str).unwrap_or_default();
+        if !Self::java1710_screen_open() {
+            // Closed there already, and still shown to them.
+            if kind == "close" || kind == "key" && input.get("key").and_then(Value::as_i64) == Some(41) {
+                self.java1710_frame_to(conn, CLOSE_FRAME);
+            }
+            return false;
+        }
+        if kind == "size" {
+            let n = |key: &str| input.get(key).and_then(Value::as_i64).unwrap_or(0) as i32;
+            if n("width") > 0 && n("height") > 0 {
+                Self::java1710_window_seen((n("width"), n("height")), n("scale") as f32);
+            }
+            return true;
+        }
+        self.as_guest(conn, |game| game.java1710_screen_input(&input));
+        true
+    }
+
     /// Input to the open 1.7.10 container screen (`send_java_screen_input` while it is shown):
     /// a click on a slot is the runtime's `click`; closing releases the container.
     pub(in crate::game) fn java1710_screen_input(&mut self, input: &serde_json::Value) {
         use horizon_jvm_remote::wire::Value::I32;
         self.java1710_note_window();
+        // Another player opened a screen of theirs since, on the one player the mods know: this one's is closed.
+        let at_screen = *SCREEN_CONN.lock().unwrap_or_else(|e| e.into_inner());
+        if let (Some(conn), Some(at_screen)) = (self.lan_acting, at_screen)
+            && conn != at_screen
+        {
+            self.java1710_frame_to(conn, CLOSE_FRAME);
+            return;
+        }
+        // Their player holds this one's stacks before anything is moved.
+        if HOLDER.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|h| h != self.java1710_holder())
+            && let Ok(mut guard) = RUNTIME.lock()
+            && let Some(runtime) = guard.as_mut()
+        {
+            self.java1710_sync_in(runtime);
+        }
         let kind = input.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default();
         // Closing always closes the window's screen, the runtime there or not (one that crashed answers nothing).
+        let escape = kind == "key" && input.get("key").and_then(serde_json::Value::as_i64) == Some(41);
+        let kind = if escape && !CLIENT_GUI.load(std::sync::atomic::Ordering::Relaxed) { "close" } else { kind };
         let closing = kind == "close";
         let close_here = |game: &mut Self| {
             CLIENT_GUI.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -5304,6 +5665,39 @@ pub(in crate::game) fn biome_sources() -> Vec<(String, std::sync::Arc<dyn ModBio
         .collect()
 }
 
+/// Whether a stand-in's damage is something's doing (a hit, a projectile, an explosion, magic, a command), which the
+/// runtime's own takes; not the fire, water and walls it stands in, which are its world's to deal.
+fn dealt_by_something(damage: &horizon_client::mobs::Damage) -> bool {
+    use horizon_client::mobs::DamageKind as K;
+    damage.attacker.is_some()
+        || matches!(
+            damage.kind,
+            K::Generic
+                | K::Arrow
+                | K::Thrown
+                | K::Fireball
+                | K::Explosion
+                | K::Magic
+                | K::IndirectMagic
+                | K::Thorns
+                | K::SonicBoom
+                | K::LightningBolt
+                | K::Fireworks
+                | K::FallingAnvil
+                | K::Spit
+                | K::GenericKill
+                | K::OutOfWorld
+        )
+}
+
+/// Further than a push or a blow takes a stand-in in a tick: something put it there.
+const PUT_ELSEWHERE: f64 = 2.0;
+
+/// Whether `kind` is one of the mods' own mob types.
+pub(in crate::game) fn is_kind(kind: &str) -> bool {
+    MAPPING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.entities.contains_key(kind))
+}
+
 /// Whether Horizon's mob `id` stands in for a mob of the mods' world (not saved with Horizon's world: theirs keeps it).
 pub(in crate::game) fn is_stand_in(id: u32) -> bool {
     PROXIES.lock().unwrap_or_else(|e| e.into_inner()).values().any(|m| *m == id)
@@ -5521,7 +5915,17 @@ impl super::Game<'_> {
             return;
         };
         let conns: Vec<u32> = host.hub.guests.iter().filter(|g| g.placed).map(|g| g.conn).collect();
-        for conn in conns {
+        // It is of the player whose turn it is (their alignment, their compass); a game it was drawn on when the turn was
+        // that player's has it taken down.
+        static ON: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+        let owner = self.lan_acting.or_else(|| conns.first().copied());
+        let mut on = ON.lock().unwrap_or_else(|e| e.into_inner());
+        for other in on.iter().filter(|c| Some(**c) != owner && conns.contains(c)) {
+            send_hud_part_with(host, *other, HudPart::Mods1710, "[]", "[]");
+        }
+        *on = owner.into_iter().collect();
+        drop(on);
+        for conn in conns.into_iter().filter(|c| Some(*c) == owner) {
             let extra = {
                 let images = IMAGES.lock().unwrap_or_else(|e| e.into_inner());
                 let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
@@ -5544,16 +5948,42 @@ impl super::Game<'_> {
         }
     }
 
+    /// A line for the chat of the player their runtime stands for now, else the first in this world. (This is the
+    /// server's half: its own chat is seen by nobody.)
+    fn java1710_say(&mut self, line: &str) {
+        use horizon_protocol::packets::play::{Clientbound, SystemChat};
+        let Some(host) = self.lan.as_mut() else {
+            self.chat_line(horizon_client::text::Text::literal(line));
+            return;
+        };
+        let conn = self.lan_acting.or_else(|| host.hub.guests.iter().find(|g| g.placed && host.hub.here(g)).map(|g| g.conn));
+        if let Some(conn) = conn {
+            host.hub.send_to(conn, &Clientbound::SystemChat(SystemChat { content: horizon_client::lan::data::component_nbt(&serde_json::json!({"text": line})), overlay: false }));
+        }
+    }
+
     fn java1710_frame_out(&mut self, data: &[u8]) {
         // The connection the screen is shown on: the one this game acts for now, else the one it was opened for (a
         // frame sent from the game's own turn, as it changes, or as it closes).
         if let Some(conn) = self.lan_acting {
-            *SCREEN_CONN.lock().unwrap_or_else(|e| e.into_inner()) = Some(conn);
+            let before = SCREEN_CONN.lock().unwrap_or_else(|e| e.into_inner()).replace(conn);
+            // The mods know one player, with one screen: whoever had it before has it no more.
+            if let Some(before) = before.filter(|b| *b != conn) {
+                self.java1710_frame_to(before, CLOSE_FRAME);
+            }
         }
         let conn = self.lan_acting.or_else(|| self.lan.as_ref().and(*SCREEN_CONN.lock().unwrap_or_else(|e| e.into_inner())));
         if let Some(conn) = conn
-            && let Some(host) = self.lan.as_mut()
+            && self.lan.is_some()
         {
+            self.java1710_frame_to(conn, data);
+            return;
+        }
+        self.remote_java_screen(data);
+    }
+
+    fn java1710_frame_to(&mut self, conn: u32, data: &[u8]) {
+        if let Some(host) = self.lan.as_mut() {
             host.hub.send_to(
                 conn,
                 &horizon_protocol::packets::play::Clientbound::CustomPayload(horizon_protocol::packets::configuration::CustomPayload {
@@ -5561,8 +5991,6 @@ impl super::Game<'_> {
                     data: data.to_vec(),
                 }),
             );
-            return;
         }
-        self.remote_java_screen(data);
     }
 }

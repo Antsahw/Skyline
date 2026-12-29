@@ -20,12 +20,15 @@ struct Told {
     /// Each of those mods' runtime.
     owners: std::collections::BTreeMap<String, horizon_jvm_remote::boot120::Loader>,
     conns: BTreeSet<u32>,
+    /// Those of them that are the 1.21.1 runtime's.
+    mods121: BTreeSet<String>,
 }
 
 static TOLD: Mutex<Told> = Mutex::new(Told {
     mods: None,
     owners: std::collections::BTreeMap::new(),
     conns: BTreeSet::new(),
+    mods121: BTreeSet::new(),
 });
 
 impl Game<'_> {
@@ -66,6 +69,14 @@ impl Game<'_> {
                 for (id, _) in &mods {
                     told.owners.insert(id.clone(), loader);
                 }
+                all.extend(mods);
+            }
+            #[cfg(feature = "java-mods-121")]
+            {
+                let Some(mods) = super::super::java_mods_121::config_mods(self) else {
+                    return;
+                };
+                told.mods121 = mods.iter().map(|(id, _)| id.clone()).collect();
                 all.extend(mods);
             }
             told.mods = Some(all);
@@ -113,6 +124,12 @@ impl Game<'_> {
         let Some(id) = input.get("mod").and_then(Value::as_str) else {
             return false;
         };
+        #[cfg(feature = "java-mods-121")]
+        if TOLD.lock().unwrap_or_else(|e| e.into_inner()).mods121.contains(id) {
+            let id = id.to_owned();
+            self.as_guest(conn, |g| g.java121_open_config(&id));
+            return true;
+        }
         let Some(loader) = TOLD
             .lock()
             .unwrap_or_else(|e| e.into_inner())

@@ -1827,10 +1827,16 @@ mod tests {
         };
         let vanilla_cut = cut("minecraft:raw_copper");
         let root = resources("load_over", &[("z_cut", vanilla_cut.as_str())]);
-        let packs = [(
-            "recipe/pack:a_cut".to_owned(),
-            vec![cut("minecraft:redstone").into_bytes()],
-        )];
+        let packs = [
+            (
+                "recipe/pack:a_cut".to_owned(),
+                vec![cut("minecraft:redstone").into_bytes()],
+            ),
+            (
+                "tags/pack:item/red".to_owned(),
+                vec![br#"{"values":["minecraft:redstone"]}"#.to_vec()],
+            ),
+        ];
         let overlay = horizon_world::loot::PackOverlay::new(&packs);
         let vanilla = SyncData::load(
             &root,
@@ -1867,6 +1873,10 @@ mod tests {
         assert_ne!(full.recipes, vanilla.recipes, "the pack's recipe is sent");
         assert_eq!(over.recipes, full.recipes);
         assert_eq!(over.advancements.recipes, full.advancements.recipes);
+        // The tags too, kept rather than read again.
+        let tags = |sync: &SyncData| format!("{:?}", sync.tags);
+        assert!(tags(&over).contains("pack:red"), "{}", tags(&over));
+        assert_eq!(tags(&over), tags(&full));
         let _ = std::fs::remove_dir_all(&root);
     }
 

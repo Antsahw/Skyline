@@ -216,10 +216,13 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
                 println!("world: portal model layers {:?}", model.as_ref().map(|m| m.split('\u{1e}').map(|l| (l.split('|').next().unwrap_or("").to_string(), l.len())).collect::<Vec<_>>()));
                 let (x, y, z): (f64, f64, f64) = (f[2].parse().unwrap(), f[3].parse().unwrap(), f[4].parse().unwrap());
                 let mut went = String::new();
-                for _ in 0..120 {
+                // (The portal takes a player who has stood in it for five seconds of the game's ticks: one a turn.)
+                for _ in 0..400 {
+                    let _ = runtime.call("tick");
                     went = runtime.call_with("player", &[F64(x), F64(y), F64(z), F64(0.0), F64(0.0), I32(0)]).unwrap_or_default();
-                    if went.ends_with("|1") { break; }
-                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    // `damage|dim|x|y|z|moved|...`: asked again with the old level, it would be taken back there.
+                    if went.split('|').nth(5) == Some("1") { break; }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
                 }
                 println!("world: through the portal {went:?}");
                 assert!(went.starts_with("0.0|100|") || went.contains("|100|"), "LOTR's portal takes the player to Middle-earth");
@@ -234,6 +237,7 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
                 println!("world: open another world {:?}", runtime.call_with("openWorld", &[Str("world_b".into())]));
                 let mut again = None;
                 for _ in 0..40 {
+                    let _ = runtime.call("tick");
                     let _ = runtime.call_with("items", &[Str("8,lotr:item.goldRing,0,1,12.5,70,10.5,1".into())]);
                     let _ = runtime.call_with("player", &[F64(10.0), F64(70.0), F64(10.0), F64(0.0), F64(0.0), I32(0)]);
                     std::thread::sleep(std::time::Duration::from_millis(150));
@@ -349,8 +353,14 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         runtime.call_with("set", &[I32(8), I32(69), I32(8), Str("minecraft:stone".into()), I32(0)]).unwrap();
         let egg = runtime.call_with("useItem", &[I32(8), I32(69), I32(8), I32(1), Str("lotr:item.spawnEgg".into()), I32(2), I32(1)]);
         println!("world: spawn egg used: {egg:?}");
-        for _ in 0..5 { runtime.call_with("tick", &[]).unwrap(); }
-        let mobs = runtime.call_with("entities", &[]).unwrap();
+        // (The list is made anew at the end of each of their ticks.)
+        let mut mobs = String::new();
+        for _ in 0..40 {
+            runtime.call_with("tick", &[]).unwrap();
+            mobs = runtime.call_with("entities", &[]).unwrap();
+            if mobs.matches("lotr.Hobbit").count() >= 2 { break; }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         println!("world: entities {mobs}");
         assert!(mobs.matches("lotr.Hobbit").count() >= 2, "the egg spawned a Hobbit: {mobs}");
         println!("world: lotr entity names {:?}", json["entities"].as_array().unwrap().iter().filter(|e| e.to_string().contains("lotr") || e.to_string().contains("LOTR")).take(8).collect::<Vec<_>>());
@@ -363,6 +373,18 @@ fn forge_1710_boots_hidden_and_reports_the_mods_content() {
         if let Some(id) = mobs.split(';').next().and_then(|e| e.split(',').next()).and_then(|i| i.parse::<i32>().ok()) {
             println!("world: attack {id}: {:?}", runtime.call_with("attack", &[I32(id)]));
         }
+        // A mod's command, run by the player: an operator's, and refused to anyone else.
+        let _ = runtime.call_with("named", &[Str("Tester".into())]);
+        assert!(runtime.call("commands").unwrap().split(';').any(|n| n == "alignment"), "LOTR's commands are known");
+        let _ = runtime.call_with("chat", &[]);
+        let mut said = |line: &str, level: i32| {
+            let ran = runtime.call_with("command", &[Str(line.into()), I32(level)]);
+            (ran, runtime.call_with("chat", &[]).unwrap_or_default())
+        };
+        let refused = said("alignment set HOBBIT 250", 0);
+        let allowed = said("alignment set HOBBIT 250", 4);
+        println!("world: command refused {refused:?}, allowed {allowed:?}");
+        assert!(allowed.1.contains("250") && !refused.1.contains("250"), "{refused:?} {allowed:?}");
         // An item used in the air.
         let lotr_items: Vec<String> = json["items"].as_array().unwrap().iter().filter_map(|b| b[1].as_str()).filter(|n| n.starts_with("lotr:")).map(str::to_string).collect();
         for name in lotr_items.iter().filter(|n| n.contains("pouch") || n.contains("mango") || n.contains("bow")).take(3) {

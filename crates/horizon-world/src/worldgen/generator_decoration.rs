@@ -421,6 +421,7 @@ impl Decoration {
         region: &mut [ProtoChunk; 9],
         level_random: &mut dyn super::structure::legacy::PieceRandom,
         structures: Option<&super::generator_structures::StructureState>,
+        land: &mut dyn FnMut(i32, i32, HeightmapType) -> Option<i32>,
     ) -> Result<DecorateStats, GeneratorError> {
         let center = region[4].position();
         for (i, chunk) in region.iter().enumerate() {
@@ -517,6 +518,7 @@ impl Decoration {
         uniform_biomes.clear();
         uniform_biomes.resize(9 * (height / 16).max(0) as usize, UNKNOWN_BIOME);
         let mut world = World {
+            land,
             block_entities,
             entities: Vec::new(),
             level_random,
@@ -542,6 +544,7 @@ impl Decoration {
             last_tag: None,
             floor_bounds: [None; 9],
             shape_capture: std::cell::RefCell::new(Vec::new()),
+            foreign_log: Default::default(),
             full,
         };
         let mut stats = DecorateStats::default();
@@ -619,7 +622,11 @@ impl Decoration {
                         {
                             return Ok(false);
                         }
+                        let (region, call, changed) = world.foreign_log.next();
                         let placement = super::foreign::ForeignPlacement {
+                            region,
+                            call,
+                            changed,
                             feature: name,
                             world_seed: seed,
                             chunk: [center.x, center.z],
@@ -887,6 +894,20 @@ impl super::foreign::ForeignWorld for ForeignRegion<'_, '_> {
         let id = self.world.region.block(position).ok()?;
         super::foreign::state_string(self.registry, id)
     }
+    fn block_id(&mut self, position: [i32; 3]) -> Option<BlockStateId> {
+        self.world.region.block(position).ok()
+    }
+    fn section_ids(&mut self, [x, y, z]: [i32; 3], out: &mut [u32; 4096]) -> bool {
+        x & 15 == 0
+            && z & 15 == 0
+            && self.world.region.chunk(x >> 4, z >> 4).is_ok_and(|chunk| chunk.section_states(y, out))
+    }
+    fn dimension(&mut self) -> String {
+        self.world
+            .region
+            .dimension()
+            .map_or_else(|_| "minecraft:overworld".to_owned(), str::to_owned)
+    }
     fn biome(&mut self, position: [i32; 3]) -> Option<String> {
         let id = self.world.biome_identity(position).ok()?;
         self.world
@@ -899,6 +920,12 @@ impl super::foreign::ForeignWorld for ForeignRegion<'_, '_> {
             .into_iter()
             .find(|k| k.name() == heightmap)?;
         PlacementContext::height(self.world, kind, x, z).ok()
+    }
+    fn base_height(&mut self, heightmap: &str, x: i32, z: i32) -> Option<i32> {
+        let kind = HeightmapType::ALL
+            .into_iter()
+            .find(|k| k.name() == heightmap)?;
+        (self.world.land)(x, z, kind)
     }
     fn set_block(&mut self, position: [i32; 3], state: &str) -> bool {
         let Some(id) = super::foreign::parse_state_string(self.registry, state) else {
@@ -921,6 +948,8 @@ impl super::foreign::ForeignWorld for ForeignRegion<'_, '_> {
 }
 
 struct World<'a> {
+    /// `ChunkGenerator.getBaseHeight` anywhere in the level.
+    land: &'a mut dyn FnMut(i32, i32, HeightmapType) -> Option<i32>,
     full: Vec<ChunkPos>,
     block_entities: Vec<([i32; 3], horizon_core::nbt::Compound)>,
     entities: Vec<horizon_core::nbt::Compound>,
@@ -953,6 +982,7 @@ struct World<'a> {
     floor_bounds: [Option<i32>; 9],
     /// Reusable capture storage for shape updates in this decoration region.
     shape_capture: std::cell::RefCell<Vec<crate::level::ticks::CapturedTick>>,
+    foreign_log: super::foreign::RegionLog,
 }
 /// Read-only `LevelAccess` view of the decoration region for
 /// `BlockState.updateShape` (writes go through `World::set_block`).
@@ -1191,6 +1221,9 @@ impl FeatureWorld for World<'_> {
             return Ok(true);
         }
         let old = self.region.set_block_worldgen(position, state)?;
+        if old != state {
+            self.foreign_log.wrote(position);
+        }
         self.raise_floor_bound(position);
         // ProtoChunk keeps a block entity that already exists when the same kind
         // of block is set again (a chest turning waterlogged); other changes drop it.
@@ -1456,6 +1489,20 @@ impl PlacementContext for World<'_> {
         state: BlockStateId,
         position: [i32; 3],
     ) -> Result<bool, PlacementQueryError> {
+        // A Java mod's plant grows where its own code says: here it is a plain block, which lasts anywhere (on the sea).
+        if let Some(mods) = super::foreign::foreign_features()
+            && let Ok(ground) = self
+                .region
+                .block([position[0], position[1] - 1, position[2]])
+        {
+            let registry = self.decoration.bindings.registry();
+            if mods.lasts_on(state, ground, &|id| {
+                super::foreign::state_string(registry, id)
+            }) == Some(false)
+            {
+                return Ok(false);
+            }
+        }
         if let (None, Some(behaviours)) = (self.blocks, self.behaviours) {
             let mut level = ShapeLevel {
                 world: self,
@@ -1706,6 +1753,7 @@ impl PlacementContext for World<'_> {
         self.region
             .set_block_worldgen(position, state)
             .map_err(|e| query(format!("{e:?}")))?;
+        self.foreign_log.wrote(position);
         self.raise_floor_bound(position);
         Ok(())
     }
@@ -1719,6 +1767,7 @@ impl PlacementContext for World<'_> {
             .chunk_mut(x >> 4, z >> 4)?
             .set_block_raw(x, y, z, state)
             .map_err(|e| query(format!("{e:?}")))?;
+        self.foreign_log.wrote([x, y, z]);
         Ok(())
     }
     /// Generation regions contain no entities.

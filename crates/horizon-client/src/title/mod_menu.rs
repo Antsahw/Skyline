@@ -17,6 +17,12 @@ pub fn open() {
     FROM_MENU.store(false, Ordering::SeqCst);
 }
 
+/// Back from a mod's settings: the screen as it was left, its mod still picked.
+pub fn reopen() {
+    OPEN.store(true, Ordering::SeqCst);
+    FROM_MENU.store(false, Ordering::SeqCst);
+}
+
 pub fn came_from_menu() -> bool {
     FROM_MENU.load(Ordering::SeqCst)
 }

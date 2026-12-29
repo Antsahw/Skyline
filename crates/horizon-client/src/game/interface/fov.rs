@@ -158,6 +158,7 @@ impl Game<'_> {
     pub(super) fn tick_fov(&mut self) {
         // The Java mods' scale (a zoom mod's) eases over the tick as the modifier does.
         self.java.view.tick();
+        self.java_binds_let_go();
         let first_person = self.camera_type.is_first_person();
         let effect = self.fov_effect_scale();
         let target = self.fov_player().map_or(1.0, |player| {

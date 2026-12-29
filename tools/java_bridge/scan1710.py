@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What a folder of Forge 1.7.10 mod jars needs from the bridge (docs/java-bridge-1710.md).
 
-scan112.py's reader with 1.7.10's names: FML lives in `cpw/mods/fml`, there are no capabilities,
+scan_forge.py's reader with 1.7.10's names: FML lives in `cpw/mods/fml`, there are no capabilities,
 blockstates or baked models; blocks draw through ISimpleBlockRenderingHandler and IItemRenderer,
 biomes are BiomeGenBase, energy is RF (cofh) or IC2's. Reads class files only, never runs them.
 
@@ -14,10 +14,10 @@ import os
 import sys
 
 _spec = importlib.util.spec_from_file_location(
-    "scan112", os.path.join(os.path.dirname(os.path.abspath(__file__)), "scan112.py")
+    "scan_forge", os.path.join(os.path.dirname(os.path.abspath(__file__)), "scan_forge.py")
 )
-scan112 = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(scan112)
+scan_forge = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(scan_forge)
 
 BASES = {
     "net/minecraft/block/Block": "block",
@@ -130,11 +130,11 @@ SUBSCRIBE = "Lcpw/mods/fml/common/eventhandler/SubscribeEvent;"
 # 1.7.10 has no capabilities; nothing to inject.
 CAP_INJECT = "L__none__;"
 
-scan112.BASES = BASES
-scan112.INTERFACES = INTERFACES
-scan112.REFS = REFS
-scan112.SUBSCRIBE = SUBSCRIBE
-scan112.CAP_INJECT = CAP_INJECT
+scan_forge.BASES = BASES
+scan_forge.INTERFACES = INTERFACES
+scan_forge.REFS = REFS
+scan_forge.SUBSCRIBE = SUBSCRIBE
+scan_forge.CAP_INJECT = CAP_INJECT
 
 TOP_KINDS = (
     "k_block", "k_item", "k_tile", "k_gui_container", "k_tesr", "k_block_render_handler",
@@ -151,7 +151,7 @@ def main():
     ap.add_argument("--tsv")
     ap.add_argument("--events", type=int, default=40)
     a = ap.parse_args()
-    per_mod, events, event_mods = scan112.scan(a.folder)
+    per_mod, events, event_mods = scan_forge.scan(a.folder)
     total = collections.Counter()
     for c in per_mod.values():
         total.update(c)

@@ -29,7 +29,7 @@ import dev.horizonlab.bridge.remote.RemoteRuntime;
  * a mod that fails is recorded (the report's {@code entrypoints}) instead of stopping the rest.
  *
  * <p>Fabric is reached by reflection, so this class compiles and loads with JDK types only
- * (like Boot112), and touches only loader entry points that have been stable for years
+ * and touches only loader entry points that have been stable for years
  * (Knot's constructor and {@code init}, {@code prepareModInit}, the public FabricLoader API):
  * a pack that needs an older loader can still run (the plan's "older Fabric Loader" section).
  *
@@ -122,11 +122,14 @@ public final class Boot121 implements RemoteRuntime {
             case "renderEntities":
             case "renderEntitiesBin":
             case "hud":
+            case "tooltip":
             case "modFluidBlocks":
             case "fluidChanged":
             case "fluidLooks":
             case "spawnGenerated":
             case "modKeys":
+            case "keyMappings":
+            case "keysChosen":
             case "modStructureTypes":
             case "modPlacementTypes":
             case "placementChunk":
@@ -136,8 +139,15 @@ public final class Boot121 implements RemoteRuntime {
             case "modFeatures":
             case "placeFeature":
             case "modRecipes":
+            case "worldPacks":
             case "openedScreens":
+            case "configMods":
             case "keyPress":
+            case "clientInput":
+            case "useHeld":
+            case "blocksPlaced":
+            case "entitiesTouch":
+            case "tooltipHeld":
             case "spawnNatural":
             case "saveEntities":
             case "loadEntities":
@@ -147,6 +157,8 @@ public final class Boot121 implements RemoteRuntime {
             case "drawnByCode":
             case "renderBlock":
             case "lootAdded":
+            case "runtimePacks":
+            case "borrowedModels":
             case "spawnEggs":
             case "saveTicks":
             case "loadTicks":
@@ -162,6 +174,11 @@ public final class Boot121 implements RemoteRuntime {
             case "breakBlock":
             // What the mods keep on players (their attachments), saved with the world.
             case "savePlayers":
+            case "tellWaiting":
+            case "playerLeft":
+            case "gameTests":
+            case "openWorldData":
+            case "saveWorldData":
             case "loadPlayers":
             case "hopperInsert":
             case "hopperExtract":
@@ -173,6 +190,7 @@ public final class Boot121 implements RemoteRuntime {
             case "listened":
             case "event":
             case "blockSignals":
+            case "blockShapes":
             case "neighbours":
             case "removed":
             case "useItem":
@@ -185,7 +203,9 @@ public final class Boot121 implements RemoteRuntime {
             case "ping":
                 return new Object[] {"pong"};
             default:
-                throw new UnsupportedOperationException(method);
+                // Any other is the mirror's, which says so when it has none of that name.
+                if (game == null) throw new IllegalStateException("not started");
+                return mirror(method, args);
         }
     }
 
@@ -237,6 +257,10 @@ public final class Boot121 implements RemoteRuntime {
                 java.util.function.BiFunction<String, Object[], Object[]> call = Host::call;
                 java.util.function.BiConsumer<String, Object[]> event = Host::event;
                 mirror.getField("call").set(null, call);
+                java.util.function.BiFunction<String, Object[], Object[]> aside = Host::aside;
+                mirror.getField("aside").set(null, aside);
+                java.util.function.BooleanSupplier here = Host::here;
+                mirror.getField("here").set(null, here);
                 mirror.getField("event").set(null, event);
                 mirrorHooked = true;
             }

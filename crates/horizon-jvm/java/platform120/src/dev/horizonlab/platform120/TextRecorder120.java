@@ -43,7 +43,10 @@ final class TextRecorder120 extends Font {
             MultiBufferSource buffers, Font.DisplayMode mode, int background, int light, boolean bidi) {
         Graphics120 to = Graphics120.current();
         int[] a = at(x, y, matrix);
-        if (to != null && text != null) to.text(text, a[0], a[1], color, shadow);
+        if (to != null && text != null) {
+            int[] b = to.placed(matrix, x, y);
+            to.text(text, b[0], b[1], color, shadow);
+        }
         return a[0] + (text == null ? 0 : width(text));
     }
 
@@ -52,7 +55,10 @@ final class TextRecorder120 extends Font {
             MultiBufferSource buffers, Font.DisplayMode mode, int background, int light) {
         Graphics120 to = Graphics120.current();
         int[] a = at(x, y, matrix);
-        if (to != null && text != null) to.text(text, a[0], a[1], color, shadow);
+        if (to != null && text != null) {
+            int[] b = to.placed(matrix, x, y);
+            to.text(text, b[0], b[1], color, shadow);
+        }
         return a[0] + (text == null ? 0 : width(text));
     }
 
@@ -61,7 +67,10 @@ final class TextRecorder120 extends Font {
             Matrix4f matrix, MultiBufferSource buffers, Font.DisplayMode mode, int background, int light) {
         Graphics120 to = Graphics120.current();
         int[] a = at(x, y, matrix);
-        if (to != null && text != null) to.text(text, a[0], a[1], color, shadow);
+        if (to != null && text != null) {
+            int[] b = to.placed(matrix, x, y);
+            to.text(text, b[0], b[1], color, shadow);
+        }
         return a[0] + (text == null ? 0 : width(text));
     }
 }

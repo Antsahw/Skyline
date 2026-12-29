@@ -25,4 +25,15 @@ public abstract class MinecraftMixin {
         if (!dev.horizonlab.platform121.Loader121.headless()) return;
         cir.setReturnValue(dev.horizonlab.platform121.Sprites121.guiManager());
     }
+
+    /** The account's own settings, which the headless client has none of: what a player may write is the server's to judge. */
+    @Inject(method = "isTextFilteringEnabled()Z", at = @At("HEAD"), cancellable = true)
+    private void horizon$noFilter(CallbackInfoReturnable<Boolean> cir) {
+        if (dev.horizonlab.platform121.Loader121.headless()) cir.setReturnValue(false);
+    }
+
+    @Inject(method = "isLocalServer()Z", at = @At("HEAD"), cancellable = true)
+    private void horizon$oneProgram(CallbackInfoReturnable<Boolean> cir) {
+        if (dev.horizonlab.platform121.Client121.receiving) cir.setReturnValue(true);
+    }
 }

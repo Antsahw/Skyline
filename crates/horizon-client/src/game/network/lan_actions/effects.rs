@@ -209,6 +209,19 @@ impl Game<'_> {
         };
         host.hub.guests.update_all(|g| {
             let using = host.play.get(&g.conn).and_then(GuestPlay::using);
+            // A mod's item of its own use (a slingshot drawn): its client slows down and holds it up by this.
+            #[cfg(feature = "java-mods-121")]
+            let using = using.or_else(|| {
+                let off_hand = crate::game::java_mods_121::holding::hand_of(g.conn)?;
+                Some((
+                    if off_hand {
+                        crate::game::shield::OFFHAND_SLOT
+                    } else {
+                        0
+                    },
+                    0,
+                ))
+            });
             let spinning = g
                 .motion
                 .as_ref()

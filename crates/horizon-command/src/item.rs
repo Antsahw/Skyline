@@ -1979,6 +1979,16 @@ impl ItemState<'_, '_> {
             components,
         })
     }
+    /// A component of a mod that has items here: its own code reads it, whatever it holds.
+    fn of_a_mod(&self, id: &str) -> bool {
+        id.split_once(':').is_some_and(|(ns, _)| {
+            ns != "minecraft"
+                && self.reg.ids("minecraft:item").iter().any(|item| {
+                    item.strip_prefix(ns)
+                        .is_some_and(|rest| rest.starts_with(':'))
+                })
+        })
+    }
     fn component_type(&mut self) -> CmdResult<String> {
         if !self.reader.can_read() {
             return Err(CommandError::tr_at(
@@ -1989,7 +1999,7 @@ impl ItemState<'_, '_> {
         }
         let cursor = self.reader.cursor;
         let id = read_identifier(self.reader)?;
-        if self.reg.persistent_components.contains(&id) {
+        if self.reg.persistent_components.contains(&id) || self.of_a_mod(&id) {
             return Ok(id);
         }
         self.reader.cursor = cursor;

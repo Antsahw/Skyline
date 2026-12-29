@@ -1050,8 +1050,22 @@ impl Game<'_> {
                 self.run_function_by_id(&f, None, source);
             }
         }
+        // `HORIZON_RUNTIME_TIMES`: what each data pack's tick functions take, told now and then.
+        static TIMES: std::sync::LazyLock<Option<std::sync::Mutex<std::collections::BTreeMap<String, std::time::Duration>>>> =
+            std::sync::LazyLock::new(|| std::env::var_os("HORIZON_RUNTIME_TIMES").map(|_| Default::default()));
         for f in self.fns.ticking().iter() {
+            let began = TIMES.is_some().then(std::time::Instant::now);
             self.run_function_by_id(f, None, source);
+            if let (Some(times), Some(began)) = (TIMES.as_ref(), began) {
+                *times.lock().unwrap_or_else(|e| e.into_inner()).entry(f.clone()).or_default() += began.elapsed();
+            }
+        }
+        if let Some(times) = TIMES.as_ref()
+            && self.ticks.is_multiple_of(200)
+        {
+            for (f, took) in std::mem::take(&mut *times.lock().unwrap_or_else(|e| e.into_inner())) {
+                println!("function times: {:8.1} ms in 200 ticks: {f}", took.as_secs_f64() * 1000.0);
+            }
         }
     }
     /// `ServerLevel.tickTime`'s `getScheduledEvents().tick`: the scheduled

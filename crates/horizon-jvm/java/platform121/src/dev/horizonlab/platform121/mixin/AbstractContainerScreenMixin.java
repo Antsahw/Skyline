@@ -51,7 +51,14 @@ public abstract class AbstractContainerScreenMixin {
     private void horizon$click(Slot slot, int slotId, int button, ClickType type, CallbackInfo ci) {
         var player = dev.horizonlab.platform121.Screens121.acting();
         if (player != null) {
-            this.menu.clicked(slot != null ? slot.index : slotId, button, type, player);
+            long before = dev.horizonlab.platform121.Screens121.layout(this.menu);
+            dev.horizonlab.platform121.ClientMenus121.server(player, this.menu).clicked(slot != null ? slot.index : slotId, button, type, player);
+            // The menu laid its slots out anew (a backpack given its tanks): one menu serves both halves here, so the client's
+            // own hearing of it never comes, and the screen is made for it again as on a new size.
+            if (dev.horizonlab.platform121.Screens121.layout(this.menu) != before) {
+                var screen = (net.minecraft.client.gui.screens.Screen) (Object) this;
+                screen.resize(net.minecraft.client.Minecraft.getInstance(), screen.width, screen.height);
+            }
         }
         ci.cancel();
     }

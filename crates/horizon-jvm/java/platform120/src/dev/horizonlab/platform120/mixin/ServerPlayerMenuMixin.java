@@ -17,11 +17,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(ServerPlayer.class)
 public abstract class ServerPlayerMenuMixin {
+    @Inject(method = "openMenu(Lnet/minecraft/world/MenuProvider;)Ljava/util/OptionalInt;", at = @At("HEAD"))
+    private void horizon$opening(MenuProvider provider, CallbackInfoReturnable<OptionalInt> cir) {
+        Screens120.opening();
+        dev.horizonlab.platform120.ClientMenus120.opening((ServerPlayer) (Object) this, provider, null);
+    }
+
     @Inject(method = "openMenu(Lnet/minecraft/world/MenuProvider;)Ljava/util/OptionalInt;",
             at = @At("RETURN"))
     private void horizon$opened(MenuProvider provider, CallbackInfoReturnable<OptionalInt> cir) {
         if (provider != null && cir.getReturnValue() != null && cir.getReturnValue().isPresent()) {
             Screens120.opened((ServerPlayer) (Object) this, provider.getDisplayName());
         }
+        Screens120.openingOver();
     }
 }

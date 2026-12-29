@@ -44,6 +44,7 @@ public final class Packets120 {
 
     /** Whether the client half receives `channel` (ServerPlayNetworking.canSend). */
     public static boolean clientReceives(ResourceLocation channel) {
+        Hud120.started();
         return ClientNetworkingImpl.PLAY.getHandler(channel) != null;
     }
 
@@ -54,6 +55,7 @@ public final class Packets120 {
 
     /** A packet the server sends `player`: a mod's payload goes to the client half's receiver. */
     public static void toClient(ServerPlayer player, Packet<?> packet) {
+        Hud120.started();
         if (packet instanceof net.minecraft.network.protocol.game.ClientboundOpenBookPacket book && player != null) {
             // Vanilla's one screen opened by a packet of its own (ServerPlayer.openItemGui): the
             // client shows the book in that hand, as ClientPacketListener.handleOpenBook does.
@@ -66,16 +68,21 @@ public final class Packets120 {
             }
             return;
         }
-        if (!(packet instanceof ClientboundCustomPayloadPacket payload)) return;
+        if (!(packet instanceof ClientboundCustomPayloadPacket payload)) {
+            Dropped120.note(Dropped120.Kind.EXPECTED, "packet to the client " + packet.getClass().getSimpleName(), "vanilla's own");
+            return;
+        }
         ResourceLocation channel = payload.getIdentifier();
         var receiver = ClientNetworkingImpl.PLAY.getHandler(channel);
         if (TRACE) System.out.println("Packets120: to the client on " + channel + (receiver == null ? " (no receiver)" : ""));
+        if (receiver == null) Dropped120.note(Dropped120.Kind.LOST, "packet to the client " + channel, "no receiver on the client half");
         if (receiver == null || player == null) return;
         FriendlyByteBuf bytes = copy(payload.getData());
         Screens120.clientPlayer(player);
         var minecraft = net.minecraft.client.Minecraft.getInstance();
         try {
-            receiver.receive(minecraft, minecraft.getConnection(), bytes, clientSender(player));
+            Mirror120.in(true, player.level(), () -> Screens120.receiving(() ->
+                    receiver.receive(minecraft, minecraft.getConnection(), bytes, clientSender(player))));
         } catch (RuntimeException | LinkageError e) {
             failed("to the client on " + channel, e);
         } finally {
@@ -93,10 +100,13 @@ public final class Packets120 {
         ResourceLocation channel = payload.getIdentifier();
         var receiver = ServerNetworkingImpl.PLAY.getHandler(channel);
         if (TRACE) System.out.println("Packets120: to the server on " + channel + (receiver == null ? " (no receiver)" : ""));
-        if (receiver == null || player == null) return;
+        if (receiver == null || player == null) {
+            Dropped120.note(Dropped120.Kind.LOST, "packet to the server " + channel, receiver == null ? "no receiver on the server half" : "from no player");
+            return;
+        }
         FriendlyByteBuf bytes = copy(payload.getData());
         try {
-            receiver.receive(player.server, player, player.connection, bytes, serverSender(player));
+            Mirror120.in(false, player.level(), () -> receiver.receive(player.server, player, player.connection, bytes, serverSender(player)));
         } catch (RuntimeException | LinkageError e) {
             failed("to the server on " + channel, e);
         } finally {

@@ -12,4 +12,5 @@ public interface SpriteContentsAccess {
     @Mutable @Accessor("name") void horizon$setName(ResourceLocation name);
     @Mutable @Accessor("width") void horizon$setWidth(int width);
     @Mutable @Accessor("height") void horizon$setHeight(int height);
+    @Mutable @Accessor("originalImage") void horizon$setOriginalImage(com.mojang.blaze3d.platform.NativeImage image);
 }

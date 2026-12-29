@@ -22,6 +22,7 @@ public final class Ticks121<T> extends LevelTicks<T> {
 
     @Override
     public void schedule(ScheduledTick<T> tick) {
+        if (Mirror121.clientHalf) return;
         ChunkPos chunk = new ChunkPos(tick.pos());
         if (chunks.add(chunk.toLong())) {
             var container = new LevelChunkTicks<T>();

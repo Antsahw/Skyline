@@ -23,7 +23,7 @@ public abstract class ServerCommonPacketListenerMixin {
 
     @Inject(method = "send(Lnet/minecraft/network/protocol/Packet;)V", at = @At("HEAD"), cancellable = true)
     private void horizon$send(Packet<?> packet, CallbackInfo ci) {
-        if (connection == null) {
+        if (connection == null || connection instanceof dev.horizonlab.platform121.Line121) {
             horizon$taken(packet);
             ci.cancel();
         }
@@ -37,7 +37,7 @@ public abstract class ServerCommonPacketListenerMixin {
 
     @Inject(method = "send(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketSendListener;)V", at = @At("HEAD"), cancellable = true)
     private void horizon$sendListening(Packet<?> packet, PacketSendListener listener, CallbackInfo ci) {
-        if (connection == null) {
+        if (connection == null || connection instanceof dev.horizonlab.platform121.Line121) {
             horizon$taken(packet);
             ci.cancel();
         }

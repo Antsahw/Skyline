@@ -376,6 +376,81 @@ pub fn feature_order(biomes: &[Value]) -> std::collections::HashMap<(usize, Stri
     order
 }
 
+/// One order for every biome's features at once: `vanilla`'s own lists hold, and `biomes`' (a pack's) wherever they
+/// don't contradict those or each other. Biomes put in it ([`order_features`]) can't make the feature sorter find a
+/// cycle, as a mod's could that put its own flowers between two of vanilla's that 26.3 swapped.
+pub fn feature_order_with(
+    vanilla: &[Value],
+    biomes: &[Value],
+) -> std::collections::HashMap<(usize, String), usize> {
+    use std::collections::{BTreeSet, HashMap};
+    let mut numbers: HashMap<(usize, String), usize> = HashMap::new();
+    let mut nodes: Vec<(usize, String)> = Vec::new();
+    let mut after: Vec<BTreeSet<usize>> = Vec::new();
+    for (biome, theirs) in vanilla
+        .iter()
+        .map(|b| (b, false))
+        .chain(biomes.iter().map(|b| (b, true)))
+    {
+        let steps = biome["features"].as_array().into_iter().flatten();
+        for (step, features) in steps.enumerate() {
+            let mut previous: Option<usize> = None;
+            for id in features
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                let node = (step, id.to_owned());
+                let here = *numbers.entry(node.clone()).or_insert_with(|| {
+                    nodes.push(node);
+                    after.push(BTreeSet::new());
+                    nodes.len() - 1
+                });
+                if let Some(before) = previous
+                    && before != here
+                    && !after[before].contains(&here)
+                    && !(theirs && reaches(&after, here, before))
+                {
+                    after[before].insert(here);
+                }
+                previous = Some(here);
+            }
+        }
+    }
+    let mut waits = vec![0usize; nodes.len()];
+    after.iter().flatten().for_each(|&n| waits[n] += 1);
+    let mut ready: BTreeSet<(&(usize, String), usize)> = (0..nodes.len())
+        .filter(|&n| waits[n] == 0)
+        .map(|n| (&nodes[n], n))
+        .collect();
+    let mut order = HashMap::new();
+    while let Some((node, n)) = ready.pop_first() {
+        order.insert(node.clone(), order.len());
+        for &next in &after[n] {
+            waits[next] -= 1;
+            if waits[next] == 0 {
+                ready.insert((&nodes[next], next));
+            }
+        }
+    }
+    order
+}
+
+/// Whether `to` comes somewhere after `from`.
+fn reaches(after: &[std::collections::BTreeSet<usize>], from: usize, to: usize) -> bool {
+    let (mut seen, mut look) = (vec![false; after.len()], vec![from]);
+    while let Some(n) = look.pop() {
+        if n == to {
+            return true;
+        }
+        if !std::mem::replace(&mut seen[n], true) {
+            look.extend(&after[n]);
+        }
+    }
+    false
+}
+
 /// A 1.20.x biome's features put in `order`'s order ([`feature_order`]: 26.3's vanilla biomes'),
 /// in place: 26.3 reordered some of vanilla's (sugar cane after pumpkins), and a biome that keeps
 /// 1.20.1's order beside 26.3's own biomes makes the feature sorter find a cycle and the world
@@ -415,6 +490,27 @@ pub fn order_features(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mods_flowers_between_two_vanilla_swapped_make_no_cycle() {
+        let biome = |features: &[&str]| serde_json::json!({"features": [[], features]});
+        // 26.3 has grass before the cherry flowers; the mod put its own between them the other way round.
+        let vanilla = [biome(&["grass", "mushroom", "cherry"])];
+        let mut mods = [
+            biome(&["cherry", "mod:extra", "grass"]),
+            biome(&["mod:extra", "mod:last"]),
+        ];
+        let order = feature_order_with(&vanilla, &mods);
+        assert_eq!(order.len(), 5);
+        order_features(&mut mods[0], &order);
+        assert_eq!(mods[0], biome(&["grass", "cherry", "mod:extra"]));
+        assert!(
+            !order_features(&mut mods[1], &order),
+            "what contradicts nothing stays"
+        );
+        let all = [vanilla.as_slice(), &mods].concat();
+        assert_eq!(feature_order(&all).len(), 5, "no cycle");
+    }
 
     #[test]
     fn old_folders_move_and_new_ones_stay() {

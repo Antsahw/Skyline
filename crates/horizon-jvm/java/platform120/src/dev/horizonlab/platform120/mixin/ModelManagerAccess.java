@@ -31,6 +31,10 @@ public interface ModelManagerAccess {
     @org.spongepowered.asm.mixin.gen.Accessor("bakedRegistry")
     void horizon$setBakedRegistry(Map<ResourceLocation, net.minecraft.client.resources.model.BakedModel> models);
 
+    @org.spongepowered.asm.mixin.Mutable
+    @org.spongepowered.asm.mixin.gen.Accessor("blockModelShaper")
+    void horizon$setBlockModelShaper(net.minecraft.client.renderer.block.BlockModelShaper shaper);
+
     @org.spongepowered.asm.mixin.gen.Accessor("missingModel")
     void horizon$setMissingModel(net.minecraft.client.resources.model.BakedModel model);
 }

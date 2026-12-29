@@ -40,4 +40,16 @@ public abstract class RenderSystemMixin {
         if (!dev.horizonlab.platform120.Loader120.headless()) return;
         if (slot == 0) dev.horizonlab.platform120.Graphics120.shaderTexture = texture;
     }
+
+    /** The tint a mod draws under (a tank's fluid, a faded icon): off the render thread the game only queues it. */
+    @Inject(method = "setShaderColor(FFFF)V", at = @At("HEAD"))
+    private static void horizon$shaderColor(float r, float g, float b, float a, CallbackInfo ci) {
+        if (dev.horizonlab.platform120.Loader120.headless()) dev.horizonlab.platform120.Graphics120.tint(r, g, b, a);
+    }
+
+    /** Mods ask before they keep what they draw with (Immersive Engineering's model of the stack being drawn). */
+    @Inject(method = "isOnRenderThread()Z", at = @At("HEAD"), cancellable = true)
+    private static void horizon$onRenderThread(org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        if (dev.horizonlab.platform120.Loader120.headless() && dev.horizonlab.platform120.Gl120.drawsHere()) cir.setReturnValue(true);
+    }
 }

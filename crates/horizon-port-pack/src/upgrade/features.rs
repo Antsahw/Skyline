@@ -204,26 +204,6 @@ fn renamed_feature(t: &str, n: &mut Map<String, Value>) {
                 provider.insert("type".into(), vanilla("rule_based"));
             }
         }
-        // 26.2's tree set the block under its trunk to `dirt_provider`'s unless it was dirt
-        // already (or always, with `force_dirt`); 26.3's names one provider for that block,
-        // vanilla's a rule-based dirt over all but the blocks a trunk can't replace.
-        "tree" => {
-            let force = n.remove("force_dirt").and_then(|f| f.as_bool()) == Some(true);
-            if let Some(dirt) = n.remove("dirt_provider")
-                && !n.contains_key("below_trunk_provider")
-            {
-                let below = if force {
-                    dirt
-                } else {
-                    json!({"type": "minecraft:rule_based", "rules": [{"if_true": {
-                        "type": "minecraft:not", "predicate": {
-                            "type": "minecraft:matching_block_tag",
-                            "tag": "minecraft:cannot_replace_below_tree_trunk"}},
-                        "then": dirt}]})
-                };
-                n.insert("below_trunk_provider".into(), below);
-            }
-        }
         // 26.2's multiface growth grew glow lichen when it named no block; 26.3's names it.
         "multiface_growth" => {
             n.entry("block").or_insert_with(|| vanilla("glow_lichen"));

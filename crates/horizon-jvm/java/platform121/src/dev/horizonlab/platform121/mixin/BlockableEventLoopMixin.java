@@ -33,4 +33,13 @@ public abstract class BlockableEventLoopMixin {
             ci.cancel();
         }
     }
+
+    /**
+     * The mirror server's "thread" is whichever is calling, as its work runs on the call that asks (above): code
+     * that hands work on to it unless it is on it already (PacketUtils) would do so for ever.
+     */
+    @Inject(method = "isSameThread", at = @At("HEAD"), cancellable = true)
+    private void horizon$sameThread(org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        if (pendingRunnables == null) cir.setReturnValue(true);
+    }
 }

@@ -47,23 +47,24 @@ impl PackStack {
             hidden: &store.filters,
             conditions,
         };
-        match horizon_items::recipe_sources::collect_sources(root, &overlay, &mut errors) {
+        let mut unread = Vec::new();
+        match horizon_items::recipe_sources::collect_sources(root, &overlay, &mut unread) {
             Ok(files) => {
                 for (name, value) in files {
                     let Some(kind) = value["type"].as_str() else {
-                        errors.push(format!(
+                        unread.push(format!(
                             "recipe {}: missing serializer type",
                             horizon_items::recipe_sources::source_path(&name)
                         ));
                         continue;
                     };
                     match mod_kinds::recipe_type(&name, kind) {
-                        Err(error) => errors.push(error),
+                        Err(error) => unread.push(error),
                         Ok(_) if kind.starts_with("minecraft:") => {
                             if let Err(error) =
                                 Ingredient::validate_recipe(&value, game.res.items(), &name)
                             {
-                                errors.push(error);
+                                unread.push(error);
                             }
                         }
                         _ => {}
@@ -71,6 +72,15 @@ impl PackStack {
                 }
             }
             Err(error) => errors.push(error.to_string()),
+        }
+        for error in unread {
+            // One recipe of a pack written for an older version is left out, not the world.
+            let file = error.strip_prefix("recipe ").and_then(|e| e.find(".json").map(|end| &e[..end + 5]));
+            let from = file.and_then(|file| packs.iter().rev().find(|pack| pack.source().contains(file)));
+            match from.filter(|pack| pack.is_older()) {
+                Some(pack) => log::warn!("Data for an older version: of {}: {error}", pack.id),
+                None => errors.push(error),
+            }
         }
         if errors.is_empty() {
             Ok(())

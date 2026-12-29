@@ -45,6 +45,10 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let b = self.b;
         let block = b.block(state);
         let chain = &b.data(state).chain;
+        if !b.block_data(block).is(Class::Liquid) && self.level.foreign_neighbor_changed(pos, state)
+        {
+            return;
+        }
         for &class in chain.iter() {
             match class {
                 Class::AbstractSkull => self.skull_neighbor_changed(pos, state),

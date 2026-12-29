@@ -153,28 +153,28 @@ fn live_features_for(
     pack: &super::PackResources,
     overrides: &horizon_world::worldgen::overrides::WorldgenOverrides,
 ) -> std::result::Result<Option<Arc<LiveFeatures>>, String> {
+    live_features_of(&options.resources, pack.assets.registry, &pack.data_changes, overrides)
+}
+
+/// [`live_features_for`] from its parts: the launch world's preload has them before there is a game.
+pub(super) fn live_features_of(
+    resources: &std::path::Path,
+    registry: &'static horizon_world::registry::BlockRegistry,
+    source: &horizon_assets::resource_source::ResourceSource,
+    overrides: &horizon_world::worldgen::overrides::WorldgenOverrides,
+) -> std::result::Result<Option<Arc<LiveFeatures>>, String> {
     let mut last = LAST_BUILT
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some((dir, built_from, features)) = last.as_ref()
-        && *dir == options.resources
+        && *dir == resources
         && built_from == overrides
     {
         return Ok(Some(features.clone()));
     }
-    let built = build_live_features(
-        &options.resources,
-        pack.assets.registry,
-        &pack.data_changes,
-        overrides,
-    )?
-    .map(Arc::new);
+    let built = build_live_features(resources, registry, source, overrides)?.map(Arc::new);
     if let Some(features) = &built {
-        *last = Some((
-            options.resources.clone(),
-            overrides.clone(),
-            features.clone(),
-        ));
+        *last = Some((resources.to_owned(), overrides.clone(), features.clone()));
     }
     Ok(built)
 }

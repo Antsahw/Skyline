@@ -64,7 +64,7 @@ final class Events120 {
     private static <T> void run(String what, T listener, Consumer<T> call) {
         try {
             call.accept(listener);
-        } catch (RuntimeException | LinkageError e) {
+        } catch (RuntimeException | LinkageError | AssertionError e) {
             String who = listener.getClass().getName();
             if (FAILED.add(what + " " + who)) {
                 Mirror120.log(what + ": " + who + " failed and is skipped from now on in this place: " + e);
@@ -76,6 +76,19 @@ final class Events120 {
     static synchronized void start(MinecraftServer server, Iterable<ServerLevel> levels) {
         if (started) return;
         started = true;
+        Hud120.started();
+        fire(ServerLifecycleEvents.SERVER_STARTING, "server starting", l -> l.onServerStarting(server));
+        for (ServerLevel level : levels) loaded(server, level);
+        fire(ServerLifecycleEvents.SERVER_STARTED, "server started", l -> l.onServerStarted(server));
+    }
+
+    static void stop(MinecraftServer server, Iterable<ServerLevel> levels) {
+        fire(ServerLifecycleEvents.SERVER_STOPPING, "server stopping", l -> l.onServerStopping(server));
+        for (ServerLevel level : levels) fire(ServerWorldEvents.UNLOAD, "level unload", l -> l.onWorldUnload(server, level));
+        fire(ServerLifecycleEvents.SERVER_STOPPED, "server stopped", l -> l.onServerStopped(server));
+    }
+
+    static void startAgain(MinecraftServer server, Iterable<ServerLevel> levels) {
         fire(ServerLifecycleEvents.SERVER_STARTING, "server starting", l -> l.onServerStarting(server));
         for (ServerLevel level : levels) loaded(server, level);
         fire(ServerLifecycleEvents.SERVER_STARTED, "server started", l -> l.onServerStarted(server));
@@ -100,6 +113,15 @@ final class Events120 {
                 l -> l.onPlayInit(connection, server));
         fire(net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN, "player join",
                 l -> l.onPlayReady(connection, sender, server));
+        Screens120.clientPlayer(player);
+        var client = net.minecraft.client.Minecraft.getInstance();
+        Mirror120.in(true, player.level(), () -> {
+            fire(net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.INIT, "client init", l -> l.onPlayInit(client.player.connection, client));
+            fire(net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.JOIN, "client join", l -> l.onPlayReady(client.player.connection, Packets120.clientSender(player), client));
+            // The server's tags are the client's from here on, as its packet of them says.
+            fire(net.fabricmc.fabric.api.event.lifecycle.v1.CommonLifecycleEvents.TAGS_LOADED, "client tags",
+                    l -> l.onTagsLoaded(client.level.registryAccess(), true));
+        });
         // What mods inject into PlayerList.placeNewPlayer (Architectury's and Balm's join events).
         // Its Connection is the player's network one, which this mirror has none of.
         Mixins120.fire("net.minecraft.server.players.PlayerList.placeNewPlayer", server.getPlayerList(),
@@ -108,6 +130,9 @@ final class Events120 {
 
     /** A player leaves: Fabric API's ServerPlayConnectionEvents.DISCONNECT. */
     static void left(MinecraftServer server, net.minecraft.server.level.ServerPlayer player) {
+        Screens120.clientPlayer(player);
+        var client = net.minecraft.client.Minecraft.getInstance();
+        Mirror120.in(true, player.level(), () -> fire(net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT, "client leave", l -> l.onPlayDisconnect(client.player.connection, client)));
         var connection = player.connection;
         fire(net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT, "player leave",
                 l -> l.onPlayDisconnect(connection, server));

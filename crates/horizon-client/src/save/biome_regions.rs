@@ -31,8 +31,9 @@ const MAX_REGIONS: usize = 1024;
 const MAX_POINTS: usize = 16384;
 const MAX_REPORTS: usize = 4096;
 const RECORD_LIMITS: Limits = Limits {
-    max_bytes: 32 * 1024 * 1024,
-    max_nodes: 2_000_000,
+    // (A pack of Java biome mods lays out some 150 000 climates.)
+    max_bytes: 96 * 1024 * 1024,
+    max_nodes: 6_000_000,
     max_depth: 32,
 };
 /// What a substituted region resolves through: vanilla's region.
@@ -267,8 +268,41 @@ fn installed() -> BTreeSet<&'static str> {
         .collect()
 }
 
+/// The regions of the Java mods' biomes, which their runtimes say as their content is read.
+static JAVA: std::sync::Mutex<Vec<BiomeRegionDeclaration>> = std::sync::Mutex::new(Vec::new());
+
+/// Adds a Java mod's regions to those declared, before a world opens; one that isn't a region here is refused.
+pub fn declare_java(regions: impl IntoIterator<Item = BiomeRegionDeclaration>) {
+    let mut java = JAVA.lock().unwrap_or_else(|e| e.into_inner());
+    for region in regions {
+        if let Err(e) = region.region.check() {
+            log::warn!("Horizon: the biome region {} is left out: {e:?}", region.id);
+        } else if !java.iter().any(|r| r.id == region.id) {
+            java.push(region);
+        }
+    }
+}
+
 fn declarations() -> &'static [BiomeRegionDeclaration] {
-    mod_api::__private::biome_region_declarations()
+    // Kept for how many Java regions there were: each runtime declares its own once.
+    static ALL: std::sync::Mutex<Option<(usize, &'static [BiomeRegionDeclaration])>> =
+        std::sync::Mutex::new(None);
+    let java = JAVA.lock().unwrap_or_else(|e| e.into_inner());
+    if java.is_empty() {
+        return mod_api::__private::biome_region_declarations();
+    }
+    let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((n, all)) = *all
+        && n == java.len()
+    {
+        return all;
+    }
+    let mut both = mod_api::__private::biome_region_declarations().to_vec();
+    both.extend(java.iter().cloned());
+    both.sort_by(|a, b| (&a.mod_id, &a.id).cmp(&(&b.mod_id, &b.id)));
+    let both: &'static [BiomeRegionDeclaration] = both.leak();
+    *all = Some((java.len(), both));
+    both
 }
 
 /// A new world's record, written before its first chunk generates: the installed mods'

@@ -29,6 +29,9 @@ import net.minecraft.world.level.levelgen.blending.Blender;
  * biome modifications changed). Heights come from Horizon through the level.
  */
 final class Generator120 extends ChunkGenerator {
+    /** The thread Horizon's calls run on. */
+    private static final String HORIZONS = "Horizon conversation";
+
     Generator120(Holder<Biome> anyBiome) {
         super(new FixedBiomeSource(anyBiome));
     }
@@ -71,12 +74,23 @@ final class Generator120 extends ChunkGenerator {
 
     @Override
     public int getBaseHeight(int x, int z, Heightmap.Types type, LevelHeightAccessor level, RandomState random) {
-        return level instanceof net.minecraft.world.level.Level l ? Mirror120.height(l, type, x, z) : getSeaLevel();
+        if (!(level instanceof net.minecraft.world.level.Level l)) return getSeaLevel();
+        // Mods sample land on threads of their own, as vanilla's generator lets them (a river's course): Horizon is only
+        // asked on its own, so there it is worked out here, from the same seed and noises.
+        if (!Thread.currentThread().getName().equals(HORIZONS)) {
+            // Horizon's generator does it faster, when it can be asked just now.
+            var told = Mirror120.aside.apply("baseHeight", new Object[] {Mirror120.dimension(l), type.getSerializationKey(), x, z});
+            if (told != null && told.length > 0 && told[0] instanceof Integer height) return height;
+            var terrain = Noises120.terrain(l);
+            return terrain == null ? getSeaLevel() : Density120.sharing(() -> terrain.getBaseHeight(x, z, type, level, random));
+        }
+        return Mirror120.height(l, type, x, z);
     }
 
     @Override
     public NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor level, RandomState random) {
-        return new NoiseColumn(getMinY(), new BlockState[0]);
+        var terrain = level instanceof net.minecraft.world.level.Level l ? Noises120.terrain(l) : null;
+        return terrain == null ? new NoiseColumn(getMinY(), new BlockState[0]) : Density120.sharing(() -> terrain.getBaseColumn(x, z, level, random));
     }
 
     @Override

@@ -23,4 +23,14 @@ public abstract class ClientPlayNetworkingMixin {
     private static void horizon$canSend(ResourceLocation id, CallbackInfoReturnable<Boolean> cir) {
         cir.setReturnValue(net.fabricmc.fabric.impl.networking.PayloadTypeRegistryImpl.PLAY_C2S.get(id) != null);
     }
+
+    @Inject(method = "registerReceiver", at = @At("HEAD"), cancellable = true)
+    private static void horizon$own(net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type<?> type, net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.PlayPayloadHandler<?> handler, CallbackInfoReturnable<Boolean> cir) {
+        cir.setReturnValue(dev.horizonlab.platform121.FabricPackets121.ownOfClient(type.id(), handler));
+    }
+
+    @Inject(method = "unregisterReceiver", at = @At("HEAD"), cancellable = true)
+    private static void horizon$disown(ResourceLocation id, CallbackInfoReturnable<net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.PlayPayloadHandler<?>> cir) {
+        cir.setReturnValue(dev.horizonlab.platform121.FabricPackets121.disownOfClient(id));
+    }
 }

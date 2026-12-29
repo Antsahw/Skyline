@@ -19,6 +19,10 @@ public interface TextureAtlasSpriteAccess {
     void horizon$setContents(SpriteContents contents);
 
     @Mutable
+    @Accessor("x")
+    void horizon$setX(int value);
+
+    @Mutable
     @Accessor("u0")
     void horizon$setU0(float value);
 

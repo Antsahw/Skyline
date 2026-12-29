@@ -52,4 +52,18 @@ public abstract class ServerPlayerMixin {
         dev.horizonlab.platform120.Mirror120.teleported(self, to, x, y, z, yRot, xRot, relative);
         cir.setReturnValue(true);
     }
+
+    /** Horizon's player is hurt by Horizon: with its armour, its shield, its death. */
+    @Inject(method = "hurt", at = @At("HEAD"), cancellable = true)
+    private void horizon$hurt(net.minecraft.world.damagesource.DamageSource source, float amount,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        if (dev.horizonlab.platform120.PlayerWatch120.hurt((net.minecraft.server.level.ServerPlayer) (Object) this, source, amount)) cir.setReturnValue(true);
+    }
+
+    /** Put to bed by the mods' code (a sleeping bag, a hammock): Horizon's player lies down there (Mirror120.slept). */
+    @Inject(method = "startSleepInBed", at = @At("RETURN"))
+    private void horizon$slept(net.minecraft.core.BlockPos pos,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<com.mojang.datafixers.util.Either<?, ?>> cir) {
+        if (cir.getReturnValue().right().isPresent()) dev.horizonlab.platform120.Mirror120.slept((ServerPlayer) (Object) this, pos);
+    }
 }

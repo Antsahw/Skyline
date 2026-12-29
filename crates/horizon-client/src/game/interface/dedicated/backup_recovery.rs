@@ -88,6 +88,7 @@ mod tests {
                 preset: WorldPreset::Flat,
                 structures: false,
                 bonus_chest: false,
+                mod_preset: None,
             },
         )
         .unwrap();

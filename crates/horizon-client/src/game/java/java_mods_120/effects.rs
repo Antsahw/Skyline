@@ -25,6 +25,63 @@ static PARTICLES: Mutex<Vec<SentParticles>> = Mutex::new(Vec::new());
 /// Vanilla mobs the runtime added: (dimension, 1.20.1 SNBT).
 static ENTITIES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
+/// What the runtime did to Horizon's entities, and by dimension; how far it moved players, by UUID.
+static CHANGES: Mutex<Vec<(String, horizon_jvm_remote::mirror121::EntityChange)>> =
+    Mutex::new(Vec::new());
+#[cfg_attr(not(feature = "java-mods-121"), allow(dead_code))]
+static CARRIED: Mutex<Vec<(String, [f64; 3])>> = Mutex::new(Vec::new());
+
+pub(super) fn changed(dimension: &str, change: horizon_jvm_remote::mirror121::EntityChange) {
+    CHANGES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((dimension.to_owned(), change));
+}
+
+pub(super) fn carried(player: &str, by: [f64; 3]) {
+    CARRIED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((player.to_owned(), by));
+}
+
+/// The cracks machines make in blocks: the dimension, who breaks, where, how far.
+static CRACKS: Mutex<Vec<(String, i32, [i32; 3], i32)>> = Mutex::new(Vec::new());
+
+pub(super) fn cracked(dimension: &str, by: i32, pos: [i32; 3], progress: i32) {
+    CRACKS.lock().unwrap_or_else(|e| e.into_inner()).push((dimension.to_owned(), by, pos, progress));
+}
+
+/// The chunks the mods keep loaded, or let go of, since the last tick.
+static FORCED: Mutex<Vec<(String, [i32; 2], bool)>> = Mutex::new(Vec::new());
+
+pub(super) fn forced(dimension: &str, chunk: [i32; 2], on: bool) {
+    FORCED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((dimension.to_owned(), chunk, on));
+}
+
+impl super::super::Game<'_> {
+    /// Those kept loaded as `/forceload` keeps one: saved with the world.
+    fn java_forced_chunks(&mut self) {
+        let asked = std::mem::take(&mut *FORCED.lock().unwrap_or_else(|e| e.into_inner()));
+        for (dimension, [x, z], on) in asked {
+            if dimension == self.dim.id() {
+                self.streaming.set_forced_loaded(&mut self.world, x, z, on);
+            } else if self
+                .levels
+                .force_parked_chunk(&dimension, x, z, on)
+                .is_none()
+            {
+                log::warn!(
+                    "Java mods: chunk {x} {z} of {dimension} can't be kept loaded: it isn't open"
+                );
+            }
+        }
+    }
+}
+
 /// A vanilla mob the runtime added, for the next tick.
 pub(super) fn added(dimension: &str, snbt: &str) {
     let mut all = ENTITIES.lock().unwrap_or_else(|e| e.into_inner());
@@ -75,6 +132,12 @@ fn options(text: &str) -> Option<(ParticleOptions, Option<String>)> {
             if let [r, g, b, scale] = f[..] {
                 options.color = [r, g, b, 1.0];
                 options.scale = scale;
+            }
+        }
+        ParticleType::DustColorTransition => {
+            let f: Vec<f32> = rest.iter().filter_map(|v| v.parse().ok()).collect();
+            if let [r, g, b, scale, to_r, to_g, to_b] = f[..] {
+                options = ParticleOptions::dust_transition([r, g, b], [to_r, to_g, to_b], scale);
             }
         }
         _ => {}
@@ -163,6 +226,7 @@ impl Game<'_> {
     /// The server half, each tick: what the mods' code played and showed in this dimension
     /// goes to the players near (the other dimensions' waits for theirs).
     pub(in crate::game) fn tick_java120_effects(&mut self) {
+        self.tick_java_player_changes();
         if self.remote.is_some() {
             return;
         }
@@ -207,6 +271,31 @@ impl Game<'_> {
         };
         for snbt in entities {
             self.load_mob_120(&snbt);
+        }
+        self.java_forced_chunks();
+        let cracks = std::mem::take(&mut *CRACKS.lock().unwrap_or_else(|e| e.into_inner()));
+        if let Some(host) = self.lan.as_ref() {
+            for (_, by, pos, progress) in cracks.iter().filter(|(d, ..)| d == dimension) {
+                host.hub.broadcast_near(
+                    pos.map(f64::from),
+                    32.0,
+                    &horizon_protocol::packets::play::Clientbound::BlockDestruction(horizon_protocol::packets::play::BlockDestruction {
+                        id: *by as _,
+                        pos: *pos,
+                        progress: *progress as u8,
+                    }),
+                    None,
+                );
+            }
+        }
+        let changes = std::mem::take(&mut *CHANGES.lock().unwrap_or_else(|e| e.into_inner()));
+        for (_, change) in changes.iter().filter(|(d, _)| d == dimension) {
+            self.java_entity_change(change, super::stack_from_120);
+        }
+        #[cfg(feature = "java-mods-121")]
+        {
+            let carried = std::mem::take(&mut *CARRIED.lock().unwrap_or_else(|e| e.into_inner()));
+            self.java121_carry_players(&carried);
         }
         let registry = self.pack.assets.registry;
         for p in particles {
@@ -254,7 +343,7 @@ impl Game<'_> {
             super::DATA_VERSION_120,
             horizon_core::version::DATA_VERSION,
         );
-        if self.load_mob(tag, None).is_none() {
+        if self.spawn_entity_from_nbt(tag).is_none() {
             log::warn!("1.20.1 mods: a mob they made could not be kept: {snbt}");
         }
     }

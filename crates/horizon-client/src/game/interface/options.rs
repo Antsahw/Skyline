@@ -349,6 +349,10 @@ impl Game<'_> {
         }
     }
     pub(super) fn draw_options(&mut self, batch: &mut HudBatch) {
+        // JEI's own settings are over this screen.
+        if crate::game::justenoughitems_options::covers(self) {
+            return;
+        }
         if horizon_client::title::mod_menu::is_open() {
             return super::mod_menu_ui::draw(self, batch);
         }

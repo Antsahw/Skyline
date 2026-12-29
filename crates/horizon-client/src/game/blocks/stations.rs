@@ -2511,6 +2511,7 @@ impl Game<'_> {
         w: f32,
         h: f32,
     ) {
+        crate::game::justenoughitems_defer::tooltip_begins(batch.vertices.len());
         let (mut background, mut border_top, mut border_bottom) =
             (0xf0100010, 0x505000ff, 0x5028007f);
         let mut texture = None;
@@ -2543,6 +2544,7 @@ impl Game<'_> {
             batch.text_styled(atlas, text, x, ty, *color, true);
             ty += if i == 0 { 12.0 } else { 10.0 };
         }
+        crate::game::justenoughitems_defer::tooltip_ends(batch.vertices.len());
     }
     /// `ClientBundleTooltip.extractSelectedItemTooltip`: the selected item's
     /// name in a box of its own, centred over the grid (less 12) and 15 above

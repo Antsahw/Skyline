@@ -175,6 +175,12 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {args.length > 5
                         ? World1710.player(d(args, 0), d(args, 1), d(args, 2), (float) d(args, 3), (float) d(args, 4), i(args, 5))
                         : World1710.player(d(args, 0), d(args, 1), d(args, 2), (float) d(args, 3), (float) d(args, 4))};
+            case "commands":
+                return new Object[] {World1710.commands()};
+            case "command":
+                return new Object[] {World1710.command(String.valueOf(args[0]), i(args, 1))};
+            case "named":
+                return new Object[] {World1710.named(String.valueOf(args[0]))};
             case "others":
                 return new Object[] {World1710.others(String.valueOf(args[0]))};
             case "armorAttack":
@@ -262,6 +268,8 @@ final class Runtime1710 implements RemoteRuntime {
                 return new Object[] {World1710.closeContainer()};
             case "tileData":
                 return new Object[] {World1710.tileData(i(args, 0), i(args, 1), i(args, 2))};
+            case "sides":
+                return new Object[] {World1710.sides()};
             case "tiles":
                 return new Object[] {World1710.tiles()};
             case "contents":
@@ -278,13 +286,15 @@ final class Runtime1710 implements RemoteRuntime {
             case "entities":
                 return new Object[] {World1710.entities()};
             case "spawn":
-                return new Object[] {World1710.spawn((String) args[0], d(args, 1), d(args, 2), d(args, 3))};
+                return new Object[] {World1710.spawn((String) args[0], d(args, 1), d(args, 2), d(args, 3), args.length > 4 ? (String) args[4] : "")};
             case "interact":
                 return new Object[] {World1710.interact(i(args, 0))};
             case "ghostsLater":
                 return new Object[] {World1710.ghostsLater(String.valueOf(args[0]))};
             case "ghosts":
                 return new Object[] {World1710.ghosts(String.valueOf(args[0]))};
+            case "place":
+                return new Object[] {World1710.place(i(args, 0), d(args, 1), d(args, 2), d(args, 3))};
             case "leash":
                 return new Object[] {World1710.leash(i(args, 0), String.valueOf(args[1]))};
             case "name":

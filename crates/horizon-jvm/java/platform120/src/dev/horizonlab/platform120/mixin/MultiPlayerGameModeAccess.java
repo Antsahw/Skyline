@@ -15,6 +15,10 @@ public interface MultiPlayerGameModeAccess {
     @Accessor("minecraft")
     void horizon$setMinecraft(net.minecraft.client.Minecraft minecraft);
 
+    @org.spongepowered.asm.mixin.Mutable
+    @Accessor("connection")
+    void horizon$setConnection(net.minecraft.client.multiplayer.ClientPacketListener connection);
+
     @Accessor("destroyBlockPos")
     void horizon$setDestroyBlockPos(net.minecraft.core.BlockPos pos);
 

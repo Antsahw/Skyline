@@ -55,4 +55,7 @@ public interface ServerLevelAccess {
     @Mutable
     @Accessor("chunkSource")
     void horizon$setChunkSource(net.minecraft.server.level.ServerChunkCache value);
+
+    @Accessor("handlingTick")
+    void horizon$setHandlingTick(boolean now);
 }

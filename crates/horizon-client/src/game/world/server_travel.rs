@@ -761,6 +761,10 @@ impl Game<'_> {
     /// id its handle names) may travel to the level `to`, asked before
     /// anything of it moves. Only a server asks, and only when a mod listens.
     pub(super) fn entity_may_travel(&mut self, id: u32, to: Dim, cause: TravelCause) -> bool {
+        #[cfg(feature = "java-mods-121")]
+        if !self.java121_may_travel(id, to.id()) {
+            return false;
+        }
         self.entity_tree_may_travel(id, to, cause, &mut Vec::new())
     }
 

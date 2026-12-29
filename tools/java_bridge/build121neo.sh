@@ -41,10 +41,10 @@ cp -r "$SRC/neoforge/META-INF" "$TMP/classes/"
 python3 -I - "$SRC/src/horizon-platform121.mixins.json" "$TMP/classes/horizon-platform121.neoforge.mixins.json" <<'PY'
 import json, sys
 # On Fabric API's own classes:
-fabric_only = {"ClientPlayNetworkingMixin", "PlayerLookupMixin"}
+fabric_only = {"ClientPlayNetworkingMixin", "ServerPlayNetworkingMixin", "PlayerLookupMixin"}
 config = json.load(open(sys.argv[1]))
 config.setdefault("minVersion", "0.8")
-config["mixins"] = [m for m in config["mixins"] if m not in fabric_only] + ["MinecraftParkMixin", "NeoPacketListenerMixin", "NeoPacketDistributorMixin", "NeoWindowHiddenMixin"]
+config["mixins"] = [m for m in config["mixins"] if m not in fabric_only] + ["MinecraftParkMixin", "NoDisplayMixin", "NeoPacketListenerMixin", "NeoPacketDistributorMixin", "NeoWindowHiddenMixin"]
 json.dump(config, open(sys.argv[2], "w"), indent=2)
 PY
 (cd "$TMP/classes" && "$JAVA_HOME/bin/jar" cf "$OUT/platform121-neoforge.jar" .)

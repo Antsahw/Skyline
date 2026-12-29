@@ -15,11 +15,19 @@ public class ModelManagerAtlasMixin {
     @Inject(method = "getAtlas", at = @At("HEAD"), cancellable = true)
     private void horizon$atlas(ResourceLocation name, CallbackInfoReturnable<TextureAtlas> cir) {
         if (!dev.horizonlab.platform121.Loader121.headless()) return;
-        cir.setReturnValue(ATLASES.computeIfAbsent(name, n -> {
+        TextureAtlas stand = ATLASES.computeIfAbsent(name, n -> {
             TextureAtlas atlas = Mirror121.make(TextureAtlas.class);
             ((TextureAtlasAccess) atlas).horizon$setLocation(n);
             return atlas;
-        }));
+        });
+        // What code looking through all of an atlas finds (AE2 tells a quad's sprite by its UVs): the loader's client's own.
+        var access = (TextureAtlasAccess) stand;
+        if ((access.horizon$sprites() == null || access.horizon$sprites().isEmpty()) && name.equals(TextureAtlas.LOCATION_BLOCKS)) {
+            var all = new java.util.HashMap<ResourceLocation, net.minecraft.client.renderer.texture.TextureAtlasSprite>();
+            for (var sprite : dev.horizonlab.platform121.Loader121.get().blockSprites()) all.put(sprite.contents().name(), sprite);
+            access.horizon$setSprites(all);
+        }
+        cir.setReturnValue(stand);
     }
 
     private static final java.util.Map<ResourceLocation, TextureAtlas> ATLASES = new java.util.concurrent.ConcurrentHashMap<>();

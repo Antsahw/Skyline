@@ -480,7 +480,7 @@ fn saves_age(s: crate::mobs::Species) -> bool {
 /// `LivingEntity` + `Mob` (+ `AgeableMob`, creeper and skeleton specifics).
 /// The mobs whose class extends vanilla's `Animal` (and so save `InLove`):
 /// not allays, villagers, golems, dolphins or fish.
-fn is_animal(id: &str) -> bool {
+pub fn is_animal(id: &str) -> bool {
     matches!(
         id.strip_prefix("minecraft:").unwrap_or(id),
         "pig"

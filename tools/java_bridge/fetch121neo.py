@@ -208,6 +208,8 @@ def main():
         # server's mojmaps by the server's run, and the client's patch wants its own.
         run_processors(installer, inst, "client", 5, java)
     launch(base, inst, v)
+    # For a machine with no display (a server).
+    subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "fetch_glfw.py"), base], check=False)
     print(inst)
 
 

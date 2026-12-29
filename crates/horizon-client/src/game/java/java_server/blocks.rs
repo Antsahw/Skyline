@@ -539,6 +539,8 @@ impl Game<'_> {
         };
         if let Some((_, entity)) = horizon_client::save::decode_block_entity(&tag) {
             self.world.block_entities.insert((x, y, z), entity);
+            // Its chunk is saved again: the block being the same, `set` below doesn't say so.
+            self.world.modified.insert((x >> 4, z >> 4));
             // Redraw and resend what shows it.
             let state = self.world.block(x, y, z);
             let _ = self.world.set(x, y, z, state);

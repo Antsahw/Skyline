@@ -33,6 +33,20 @@ impl super::super::Game<'_> {
         if self.remote.is_some() || !self.java120_item_in(off_hand) {
             return None;
         }
+        #[cfg(feature = "java-mods-121")]
+        {
+            if self.java121_holds() {
+                return Some(false);
+            }
+            let hand = if off_hand {
+                self.offhand.as_ref()
+            } else {
+                self.inventory.get(self.selected).and_then(Option::as_ref)
+            };
+            if let Some(item) = hand.map(|h| h.item.to_string()) {
+                self.java121_use_held(&item, false);
+            }
+        }
         let held = if off_hand {
             self.offhand.as_ref()
         } else {
@@ -70,7 +84,53 @@ impl super::super::Game<'_> {
             self.java120_opened(&request.uuid, &opened.kind);
         }
         self.java120_held_after(off_hand, &request.held, &used.held);
+        #[cfg(feature = "java-mods-121")]
+        if used.opened.is_none() {
+            self.java121_holding(request.held.split('"').nth(1).unwrap_or_default(), off_hand);
+        }
         Some(used.result == 2)
+    }
+
+    /// The acting player goes on using `item` of the 1.20.1 mods', or lets go of it: whether they still use it.
+    #[cfg(feature = "java-mods-121")]
+    pub(in crate::game) fn java120_use_held(
+        &mut self,
+        item: &str,
+        player: (&str, &str),
+        dimension: &str,
+        state: &str,
+        release: bool,
+    ) -> Option<bool> {
+        let _route = super::route_id(item);
+        let done = {
+            let mut guard = wait_for_runtime()?;
+            guard
+                .as_mut()?
+                .use_held(&Level(self), player, dimension, state, release)
+        };
+        match done {
+            Ok((using, slots, done)) => {
+                self.apply_java120(dimension, &done.set, &done.block_entities, &done.spawned);
+                for (slot, stack) in slots {
+                    let place = if slot == 40 {
+                        Some(&mut self.offhand)
+                    } else {
+                        self.inventory.get_mut(slot)
+                    };
+                    let Some(place) = place else { continue };
+                    match stack {
+                        None => *place = None,
+                        // A stack that does not read stays as Horizon had it, rather than vanish.
+                        Some(snbt) => *place = stack_from_120(&snbt).or_else(|| place.take()),
+                    }
+                }
+                Some(using)
+            }
+            Err(e) => {
+                log::warn!("1.20.1 mods: {item} in use: {e}");
+                Some(false)
+            }
+        }
     }
 
     /// The stack in that hand as the mods' code left it (one used up, one worn, a bucket
@@ -102,6 +162,8 @@ impl super::super::Game<'_> {
             return;
         }
         let uuid = uuid_string(uuid);
+        #[cfg(feature = "java-mods-121")]
+        self.java121_player_left(&uuid);
         for loader in super::loaders() {
             let _route = super::route(loader);
             let left = {

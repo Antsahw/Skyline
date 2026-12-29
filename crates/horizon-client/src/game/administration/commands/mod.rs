@@ -735,7 +735,7 @@ impl Game<'_> {
             // EntitySelector.findEntities: a selector without entities (`@a`, `@p`, `@r`, a
             // players-only token) reads the player list alone, which `player_candidates` gave;
             // the level's entities would only be typed one by one and dropped.
-            if s.kind != 's' && s.include_entities {
+            if s.kind != 's' && s.include_entities && self.selector_type_here(s) {
                 if s.kind == 'e' && matches!(s.sort, Sort::Arbitrary) && !s.world_limited() {
                     candidates.extend(self.global_selector_candidates());
                 } else {
@@ -759,6 +759,57 @@ impl Game<'_> {
             .take(s.limit.max(1))
             .map(|(t, _)| t)
             .collect()
+    }
+    /// Whether the level in place may hold an entity of the one type the selector names; true when it names none, a tag, or
+    /// has an option that is more than a test. Looked at before the candidates are put in order: a data pack asks for each
+    /// of fifty animals every tick, most of them nowhere.
+    fn selector_type_here(&self, s: &Selector) -> bool {
+        let Some((want, _)) = s.types.iter().find(|(want, neg)| !neg && !want.starts_with('#')) else {
+            return true;
+        };
+        if !s.scores.is_empty() || !s.teams.is_empty() {
+            return true;
+        }
+        // (Another namespace's: a mod's entities are in more places than these.)
+        let Some(short) = want.strip_prefix("minecraft:") else {
+            return true;
+        };
+        // What is no mob has its own list, or its kind is read there: gone through as ever.
+        const NO_MOB: [&str; 19] = [
+            "player",
+            "item",
+            "experience_orb",
+            "armor_stand",
+            "item_frame",
+            "glow_item_frame",
+            "painting",
+            "end_crystal",
+            "ender_dragon",
+            "tnt",
+            "cushion",
+            "falling_block",
+            "firework_rocket",
+            "trident",
+            "evoker_fangs",
+            "ominous_item_spawner",
+            "area_effect_cloud",
+            "fishing_bobber",
+            "leash_knot",
+        ];
+        NO_MOB.contains(&short)
+            || short.ends_with("minecart")
+            || short.ends_with("boat")
+            || short.ends_with("raft")
+            // (With its tags too: `tag=parent` is nobody's nearly always.)
+            || (self.mobs.iter().filter(|m| *m.kind.id == **want || *m.kind.id == *short)).any(|m| {
+                s.tags.is_empty() || {
+                    let tags = self.tags_of(Target::Mob(m.id));
+                    (s.tags.iter()).all(|(tag, neg)| if tag.is_empty() { tags.is_empty() } else { tags.contains(tag) } != *neg)
+                }
+            })
+            || self.others.iter().any(|o| *o.kind == **want || *o.kind == *short)
+            || self.creatures.projectiles.iter().any(|p| p.entity_type() == *want)
+            || super::general::general_type_catalog().slot(want).is_some()
     }
     /// `type=`: every positive must match, no negative may match.
     fn selector_types_match(&self, s: &Selector, ty: &str) -> bool {
@@ -3020,6 +3071,8 @@ impl Game<'_> {
         crate::game::java_mods_121::placed(pos, state.0);
         #[cfg(feature = "java-mods-120")]
         crate::game::java_mods_120::placed(pos, state.0);
+        #[cfg(feature = "java-mods-1710")]
+        crate::game::java_mods_1710::placed(pos, state.0);
         // A write that didn't happen leaves nothing for the next one.
         super::block_change_cause::stash_cleared(key, None);
         written
@@ -3111,6 +3164,12 @@ impl Game<'_> {
                 Some(nbt) => self.load_block_entity_nbt(pos, nbt),
                 None => false,
             };
+            // A mod's block entity is made by the mod's side, which reads the data then.
+            #[cfg(feature = "java-mods-121")]
+            if let Some(nbt) = &b.nbt {
+                crate::game::java_mods_120::placed_data(pos, nbt.clone());
+                crate::game::java_mods_121::placed_data(pos, nbt.clone());
+            }
             if loaded {
                 self.provenance_replaced_command_block(pos);
             }

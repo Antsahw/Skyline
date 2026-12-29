@@ -700,6 +700,10 @@ impl Game<'_> {
     /// Draw the browser's contents once, leaving its tooltip for the screen's
     /// overlay phase. The carried stack belongs to the enclosing screen.
     pub(super) fn draw_mod_browser(&mut self, batch: &mut HudBatch) -> Option<BrowserTooltip> {
+        // Just Enough Items' overlays (game/jei/), in place of this panel.
+        if crate::game::justenoughitems_view::draw(self, batch) {
+            return None;
+        }
         self.browser_sync()?;
         self.browser_searched();
         self.browser_sync()?;
@@ -952,6 +956,7 @@ impl Game<'_> {
     }
     /// The container screen closed: the search box lets go of the keys.
     pub(super) fn mod_browser_closed(&mut self) {
+        crate::game::justenoughitems_glue::closed();
         self.panel.transfer_warning = None;
         if let Some(search) = self.panel.search.as_mut() {
             search.focused = false;

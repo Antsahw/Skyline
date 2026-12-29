@@ -33,6 +33,13 @@ public abstract class PlayerListMixin {
     @Unique
     private static final Map<UUID, PlayerAdvancements> horizon$advancements = new HashMap<>();
 
+    @Inject(method = "broadcastAll(Lnet/minecraft/network/protocol/Packet;)V", at = @At("HEAD"))
+    private void horizon$toNobody(net.minecraft.network.protocol.Packet<?> packet, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        if (((PlayerList) (Object) this).getPlayerCount() == 0) {
+            dev.horizonlab.platform120.Dropped120.note(dev.horizonlab.platform120.Dropped120.Kind.LOST, "packet to every player " + packet.getClass().getSimpleName(), "nobody is on the player list");
+        }
+    }
+
     @Inject(method = "getPlayerStats", at = @At("HEAD"), cancellable = true)
     private void horizon$stats(Player player, CallbackInfoReturnable<ServerStatsCounter> cir) {
         cir.setReturnValue(horizon$stats.computeIfAbsent(player.getUUID(),
@@ -42,6 +49,11 @@ public abstract class PlayerListMixin {
     @Inject(method = "getPlayerAdvancements", at = @At("HEAD"), cancellable = true)
     private void horizon$advancements(ServerPlayer player, CallbackInfoReturnable<PlayerAdvancements> cir) {
         cir.setReturnValue(horizon$advancements.computeIfAbsent(player.getUUID(),
-                id -> dev.horizonlab.platform120.Allocate.make(PlayerAdvancements.class)));
+                id -> dev.horizonlab.platform120.Allocate.withCollections(PlayerAdvancements.class)));
+    }
+
+    @Inject(method = "isOp", at = @At("HEAD"), cancellable = true)
+    private void horizon$op(com.mojang.authlib.GameProfile profile, CallbackInfoReturnable<Boolean> cir) {
+        cir.setReturnValue(dev.horizonlab.platform120.Mirror120.permission(profile.getId()) > 0);
     }
 }

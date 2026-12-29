@@ -51,6 +51,7 @@ pub(super) fn forget(conn: u32) {
     super::keys::forget(conn);
     super::hud::forget(conn);
     super::tooltips::forget(conn);
+    super::overlay::forget(conn);
     open(|screens| screens.remove(&conn));
 }
 
@@ -235,11 +236,24 @@ pub(in crate::game) fn failed_once(what: &str, e: &str) {
     }
 }
 
+/// The slots an input's answer names the player's own crafting grid by.
+pub(in crate::game) const CRAFT_SLOTS: std::ops::Range<usize> = 100..104;
+
+/// An input (a JSON object) with the player's own crafting grid in it: a recipe viewer puts a
+/// recipe's items there, and what it put comes back as [`CRAFT_SLOTS`].
+pub(in crate::game) fn with_craft(call: &str, grid: &[Option<horizon_client::items::ItemStack>]) -> String {
+    match call.strip_suffix('}') {
+        Some(call) if call.len() > 1 => {
+            format!("{call},\"craft\":{}}}", inventory_json(grid.get(..4).unwrap_or_default()))
+        }
+        _ => call.to_owned(),
+    }
+}
+
 /// A player's main inventory as the runtime takes it.
 pub(in crate::game) fn inventory_json(inventory: &[Option<horizon_client::items::ItemStack>]) -> String {
     // Item, count and damage; then, for a stack with components (a backpack holding items), the
-    // whole stack as SNBT, which the 1.21.1 runtimes read back (the 1.20.1 ones read the first
-    // three).
+    // whole stack as SNBT, as the 1.21.1 runtimes read it back and then as the 1.20.1 ones do.
     let slots: Vec<serde_json::Value> = inventory
         .iter()
         .take(36)
@@ -252,7 +266,8 @@ pub(in crate::game) fn inventory_json(inventory: &[Option<horizon_client::items:
                     serde_json::json!(s.damage as i32),
                 ];
                 if s.extra.is_some() {
-                    a.push(serde_json::json!(stack_snbt(s)));
+                    a.push(serde_json::json!(stack_snbt_121(s)));
+                    a.push(serde_json::json!(super::breaking::stack_to_120(s)));
                 }
                 serde_json::Value::Array(a)
             }
@@ -263,7 +278,14 @@ pub(in crate::game) fn inventory_json(inventory: &[Option<horizon_client::items:
 
 /// A stack as SNBT (`{id, count, components}`), as a 1.21.1 mod's `ItemStack.parse` reads it.
 pub(in crate::game) fn stack_snbt(stack: &horizon_client::items::ItemStack) -> String {
-    horizon_client::snbt::to_snbt(&horizon_items::item_nbt::item_to_nbt(stack))
+    horizon_jvm_remote::mirror120::old_snbt(horizon_client::snbt::to_snbt(&horizon_items::item_nbt::item_to_nbt(stack)))
+}
+
+/// The same for the 1.21.1 mods: what they'd refuse or lose of it sealed (`stacks`).
+pub(in crate::game) fn stack_snbt_121(stack: &horizon_client::items::ItemStack) -> String {
+    let mut tag = horizon_items::item_nbt::item_to_nbt(stack);
+    super::stacks::down_121(&mut tag);
+    horizon_jvm_remote::mirror120::old_snbt(horizon_client::snbt::to_snbt(&tag))
 }
 
 pub(in crate::game) fn send(host: &LanHost, conn: u32, frame: String) {
@@ -312,11 +334,41 @@ impl super::super::Game<'_> {
         });
     }
 
+    /// The screens the mods' client half opened itself (a key's, a packet's), on their players' games.
+    fn java120_screens_opened(&mut self) {
+        if self.lan.is_none() {
+            return;
+        }
+        for loader in super::loaders() {
+            let _route = super::route(loader);
+            let opened = {
+                let Ok(mut guard) = super::runtime().try_lock() else {
+                    continue;
+                };
+                let Some(runtime) = guard.as_mut() else {
+                    continue;
+                };
+                runtime.call_with("openedScreens", &[]).unwrap_or_default()
+            };
+            for uuid in opened.split(',').filter(|u| !u.is_empty()) {
+                let guests = &self.hub_host().hub.guests;
+                let conn = guests
+                    .iter()
+                    .find(|g| super::uuid_string(g.uuid) == uuid)
+                    .map(|g| g.conn);
+                if let Some(conn) = conn {
+                    self.as_guest(conn, |g| g.java120_opened(uuid, "a screen"));
+                }
+            }
+        }
+    }
+
     /// A frame of every open mod screen, to its player's game, where it changed.
     pub(in crate::game) fn tick_java120_screens(&mut self) {
         if self.remote.is_some() {
             return;
         }
+        self.java120_screens_opened();
         let conns: Vec<u32> = open(|screens| {
             screens.iter().filter(|(_, s)| !s.is121).map(|(c, _)| *c).collect()
         });
@@ -402,6 +454,40 @@ impl super::super::Game<'_> {
         }
     }
 
+    /// The player's own 2x2 crafting grid, kept with their connection.
+    pub(in crate::game) fn java12x_craft_grid(&self, conn: u32) -> Vec<Option<horizon_client::items::ItemStack>> {
+        self.lan
+            .as_ref()
+            .and_then(|h| h.hub.guests.iter().find(|g| g.conn == conn))
+            .map(|g| g.craft_grid.to_vec())
+            .unwrap_or_default()
+    }
+
+    /// Inventory slots an input changed, as 1.20.1 writes stacks; those of the player's crafting
+    /// grid ([`CRAFT_SLOTS`]) are given back, for [`Self::lan_set_craft_grid`].
+    pub(super) fn java120_slots_after(
+        &mut self,
+        slots: &[(usize, Option<String>)],
+    ) -> Vec<(usize, Option<horizon_client::items::ItemStack>)> {
+        let mut craft = Vec::new();
+        for (slot, stack) in slots {
+            let stack = match stack {
+                None => None,
+                // A stack that does not read stays as Horizon had it, rather than vanish.
+                Some(snbt) => match stack_from_120(snbt) {
+                    Some(stack) => Some(stack),
+                    None => continue,
+                },
+            };
+            if CRAFT_SLOTS.contains(slot) {
+                craft.push((slot - CRAFT_SLOTS.start, stack));
+            } else if let Some(place) = self.inventory.get_mut(*slot) {
+                *place = stack;
+            }
+        }
+        craft
+    }
+
     /// Input from a player's game for its client-only screen, when that screen is a 1.20.1
     /// mod's: run by the screen, and its effects (a stack moved into the pot, out of the
     /// inventory) landed here. False when the player has no such screen open, for the 26.3
@@ -418,6 +504,11 @@ impl super::super::Game<'_> {
             self.java120_tooltip_request(conn, &input);
             return true;
         }
+        if input.get("kind").and_then(Value::as_str) == Some("tooltipkey") {
+            #[cfg(feature = "java-mods-121")]
+            self.java120_tooltip_held(conn, &input);
+            return true;
+        }
         if input.get("kind").and_then(Value::as_str) == Some("bind") {
             self.java120_key(conn, &input);
             return false;
@@ -430,6 +521,9 @@ impl super::super::Game<'_> {
             return false;
         }
         let window = input.get("window").and_then(Value::as_i64).unwrap_or(-1) as i32;
+        if window == super::super::java_screen::OVERLAY_WINDOW {
+            return self.java12x_overlay_input(conn, &input);
+        }
         if window != CLIENT_WINDOW {
             return false;
         }
@@ -453,7 +547,8 @@ impl super::super::Game<'_> {
             }
             return true;
         };
-        let call = call.to_string();
+        let call = with_craft(&call.to_string(), &self.java12x_craft_grid(conn));
+        let mut craft = Vec::new();
         let done = self.as_guest(conn, |g| {
             let inventory = inventory_json(&g.inventory);
             let done = {
@@ -470,22 +565,12 @@ impl super::super::Game<'_> {
             };
             let dimension = g.dim.id().to_owned();
             g.apply_java120(&dimension, &done.set, &done.block_entities, &done.spawned);
-            for (slot, stack) in &done.slots {
-                let Some(place) = g.inventory.get_mut(*slot) else {
-                    continue;
-                };
-                match stack {
-                    None => *place = None,
-                    // A stack that does not read stays as Horizon had it, rather than vanish.
-                    Some(snbt) => {
-                        if let Some(stack) = stack_from_120(snbt) {
-                            *place = Some(stack);
-                        }
-                    }
-                }
-            }
+            craft = g.java120_slots_after(&done.slots);
             Some(done.open)
         });
+        if !craft.is_empty() {
+            self.lan_set_craft_grid(conn, craft);
+        }
         match done.flatten() {
             Some(true) => self.send_java120_frame(conn),
             Some(false) => {
@@ -502,6 +587,16 @@ impl super::super::Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_input_carries_the_players_crafting_grid() {
+        let log = horizon_client::items::ItemStack::new("minecraft:oak_log", 3);
+        let mut grid = vec![None; 9];
+        grid[1] = Some(log);
+        let sent: Value = serde_json::from_str(&with_craft(r#"{"kind":"press"}"#, &grid)).unwrap();
+        assert_eq!(sent["kind"], "press");
+        assert_eq!(sent["craft"], json!([null, ["minecraft:oak_log", 3, 0], null, null]));
+    }
 
     #[test]
     fn keys_reach_a_1_20_1_screen_as_glfw_codes() {

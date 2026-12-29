@@ -17,8 +17,6 @@
 //! A JVM can be created once per process (JNI allows no second one after a destroy), so
 //! [`start`] is idempotent: later calls return the running bridge.
 
-#[cfg(feature = "prototypes")]
-pub mod boot112;
 pub mod content;
 pub mod device;
 pub mod events;
@@ -610,6 +608,10 @@ fn create_vm(
         // 107-jar pack: 555 MB live in 1.2-1.5 GB committed), and the game's own memory is
         // in the same process. Shrinks after full GCs and concurrent cycles; the periodic cycle
         // lets an idle heap shrink too.
+        // The JVM puts its guard pages into the stack of the thread it starts on, this far down: the game's own main
+        // thread, whose start needs more than the default 1 MB (it crashed where Java came up first, as mods were
+        // being made into content). Only what is used of it is memory.
+        "-Xss6m".into(),
         "-XX:+UseG1GC".into(),
         "-XX:MinHeapFreeRatio=10".into(),
         "-XX:MaxHeapFreeRatio=30".into(),

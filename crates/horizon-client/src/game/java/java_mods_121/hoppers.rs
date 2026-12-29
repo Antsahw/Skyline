@@ -33,7 +33,7 @@ fn stacks_json(stacks: &[Option<&ItemStack>]) -> String {
                     serde_json::json!(s.damage as i32),
                 ];
                 if s.extra.is_some() {
-                    a.push(serde_json::json!(super::super::java_mods_120::screens::stack_snbt(s)));
+                    a.push(serde_json::json!(super::super::java_mods_120::screens::stack_snbt_121(s)));
                 }
                 serde_json::Value::Array(a)
             }

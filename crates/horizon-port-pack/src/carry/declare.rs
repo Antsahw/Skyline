@@ -36,10 +36,11 @@ pub(super) fn namespace(
         };
         // A template without properties or behaviour of its own (andesite for a shaft) lends
         // nothing but its shapes: where those are not the block's, the block keeps its own, or
-        // it would hide its neighbours' faces and be a full cube to walk into.
+        // it would hide its neighbours' faces and be a full cube to walk into. The same for glazed
+        // terracotta, which only lends its facing (Create's blaze burner hid the floor under it).
         let misshapen = |choice: &crate::oracle::Choice| {
             facts.blocks.get(&choice.template).is_some_and(|t| {
-                t.properties.is_empty()
+                (t.properties.is_empty() || choice.template.ends_with("_glazed_terracotta"))
                     && t.default_state().is_some_and(|d| {
                         block.states.values().any(|s| {
                             s.outline != d.outline
@@ -150,6 +151,17 @@ pub(super) fn namespace(
             report
                 .items_unknown
                 .insert(key(name), "its block is left out".into());
+            continue;
+        }
+        // It places a block of this mod's that nothing knows: the game would refuse the item.
+        if let Some(block) = item
+            .block
+            .as_ref()
+            .filter(|b| b.starts_with(&prefix) && !facts.blocks.contains_key(*b))
+        {
+            report
+                .items_unknown
+                .insert(key(name), format!("its block {block} is unknown"));
             continue;
         }
         match facts.item(full, owned) {

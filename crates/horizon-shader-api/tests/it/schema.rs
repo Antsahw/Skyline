@@ -1,5 +1,5 @@
 //! Schema 1 of `horizon-shaders.toml` and the `.hshader` package.
-use horizon_shader_api::{MANIFEST, Manifest, OptionKind, Pack, PageItem};
+use horizon_shader_api::{MANIFEST, Manifest, OptionKind, Pack, PageItem, SkyClouds};
 use std::{collections::BTreeMap, path::Path};
 
 fn sample_dir() -> &'static Path {
@@ -472,11 +472,13 @@ fn a_sky_can_keep_or_replace_minecrafts_clouds_sun_moon_and_stars() {
     let sky = m.sky.unwrap();
     assert_eq!(
         (sky.clouds, sky.sun, sky.moon, sky.stars),
-        (Some(false), Some(false), Some(false), Some(true))
+        (Some(SkyClouds::Off), Some(false), Some(false), Some(true))
     );
+    let m = manifest("[sky]\nfile = \"s.wgsl\"\nclouds = true\n").unwrap();
+    assert_eq!(m.sky.unwrap().clouds, Some(SkyClouds::On));
     let m = manifest("[sky]\nfile = \"s.wgsl\"\n").unwrap();
     let sky = m.sky.unwrap();
-    assert_eq!((sky.sun, sky.moon), (None, None));
+    assert_eq!((sky.clouds, sky.sun, sky.moon), (None, None, None));
     for key in ["clouds", "sun", "moon", "stars"] {
         for stages in [
             format!("[material]\nfile = \"m.wgsl\"\n{key} = false\n"),
@@ -489,6 +491,137 @@ fn a_sky_can_keep_or_replace_minecrafts_clouds_sun_moon_and_stars() {
                 "{stages}"
             );
         }
+    }
+}
+
+#[test]
+fn sky_clouds_can_be_driven_by_an_option() {
+    let manifest = |clouds: &str, options: &str| {
+        Manifest::parse(&format!(
+            "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.2\"\n\
+             [sky]\nfile = \"s.wgsl\"\nclouds = {clouds}\n{options}"
+        ))
+    };
+    let bool_opt = "[[options]]\nid = \"vanilla_clouds\"\nname = \"Vanilla clouds\"\n\
+                    type = \"bool\"\ndefault = false\n";
+    let choice_opt = "[[options]]\nid = \"clouds\"\nname = \"Clouds\"\ntype = \"choice\"\n\
+                      values = [\"Off\", \"Vanilla\", \"Volumetric\"]\ndefault = \"Volumetric\"\n";
+    let int_opt = "[[options]]\nid = \"cloud_mode\"\nname = \"Cloud mode\"\ntype = \"int\"\n\
+                   min = -1\nmax = 2\ndefault = 0\n";
+    let float_opt = "[[options]]\nid = \"cloud_density\"\nname = \"Density\"\ntype = \"float\"\n\
+                     min = 0.0\nmax = 1.0\ndefault = 0.5\n";
+
+    // Booleans keep exact semantics.
+    assert!(SkyClouds::On.shows(&[], &[]));
+    assert!(!SkyClouds::Off.shows(&[], &[]));
+
+    // String option id: draws while non-zero.
+    let m = manifest("\"vanilla_clouds\"", bool_opt).unwrap();
+    let clouds = m.sky.unwrap().clouds.unwrap();
+    assert_eq!(clouds, SkyClouds::Option("vanilla_clouds".into()));
+    assert_eq!(clouds.option_id(), Some("vanilla_clouds"));
+    assert!(!clouds.shows(&m.options, &[]));
+    assert!(!clouds.shows(&m.options, &[("vanilla_clouds".into(), 0.0)]));
+    assert!(clouds.shows(&m.options, &[("vanilla_clouds".into(), 1.0)]));
+
+    let m = manifest("\"clouds\"", choice_opt).unwrap();
+    let clouds = m.sky.unwrap().clouds.unwrap();
+    assert!(clouds.shows(&m.options, &[]));
+    assert!(!clouds.shows(&m.options, &[("clouds".into(), 0.0)]));
+    assert!(clouds.shows(&m.options, &[("clouds".into(), 1.0)]));
+    assert!(clouds.shows(&m.options, &[("clouds".into(), 2.0)]));
+
+    // Table form: draws when option value matches one of `values`.
+    let m = manifest("{ option = \"clouds\", values = [1] }", choice_opt).unwrap();
+    let clouds = m.sky.unwrap().clouds.unwrap();
+    assert_eq!(
+        clouds,
+        SkyClouds::Values {
+            option: "clouds".into(),
+            values: vec![1],
+        }
+    );
+    assert_eq!(clouds.option_id(), Some("clouds"));
+    // Default is index 2 ("Volumetric"), which is not in [1].
+    assert!(!clouds.shows(&m.options, &[]));
+    assert!(!clouds.shows(&m.options, &[("clouds".into(), 0.0)]));
+    assert!(clouds.shows(&m.options, &[("clouds".into(), 1.0)]));
+    assert!(!clouds.shows(&m.options, &[("clouds".into(), 2.0)]));
+
+    // Multiple values and negative ints.
+    let m = manifest("{ option = \"cloud_mode\", values = [-1, 2] }", int_opt).unwrap();
+    let clouds = m.sky.unwrap().clouds.unwrap();
+    assert!(!clouds.shows(&m.options, &[]));
+    assert!(clouds.shows(&m.options, &[("cloud_mode".into(), -1.0)]));
+    assert!(!clouds.shows(&m.options, &[("cloud_mode".into(), 0.0)]));
+    assert!(!clouds.shows(&m.options, &[("cloud_mode".into(), 1.0)]));
+    assert!(clouds.shows(&m.options, &[("cloud_mode".into(), 2.0)]));
+
+    // Missing option id errors.
+    let err = manifest("\"missing\"", "").unwrap_err();
+    assert!(err.contains("sky.clouds: `missing` is no option"), "{err}");
+    let err = manifest("{ option = \"missing\", values = [1] }", "").unwrap_err();
+    assert!(err.contains("sky.clouds: `missing` is no option"), "{err}");
+
+    // Empty and out-of-range values.
+    let err = manifest("{ option = \"clouds\", values = [] }", choice_opt).unwrap_err();
+    assert!(err.contains("sky.clouds.values: can't be empty"), "{err}");
+    for bad in ["-1", "3"] {
+        let err = manifest(
+            &format!("{{ option = \"clouds\", values = [{bad}] }}"),
+            choice_opt,
+        )
+        .unwrap_err();
+        assert!(err.contains("not an index of choice `clouds`"), "{err}");
+    }
+    for bad in ["-2", "3"] {
+        let err = manifest(
+            &format!("{{ option = \"cloud_mode\", values = [{bad}] }}"),
+            int_opt,
+        )
+        .unwrap_err();
+        assert!(err.contains("not in -1..=2 for int `cloud_mode`"), "{err}");
+    }
+
+    // Wrong option kind for table form.
+    for opts in [bool_opt, float_opt] {
+        let id = if opts == bool_opt {
+            "vanilla_clouds"
+        } else {
+            "cloud_density"
+        };
+        let err = manifest(&format!("{{ option = \"{id}\", values = [1] }}"), opts).unwrap_err();
+        assert!(err.contains("is no int or choice option"), "{err}");
+    }
+
+    // Unknown keys, missing keys, and invalid types.
+    let err = manifest(
+        "{ option = \"clouds\", values = [1], extra = true }",
+        choice_opt,
+    )
+    .unwrap_err();
+    assert!(err.contains("unknown field `extra`"), "{err}");
+    let err = manifest("{ option = \"clouds\" }", choice_opt).unwrap_err();
+    assert!(err.contains("missing field `values`"), "{err}");
+    let err = manifest("{ values = [1] }", choice_opt).unwrap_err();
+    assert!(err.contains("missing field `option`"), "{err}");
+    for bad in [
+        "1",
+        "[1]",
+        "{ option = \"clouds\", values = [\"Vanilla\"] }",
+        "{ option = \"clouds\", values = [1.5] }",
+    ] {
+        assert!(manifest(bad, choice_opt).is_err(), "{bad}");
+    }
+
+    // Non-[sky] stages still reject string and table forms.
+    for value in ["\"clouds\"", "{ option = \"clouds\", values = [1] }"] {
+        let err = Manifest::parse(&format!(
+            "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.2\"\n\
+             [material]\nfile = \"m.wgsl\"\nclouds = {value}\n{choice_opt}"
+        ))
+        .unwrap_err();
+        assert!(err.contains("keys of [sky] only"), "{err}");
     }
 }
 
@@ -924,6 +1057,34 @@ fn the_frame_tonemap_and_entity_keys_are_read() {
         coverage(&section("e", "engine")),
         (Coverage::Engine, Coverage::Engine)
     );
+    // `[material] translucent_coverage` defaults to `coverage`, overrides only translucent terrain,
+    // and is rejected outside `[material]` or with invalid values.
+    let tc = |text: &str| {
+        let m = Manifest::parse(text).unwrap();
+        (m.material_coverage, m.material_translucent_coverage)
+    };
+    assert_eq!(tc(&both), (Coverage::Engine, Coverage::Engine));
+    assert_eq!(tc(&section("m", "pack")), (Coverage::Pack, Coverage::Pack));
+    let split = both.replace(
+        "file = \"m.wgsl\"\n",
+        "file = \"m.wgsl\"\ncoverage = \"engine\"\ntranslucent_coverage = \"pack\"\n",
+    );
+    assert_eq!(tc(&split), (Coverage::Engine, Coverage::Pack));
+    let reverse = both.replace(
+        "file = \"m.wgsl\"\n",
+        "file = \"m.wgsl\"\ncoverage = \"pack\"\ntranslucent_coverage = \"engine\"\n",
+    );
+    assert_eq!(tc(&reverse), (Coverage::Pack, Coverage::Engine));
+    let bad = both.replace(
+        "file = \"m.wgsl\"\n",
+        "file = \"m.wgsl\"\ntranslucent_coverage = \"custom\"\n",
+    );
+    assert!(refused(&bad).contains("material.translucent_coverage"));
+    let on_entity = both.replace(
+        "file = \"e.wgsl\"\n",
+        "file = \"e.wgsl\"\ntranslucent_coverage = \"pack\"\n",
+    );
+    assert!(refused(&on_entity).contains("`translucent_coverage` is a key of [material] only"));
     // Horizon fogs what the stages draw unless the pack says it does.
     assert_eq!(Manifest::parse(&both).unwrap().fog, Fog::Engine);
     let own = format!("{both}[frame]\nfog = \"pack\"\n");
@@ -1129,6 +1290,10 @@ fn ray_tracing_is_a_key_for_a_pack_with_a_post_pass_or_a_material_stage() {
         let e = Manifest::parse(&format!("{SMALLEST}{list}")).unwrap_err();
         assert!(e.to_string().contains(message), "{e}");
     }
+    // `block_at` reads the material ids too: a post-only pack with `blocks` may declare them.
+    let blocks = Manifest::parse(&format!("blocks = true\n{SMALLEST}{materials}")).unwrap();
+    assert!(blocks.blocks && blocks.material.is_none());
+    assert_eq!(blocks.sprite_materials(sprites), [(5, 7)]);
     // `trace` is a name like any other for a pack that doesn't ask.
     let named = SMALLEST.replace(
         "[[post]]\n",
@@ -1266,19 +1431,19 @@ file = \"s.wgsl\"
     assert!(why.contains("a [material] or an [entity]"), "{why}");
 }
 
-/// A pack may declare 128 options: a ray-traced pack with pages for its water, clouds, sky,
-/// lights and materials declares about 80. The sample declares 5.
+/// A pack may declare 1024 options: a port of a full Iris ray-traced pack offers about 810. The
+/// sample declares 5.
 #[test]
-fn a_pack_declares_up_to_128_options() {
+fn a_pack_declares_up_to_1024_options() {
     let with = |extra: usize| {
         let options: String = (0..extra)
             .map(|i| format!("[[options]]\nid = \"o{i}\"\nname = \"O{i}\"\ntype = \"bool\"\ndefault = false\n"))
             .collect();
         format!("{}{options}", sample_text())
     };
-    let m = Manifest::parse(&with(123)).unwrap();
-    assert_eq!(m.options.len(), 128);
-    assert!(refused(&with(124)).contains("129 options; a pack may declare 128"));
+    let m = Manifest::parse(&with(1019)).unwrap();
+    assert_eq!(m.options.len(), 1024);
+    assert!(refused(&with(1020)).contains("1025 options; a pack may declare 1024"));
 }
 
 /// A `w`×`h` RGBA PNG, texel i being `[i, 0, 0, 255]`.

@@ -41,6 +41,8 @@ public abstract class PlayerListMixin {
 
     @Inject(method = "getPlayerAdvancements", at = @At("HEAD"), cancellable = true)
     private void horizon$advancements(ServerPlayer player, CallbackInfoReturnable<PlayerAdvancements> cir) {
+        // A fake one's earn nothing: a real one's would listen for as long as the game runs, one for each made.
+        if (dev.horizonlab.platform121.Loader121.get().fake(player)) return;
         cir.setReturnValue(horizon$advancements.computeIfAbsent(player.getUUID(), id -> {
             // A real one, with the server's advancements' listeners (a mod's trigger finds the
             // player), never read or written: Horizon keeps the player's real progress.
@@ -52,5 +54,10 @@ public abstract class PlayerListMixin {
                 return dev.horizonlab.platform121.Mirror121.make(PlayerAdvancements.class);
             }
         }));
+    }
+
+    @Inject(method = "isOp", at = @At("HEAD"), cancellable = true)
+    private void horizon$op(com.mojang.authlib.GameProfile profile, CallbackInfoReturnable<Boolean> cir) {
+        cir.setReturnValue(dev.horizonlab.platform121.Mirror121.permission(profile.getId()) > 0);
     }
 }

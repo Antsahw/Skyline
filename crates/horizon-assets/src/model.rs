@@ -338,6 +338,8 @@ impl CuboidModel {
         };
         let loader = obj
             .get("loader")
+            // Forge's loaders on Fabric (Porting Lib) go by a key of their own.
+            .or_else(|| obj.get("porting_lib:loader"))
             .filter(|raw| raw.get() != "null")
             .map(|raw| Loader::decode(raw, &obj))
             .transpose()?;
@@ -422,7 +424,7 @@ impl Loader {
     fn decode(raw: &RawValue, obj: &Object<'_>) -> Result<Self> {
         let name = primitive_string(raw)?;
         match name.as_str() {
-            "neoforge:composite" => {
+            "neoforge:composite" | "forge:composite" | "porting_lib:composite" => {
                 let mut children = Vec::new();
                 if let Some(raw) = obj.get("children") {
                     for (name, raw) in ordered_object(raw)? {
@@ -434,8 +436,8 @@ impl Loader {
                     visibility: visibility(obj)?,
                 })
             }
-            "neoforge:empty" | "forge:empty" => Ok(Self::Empty),
-            "neoforge:obj" => {
+            "neoforge:empty" | "forge:empty" | "porting_lib:empty" => Ok(Self::Empty),
+            "neoforge:obj" | "forge:obj" | "porting_lib:obj" => {
                 let optional = |key: &str| {
                     obj.get(key)
                         .filter(|raw| raw.get() != "null")

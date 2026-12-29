@@ -63,6 +63,45 @@ pub trait Handler {
     fn event(&mut self, _peer: &mut Peer, _method: &str, _args: Vec<Value>) {}
 }
 
+/// With `HORIZON_RUNTIME_TIMES` set: what the calls into the runtimes took, and the questions they asked back, by name,
+/// told every ten seconds.
+mod times {
+    use std::collections::BTreeMap;
+    use std::sync::{LazyLock, Mutex};
+    use std::time::{Duration, Instant};
+
+    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("HORIZON_RUNTIME_TIMES").is_some());
+    type Kept = (Instant, BTreeMap<String, (u64, Duration)>);
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+
+    pub(super) struct Timed(Option<(String, Instant)>);
+    impl Timed {
+        pub(super) fn new(kind: &str, name: &str, outer: bool) -> Self {
+            Self((*ON && outer).then(|| (format!("{kind} {name}"), Instant::now())))
+        }
+    }
+    impl Drop for Timed {
+        fn drop(&mut self) {
+            let Some((name, began)) = self.0.take() else {
+                return;
+            };
+            let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+            let (since, by) = kept.get_or_insert_with(|| (Instant::now(), BTreeMap::new()));
+            let one = by.entry(name).or_default();
+            one.0 += 1;
+            one.1 += began.elapsed();
+            if since.elapsed() > Duration::from_secs(10) {
+                let mut all: Vec<_> = std::mem::take(by).into_iter().collect();
+                *since = Instant::now();
+                all.sort_by_key(|(_, (_, took))| std::cmp::Reverse(*took));
+                for (name, (n, took)) in all.into_iter().take(24) {
+                    println!("runtime times: {:8.1} ms {n:7} x {name}", took.as_secs_f64() * 1000.0);
+                }
+            }
+        }
+    }
+}
+
 /// Counters, for the benchmark and the log.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {
@@ -124,6 +163,7 @@ impl Peer {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
         let frame = wire::call(id, method, args)?;
+        let _timed = times::Timed::new("call", method, self.depth == 0);
         self.send(&frame)?;
         self.writer.flush()?;
         self.stats.calls_out += 1;
@@ -176,6 +216,7 @@ impl Peer {
     fn dispatch(&mut self, frame: Frame, handler: &mut dyn Handler) -> Result<(), Error> {
         match frame {
             Frame::Call { id, method, args } => {
+                let _timed = times::Timed::new("asked", &method, true);
                 self.stats.calls_in += 1;
                 self.depth += 1;
                 self.stats.max_depth = self.stats.max_depth.max(self.depth);

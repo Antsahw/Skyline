@@ -15,7 +15,7 @@ public abstract class NoVizWindowMixin {
     @Redirect(method = "lambda$windowHandoff$0", require = 0, at = @At(value = "INVOKE",
             target = "Lorg/lwjgl/glfw/GLFW;glfwCreateWindow(IILjava/lang/CharSequence;JJ)J", remap = false))
     private static long horizon$createHidden(int width, int height, CharSequence title, long monitor, long share) {
-        if (System.getenv("HORIZON_REMOTE_CONNECT") != null) GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, GLFW.GLFW_FALSE);
+        dev.horizonlab.platform120.NoDisplay120.hints();
         return GLFW.glfwCreateWindow(width, height, title, monitor, share);
     }
 }

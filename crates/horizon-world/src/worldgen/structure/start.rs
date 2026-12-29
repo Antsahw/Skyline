@@ -391,6 +391,8 @@ pub struct StructureRegistry {
     /// with no noise spawn target) is chunk 0 0, until the generator gives
     /// its structure state the origin it has.
     origin: ChunkPos,
+    /// The dimension this generator makes, as a mod's own structures are told.
+    dimension: Arc<str>,
     pub(in crate::worldgen) spread_seed: std::sync::OnceLock<Arc<dyn SpreadSeed>>,
     candidate_selectors: Option<Box<LevelSelectors>>,
 }
@@ -634,6 +636,7 @@ impl StructureRegistry {
             sets: out,
             pools: Pools::new(pools),
             origin: ChunkPos::new(0, 0),
+            dimension: "minecraft:overworld".into(),
             spread_seed: Default::default(),
             candidate_selectors: None,
         })
@@ -643,6 +646,7 @@ impl StructureRegistry {
         level: &str,
         generator: &Value,
     ) -> Result<(), DecodeError> {
+        self.dimension = level.into();
         self.candidate_selectors = LevelSelectors::bind(level, generator, &self.sets)?;
         Ok(())
     }
@@ -1900,7 +1904,8 @@ fn generate(
         StructureKind::Unsupported(kind) => {
             // A mod's own type: its maker's start, if one makes this type.
             let maker = super::foreign::foreign_structures(kind)?;
-            let mut world = ForeignStartContext(context);
+            let mut world =
+                ForeignStartContext(context, (!any_biome).then_some(def), &registry.dimension);
             let start = maker.start(&def.name, seed, [chunk.x, chunk.z], &mut world)?;
             let pieces = start
                 .boxes
@@ -1913,6 +1918,7 @@ fn generate(
                         first: i == 0,
                         step: def.step as i32,
                         world_seed: seed,
+                        dimension: registry.dimension.clone(),
                     }))
                 })
                 .collect();
@@ -1928,7 +1934,7 @@ fn generate(
     )))
 }
 /// A start's context as a foreign maker asks it: heights of this generator's terrain.
-struct ForeignStartContext<'c, C: StartContext>(&'c mut C);
+struct ForeignStartContext<'c, C: StartContext>(&'c mut C, Option<&'c StructureDef>, &'c str);
 
 impl<C: StartContext> super::foreign::ForeignStartWorld for ForeignStartContext<'_, C> {
     fn height(&mut self, heightmap: &str, x: i32, z: i32) -> Option<i32> {
@@ -1936,6 +1942,16 @@ impl<C: StartContext> super::foreign::ForeignStartWorld for ForeignStartContext<
             .into_iter()
             .find(|k| k.name() == heightmap)?;
         Some(self.0.base_height(x, z, kind))
+    }
+
+    fn dimension(&mut self) -> String {
+        self.2.to_owned()
+    }
+
+    fn takes_biome(&mut self, position: [i32; 3]) -> bool {
+        let quart = position.map(|v| v >> 2);
+        self.1
+            .is_none_or(|def| def.biomes.contains(&self.0.noise_biome(quart)))
     }
 }
 

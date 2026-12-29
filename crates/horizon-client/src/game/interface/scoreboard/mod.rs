@@ -456,6 +456,9 @@ impl Game<'_> {
     ) -> HashSet<Target> {
         let mut pass = HashSet::new();
         let needs_holder = !s.scores.is_empty() || !s.teams.is_empty();
+        let patterns: Vec<(Option<Tag>, bool)> = (s.nbt.iter())
+            .map(|(pattern, negated)| (horizon_core::nbt::parse_snbt(pattern).ok().map(|(p, _)| p), *negated))
+            .collect();
         for &t in candidates {
             let mut ok = true;
             if needs_holder {
@@ -503,13 +506,17 @@ impl Game<'_> {
                 }
             }
             if ok && !s.nbt.is_empty() {
-                // NbtPredicate: the entity's saved data contains the pattern.
-                let data = self.command_target_nbt(t);
-                for (pattern, negated) in &s.nbt {
-                    let matches = match (&data, horizon_core::nbt::parse_snbt(pattern)) {
-                        (Some(d), Ok((p, _))) => horizon_client::nbt_path::compare_nbt(&p, Some(d)),
+                // NbtPredicate: the entity's saved data contains the pattern. All of that data is written out for it, so
+                // not for what is known without: a data pack asks every animal every tick whether it is in love.
+                let known: Vec<Option<bool>> = (patterns.iter())
+                    .map(|(p, _)| self.not_in_love(t, p.as_ref()?).then_some(false))
+                    .collect();
+                let data = known.iter().any(Option::is_none).then(|| self.command_target_nbt(t)).flatten();
+                for ((pattern, negated), known) in patterns.iter().zip(known) {
+                    let matches = known.unwrap_or_else(|| match (&data, pattern) {
+                        (Some(d), Some(p)) => horizon_client::nbt_path::compare_nbt(p, Some(d)),
                         _ => false,
-                    };
+                    });
                     if matches == *negated {
                         ok = false;
                     }
@@ -550,6 +557,22 @@ impl Game<'_> {
             }
         }
         pass
+    }
+
+    /// Whether `pattern` asks for an `InLove` this mob is known not to have: an animal's is its love ticks left, another
+    /// mob has one only from its saved data.
+    fn not_in_love(&self, t: Target, pattern: &Tag) -> bool {
+        let (Target::Mob(id), Some(Tag::Int(asked))) = (t, pattern.get("InLove")) else {
+            return false;
+        };
+        let Some(mob) = self.mobs.iter().find(|m| m.id == id) else {
+            return false;
+        };
+        if horizon_client::entity_nbt::is_animal(&mob.kind.id) {
+            mob.extra.in_love != *asked
+        } else {
+            self.saved_entity(t).is_none_or(|saved| saved.get("InLove").is_none())
+        }
     }
 
     /// `advancements=` of a selector, against the selected player's progress.
@@ -990,6 +1013,21 @@ impl Game<'_> {
         )
     }
     pub(super) fn cmd_scoreboard(&mut self, id: &str, ctx: &Context) -> super::commands::R<i32> {
+        // Setting a score of someone who has one changes none of the names commands complete: made again after each, they
+        // were most of what a data pack's tick took.
+        let names = |board: &Scoreboard| {
+            let scores = board.scores.values().map(std::collections::BTreeMap::len).sum::<usize>();
+            (board.scores.len(), scores)
+        };
+        let scores_only = matches!(
+            id,
+            "scoreboard.players.get"
+                | "scoreboard.players.set"
+                | "scoreboard.players.add"
+                | "scoreboard.players.remove"
+                | "scoreboard.players.operation"
+        );
+        let before = scores_only.then(|| names(&self.score.board));
         let mut env = GameEnv { g: self };
         let result = scoreboard_cmd::execute(id, ctx, &mut env).unwrap_or_else(|| {
             Err(horizon_client::command::CommandError::tr(
@@ -997,7 +1035,9 @@ impl Game<'_> {
                 &[],
             ))
         });
-        self.sync_score_registries();
+        if before.is_none_or(|before| before != names(&self.score.board)) {
+            self.sync_score_registries();
+        }
         result
     }
     /// ComponentUtils.updateForEntity for the pieces scoreboards store:

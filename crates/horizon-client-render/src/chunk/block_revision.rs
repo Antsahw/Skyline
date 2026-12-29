@@ -5,10 +5,14 @@
 /// each chunk made, each copy of one (a clone may then be changed in any way) and each block
 /// set on it ([`super::Chunk::set`]). Java mods' block reads keep whole sections while it stays.
 pub struct BlockRevision(u64);
+static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 impl BlockRevision {
     pub(super) fn next() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+    /// Above every number given so far, and below every later one: a chunk whose own is higher changed since.
+    pub fn mark() -> u64 {
+        Self::next().0
     }
     pub fn get(&self) -> u64 {
         self.0

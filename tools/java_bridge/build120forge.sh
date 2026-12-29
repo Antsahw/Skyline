@@ -67,14 +67,14 @@ FABRIC=$(python3 -I -c "import json,sys;print(':'.join(p for p in json.load(open
 python3 -I - "$SRC/src/horizon-platform120.mixins.json" "$TMP/classes/horizon-platform120.forge.mixins.json" <<'PY'
 import json, sys
 # On Fabric API's own classes:
-fabric_only = {"ClientPlayNetworkingMixin", "ServerPlayNetworkingMixin", "PlayerLookupMixin"}
+fabric_only = {"ClientPlayNetworkingMixin", "ServerPlayNetworkingMixin", "PlayerLookupMixin", "SpriteFinderMixin"}
 config = json.load(open(sys.argv[1]))
 config.setdefault("minVersion", "0.8")
 for side in ("mixins", "client", "server"):
     if side in config:
         config[side] = [m for m in config[side] if m not in fabric_only]
 # On Forge's own classes (forge/.../mixin):
-config["mixins"] = config.get("mixins", []) + ["NetworkInstanceMixin", "NoVizWindowMixin"]
+config["mixins"] = config.get("mixins", []) + ["NetworkHooksMixin", "NetworkInstanceMixin", "NoVizWindowMixin", "NoDisplayMixin"]
 json.dump(config, open(sys.argv[2], "w"), indent=2)
 PY
 # Mojang's names of srg method names (m_..._), for the mods' mixins on vanilla's methods

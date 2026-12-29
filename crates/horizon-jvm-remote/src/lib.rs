@@ -1,7 +1,7 @@
 //! Java runtimes in processes of their own (`docs/java-bridge-120.md`).
 //!
-//! JNI allows one JVM per process, and the bridge's JVM runs Fabric for 26.3 (or Forge 1.12,
-//! or NeoForge). A second Minecraft version, with its own `net.minecraft` tree, its own Fabric
+//! JNI allows one JVM per process, and the bridge's JVM runs Fabric for 26.3 (or
+//! NeoForge). A second Minecraft version, with its own `net.minecraft` tree, its own Fabric
 //! Loader and its own Java version, gets a JVM of its own in a child process, and Horizon
 //! talks to it through a socket instead of JNI: [`wire`] (the frames), [`peer`] (synchronous
 //! calls that nest both ways, as JNI calls do), [`child`] (starting it, the handshake).
@@ -15,12 +15,19 @@ pub mod child;
 pub mod content120;
 pub mod content121;
 pub mod content1710;
+pub mod engine_mods;
 pub mod forge120;
 pub mod forge1710;
+mod lithostitched;
 pub mod mirror120;
 pub mod mirror121;
 pub mod neoforge121;
 pub mod peer;
+pub mod regions;
+pub mod riding;
+pub mod shared_config;
+pub mod sort_mods;
+pub use horizon_port_pack::world_packs;
 pub mod states121;
 pub mod wire;
 

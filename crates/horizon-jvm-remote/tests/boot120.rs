@@ -474,11 +474,11 @@ fn a_mods_mob_lives_on_horizons_blocks() {
         )
         .expect("summon answers")
         .expect("a moobloom is made");
-    assert!(id >= 0x7ffe_0000, "in the mods' own id range: {id}");
+    assert!(id >= 0x7b00_0000, "in the mods' own id range: {id}");
     let mut last = None;
     for _ in 0..60 {
         let ticked = runtime
-            .tick_entities(&world, "minecraft:overworld", &[])
+            .tick_entities(&world, "minecraft:overworld", &[], &[])
             .expect("its tick");
         last = ticked.entities.into_iter().find(|e| e.id == id);
     }
@@ -569,7 +569,7 @@ fn a_mods_mob_lives_on_horizons_blocks() {
     // further blows away for ten ticks, so a blow lands every eleven.
     let health = |runtime: &mut horizon_jvm_remote::boot120::Runtime120| {
         runtime
-            .tick_entities(&world, "minecraft:overworld", &[])
+            .tick_entities(&world, "minecraft:overworld", &[], &[])
             .expect("its tick")
             .entities
             .into_iter()
@@ -596,7 +596,7 @@ fn a_mods_mob_lives_on_horizons_blocks() {
         1
     );
     let back = runtime
-        .tick_entities(&world, "minecraft:overworld", &[])
+        .tick_entities(&world, "minecraft:overworld", &[], &[])
         .expect("its tick")
         .entities;
     assert_eq!(back.len(), 1);
@@ -613,14 +613,14 @@ fn a_mods_mob_lives_on_horizons_blocks() {
     let still = back[0].pos;
     for _ in 0..20 {
         runtime
-            .tick_entities(&Unloaded, "minecraft:overworld", &[])
+            .tick_entities(&Unloaded, "minecraft:overworld", &[], &[])
             .expect("its tick");
     }
     let after = runtime
         .save_entities(&world, "minecraft:overworld")
         .expect("the save answers");
     let waited = runtime
-        .tick_entities(&world, "minecraft:overworld", &[])
+        .tick_entities(&world, "minecraft:overworld", &[], &[])
         .expect("its tick")
         .entities;
     assert!(
@@ -704,7 +704,7 @@ fn a_mods_mob_lives_on_horizons_blocks() {
         .expect("summon answers")
         .expect("a moobloom is made");
     let made = runtime
-        .tick_entities(&world, "minecraft:overworld", &[])
+        .tick_entities(&world, "minecraft:overworld", &[], &[])
         .expect("its tick")
         .entities
         .into_iter()
@@ -725,7 +725,7 @@ fn a_mods_mob_lives_on_horizons_blocks() {
         .expect("a golem is made");
     for tick in 0..100 {
         let ticked = runtime
-            .tick_entities(&world, "minecraft:overworld", &[])
+            .tick_entities(&world, "minecraft:overworld", &[], &[])
             .expect("its tick");
         assert!(
             ticked.entities.iter().any(|e| e.id == golem),
@@ -759,6 +759,7 @@ fn a_mods_mob_lives_on_horizons_blocks() {
         uuid: "00000000-0000-0000-0000-00000000beef".into(),
         name: "Tester".into(),
         pos: [-20.0, 65.0, -20.0],
+        input: 0,
     };
     let iceologer = runtime
         .summon(
@@ -771,7 +772,7 @@ fn a_mods_mob_lives_on_horizons_blocks() {
         .expect("summon answers")
         .expect("an iceologer is made");
     let ticked = runtime
-        .tick_entities(&world, "minecraft:overworld", std::slice::from_ref(&near))
+        .tick_entities(&world, "minecraft:overworld", std::slice::from_ref(&near), &[])
         .expect("its tick");
     let it = ticked
         .entities
@@ -785,7 +786,7 @@ fn a_mods_mob_lives_on_horizons_blocks() {
         ..near
     };
     let ticked = runtime
-        .tick_entities(&world, "minecraft:overworld", &[far])
+        .tick_entities(&world, "minecraft:overworld", &[far], &[])
         .expect("its tick");
     assert!(
         ticked.entities.iter().all(|e| e.id != iceologer),
@@ -1213,13 +1214,11 @@ fn right_clicking_a_block_runs_its_1_20_1_code_on_horizons_blocks() {
             block: board,
             entity: on_board.snbt.clone(),
         };
-        let drawn: serde_json::Value = serde_json::from_str(
-            &runtime
-                .render_block_entities(&with_carrot, "minecraft:overworld", &[0, 64, 0])
-                .expect("the board draws"),
-        )
-        .unwrap();
-        let meshes = drawn["0,64,0"].as_array().expect("the board is drawn");
+        let (drawn, _) = runtime
+            .render_block_entities(&with_carrot, "minecraft:overworld", &[0, 64, 0])
+            .expect("the board draws");
+        let meshes = drawn.lines().find_map(|l| l.strip_prefix("0,64,0\t")).expect("the board is drawn");
+        let meshes: Vec<serde_json::Value> = serde_json::from_str(meshes).unwrap();
         let textures: Vec<&str> = meshes.iter().filter_map(|m| m["tex"].as_str()).collect();
         eprintln!("the board draws {textures:?}");
         assert!(
@@ -1231,13 +1230,11 @@ fn right_clicking_a_block_runs_its_1_20_1_code_on_horizons_blocks() {
             block: OneBlock(with_carrot.block.0.clone(), [8, 64, 8]),
             entity: "{id:\"farmersdelight:cutting_board\",x:8,y:64,z:8}".into(),
         };
-        let nothing: serde_json::Value = serde_json::from_str(
-            &runtime
-                .render_block_entities(&bare, "minecraft:overworld", &[8, 64, 8])
-                .expect("the board draws"),
-        )
-        .unwrap();
-        assert!(nothing.get("8,64,8").is_none(), "{nothing}");
+        let (nothing, _) = runtime
+            .render_block_entities(&bare, "minecraft:overworld", &[8, 64, 8])
+            .expect("the board draws");
+        // (No line, or one without meshes.)
+        assert!(!nothing.contains("\"tex\""), "{nothing}");
 
         // Phase 5g: a block's client code (animateTick), run as a client runs it on the
         // blocks around its player: a lit stove smokes, its particles to Horizon.
@@ -1735,7 +1732,7 @@ fn right_clicking_a_block_runs_its_1_20_1_code_on_horizons_blocks() {
     let mut burned = Vec::new();
     for _ in 0..45 {
         let ticked = runtime
-            .tick_block_entities(&world, "minecraft:overworld", &[8, 64, 0])
+            .tick_block_entities(&world, "minecraft:overworld", &[8, 64, 0], &[])
             .expect("the furnace ticks");
         assert_eq!(ticked.ticked, 1, "the furnace has a ticker: {ticked:?}");
         if let Some(e) = ticked.block_entities.iter().find(|e| e.pos == [8, 64, 0]) {
@@ -1966,6 +1963,9 @@ fn right_clicking_a_block_runs_its_1_20_1_code_on_horizons_blocks() {
                 index: 0,
                 step: 9,
                 origin: [chunk * 16, -64, 0],
+                region: 0,
+                call: 0,
+                changed: Vec::new(),
             };
             if runtime
                 .place_feature(&mut region, &place)
@@ -2060,7 +2060,7 @@ fn right_clicking_a_block_runs_its_1_20_1_code_on_horizons_blocks() {
             entity,
         };
         let ticked = runtime
-            .tick_block_entities(&world, "minecraft:overworld", &placed.pos)
+            .tick_block_entities(&world, "minecraft:overworld", &placed.pos, &[])
             .expect("the cable's tick runs to the end");
         let failed: Vec<String> = seen
             .lock()
@@ -2140,7 +2140,7 @@ fn right_clicking_a_block_runs_its_1_20_1_code_on_horizons_blocks() {
         let mut ticked = horizon_jvm_remote::mirror120::ServerTicked::default();
         for time in 200..225 {
             let e = runtime
-                .tick_block_entities(&both, "minecraft:overworld", &positions)
+                .tick_block_entities(&both, "minecraft:overworld", &positions, &[])
                 .expect("both cables tick");
             entities.block_entities.extend(e.block_entities);
             let t = runtime
@@ -2215,7 +2215,7 @@ fn right_clicking_a_block_runs_its_1_20_1_code_on_horizons_blocks() {
                 (wire_at, wire_state.clone(), wire_entity.clone()),
             ]);
             let e = runtime
-                .tick_block_entities(&powered, "minecraft:overworld", &wire_at)
+                .tick_block_entities(&powered, "minecraft:overworld", &wire_at, &[])
                 .expect("the wire ticks");
             let t = runtime
                 .server_tick(&powered, "minecraft:overworld", time)
@@ -2368,7 +2368,7 @@ fn the_mods_machines_pass_energy_between_them() {
     let mut last = String::new();
     for _ in 0..400 {
         let ticked = runtime
-            .tick_block_entities(&world, "minecraft:overworld", &[0, 65, 0, 1, 65, 0])
+            .tick_block_entities(&world, "minecraft:overworld", &[0, 65, 0, 1, 65, 0], &[])
             .expect("a tick");
         if let Some(furnace) = ticked
             .block_entities
@@ -2526,8 +2526,7 @@ fn the_mods_machines_pass_energy_between_them() {
             "Tester",
             "minecraft:overworld",
             4,
-            "supplementaries roll 6",
-        )
+            "supplementaries roll 6", false)
         .expect("the command runs");
     let said = told.told.borrow().clone();
     eprintln!("the dice: {said:?}");
@@ -2545,8 +2544,7 @@ fn the_mods_machines_pass_energy_between_them() {
             "Tester",
             "minecraft:overworld",
             4,
-            "supplementaries roll",
-        )
+            "supplementaries roll", false)
         .expect("the command runs");
     let said = told.told.borrow().clone();
     assert!(
@@ -2664,7 +2662,7 @@ fn the_mods_machines_pass_energy_between_them() {
     // Phase 5n: a mod item's own tooltip lines. Farmer's Delight lists a meal's effects
     // under its name (its ConsumableItem's appendHoverText), which Horizon doesn't draw.
     let (hover, after, _) = runtime
-        .tooltip("{id:\"farmersdelight:beef_stew\",Count:1b}", false)
+        .tooltip("{id:\"farmersdelight:beef_stew\",Count:1b}", 0)
         .expect("the tooltip");
     eprintln!("beef stew's tooltip: {hover} / {after}");
     let hover: serde_json::Value = serde_json::from_str(&hover).expect("json");
@@ -2674,7 +2672,7 @@ fn the_mods_machines_pass_energy_between_them() {
         "its effect under its name: {hover}"
     );
     let (vanilla, _, image) = runtime
-        .tooltip("{id:\"minecraft:bread\",Count:1b}", false)
+        .tooltip("{id:\"minecraft:bread\",Count:1b}", 0)
         .expect("the tooltip");
     assert_eq!(vanilla, "[]", "vanilla's own lines are Horizon's");
     // Its picture is a mod's: AppleSkin's food and saturation, a line its mixins make a
@@ -2694,7 +2692,7 @@ fn the_mods_machines_pass_energy_between_them() {
     let (_, _, image) = runtime
         .tooltip(
             "{id:\"farmersdelight:cooking_pot\",Count:1b,tag:{BlockEntityTag:{Inventory:{Items:[{Slot:6b,id:\"farmersdelight:beef_stew\",Count:2b}]}}}}",
-            false,
+            0,
         )
         .expect("the tooltip");
     eprintln!("cooking pot's tooltip image: {image}");
@@ -2751,7 +2749,8 @@ fn the_mods_machines_pass_energy_between_them() {
         });
         let hud = runtime
             .hud_frame(&tank, uuid, "Tester", &state.to_string(), 427, 240)
-            .expect("the HUD draws");
+            .expect("the HUD draws")
+            .0;
         eprintln!("the mods' HUD: {}", &hud[..hud.len().min(800)]);
         let ops: serde_json::Value = serde_json::from_str(&hud).expect("the HUD is json");
         let ops = ops.as_array().expect("a list of drawing operations");
@@ -2775,4 +2774,66 @@ fn the_mods_machines_pass_energy_between_them() {
             "on the food bar: {hud}"
         );
     }
+}
+
+/// A mod's block takes an item of Horizon's that lands in it (Create's basin), and the mods find
+/// Horizon's items in a box.
+#[test]
+fn a_mods_block_takes_horizons_items_that_land_in_it() {
+    use horizon_jvm_remote::mirror120::{NearEntity, World120};
+    use horizon_jvm_remote::mirror121::EntityChange;
+    let (Some(cache), Some(dir)) = (cache(), std::env::var_os("HORIZON_120_MODS")) else { return };
+    let Some(bridge) = bridge_classes() else { return };
+    let platform = cache.join("horizon/platform120.jar");
+    let jars: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    if !platform.exists() || !jars.iter().any(|p| p.to_string_lossy().contains("create-fabric")) {
+        eprintln!("no Create in HORIZON_120_MODS (or no platform jar): skipping");
+        return;
+    }
+    let game = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("game120-touch");
+    let _ = std::fs::remove_dir_all(&game);
+    let mods = game.join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    for jar in &jars {
+        std::fs::copy(jar, mods.join(jar.file_name().unwrap())).unwrap();
+    }
+    let mut cfg = config(cache, bridge, game.clone(), Arc::default());
+    cfg.platform = Some(platform);
+    let (mut runtime, _) = boot120::start(&cfg).expect("boots");
+    #[derive(Default)]
+    struct Basin(std::sync::Mutex<Vec<EntityChange>>);
+    impl World120 for Basin {
+        fn block_state(&self, _: &str, x: i32, y: i32, z: i32) -> Option<String> {
+            Some(match (x, y, z) {
+                (5, 64, 5) => "create:basin[facing=down]".into(),
+                (_, 63, _) => "minecraft:stone".into(),
+                _ => "minecraft:air".into(),
+            })
+        }
+        fn entity_changed(&self, _: &str, change: EntityChange) {
+            self.0.lock().unwrap().push(change);
+        }
+    }
+    let world = Basin::default();
+    let item = |id, pos| {
+        let stack = r#"{id:"minecraft:andesite",Count:2b}"#.to_string();
+        (NearEntity { id, kind: "minecraft:item".into(), pos, health: 5.0, stack }, true)
+    };
+    let near = [item(901, [5.5, 64.125, 5.5]), item(902, [9.5, 64.0, 9.5])];
+    let done = runtime.entities_touch(&world, "minecraft:overworld", &near, &[]).unwrap();
+    let changes = world.0.lock().unwrap().clone();
+    assert_eq!(changes, [EntityChange::Removed(901)], "the basin takes its item, stone nothing");
+    assert!(done.block_entities.iter().any(|b| b.snbt.contains("minecraft:andesite")), "{:?}", done.block_entities);
+    // A command takes the basin away: it drops what it held.
+    let held = done.block_entities.iter().find(|b| b.pos == [5, 64, 5]).map(|b| b.snbt.clone()).unwrap();
+    let gone = runtime
+        .block_removed(&world, "minecraft:overworld", [5, 64, 5], "create:basin[facing=down]", "minecraft:air", &held)
+        .unwrap();
+    assert!(gone.spawned.iter().any(|i| i.snbt.contains("minecraft:andesite")), "{:?}", gone.spawned);
+    // A folder of the world's for what the mods keep in it.
+    let kept = game.join("world-data");
+    runtime.open_world_data(&world, &kept.display().to_string()).unwrap();
+    runtime.save_world_data(&world).unwrap();
+    assert!(kept.join("minecraft_overworld").is_dir());
+    runtime.stop();
 }

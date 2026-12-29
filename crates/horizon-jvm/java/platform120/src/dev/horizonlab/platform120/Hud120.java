@@ -34,11 +34,21 @@ public final class Hud120 {
     /** HORIZON_120_HUD: the kept and dropped operations of each frame, in the runtime's log. */
     private static final boolean DEBUG = System.getenv("HORIZON_120_HUD") != null;
 
+    private static boolean started;
+
+    /** The client half's start, before anything of it runs. */
+    static void started() {
+        if (started) return;
+        started = true;
+        Loader120.get().clientStarted(Minecraft.getInstance());
+    }
+
     /**
      * The mods' HUD for `player` at a `width`x`height` GUI: the frame's operations as JSON.
      * `state` is the player as Horizon has them (health, food, air, experience).
      */
     public static synchronized String frame(ServerPlayer player, String state, int width, int height) {
+        started();
         JsonObject s = com.google.gson.JsonParser.parseString(state).getAsJsonObject();
         stats(player, s);
         boolean hurtable = s.has("hurtable") && s.get("hurtable").getAsBoolean();
@@ -55,6 +65,9 @@ public final class Hud120 {
         access.horizon$setTickCount(player.tickCount);
         var levelBefore = minecraft.level;
         var cameraBefore = minecraft.cameraEntity;
+        // They play, with no screen open, whatever the loader's start left (Forge's list of warnings).
+        var screenBefore = minecraft.screen;
+        minecraft.screen = null;
         minecraft.level = clientLevel(player.serverLevel());
         minecraft.cameraEntity = local;
         // The client's tick before its frame, as Minecraft.runTick comes before the render:
@@ -79,6 +92,7 @@ public final class Hud120 {
                 part("renderEffects", () -> access.horizon$renderEffects(graphics));
             }
             renderHandlers(gui, graphics);
+            part("overlays", () -> Loader120.get().hud(gui, graphics, width, height));
             part("field of view", () -> {
                 double factor = fovFactor(minecraft);
                 if (DEBUG) System.out.println("Hud120: field of view x" + factor + ", keys held " + Keys120.held(player.getUUID()));
@@ -88,13 +102,22 @@ public final class Hud120 {
                 System.out.println("Hud120: " + recording.dropped + " vanilla operations left out, kept "
                         + recording.finishedCount());
             }
-            String frame = recording.finish().toString();
+            // As text at once: it is only sent on, and what draws in the world is long.
+            String drawn = recording.finish().toString();
+            var ops = new StringBuilder("[").append(drawn, 1, drawn.length() - 1);
+            part("drawing in the world", () -> {
+                var world = World120.frame();
+                if (world != null) ops.append(ops.length() > 1 ? "," : "").append(world);
+            });
+            if (letGo != 0) ops.append(ops.length() > 1 ? "," : "").append("{\"op\":\"let_go\",\"keys\":").append(letGo).append('}');
+            String frame = ops.append(']').toString();
             if (DEBUG) System.out.println("Hud120: frame " + frame.substring(0, Math.min(frame.length(), 3000)));
             return frame;
         } finally {
             if (Graphics120.current() == recording) recording.finish();
             minecraft.level = levelBefore;
             minecraft.cameraEntity = cameraBefore;
+            minecraft.screen = screenBefore;
         }
     }
 
@@ -106,6 +129,39 @@ public final class Hud120 {
             float pitch = s.has("pitch") ? s.get("pitch").getAsFloat() : player.getXRot();
             player.moveTo(pos.get(0).getAsDouble(), pos.get(1).getAsDouble(), pos.get(2).getAsDouble(), yaw, pitch);
             player.setYHeadRot(yaw);
+        }
+        if (s.has("permission")) Mirror120.permission(player.getUUID(), s.get("permission").getAsInt());
+        // (`tick`: Mirror120.effectTicks reads them itself.)
+        if (s.has("effects") && !s.has("tick")) {
+            var active = new java.util.HashMap<net.minecraft.world.effect.MobEffect, net.minecraft.world.effect.MobEffectInstance>();
+            for (var e : s.getAsJsonArray("effects")) {
+                var o = e.getAsJsonObject();
+                var effect = net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.get(
+                        new net.minecraft.resources.ResourceLocation(o.get("id").getAsString()));
+                if (effect == null) continue;
+                active.put(effect, new net.minecraft.world.effect.MobEffectInstance(effect,
+                        o.get("duration").getAsInt(), o.get("amplifier").getAsInt()));
+            }
+            ((dev.horizonlab.platform120.mixin.LivingEntityAccess) (Object) player).horizon$setActiveEffects(active);
+        }
+        // What they wear and hold; an open menu works on the inventory as it left it.
+        if (s.has("carried") && player.containerMenu == player.inventoryMenu) {
+            var carried = s.getAsJsonObject("carried");
+            var inventory = player.getInventory();
+            Mirror120.takeSlots(inventory.items, carried.get("items").getAsString());
+            Mirror120.takeSlots(inventory.armor, carried.get("armor").getAsString());
+            Mirror120.takeSlots(inventory.offhand, carried.get("offhand").getAsString());
+            inventory.selected = carried.get("selected").getAsInt();
+        }
+        if (s.has("sneaking")) {
+            boolean sneaking = s.get("sneaking").getAsBoolean();
+            player.setShiftKeyDown(sneaking);
+            player.setPose(sneaking ? net.minecraft.world.entity.Pose.CROUCHING : net.minecraft.world.entity.Pose.STANDING);
+        }
+        if (s.has("creative")) {
+            player.gameMode.changeGameModeForPlayer(s.has("spectator") && s.get("spectator").getAsBoolean()
+                    ? net.minecraft.world.level.GameType.SPECTATOR : s.get("creative").getAsBoolean()
+                    ? net.minecraft.world.level.GameType.CREATIVE : net.minecraft.world.level.GameType.SURVIVAL);
         }
         var maxHealth = player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH);
         if (maxHealth != null && s.has("max_health")) maxHealth.setBaseValue(s.get("max_health").getAsDouble());
@@ -120,6 +176,7 @@ public final class Hud120 {
         }
         if (s.has("xp_level")) player.experienceLevel = s.get("xp_level").getAsInt();
         if (s.has("xp_progress")) player.experienceProgress = s.get("xp_progress").getAsFloat();
+        PlayerWatch120.given(player);
     }
 
     /**
@@ -200,7 +257,7 @@ public final class Hud120 {
         var made = CLIENT_LEVELS.get(server);
         if (made != null) return made;
         var level = Allocate.make(net.minecraft.client.multiplayer.ClientLevel.class);
-        var data = Allocate.make(net.minecraft.client.multiplayer.ClientLevel.ClientLevelData.class);
+        var data = new net.minecraft.client.multiplayer.ClientLevel.ClientLevelData(net.minecraft.world.Difficulty.NORMAL, false, false);
         ((dev.horizonlab.platform120.mixin.ClientLevelAccess) level).horizon$setLevelData(data);
         var access = (dev.horizonlab.platform120.mixin.LevelAccess) level;
         access.horizon$setClientSide(true);
@@ -215,8 +272,11 @@ public final class Hud120 {
         access.horizon$setRegistryAccess(server.registryAccess());
         // Its players: the client player, once one stands in (Screens120.clientPlayer).
         ((dev.horizonlab.platform120.mixin.ClientLevelAccess) level).horizon$setPlayers(new java.util.ArrayList<>());
+        // Its client, through which it plays sounds.
+        Allocate.put(level, net.minecraft.client.multiplayer.ClientLevel.class, Minecraft.class, Minecraft.getInstance());
         SERVER_LEVELS.put(level, server);
         CLIENT_LEVELS.put(server, level);
+        part("telling of its world", () -> Loader120.get().clientLevelMade(level));
         return level;
     }
 
@@ -229,7 +289,102 @@ public final class Hud120 {
      * One client tick for the HUD's player: what the crosshair hits (GameRenderer.pick, at the
      * reach of the player's mode) as `hitResult`, then Fabric's START and END client tick events.
      */
+    private static int letGo;
+
     private static void clientTick(Minecraft minecraft, ServerPlayer player, net.minecraft.client.player.LocalPlayer local,
+            JsonObject state) {
+        look(minecraft, player, local, state);
+        TICKED.put(player.getUUID(), System.nanoTime());
+        Screens120.turn();
+        if (state.has("input")) Keys120.input(player.getUUID(), state.get("input").getAsInt());
+        Keys120.holdForTick(player.getUUID());
+        try {
+            // An item's cooldown on the client runs out by its player's tick (the server's by its own).
+            // Made without its constructor on Fabric, it has none of its own.
+            if (local.getCooldowns() == null) {
+                Allocate.put(local, net.minecraft.world.entity.player.Player.class, net.minecraft.world.item.ItemCooldowns.class,
+                        new net.minecraft.world.item.ItemCooldowns());
+            }
+            local.getCooldowns().tick();
+            LetGo120.watch();
+            if (Loader120.get().clientTickListeners()) {
+                Render120.client();
+                Loader120.get().clientTick(minecraft);
+            }
+            letGo = Keys120.letGo();
+        } finally {
+            Keys120.ticked();
+        }
+    }
+
+    /** When each player last had a client tick here (System.nanoTime): their keys were read then. */
+    private static final java.util.Map<java.util.UUID, Long> TICKED = new java.util.concurrent.ConcurrentHashMap<>();
+
+    static boolean tickedLately(java.util.UUID player) {
+        Long at = TICKED.get(player);
+        return at != null && System.nanoTime() - at < 500_000_000L;
+    }
+
+    interface Doing {
+        void run(Minecraft client) throws Exception;
+    }
+
+    /** `then` with the client standing in for `player` as Horizon has them (`state`): an input between two ticks. */
+    static synchronized void during(ServerPlayer player, JsonObject state, Doing then) {
+        started();
+        stats(player, state);
+        Minecraft minecraft = Minecraft.getInstance();
+        Screens120.font();
+        Screens120.clientPlayer(player);
+        var local = minecraft.player;
+        share(player, local);
+        gui(minecraft);
+        var levelBefore = minecraft.level;
+        var cameraBefore = minecraft.cameraEntity;
+        // They play, with no screen open, whatever the loader's start left (Forge's list of warnings).
+        var screenBefore = minecraft.screen;
+        minecraft.screen = null;
+        minecraft.level = clientLevel(player.serverLevel());
+        minecraft.cameraEntity = local;
+        try {
+            part("crosshair", () -> look(minecraft, player, local, state));
+            Render120.client();
+            // On the client's side for what asks the level too: a block entity's is the server's own here (Create's post box
+            // took the client's click for the server's).
+            part("a player's input", () -> {
+                var failed = new Exception[1];
+                Mirror120.in(true, player.level(), () -> {
+                    try {
+                        then.run(minecraft);
+                    } catch (Exception e) {
+                        failed[0] = e;
+                    }
+                });
+                if (failed[0] != null) throw failed[0];
+            });
+        } finally {
+            minecraft.level = levelBefore;
+            minecraft.cameraEntity = cameraBefore;
+            minecraft.screen = screenBefore;
+        }
+    }
+
+    /** The client's game renderer, made without its constructor: a camera, and what a render type asks of it. */
+    static void renderer(Minecraft minecraft) {
+        if (minecraft.gameRenderer == null) {
+            var renderer = Allocate.make(net.minecraft.client.renderer.GameRenderer.class);
+            ((dev.horizonlab.platform120.mixin.GameRendererAccess) renderer).horizon$setMainCamera(new net.minecraft.client.Camera());
+            // What a render type sets up from it as it draws.
+            Allocate.put(renderer, net.minecraft.client.renderer.GameRenderer.class, net.minecraft.client.renderer.LightTexture.class,
+                    Allocate.make(net.minecraft.client.renderer.LightTexture.class));
+            Allocate.put(renderer, net.minecraft.client.renderer.GameRenderer.class, net.minecraft.client.renderer.texture.OverlayTexture.class,
+                    Allocate.make(net.minecraft.client.renderer.texture.OverlayTexture.class));
+            ((dev.horizonlab.platform120.mixin.MinecraftAccess) minecraft).horizon$setGameRenderer(renderer);
+        }
+    }
+
+    /** The client player in place, its game mode, the camera at its eyes, and what the crosshair hits. */
+    private static void look(Minecraft minecraft, ServerPlayer player, net.minecraft.client.player.LocalPlayer local,
             JsonObject state) {
         place(player, local);
         // The client's game mode, made without its connection: the player's mode, which its
@@ -238,17 +393,14 @@ public final class Hud120 {
             minecraft.gameMode = Allocate.make(net.minecraft.client.multiplayer.MultiPlayerGameMode.class);
             var made = (dev.horizonlab.platform120.mixin.MultiPlayerGameModeAccess) minecraft.gameMode;
             made.horizon$setMinecraft(minecraft);
+            made.horizon$setConnection(local.connection);
             // What its constructor's field initializers set: no block being broken.
             made.horizon$setDestroyBlockPos(new net.minecraft.core.BlockPos(-1, -1, -1));
             made.horizon$setDestroyingItem(net.minecraft.world.item.ItemStack.EMPTY);
         }
         // The game renderer's camera at the player's eyes, as the frame before sets it up
         // (Jade traces from it). Render120 makes the renderer the same way when it comes first.
-        if (minecraft.gameRenderer == null) {
-            var renderer = Allocate.make(net.minecraft.client.renderer.GameRenderer.class);
-            ((dev.horizonlab.platform120.mixin.GameRendererAccess) renderer).horizon$setMainCamera(new net.minecraft.client.Camera());
-            ((dev.horizonlab.platform120.mixin.MinecraftAccess) minecraft).horizon$setGameRenderer(renderer);
-        }
+        renderer(minecraft);
         minecraft.gameRenderer.getMainCamera().setup(minecraft.level, local, false, false, 1f);
         var mode = (dev.horizonlab.platform120.mixin.MultiPlayerGameModeAccess) minecraft.gameMode;
         mode.horizon$setMode(player.gameMode.getGameModeForPlayer());
@@ -277,8 +429,6 @@ public final class Hud120 {
                     + minecraft.hitResult.getLocation() + ", tick listeners "
                     + Loader120.get().clientTickListeners());
         }
-        Keys120.holdFor(player.getUUID());
-        if (Loader120.get().clientTickListeners()) Loader120.get().clientTick(minecraft);
     }
 
     /** Stand-ins of Horizon's mobs, by Horizon's entity id: kept while one is looked at. */
@@ -377,7 +527,7 @@ public final class Hud120 {
         if (level == null) {
             level = Allocate.make(net.minecraft.client.multiplayer.ClientLevel.class);
             ((dev.horizonlab.platform120.mixin.ClientLevelAccess) level).horizon$setLevelData(
-                    Allocate.make(net.minecraft.client.multiplayer.ClientLevel.ClientLevelData.class));
+                    new net.minecraft.client.multiplayer.ClientLevel.ClientLevelData(net.minecraft.world.Difficulty.NORMAL, false, false));
         }
         return level;
     }

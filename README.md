@@ -27,7 +27,7 @@ Three bridges, side by side in the same game:
 
 | | Mods for 26.3 | Mods for 1.20.1 | Mods for 1.21.1 |
 |---|---|---|---|
-| Folder | `mods-java/` | `mods-java-1.20.1/` (Fabric), `mods-java-forge-1.20.1/` (Forge) | `mods-java-fabric-1.21.1/` (Fabric; NeoForge is planned) |
+| Folder | `mods-java/` | `mods-java-1.20.1/` (Fabric), `mods-java-forge-1.20.1/` (Forge) | `mods-java-fabric-1.21.1/` (Fabric), `mods-java-neoforge-1.21.1/` (NeoForge) |
 | Feature | `java-mods` (`java-mods-dev` from source) | `java-mods-120` | `java-mods-121` (includes `java-mods-120`) |
 | Runs in | Horizon's own process | a JVM of its own | a JVM of its own |
 | State | beta, 39 of the top 60 mods play | early: blocks, items, screens, networking, mobs | early, about 80%: blocks, items, menus and screens, mobs, networking, HUD, keys, recipes; no mod worldgen yet |
@@ -104,6 +104,7 @@ Re-run both `build120*.sh` whenever anything under `crates/horizon-jvm/java/` ch
 you run the game from, or whatever you pass to `--game-dir`:
 
 ```
+mods/ or mods-unsorted/    any of them: sorted into the folders below at start
 mods-java/                 Fabric 26.3 jars
 mods-java-1.20.1/          Fabric 1.20.1 jars
 mods-java-forge-1.20.1/    Forge 1.20.1 jars
@@ -200,7 +201,7 @@ Of the 60 most-downloaded Fabric 26.3 mods, **39 work**, 4 renderer replacements
 - **Generic, no mod-specific code.** Nothing in the bridge targets one mod's internals; a test fails if a mod's package name appears in its code. Every bug fixed is fixed for every mod.
 - **Off by default.** A cargo feature plus a per-instance launcher switch. Off means no Java, no downloads, no cost.
 
-Details for developers: **[docs/java-bridge.md](docs/java-bridge.md)** (where everything is, the tick flow, 26.3 traps, the test tools). One-page overview: [docs/java-bridge-pitch.md](docs/java-bridge-pitch.md). Performance numbers: [docs/java-bridge-perf.md](docs/java-bridge-perf.md). Coming next: NeoForge 26.3 ([plan](docs/java-bridge-neoforge.md)) and Forge 1.12 / SkyFactory 4 on Cleanroom ([plan](docs/java-bridge-112.md)).
+Details for developers: **[docs/java-bridge.md](docs/java-bridge.md)** (where everything is, the tick flow, 26.3 traps, the test tools). One-page overview: [docs/java-bridge-pitch.md](docs/java-bridge-pitch.md). Performance numbers: [docs/java-bridge-perf.md](docs/java-bridge-perf.md). Coming next: NeoForge 26.3 ([plan](docs/java-bridge-neoforge.md)).
 
 **Tests:** `python3 tools/java_bridge/regress.py --jars <jars>` plays every scene that once worked, headless, with screenshots.
 

@@ -13,6 +13,10 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 @Mixin(Level.class)
 public interface LevelAccess {
     @Mutable
+    @Accessor("isClientSide")
+    void horizon$setClientSide(boolean client);
+
+    @Mutable
     @Accessor("dimension")
     void horizon$setDimension(ResourceKey<Level> dimension);
 

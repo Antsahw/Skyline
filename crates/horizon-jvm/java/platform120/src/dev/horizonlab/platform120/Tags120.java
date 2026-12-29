@@ -44,12 +44,18 @@ final class Tags120 {
         sources.add(new ServerPacksSource());
         RepositorySource mods = fabricModPacks();
         if (mods != null) sources.add(mods);
+        if (mods != null) sources.addAll(AddedPacks120.server());
+        AddedPacks120.fill(new PackRepository(sources.toArray(new RepositorySource[0])));
         PackRepository repository = new PackRepository(sources.toArray(new RepositorySource[0]));
         repository.reload();
         List<String> selected = new ArrayList<>();
         for (Pack pack : repository.getAvailablePacks()) {
-            if (pack.getRequestedFeatures().isSubsetOf(net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS)) selected.add(pack.getId());
+            // As a new world starts: one a mod only offers is off until someone picks it.
+            if (pack.getRequestedFeatures().isSubsetOf(net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS)
+                    && (pack.isRequired() || pack.getPackSource().shouldAddAutomatically())) selected.add(pack.getId());
         }
+        // They are listed by name: vanilla's goes under the others, or it hides what they change of it.
+        if (selected.remove("vanilla")) selected.add(0, "vanilla");
         repository.setSelected(selected);
         List<PackResources> packs = repository.openAllSelected();
         return new MultiPackResourceManager(PackType.SERVER_DATA, packs);

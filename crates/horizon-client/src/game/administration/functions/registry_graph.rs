@@ -152,6 +152,8 @@ impl BoundTags {
 
 #[derive(Default)]
 struct Graph {
+    /// Definitions of packs for an older version: what they name may be missing.
+    older: BTreeSet<Key>,
     fields: fields::Fields,
     errors: BTreeMap<Key, String>,
     values: BTreeMap<Key, Value>,
@@ -239,22 +241,30 @@ pub(super) fn check(
                         // A Fabric mod's data (`mod/...`) is written for the version it was
                         // made for: a 1.20.1 predicate says `condition`, not `type`. Vanilla
                         // would not load the pack at all; for a mod, one file Horizon can't
-                        // read is left out with a warning so the world still starts.
-                        if pack.id.starts_with("mod/")
+                        // read is left out with a warning so the world still starts. So for a
+                        // world's pack written for an older version, once converted.
+                        if pack.is_older()
                             && let Err(problems) = fields::references(&value, registry, &mut graph.fields)
                         {
                             log::warn!(
-                                "Java mods: {} of {} not used: {}",
+                                "Data for an older version: {} of {} not used: {}",
                                 key.path(),
                                 pack.id,
                                 problems.join("; ")
                             );
-                            graph.errors.remove(&key);
-                            graph.values.remove(&key);
+                            // (What a pack below has under the name stays.)
                             continue;
                         }
                         graph.errors.remove(&key);
+                        if pack.is_older() {
+                            graph.older.insert(key.clone());
+                        } else {
+                            graph.older.remove(&key);
+                        }
                         graph.values.insert(key, value);
+                    }
+                    Err(error) if pack.is_older() => {
+                        log::warn!("Data for an older version: {path} of {} not used: {error}", pack.id);
                     }
                     Err(error) => {
                         graph.values.remove(&key);
@@ -280,9 +290,12 @@ pub(super) fn check(
                     continue;
                 };
                 // TagFile's codec rejects the whole file if one entry is malformed.
-                let Some(additions) = tag_entries(&value) else {
+                let Some(mut additions) = tag_entries(&value) else {
                     continue;
                 };
+                if pack.is_older() {
+                    additions.iter_mut().for_each(|(_, required)| *required = false);
+                }
                 let entries = graph
                     .tags
                     .entry(Key {
@@ -426,6 +439,11 @@ impl Graph {
                 } else {
                     self.values.contains_key(&target)
                 };
+                if !bound && self.older.contains(key) {
+                    // (Vanilla before 26.1 only warned of these.)
+                    log::warn!("Data for an older version: {}{} names {}, which there is none of", key.path(), reference.path, target.id);
+                    continue;
+                }
                 if !bound {
                     missing
                         .entry((target.registry, target.tag))

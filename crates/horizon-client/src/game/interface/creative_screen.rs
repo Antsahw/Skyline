@@ -277,6 +277,7 @@ impl Game<'_> {
     /// `CreativeModeInventoryScreen.extractRenderState`: item slots share the
     /// container screen's hover target for their highlight and tooltip.
     pub(super) fn draw_creative(&mut self, batch: &mut HudBatch) {
+        crate::game::justenoughitems_defer::screen_begins();
         let cursor = self.cursor.pixel();
         // CreativeModeInventoryScreen: `CommonComponents.EMPTY` for a title.
         screen_info::begin_container("creative");
@@ -531,6 +532,25 @@ impl Game<'_> {
             None
         }
     }
+    /// The tab of the page shown that the mouse is on.
+    fn creative_tab_at(&self, ox: f32, oy: f32, (cx, cy): (f32, f32)) -> Option<usize> {
+        let creative = &self.creative_screen;
+        creative.tabs.iter().position(|t| {
+            let (tx, ty) = Creative::tab_position(t);
+            creative.on_page(t)
+                && cx >= ox + tx
+                && cx < ox + tx + 26.0
+                && cy >= oy + ty
+                && cy < oy + ty + 32.0
+        })
+    }
+    /// Whether the mouse is on a tab or a page button: all of them outside the window itself.
+    pub(in crate::game) fn creative_beside_hovered(&self, batch: &HudBatch) -> bool {
+        let (ox, oy) = Self::creative_origin(batch);
+        let cursor = self.cursor.input();
+        self.creative_tab_at(ox, oy, cursor).is_some()
+            || Self::creative_page_button(ox, oy, cursor, self.creative_screen.pages()).is_some()
+    }
     /// The page buttons and "page / pages" between them.
     pub(super) fn draw_creative_pages(&self, batch: &mut HudBatch, ox: f32, oy: f32) {
         let pages = self.creative_screen.pages();
@@ -601,16 +621,7 @@ impl Game<'_> {
         }
         // Only the clicked tab's index is needed: cloning the tabs here copied
         // every tab's items on each click, saved hotbars' stacks included.
-        let creative = &self.creative_screen;
-        let clicked = creative.tabs.iter().position(|t| {
-            let (tx, ty) = Creative::tab_position(t);
-            creative.on_page(t)
-                && cx >= ox + tx
-                && cx < ox + tx + 26.0
-                && cy >= oy + ty
-                && cy < oy + ty + 32.0
-        });
-        if let Some(i) = clicked {
+        if let Some(i) = self.creative_tab_at(ox, oy, (cx, cy)) {
             select_creative_tab(&mut self.creative_screen, &mut self.inv_clicks, i);
             self.build_screen();
             self.refresh_saved_hotbars();

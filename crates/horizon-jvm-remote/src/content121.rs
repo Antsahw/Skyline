@@ -14,18 +14,23 @@
 
 use crate::boot121::Runtime121;
 use crate::content120::{
-    BLOCK_TINTS, LOOT_ADDED, biome_modifiers, carried, code_items, creative_tabs, entries_crc,
+    BLOCK_TINTS, HELD_USES, LOOT_ADDED, biome_modifiers, carried, code_items, creative_tabs, entries_crc, held_uses,
     foods, item_tints, mob_effects, nested_jars, spawn_eggs, trades, vanilla_as_in_26_3,
 };
 use crate::wire::Value;
 use std::path::{Path, PathBuf};
 
-/// The version of what this module writes: bump it when the facts or the carry-over change.
-const FORMAT: u32 = 7;
+/// The version of what this module writes: bump it when the facts or the carry-over change, in the platform's Java too
+/// (`Oracle121`, `Tints121`, `Render121`'s items...): another platform jar alone makes nothing again.
+const FORMAT: u32 = 24;
 
-/// The stamp of a set of jars: their names, sizes and modification times, and [`FORMAT`]. The
-/// bridge's own platform jar is written again by every `build121.sh` run: by what is in it.
+/// The stamp of a set of jars: their names, sizes and modification times, and [`FORMAT`]. Not the bridge's own
+/// platform jar: a big pack takes minutes to make again, and most of what changes there makes no content.
 pub fn stamp(jars: &[PathBuf]) -> String {
+    stamp_of(jars, false)
+}
+
+fn stamp_of(jars: &[PathBuf], with_platform: bool) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     FORMAT.hash(&mut hasher);
@@ -34,11 +39,14 @@ pub fn stamp(jars: &[PathBuf]) -> String {
     let mut sorted = jars.to_vec();
     sorted.sort();
     for jar in &sorted {
-        jar.file_name().hash(&mut hasher);
         let platform = jar
             .file_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.starts_with("platform121") && n.ends_with(".jar"));
+        if platform && !with_platform {
+            continue;
+        }
+        jar.file_name().hash(&mut hasher);
         if platform && let Some(entries) = entries_crc(jar) {
             entries.hash(&mut hasher);
             continue;
@@ -55,8 +63,13 @@ pub fn stamp(jars: &[PathBuf]) -> String {
 
 /// The content mod folders built for `jars` under `cache` before, when their stamp matches.
 pub fn cached(jars: &[PathBuf], cache: &Path) -> Option<Vec<PathBuf>> {
-    if std::fs::read_to_string(cache.join("stamp")).ok()?.trim() != stamp(jars) {
-        return None;
+    let made = std::fs::read_to_string(cache.join("stamp")).ok()?;
+    // The one of before 2026-12-28, which held the platform jar too: made with this very jar.
+    if made.trim() != stamp(jars) {
+        if made.trim() != stamp_of(jars, true) {
+            return None;
+        }
+        let _ = std::fs::write(cache.join("stamp"), stamp(jars));
     }
     Some(carried(&cache.join("work")))
 }
@@ -108,6 +121,17 @@ pub fn build(
     std::fs::write(instance.join("mmc-pack.json"), pack.to_string())
         .map_err(|e| format!("mmc-pack.json: {e}"))?;
     let log_line = |line: String| log(format!("1.21.1 mods' content: {line}"));
+    // What the mods make in code (Moonlight's packs: Every Compat's blocks): into the jars' copies here, carried as theirs.
+    let packs = cache.join("runtime_packs");
+    match runtime.call_with("runtimePacks", &[Value::Str(packs.to_string_lossy().into_owned())]) {
+        Ok(written) => {
+            let made = crate::content120::code::add_runtime_packs(&written, &packs, &mods, &log_line);
+            if made > 0 {
+                log(format!("1.21.1 mods' content: {made} file(s) the mods make in code"));
+            }
+        }
+        Err(e) => log(format!("1.21.1 mods' content: what the mods make in code is left out: {e}")),
+    }
     horizon_port_pack::pipeline::import(&instance, &work, &log_line)?;
     let records = horizon_port_pack::pipeline::inventory(&work, true, &log_line)?;
     let facts = work.join("oracle/facts.json");
@@ -132,11 +156,36 @@ pub fn build(
     // Every jar is carried: its assets and data under its own namespaces.
     let all: Vec<String> = records.iter().map(|r| r.key.clone()).collect();
     horizon_port_pack::pipeline::carry(&work, resources, &all, &log_line)?;
+    if let Some(resources) = resources {
+        match runtime.call_with("borrowedModels", &[]) {
+            Ok(json) => {
+                let worn = wear_borrowed_models(&json, resources, &carried(&work));
+                if worn > 0 {
+                    log(format!("1.21.1 mods' content: {worn} block(s) wear another block's model by code"));
+                }
+            }
+            Err(e) => log(format!("1.21.1 mods' content: models borrowed by code: {e}")),
+        }
+    }
+    let hidden = crate::content120::hide_blocks_without_files(&facts, &carried(&work));
+    if hidden > 0 {
+        log(format!("1.21.1 mods' content: {hidden} block(s) only their code draws"));
+    }
+    // Their changes to vanilla's world generation (Terralith's overworld), as the 1.20.1 mods'.
+    if let Some(resources) = resources {
+        let pack = cache.join(crate::content120::WORLDGEN_PACK);
+        let written = crate::content120::worldgen_pack(&mods, resources, &pack, log)?;
+        if written > 0 {
+            log(format!("1.21.1 mods' content: {written} world generation file(s) as a data pack"));
+        }
+    }
     let facts_json: serde_json::Value = std::fs::read_to_string(&facts)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
     let effects = mob_effects(&facts_json, &carried(&work));
+    let _ = std::fs::create_dir_all(cache);
+    std::fs::write(cache.join(HELD_USES), held_uses(&facts_json)).map_err(|e| format!("{HELD_USES}: {e}"))?;
     let eaten = foods(&facts_json, &carried(&work));
     let traded = trades(&facts_json, &carried(&work));
     if traded > 0 {
@@ -208,6 +257,13 @@ pub fn build(
             "1.21.1 mods' content: their biome changes were not read: {e}"
         )),
     }
+    // The biomes they lay out among vanilla's with TerraBlender, and those biomes' surfaces.
+    if let Some(resources) = resources {
+        match runtime.call_with("biomeRegions", &[]) {
+            Ok(regions) => crate::regions::keep(&regions, cache, resources, &carried(&work), "1.21.1", log)?,
+            Err(e) => log(format!("1.21.1 mods' content: their biome regions were not read: {e}")),
+        }
+    }
     // Their items drawn by code (shields, chests as items), as models made of flat elements.
     let drawn = cache.join("code_items");
     match runtime.call_with(
@@ -252,6 +308,62 @@ pub fn build(
     let _ = std::fs::remove_dir_all(&instance);
     std::fs::write(cache.join("stamp"), stamp(jars)).map_err(|e| format!("stamp: {e}"))?;
     Ok(carried(&work))
+}
+
+/// The blocks in `json` (the runtime's `borrowedModels`) given a block state file that names what
+/// the other block's file names for the state each of theirs wears. How many.
+fn wear_borrowed_models(json: &str, resources: &Path, folders: &[PathBuf]) -> usize {
+    let Ok(serde_json::Value::Object(blocks)) = serde_json::from_str(json) else {
+        return 0;
+    };
+    let read = |id: &str| -> Option<serde_json::Value> {
+        let (ns, path) = id.split_once(':')?;
+        let file = format!("assets/{ns}/blockstates/{path}.json");
+        folders
+            .iter()
+            .map(|f| f.join(&file))
+            .chain([resources.join(&file)])
+            .find_map(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok())
+    };
+    let mut worn = 0;
+    for (id, states) in &blocks {
+        let Some((ns, path)) = id.split_once(':') else {
+            continue;
+        };
+        let variants: Option<serde_json::Map<String, serde_json::Value>> = states
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(key, from)| {
+                let file = read(from[0].as_str()?)?;
+                Some((key.clone(), variant_of(&file, &from[1])?.clone()))
+            })
+            .collect();
+        let Some(folder) = folders
+            .iter()
+            .find(|f| f.join(format!("data/{ns}/horizon/block/{path}.json")).exists())
+        else {
+            continue;
+        };
+        if let Some(variants) = variants.filter(|v| !v.is_empty()) {
+            let to = folder.join(format!("assets/{ns}/blockstates/{path}.json"));
+            let text = serde_json::json!({ "variants": variants }).to_string();
+            let put = to.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+                && std::fs::write(to, text).is_ok();
+            worn += usize::from(put);
+        }
+    }
+    worn
+}
+
+/// The entry of a block state file's `variants` for a state's properties.
+fn variant_of<'a>(file: &'a serde_json::Value, properties: &serde_json::Value) -> Option<&'a serde_json::Value> {
+    file["variants"].as_object()?.iter().find_map(|(key, variant)| {
+        key.split(',')
+            .filter_map(|part| part.split_once('='))
+            .all(|(name, value)| properties[name].as_str() == Some(value))
+            .then_some(variant)
+    })
 }
 
 /// The pools the mods add to loot tables in code (the runtime's `lootAdded`, `{table: [pool]}` in

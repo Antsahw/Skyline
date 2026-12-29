@@ -1360,6 +1360,11 @@ impl Game<'_> {
                 },
             );
         }
+        // The Java mods' own, which live in their runtimes.
+        #[cfg(feature = "java-mods-120")]
+        self.java120_mob_boxes(|id, at, [w, h], view, living| {
+            emit(id as u32, false, None, HitboxShape::sized(at, (w, h), h * 0.85, living, view));
+        });
         for t in &self.tridents {
             let (size, eye) = copy_dims(t.id, [0.5, 0.5, 0.13]);
             projectile_box!(

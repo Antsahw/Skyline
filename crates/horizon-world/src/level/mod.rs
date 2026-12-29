@@ -532,6 +532,13 @@ pub trait LevelAccess: BlockEntityNeighbors {
     /// A foreign fluid at `pos` was placed or a neighbour of it changed: where vanilla's
     /// `LiquidBlock` schedules its fluid tick, the engine running it does.
     fn foreign_fluid_changed(&mut self, _pos: BlockPos) {}
+    /// The block `state` at `pos` hears a neighbour change, and another engine runs its
+    /// `neighborChanged` (a Java mod's block, whose own code may do more than the vanilla
+    /// block it is carried as: a sliding door): true when that engine took it, and Horizon's
+    /// template then does nothing, or the mod finds its change already made. The default: never.
+    fn foreign_neighbor_changed(&mut self, _pos: BlockPos, _state: BlockStateId) -> bool {
+        false
+    }
     /// `LiquidBlock.shouldSpreadLiquid` of the lava at `pos` belongs to another engine (a Java
     /// mod's injection at its head: its own fluid interactions, which replace lava's): true
     /// when that engine took it, and runs it (its conversions) at the end of the block tick.
@@ -723,6 +730,11 @@ pub trait LevelAccess: BlockEntityNeighbors {
     /// Whether piston moves disable vanilla TNT entity duplication (`server.toml` `[exploits]
     /// disable_tnt_duplication`). Defaults to `false` for 1:1 vanilla 26.3 parity.
     fn disable_tnt_duplication(&self) -> bool {
+        false
+    }
+    /// Whether tripwire and its hooks are put back though they broke in the same update, as up to 1.21.1 (`[exploits]
+    /// restore_tripwire_duplication`): string and hook duplication. Defaults to `false` for 1:1 vanilla 26.3 parity.
+    fn restore_tripwire_duplication(&self) -> bool {
         false
     }
     /// Observe the piston at `piston` having pushed the blocks `push` one step

@@ -123,6 +123,10 @@ they are. `material`, and every function it calls, may not `discard`: the check 
 holes sets `coverage = "pack"`: the returned alpha then drives the alpha test (below 0.5 on solid and cutout
 terrain, below 0.01 on translucent) and the stage may `discard`. Normal and parallax shading that keeps the
 silhouette needs no `"pack"`, and neither do `[vertex]` and `[displacement]`, which move geometry, not coverage.
+A pack that only needs translucent terrain (such as alpha-0 glass) to reach `material` and decide its own opacity
+sets `translucent_coverage = "pack"` beside `coverage = "engine"`: translucent terrain skips the engine's
+alpha pre-cut and cuts on the returned alpha (below 0.01), while solid terrain keeps the engine's coverage and its
+depth pre-pass (so `discard` stays disallowed while `coverage = "engine"`).
 The stage writes no depth of its own either way.
 
 ## `[entity] coverage`
@@ -583,7 +587,7 @@ These bindings are Horizon's, as their `horizon_` names say, and change with the
 
 ## Kept resources and compute passes
 
-- `[[resource]]`: `name`; `buffer` (bytes) with `element` (`u32`, `atomic<u32>`, `f32`, `vec4<u32>`, `vec4<f32>`), or `format`
+- `[[resource]]`: `name`; `buffer` (bytes) with `element` (`u32`, `atomic<u32>`, `f32`, `atomic<f32>`, `vec4<u32>`, `vec4<f32>`), or `format`
   (`rgba16float`, `r32float`, `rgba32float`, `rgba32uint`, `r32uint`) with `size = [w, h]` texels or `scale` (1, 0.5 or 0.25 of the render size); `keep`, `"view"`
   (screen history) or `"world"` (a cache, fixed `size` only, which needs `[kept] reach`: a teleport further, in
   blocks, clears it). A texture has this frame's version, `<name>`, and last frame's, `<name>_previous`; a buffer
@@ -642,10 +646,18 @@ One invocation of a dispatch, for `fn compute(input: ComputeInput)`.
 
 A pass's prelude declares the resources it lists, the pack's resource i at binding 96 + 2i of group
 3 and its `_previous` at 97 + 2i: a buffer `var<storage, read_write> x: array<element>` where written,
-`var<storage, read>` where only read (an `atomic<u32>` buffer then reads as `array<u32>`); a texture
+`var<storage, read>` where only read (an `atomic<u32>` buffer then reads as `array<u32>`, an
+`atomic<f32>` one as `array<f32>`); a texture
 `texture_storage_2d<format, write>` where written, else `texture_2d<f32>` (`texture_2d<u32>` for
 `rgba32uint` and `r32uint`, which only a compute pass writes). An `r32float`, `rgba32float`, `rgba32uint` or
 `r32uint` texture is read with `textureLoad` only: the check refuses sampling or gathering one, also through a function's argument. Data is data: Horizon doesn't decode, clamp or force the alpha of a kept resource.
+
+A pass that writes an `atomic<f32>` buffer `x` has three functions instead of the array, since not every GPU
+has atomics on floats: `x_add(i: u32, value: f32)` adds to element i, however many invocations add to it at
+once, `x_load(i: u32) -> f32` reads it and `x_store(i: u32, value: f32)` sets it. An `i` past the end changes
+nothing and reads 0. `frame.has_float_atomics` is 1 where an add is one instruction of the GPU's; where it is
+0 (always on DirectX 12 and OpenGL) it is a compare-and-swap loop, which retries while other invocations
+change the element. The sum is the same but for the order of the adds, which floats round by.
 
 `[[before_world]]` resources (bind group 3):
 
@@ -682,6 +694,32 @@ Limits: 32 resources, 8 `[[before_world]]` entries, 8 compute
 kept texture takes its two versions' size of the post targets' budget (Limits); a workgroup of up to [256, 256, 64] and
 256 invocations; 33554432 invocations a dispatch and 67108864 a frame over every
 compute pass, `[[before_world]]` and `[[post]]` together, counted as whole workgroups, a `"pixels"` dispatch as 3840×2160 (R isn't known at load).
+
+### Blocks around the camera
+
+With `blocks = true` at the manifest root (it needs a `[[post]]` or `[[before_world]]` pass), the post, compute
+and `[[before_world]]` stages whose files name one of the names below get them all; the others, and a pack
+without the key, have none of them, and pay nothing for the grid. They read a grid of 128³ blocks around the
+player's camera, one cell a block, moved in steps of 16 blocks so the camera stays near its middle. The game
+builds it off the render thread when the camera moves on to another step and, at most every 100 ms, when blocks
+change or chunks load, and uploads the 16-block slices that changed; the grid can lag a frame or two behind an
+edit.
+
+- `var block_ids: texture_3d<u32>` (binding 85): one `r32uint` texel a block; read it through
+  `block_at`.
+- `var<uniform> block_grid: vec4<f32>` (binding 86): xyz the grid's corner, camera-relative, in
+  blocks; w the side of a cell, 1, or 0 while the grid holds no blocks of the current world yet (after a world
+  change, until its first rebuild lands), when `block_at` reads air everywhere.
+- `struct GridBlock { material: u32, fluid: u32, fluid_level: u32, filled: bool }`: the pack's `[[materials]]`
+  id of the block's model, as `RayHit.material` and `RayLight.material` report it (from one fixed model of the
+  state, its first face whose sprite has an id), 0 for none; the fluid in it, a waterlogged block's included
+  (`BLOCK_FLUID_NONE`, `BLOCK_FLUID_WATER`, `BLOCK_FLUID_LAVA`, `BLOCK_FLUID_OTHER` for a mod's); the fluid's
+  amount, 1 to 8 (8 a source or a falling column), 0 without one; and whether the block is anything but air.
+- `fn block_cell(position: vec3<f32>) -> vec3<i32>`: the cell holding a camera-relative point (it may lie
+  outside the grid).
+- `fn block_corner(cell: vec3<i32>) -> vec3<f32>`: a cell's camera-relative corner, its lowest x, y and z.
+- `fn block_at(cell: vec3<i32>) -> GridBlock`: the block in a cell; air (every field 0) outside the grid and in
+  chunks not loaded.
 
 ### Motion guide
 
@@ -954,6 +992,7 @@ The frame, as `frame` in every stage. Positions and directions are in world axes
 | `selected_block` | `vec4<f32>` | 1328 | The selected block's corner relative to the camera, in world axes. `w` is 1 when a block is selected, and the entire vector is zero otherwise. |
 | `selected_block_material` | `u32` | 1344 | The pack's material ID for the selected block's particle sprite, or 0 if unassigned or no block is selected. |
 | `biome_key` | `u32` | 1360 | The pack's key for the biome at the camera (`[[biomes]]`): the `key` of the first entry naming that biome, 0 when none matches or the camera's chunk isn't loaded. Only a pack with `[[biomes]]` has this field. |
+| `has_float_atomics` | `u32` | 1364 | 1 where the GPU adds to an `atomic<f32>` buffer in one instruction (Vulkan and Metal, where the GPU has it), 0 where `<name>_add` is a compare-and-swap loop, slow where many invocations add to one element. Only a pack with an `atomic<f32>` buffer has this field. |
 
 ## Anti-aliasing
 
@@ -996,7 +1035,7 @@ Each `[[options]]` entry sets the WGSL `override` of the same name when the pipe
 
 ## Limits
 
-- 40 post passes, 128 options, `budget.gpu_ms` up to 16.
+- 40 post passes, 1024 options, `budget.gpu_ms` up to 16.
 - Post targets: 16 `output`s, and 6 render-size `rgba16float` textures of memory with the
   R-relative kept textures: an `output` takes its `scale`² (1, 0.25 or 0.0625), an R-relative kept texture its two
   versions at their size, `2 × scale² × bytes a texel / 8` (`rgba16float` at scale 0.5 takes 0.5, `r32uint` at
@@ -1018,6 +1057,10 @@ defaults, minimums and maximums. Every option must be an `override` of its type 
 `[sky]`'s `moon_period_option` or `sun_path_rotation_option`, or the `option` of a `[[post]]`, `[[before_world]]`
 or `[[resource]]` entry.
 An `override` without a matching option needs a default.
+
+A compute pass that writes an `atomic<f32>` buffer is parsed and validated once more as built on the GPU's float
+atomics. The check doesn't translate that build: only `x_add`, `x_load` and `x_store`, which are Horizon's, differ
+from the one it translates.
 
 ## Tables and constants
 

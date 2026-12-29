@@ -13,15 +13,27 @@ static QUIET_UNTIL: [AtomicI64; 2] = [AtomicI64::new(i64::MIN), AtomicI64::new(i
 const QUIET_TICKS: i64 = 100;
 
 impl super::super::Game<'_> {
+    /// The level's time of day and weather for the mods (`Mirror12x.sky`): 1 for rain, 2 for thunder.
+    pub(in crate::game) fn java12x_sky(&self) -> (i64, i32) {
+        let weather = &self.world.weather;
+        (self.world.day_time, i32::from(weather.raining) | i32::from(weather.thundering) << 1)
+    }
+
     /// One tick of the level running now, for the 1.20.1 mods' tick events. A runtime busy
     /// with something else misses this one (a tick is every 50 ms; nobody waits on it).
     pub(in crate::game) fn tick_java120_events(&mut self) {
         if self.remote.is_some() {
             return;
         }
+        // A block of theirs waits for its own tick, whoever listens.
+        let asked = horizon_jvm_remote::mirror120::take_ticks_asked();
         for loader in super::loaders() {
             let _route = super::route(loader);
-            self.tick_java120_events_of(&QUIET_UNTIL[loader.index()]);
+            let quiet = &QUIET_UNTIL[loader.index()];
+            if asked {
+                quiet.store(i64::MIN, Ordering::Relaxed);
+            }
+            self.tick_java120_events_of(quiet);
         }
     }
 
@@ -32,6 +44,7 @@ impl super::super::Game<'_> {
             return;
         }
         let dimension = self.dim.id().to_owned();
+        let sky = self.java12x_sky();
         let ticked = {
             let Ok(mut guard) = runtime().try_lock() else {
                 return;
@@ -39,7 +52,7 @@ impl super::super::Game<'_> {
             let Some(runtime) = guard.as_mut() else {
                 return;
             };
-            runtime.server_tick(&Level(self), &dimension, now)
+            runtime.server_tick_under(&Level(self), &dimension, now, sky)
         };
         match ticked {
             Ok(ticked) => {

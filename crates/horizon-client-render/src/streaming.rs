@@ -71,6 +71,10 @@ pub trait ChunkGenerator: Send + Sync + 'static {
     fn waits_outside(&self) -> bool {
         false
     }
+    /// Whether decorating waits for it too, over proto chunks alone.
+    fn decoration_waits_outside(&self) -> bool {
+        false
+    }
     /// Whether the column is in the save, so that loading it waits for nothing outside.
     /// Asked only of a generator that `waits_outside`.
     fn saved(&self, _x: i32, _z: i32) -> bool {
@@ -1177,6 +1181,9 @@ pub struct Streaming {
     waiting: FxHashMap<(i32, i32), SectionMask>,
     /// Start of the current wave of newly visible distant columns, while any remain dirty.
     edge_since: Option<std::time::Instant>,
+    /// Columns here and lit whose neighbours are still to come, and since when they are held back for them
+    /// ([`FIRST_LOOK`]).
+    held: FxHashMap<(i32, i32), std::time::Instant>,
     waiting_area: ((i32, i32), i32, usize),
     /// Proto chunks decoration wrote to since they were generated or saved.
     written: FxHashSet<(i32, i32)>,
@@ -1725,15 +1732,27 @@ impl<G: ChunkGenerator> Drop for Place<'_, G> {
 impl<G: ChunkGenerator> Jobs<G> {
     /// The job with its place, if it needs one; None while every place is taken (it is kept).
     fn take_place(&self, job: Queued) -> Option<(Queued, Option<Place<'_, G>>)> {
+        if !self.generator.waits_outside() {
+            // It waited until now (mods that were starting): the jobs kept for a place go on.
+            let kept = std::mem::take(
+                &mut self.shared.outside.lock().unwrap_or_else(|e| e.into_inner()).1,
+            );
+            if !kept.is_empty() {
+                self.shared.queue.lock().unwrap().extend(kept);
+            }
+            return Some((job, None));
+        }
         let makes = match &job.job {
             Job::Generate(..) => true,
-            Job::Decorate(_, _, _, finals) => !finals.is_empty(),
+            Job::Decorate(_, _, _, finals) => {
+                !finals.is_empty() || self.generator.decoration_waits_outside()
+            }
             _ => false,
         };
-        if !makes
-            || !self.generator.waits_outside()
-            || matches!(job.job, Job::Generate(x, z) if self.generator.saved(x, z))
-        {
+        if !makes {
+            return Some((job, None));
+        }
+        if matches!(job.job, Job::Generate(x, z) if self.generator.saved(x, z)) {
             return Some((job, None));
         }
         let mut outside = self.shared.outside.lock().unwrap_or_else(|e| e.into_inner());
@@ -1977,6 +1996,7 @@ impl Streaming {
             meshed: Default::default(),
             waiting: Default::default(),
             edge_since: None,
+            held: FxHashMap::default(),
             waiting_area: ((0, 0), 0, 0),
             written: Default::default(),
             saves,
@@ -2594,6 +2614,12 @@ impl Streaming {
             }
         }
         Some(Arc::new(region))
+    }
+    /// [`Self::region`] with those of its columns that are here.
+    fn region_so_far(world: &World, x: i32, z: i32) -> Arc<Region> {
+        Arc::new(std::array::from_fn(|dz| {
+            std::array::from_fn(|dx| world.chunks.get(&(x + dx as i32 - 1, z + dz as i32 - 1)).cloned())
+        }))
     }
     pub fn is_lit(&self, x: i32, z: i32) -> bool {
         self.lit.contains(&(x, z))
@@ -3393,6 +3419,7 @@ impl Streaming {
         // room is available or nothing is dirty.
         if room > 0 && !world.dirty_sections.is_empty() {
             columns.extend(world.dirty_sections.columns());
+            let mut held = FxHashMap::default();
             let ranges = Ranges {
                 center: self.center,
                 radius: self.radius,
@@ -3425,10 +3452,33 @@ impl Streaming {
                     })
                 });
                 if !ready {
-                    continue;
+                    // Only those not here at all are done without: one being lit is a moment away.
+                    let only_missing = self.remote
+                        && self.lit.contains(&(x, z))
+                        && (-1..=1).all(|dz| {
+                            (-1..=1).all(|dx| {
+                                let n = (x + dx, z + dz);
+                                if world.chunks.contains_key(&n) {
+                                    self.lit.contains(&n) && !self.lighting.contains_key(&n)
+                                } else {
+                                    // (Past the view none may ever come: that ring stays undrawn, as vanilla's.)
+                                    ranges.in_view(n.0, n.1)
+                                }
+                            })
+                        });
+                    if !only_missing {
+                        continue;
+                    }
+                    let since = *self.held.get(&(x, z)).unwrap_or(&now);
+                    let wait = if self.meshed.contains(&(x, z)) { NEXT_LOOK } else { FIRST_LOOK };
+                    if now.saturating_duration_since(since) < wait {
+                        held.insert((x, z), since);
+                        continue;
+                    }
                 }
                 candidates.push((ranges.priority(x, z), x, z, sections));
             }
+            self.held = held;
         }
         hz_laps.lap("st_candidates");
         let edge_since = if room > 0 || world.dirty_sections.is_empty() {
@@ -4403,6 +4453,12 @@ pub fn in_view_distance(center: (i32, i32), radius: i32, x: i32, z: i32) -> bool
     let (dx, dz) = (gap(x - center.0), gap(z - center.1));
     dx * dx + dz * dz < i64::from(radius) * i64::from(radius)
 }
+/// How long a server's column waits for neighbours that aren't here yet before it is drawn without them. Vanilla never
+/// draws one so; where land is slow to come (mods' features in every chunk) one walked and dug in ground one couldn't
+/// see. What is missing is taken to go on as the edge does, and each neighbour that comes has it drawn again.
+const FIRST_LOOK: std::time::Duration = std::time::Duration::from_millis(400);
+/// The same for a column that is drawn already (a block broken in it).
+const NEXT_LOOK: std::time::Duration = std::time::Duration::from_millis(50);
 /// How long a view's columns are waited for (`ViewArrival`): a server may never
 /// fill it.
 const VIEW_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -5289,9 +5345,7 @@ fn submit_mesh_candidates(
         if remaining == 0 {
             break;
         }
-        let Some(region) = Streaming::region(world, x, z) else {
-            continue;
-        };
+        let region = Streaming::region_so_far(world, x, z);
         let model_data = model_data_snapshot(world, x, z);
         world.dirty_sections.take_column(x, z);
         let count = order_column_sections(sections, region[1][1].as_deref(), air, &mut order_buf);

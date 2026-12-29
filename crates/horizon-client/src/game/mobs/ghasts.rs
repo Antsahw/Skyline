@@ -33,7 +33,8 @@ impl Game<'_> {
         let Some(p) = &self.player else {
             return Vec::new();
         };
-        self.mobs
+        let boxes: Vec<Aabb> = self
+            .mobs
             .iter()
             .filter(|m| {
                 (m.species() == horizon_client::mobs::Species::HappyGhast
@@ -48,7 +49,17 @@ impl Game<'_> {
                     .filter(|b| Some(b.id) != self.riding)
                     .map(|b| self.client_boat_bounds(b)),
             )
-            .collect()
+            .collect();
+        // The moving blocks of the 1.21.1 mods (java_mods_121/riding.rs).
+        #[cfg(all(feature = "java-mods-121", feature = "java-mods"))]
+        let boxes = if self.remote.is_some() {
+            let mut boxes = boxes;
+            boxes.extend(self.java121_solids());
+            boxes
+        } else {
+            boxes
+        };
+        boxes
     }
     /// `EntityGetter.getEntityCollisions` for a mover that is neither a player nor a
     /// happy ghast (a dropped item, an armor stand, primed TNT, a falling block): the
@@ -58,12 +69,21 @@ impl Game<'_> {
     /// stays on top. A minecart keeps `Entity`'s false (`AbstractMinecart` overrides only
     /// `canCollideWith`), so an item falls through it.
     pub(super) fn item_entity_collisions(&self) -> Vec<Aabb> {
-        self.mobs
+        let boxes = self
+            .mobs
             .iter()
             .filter(|m| stops_movers(m))
             .map(|m| m.bounds())
-            .chain(self.boats.iter().map(|b| self.client_boat_bounds(b)))
-            .collect()
+            .chain(self.boats.iter().map(|b| self.client_boat_bounds(b)));
+        // On a client, the Java mods' moving blocks too; the server holds items on them itself.
+        #[cfg(feature = "java-mods-121")]
+        let boxes = boxes.chain(
+            (self.remote.is_some())
+                .then(|| self.java121_solids())
+                .into_iter()
+                .flatten(),
+        );
+        boxes.collect()
     }
     /// Server `EntityGetter.getEntityCollisions` for a guest's move
     /// (`ServerGamePacketListenerImpl.handlePlayerPositionChange`), written into the hub

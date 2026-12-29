@@ -67,7 +67,7 @@ pub mod model_layers;
 pub mod monster_brain;
 pub mod nautilus;
 pub mod neutral_anger;
-pub use mob_slot::MobSlot;
+pub use mob_slot::{MobSlot, position_by_id};
 mod push;
 mod type_attributes;
 pub use neutral_anger::{
@@ -3112,7 +3112,10 @@ impl Mob {
     pub fn clean_stacks(&mut self, prototypes: &crate::item_data::ItemPrototypes) {
         use crate::item_data::clean_stacks;
         let extra = &mut self.extra;
-        clean_stacks(extra.equipment.iter_mut().flatten(), prototypes);
+        clean_stacks(
+            extra.equipment.stacks_mut().map(|(_, stack)| stack),
+            prototypes,
+        );
         clean_stacks(extra.items.iter_mut().flatten(), prototypes);
         clean_stacks(&mut extra.inventory, prototypes);
         if let Some(villager) = extra.villager.as_mut() {
@@ -3294,6 +3297,7 @@ impl Mob {
     #[inline]
     pub fn seen(&self, _player: Option<[i32; 4]>, items: &crate::items::Items) -> Seen {
         let (m, villager) = (self, self.species() == Species::Villager);
+        let (bounds, eye_height) = m.bounds_and_eye_height();
         Seen {
             kind: Arc::clone(&m.kind),
             in_water: self.fluids.in_water,
@@ -3302,9 +3306,9 @@ impl Mob {
             id: m.id,
             species: m.species(),
             position: m.position,
-            bounds: m.bounds(),
-            hitbox: m.hitbox(),
-            eye_y: m.eye_y(),
+            bounds,
+            hitbox: m.hitbox_of(bounds),
+            eye_y: m.position.y + eye_height,
             alive: m.alive(),
             removed: m.removed,
             invulnerable: m.is_invulnerable(),
@@ -3440,36 +3444,43 @@ pub fn take_mob_pushes(events: &mut Vec<MobEvent>, from: usize, pending: &mut Pe
     }
     events.truncate(kept);
 }
-/// Pushes waiting for their mob's tick, in push order. A list while short;
-/// past [`PendingPushes::LIST_MAX`] (a crowd pushing each other) one list
-/// per mob, as scanning the whole list for each mob grows with its square.
+/// Pushes waiting for their mob's tick: each mob's in push order, chained through one list, so
+/// a crowd pushing each other neither scans the whole list for each mob nor allocates per mob.
 #[derive(Clone, Default)]
 pub struct PendingPushes {
-    list: Vec<(u32, Vec3)>,
-    by_mob: crate::fast_hash::FxHashMap<u32, Vec<Vec3>>,
+    /// The first and last place in `pushes` of each mob that has any.
+    ends: crate::fast_hash::FxHashMap<u32, (u32, u32)>,
+    /// Every push, with the place of the same mob's next one.
+    pushes: Vec<(Vec3, u32)>,
 }
 impl PendingPushes {
+    /// The end of a mob's chain.
+    const NONE: u32 = u32::MAX;
     /// `other`'s pushes after these, each mob's in their order.
     pub fn append(&mut self, other: PendingPushes) {
-        for (id, v) in other.list {
-            self.push(id, v);
-        }
-        for (id, list) in other.by_mob {
-            for v in list {
+        for (&id, &(first, _)) in &other.ends {
+            for v in other.chain(first) {
                 self.push(id, v);
             }
         }
     }
-    const LIST_MAX: usize = 64;
-    /// Drop every queued push, keeping the list's and map's allocations for
-    /// the next tick's pushes (a `Default` here would free them per tick).
+    /// Drop every queued push, keeping the allocations for the next tick's
+    /// pushes (a `Default` here would free them per tick).
     pub fn clear(&mut self) {
-        self.list.clear();
-        self.by_mob.clear();
+        self.ends.clear();
+        self.pushes.clear();
     }
     /// Whether every queued push has been consumed or retired with its target.
     pub fn is_empty(&self) -> bool {
-        self.list.is_empty() && self.by_mob.is_empty()
+        self.ends.is_empty()
+    }
+    /// The pushes from place `at` on, of the mob they are for.
+    fn chain(&self, mut at: u32) -> impl Iterator<Item = Vec3> + '_ {
+        std::iter::from_fn(move || {
+            let &(v, next) = self.pushes.get(at as usize)?;
+            at = next;
+            Some(v)
+        })
     }
     /// At a full-host boundary, expose queued velocities without walking
     /// every mob in the level. Retain pushes whose target isn't in this pass.
@@ -3479,37 +3490,39 @@ impl PendingPushes {
         mut locate: impl FnMut(u32) -> Option<usize>,
         mut updated: impl FnMut(&Mob),
     ) {
-        self.list.retain(|&(id, velocity)| {
+        let mut ends = std::mem::take(&mut self.ends);
+        ends.retain(|&id, &mut (first, _)| {
             let Some(i) = locate(id) else { return true };
             let mob = &mut mobs[i];
-            apply_push(mob, velocity);
-            updated(mob);
-            false
-        });
-        self.by_mob.retain(|&id, velocities| {
-            let Some(i) = locate(id) else { return true };
-            let mob = &mut mobs[i];
-            for &velocity in velocities.iter() {
-                apply_push(mob, velocity);
+            for v in self.chain(first) {
+                apply_push(mob, v);
             }
             updated(mob);
             false
         });
+        self.ends = ends;
     }
     /// Whether any queued push targets mob `id`.
     pub fn has_for(&self, id: u32) -> bool {
-        self.list.iter().any(|(target, _)| *target == id) || self.by_mob.contains_key(&id)
+        self.ends.contains_key(&id)
     }
     pub fn push(&mut self, id: u32, v: Vec3) {
-        if self.by_mob.is_empty() && self.list.len() < Self::LIST_MAX {
-            self.list.push((id, v));
-            return;
+        if self.ends.is_empty() {
+            // Only applied pushes are left.
+            self.pushes.clear();
         }
-        // Older pushes first, so each mob's stay in order.
-        for (id, v) in self.list.drain(..) {
-            self.by_mob.entry(id).or_default().push(v);
+        let at = self.pushes.len() as u32;
+        self.pushes.push((v, Self::NONE));
+        match self.ends.entry(id) {
+            std::collections::hash_map::Entry::Occupied(mut ends) => {
+                let (_, last) = ends.get_mut();
+                self.pushes[*last as usize].1 = at;
+                *last = at;
+            }
+            std::collections::hash_map::Entry::Vacant(ends) => {
+                ends.insert((at, at));
+            }
         }
-        self.by_mob.entry(id).or_default().push(v);
     }
 }
 #[cfg(test)]
@@ -3520,19 +3533,14 @@ mod pending_push_tests {
     /// Each mob's pushes, in the order they apply.
     fn per_mob(p: &PendingPushes) -> std::collections::BTreeMap<u32, Vec<[f64; 3]>> {
         let mut out = std::collections::BTreeMap::<u32, Vec<[f64; 3]>>::new();
-        for (id, v) in &p.list {
-            out.entry(*id).or_default().push([v.x, v.y, v.z]);
-        }
-        for (id, list) in &p.by_mob {
-            out.entry(*id)
-                .or_default()
-                .extend(list.iter().map(|v| [v.x, v.y, v.z]));
+        for (&id, &(first, _)) in &p.ends {
+            out.insert(id, p.chain(first).map(|v| [v.x, v.y, v.z]).collect());
         }
         out
     }
 
     /// Two lists of pushes, the second appended to the first, apply as one list of them all in
-    /// that order, on either side of the switch from one list to a list per mob.
+    /// that order.
     #[test]
     fn appended_pushes_apply_in_order() {
         let pushes: Vec<(u32, Vec3)> = (0..200u32)
@@ -4507,7 +4515,10 @@ impl Mob {
     /// `LivingEntity.getHitbox`: a rider's box starts no lower than its seat
     /// (`vehicle.getPassengerRidingPosition(this).y`).
     pub fn hitbox(&self) -> Aabb {
-        let b = self.bounds();
+        self.hitbox_of(self.bounds())
+    }
+    /// [`Self::hitbox`] from its [`Self::bounds`].
+    fn hitbox_of(&self, b: Aabb) -> Aabb {
         match self.extra.seat.filter(|s| self.extra.mount == Some(s.0)) {
             Some((_, offset, _)) => {
                 let (lo, hi) = (b.min_position(), b.max_position());
@@ -4537,6 +4548,16 @@ impl Mob {
     pub fn bounds(&self) -> Aabb {
         self.bounds_at(self.position)
     }
+    /// [`Self::bounds`] and [`Self::eye_height`] from one read of its size.
+    fn bounds_and_eye_height(&self) -> (Aabb, f64) {
+        let (width, height, eye_height) = self.dims();
+        let bounds = if self.kind.species == Species::Shulker {
+            self.bounds()
+        } else {
+            Self::box_at(self.position, width, height)
+        };
+        (bounds, eye_height)
+    }
     /// `Entity.makeBoundingBox(position)`.
     pub fn bounds_at(&self, position: Vec3) -> Aabb {
         if let Some([lo, hi]) = self.own_box {
@@ -4555,6 +4576,10 @@ impl Mob {
         // `width()` and `height()` in one `dims()`: every box asked for (each
         // collision, push and cart test) read the whole size twice.
         let (width, height, _) = self.dims();
+        Self::box_at(position, width, height)
+    }
+    /// `EntityDimensions.makeBoundingBox(position)`.
+    fn box_at(position: Vec3, width: f64, height: f64) -> Aabb {
         let w = f64::from(width as f32) / 2.0;
         Aabb::new(
             Vec3::new(position.x - w, position.y, position.z - w),
@@ -8423,19 +8448,8 @@ mod hidden_speed_mob_tick_tests {
 mod projectile_damage;
 
 pub fn apply_mob_pushes(m: &mut Mob, pending: &mut PendingPushes) {
-    if !pending.list.is_empty() {
-        pending.list.retain(|(id, v)| {
-            if *id != m.id {
-                return true;
-            }
-            apply_push(m, *v);
-            false
-        });
-    }
-    if !pending.by_mob.is_empty()
-        && let Some(pushes) = pending.by_mob.remove(&m.id)
-    {
-        for v in pushes {
+    if let Some((first, _)) = pending.ends.remove(&m.id) {
+        for v in pending.chain(first) {
             apply_push(m, v);
         }
     }

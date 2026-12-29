@@ -66,6 +66,36 @@ public final class Allocate {
         }
     }
 
+    /** One whose every collection is there, empty: for a class of the game's own that is only read. */
+    public static <T> T withCollections(Class<T> type) {
+        T made = make(type);
+        for (var field : type.getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+            long offset = UNSAFE.objectFieldOffset(field);
+            Object empty = UNSAFE.getObject(made, offset) == null ? emptyOf(field.getType()) : null;
+            if (empty != null) UNSAFE.putObject(made, offset, empty);
+        }
+        return made;
+    }
+
+    /** The fields of `on` declared in `in` with that type (names differ between the loaders), set to `value`. */
+    static void put(Object on, Class<?> in, Class<?> type, Object value) {
+        for (var field : in.getDeclaredFields()) {
+            if (field.getType() == type && !java.lang.reflect.Modifier.isStatic(field.getModifiers())) put(on, field, value);
+        }
+    }
+
+    /** A field of `from` as it is there, on `to`, final or not. */
+    static void copy(java.lang.reflect.Field field, Object from, Object to) {
+        long at = UNSAFE.objectFieldOffset(field);
+        Class<?> type = field.getType();
+        if (!type.isPrimitive()) UNSAFE.putObject(to, at, UNSAFE.getObject(from, at));
+        else if (type == int.class) UNSAFE.putInt(to, at, UNSAFE.getInt(from, at));
+        else if (type == float.class) UNSAFE.putFloat(to, at, UNSAFE.getFloat(from, at));
+        else if (type == long.class) UNSAFE.putLong(to, at, UNSAFE.getLong(from, at));
+        else if (type == boolean.class) UNSAFE.putBoolean(to, at, UNSAFE.getBoolean(from, at));
+    }
+
     /** Sets a field, final or not (a final one Mixin added: its initializer never ran). */
     static void put(Object target, java.lang.reflect.Field field, Object value) {
         UNSAFE.putObject(target, UNSAFE.objectFieldOffset(field), value);
@@ -105,5 +135,9 @@ public final class Allocate {
         } catch (ReflectiveOperationException | RuntimeException e) {
             return null;
         }
+    }
+
+    static sun.misc.Unsafe unsafe() {
+        return UNSAFE;
     }
 }

@@ -37,14 +37,14 @@ pub fn decode_block_entity_for_block(
     tag: &Tag,
     block: &str,
 ) -> Option<((i32, i32, i32), BlockEntity)> {
-    let mut decoded = super::decode_block_entity(tag)?;
+    let mut decoded = java_mods_own(super::decode_block_entity(tag)?, tag, block);
     let saved_id = super::text(tag.get("id"))?;
     let valid = match &decoded.1 {
         // A block the table doesn't know: a Java mod's (the bridges' content mods declare
         // none), whose block entity is its own type in its own namespace (a cooking pot's, a
         // machine's). Refused, its contents were lost at every load.
         BlockEntity::Mod(m) => crate::block_entity_types::valid(block, m.id())
-            .unwrap_or_else(|| java_mod_block_entity(block, m.id())),
+            .unwrap_or_else(|| java_mod_block_entity(block, m.id()) || kept_as_the_mods(m.id())),
         _ => crate::block_entity_types::valid(block, &saved_id)
             .unwrap_or_else(|| decoded.1.fits(block)),
     };
@@ -68,4 +68,28 @@ fn java_mod_block_entity(block: &str, kind: &str) -> bool {
         (Some((a, _)), Some((b, _))) => a == b && a != "minecraft",
         _ => false,
     }
+}
+
+/// Vanilla's block entity types a Java mod's block may have that Horizon draws and reads by
+/// vanilla's block names alone.
+fn kept_as_the_mods(kind: &str) -> bool {
+    matches!(kind, "minecraft:skull" | "minecraft:banner")
+}
+
+/// A decoded block entity of `block`: a Java mod's block whose type is vanilla's (a head of
+/// another mob) is the mod's to draw and tick, kept as its NBT.
+pub fn java_mods_own(
+    decoded: ((i32, i32, i32), BlockEntity),
+    tag: &Tag,
+    block: &str,
+) -> ((i32, i32, i32), BlockEntity) {
+    let (pos, entity) = decoded;
+    if matches!(entity, BlockEntity::Skull(_) | BlockEntity::Banner(_))
+        && !block.starts_with("minecraft:")
+        && !entity.fits(block)
+        && let Some(own) = super::decode_mod_block_entity(entity.id().to_owned(), tag)
+    {
+        return (pos, BlockEntity::Mod(Box::new(own)));
+    }
+    (pos, entity)
 }

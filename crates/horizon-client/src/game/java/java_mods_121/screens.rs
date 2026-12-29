@@ -11,9 +11,9 @@
 
 use super::super::java_screen::{CHANNEL, CLIENT_WINDOW};
 use super::super::java_mods_120::screens::{
-    Open, failed_once, first_size, frame_message, remember_size, for_runtime, inventory_json, open, send, send_close,
+    Open, failed_once, first_size, frame_message, remember_size, for_runtime, inventory_json, open, send, send_close, with_craft,
 };
-use super::{Level121, RUNTIME, stack_from_121};
+use super::{Level121, RUNTIME};
 use serde_json::Value;
 
 /// How long a mouse move's frame waits for a busy runtime (the carried stack follows the cursor).
@@ -203,7 +203,8 @@ impl super::super::Game<'_> {
             }
             return true;
         };
-        let call = call.to_string();
+        let call = with_craft(&call.to_string(), &self.java12x_craft_grid(conn));
+        let mut craft = Vec::new();
         let done = self.as_guest(conn, |g| {
             let inventory = inventory_json(&g.inventory);
             let done = {
@@ -234,25 +235,12 @@ impl super::super::Game<'_> {
                         .collect::<Vec<_>>()
                 );
             }
-            for (slot, stack) in &done.slots {
-                let Some(place) = g.inventory.get_mut(*slot) else {
-                    log::warn!("1.21.1 screen: inventory slot {slot} is not Horizon's; its stack is lost");
-                    continue;
-                };
-                match stack {
-                    None => *place = None,
-                    // A stack that does not read stays as Horizon had it, rather than vanish.
-                    Some(snbt) => {
-                        if let Some(stack) = stack_from_121(snbt) {
-                            *place = Some(stack);
-                        } else {
-                            log::warn!("1.21.1 screen: slot {slot}'s stack was not read: {snbt}");
-                        }
-                    }
-                }
-            }
+            craft = g.java121_slots_after(&done.slots);
             Some(done.open)
         });
+        if !craft.is_empty() {
+            self.lan_set_craft_grid(conn, craft);
+        }
         match done.flatten() {
             Some(true) => self.send_java121_frame(conn),
             Some(false) => {

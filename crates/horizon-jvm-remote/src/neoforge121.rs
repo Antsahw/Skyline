@@ -120,6 +120,7 @@ pub fn start(config: &NeoForge121) -> Result<(Runtime121, String), String> {
     no_early_window(&config.game_dir)?;
     let mut jvm_args = vec![format!("-Xmx{}", config.max_heap)];
     jvm_args.extend(launch.jvm_args.iter().cloned());
+    jvm_args.extend(child::no_display_args(&config.install));
     jvm_args.extend(config.jvm_args.iter().cloned());
     let child_config = child::Config {
         name: "neoforge-1.21.1".into(),

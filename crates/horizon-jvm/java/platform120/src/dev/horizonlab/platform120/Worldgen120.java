@@ -34,7 +34,7 @@ import net.minecraft.world.level.levelgen.placement.PlacedFeature;
  * modifiers would say it. The features themselves go with it, encoded by their own codecs, for
  * those a mod registers in code rather than in its data.
  */
-final class Worldgen120 {
+public final class Worldgen120 {
     private Worldgen120() {}
 
     private static String changes;
@@ -165,7 +165,7 @@ final class Worldgen120 {
         long seed = random.setDecorationSeed(worldSeed, chunkX << 4, chunkZ << 4);
         random.setFeatureSeed(seed, index, step);
         try {
-            boolean placed = feature.placeWithBiomeCheck(level, generator, random, origin);
+            boolean placed = feature.placeWithBiomeCheck(Region120.of(level, chunkX, chunkZ), generator, random, origin);
             if (placed && TRACE) Mirror120.log("placed " + id + " in chunk " + chunkX + " " + chunkZ);
             return placed;
         } catch (RuntimeException | LinkageError e) {
@@ -322,6 +322,8 @@ final class Worldgen120 {
             return new Object[] {0L, new int[0], new int[0]};
         }
         if (stub.isEmpty()) return new Object[] {0L, new int[0], new int[0]};
+        // As vanilla: where the biome isn't one of its own, its pieces are never made (a mod's arch works out its whole shape).
+        if (!Mirror120.structureTakes(level, stub.get().position())) return new Object[] {0L, new int[0], new int[0]};
         var pieces = stub.get().getPiecesBuilder().build();
         if (pieces.isEmpty()) return new Object[] {0L, new int[0], new int[0]};
         var start = new net.minecraft.world.level.levelgen.structure.StructureStart(structure, chunk, 0, pieces);
@@ -377,7 +379,12 @@ final class Worldgen120 {
         STARTS.remove(handle);
     }
 
-    private static Generator120 generator(RegistryAccess registries) {
+    /** The generator a level's chunk source gives (Moonlight makes a level of its own over it; cave filters read its bottom). */
+    public static net.minecraft.world.level.chunk.ChunkGenerator generatorOf(net.minecraft.world.level.Level level) {
+        return generator(level.registryAccess());
+    }
+
+    static Generator120 generator(RegistryAccess registries) {
         if (generator == null) {
             generator = new Generator120(registries.registryOrThrow(Registries.BIOME)
                     .getHolderOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS));

@@ -2271,12 +2271,101 @@ fn motion_at(texel: vec2<i32>) -> MotionData {
 }
 ";
 
+/// The blocks around the camera (`blocks = true`), in group 3: one `r32uint` texel a block
+/// (`BLOCK_IDS_BINDING`) and the grid's corner (`BLOCK_GRID_BINDING`), in the post, compute and
+/// `[[before_world]]` stages whose files name one of `BLOCK_NAMES`.
+pub const BLOCK_IDS_BINDING: u32 = 85;
+pub const BLOCK_GRID_BINDING: u32 = 86;
+/// Blocks along each side of the grid: 128³ texels of 4 bytes, 8 MiB.
+pub const BLOCK_GRID: u32 = 128;
+/// A texel's bits: the `[[materials]]` id (bits 0 to 15), the fluid's level (16 to 19), the
+/// fluid (20 and 21, a `BLOCK_FLUID_` constant) and whether the block isn't air (22).
+pub const BLOCK_MATERIAL_MASK: u32 = 0xffff;
+pub const BLOCK_LEVEL_SHIFT: u32 = 16;
+pub const BLOCK_FLUID_SHIFT: u32 = 20;
+pub const BLOCK_FILLED: u32 = 1 << 22;
+
+/// The names `blocks = true` brings to a stage whose files name one of them.
+pub(crate) const BLOCK_NAMES: [&str; 10] = [
+    "block_ids",
+    "block_grid",
+    "GridBlock",
+    "block_at",
+    "block_cell",
+    "block_corner",
+    "BLOCK_FLUID_NONE",
+    "BLOCK_FLUID_WATER",
+    "BLOCK_FLUID_LAVA",
+    "BLOCK_FLUID_OTHER",
+];
+
+/// The blocks' declarations and helpers (`BLOCK_NAMES`).
+const BLOCKS: &str = "\
+// The blocks around the camera, one texel a block (`blocks = true`): read them through `block_at`.
+@group(3) @binding(85) var block_ids: texture_3d<u32>;
+// Where `block_ids` lies: xyz its corner, camera-relative, in blocks; w the side of a cell (1), or 0
+// while it holds no blocks of the current world (every cell reads air then).
+@group(3) @binding(86) var<uniform> block_grid: vec4<f32>;
+// `GridBlock.fluid`: none, water, lava, another (a mod's).
+const BLOCK_FLUID_NONE: u32 = 0u;
+const BLOCK_FLUID_WATER: u32 = 1u;
+const BLOCK_FLUID_LAVA: u32 = 2u;
+const BLOCK_FLUID_OTHER: u32 = 3u;
+struct GridBlock {
+    // The pack's `[[materials]]` id of the block's model, as `RayHit.material` reports it; 0 for none.
+    material: u32,
+    // A BLOCK_FLUID_ constant: the fluid in the block, a waterlogged block's included.
+    fluid: u32,
+    // The fluid's amount, 1 to 8 (8 a source or a falling column); 0 without a fluid.
+    fluid_level: u32,
+    // The block is anything but air: false outside the grid and in chunks not loaded.
+    filled: bool,
+}
+// The cell of the grid holding the camera-relative `position` (it may lie outside the grid).
+fn block_cell(position: vec3<f32>) -> vec3<i32> {
+    return vec3<i32>(floor(position - block_grid.xyz));
+}
+// The camera-relative corner of `cell` (its lowest x, y and z).
+fn block_corner(cell: vec3<i32>) -> vec3<f32> {
+    return block_grid.xyz + vec3<f32>(cell);
+}
+fn horizon_block_word(cell: vec3<i32>) -> u32 {
+    let size = vec3<i32>(textureDimensions(block_ids));
+    if block_grid.w == 0.0 || any(cell < vec3<i32>(0)) || any(cell >= size) {
+        return 0u;
+    }
+    return textureLoad(block_ids, cell, 0).r;
+}
+// The block in `cell` of the grid; air (every field 0) outside it.
+fn block_at(cell: vec3<i32>) -> GridBlock {
+    let v = horizon_block_word(cell);
+    return GridBlock(v & 0xffffu, (v >> 20u) & 3u, (v >> 16u) & 15u, (v & 0x400000u) != 0u);
+}
+";
+
+/// Whether `pack` has `blocks = true`.
+pub(crate) fn blocks_on(pack: &Pack) -> bool {
+    pack.manifest.blocks
+}
+
+/// Whether `texts`, a stage's files, name one of `BLOCK_NAMES`.
+fn names_blocks<'a>(mut texts: impl Iterator<Item = &'a str>) -> bool {
+    texts.any(|text| {
+        identifiers(text)
+            .iter()
+            .any(|(_, n)| BLOCK_NAMES.contains(n))
+    })
+}
+
 /// The binding of a pack's first `[[resource]]` in group 3, a texture's last-frame version the
 /// next; the others after, two each: 96 to 159 for `kept::MAX_RESOURCES`, past the ray scene's
 /// lights and looks (`RAY_LIGHTS_BINDING`, `RAY_LOOKS_BINDING`).
 pub const KEPT_BINDING: u32 = 96;
 
 const _: () = assert!(KEPT_BINDING > RAY_LOOKS_BINDING && KEPT_BINDING > RAY_LIGHTS_BINDING);
+const _: () = assert!(
+    KEPT_BINDING > BLOCK_GRID_BINDING && BLOCK_IDS_BINDING > POST_PBR_SPECULAR_BINDING
+);
 
 /// How a pass binds a kept resource.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2327,24 +2416,48 @@ pub fn kept_bindings(
 }
 
 /// The declarations of `kept_bindings`, part of the pass's prelude: a buffer as
-/// `array<element>`, read-write where written (an `atomic<u32>` read as `u32` where only read);
+/// `array<element>`, read-write where written (an atomic read as its plain type where only
+/// read, and an `atomic<f32>` written through its functions, `float_atomic_functions`);
 /// this frame's texture a storage texture where written, else read as `texture_2d`; last
 /// frame's (`_previous`) read only.
-pub fn kept_declarations(manifest: &crate::manifest::Manifest, stage: &crate::Stage) -> String {
+fn kept_declarations(
+    manifest: &crate::manifest::Manifest,
+    stage: &crate::Stage,
+    float_atomics: bool,
+) -> String {
     use crate::kept::{Element, Shape};
     let mut out = String::new();
+    let mut functions = String::new();
     for b in kept_bindings(manifest, stage) {
         let r = &manifest.kept.resources[b.resource];
         let name = &r.name;
         let texel = r.format().map_or("f32", |f| f.texel());
         let ty = match (r.shape, b.access) {
             (_, KeptAccess::Previous) => format!("var {name}_previous: texture_2d<{texel}>"),
+            (
+                Shape::Buffer {
+                    element: element @ Element::AtomicF32,
+                    ..
+                },
+                KeptAccess::Write,
+            ) => {
+                functions += &float_atomic_functions(name, float_atomics);
+                let element = match float_atomics {
+                    true => element,
+                    false => Element::AtomicU32,
+                };
+                format!(
+                    "var<storage, read_write> horizon_{name}: array<{}>",
+                    element.wgsl()
+                )
+            }
             (Shape::Buffer { element, .. }, KeptAccess::Write) => {
                 format!("var<storage, read_write> {name}: array<{}>", element.wgsl())
             }
             (Shape::Buffer { element, .. }, KeptAccess::Read) => {
                 let element = match element {
                     Element::AtomicU32 => Element::U32,
+                    Element::AtomicF32 => Element::F32,
                     e => e,
                 };
                 format!("var<storage, read> {name}: array<{}>", element.wgsl())
@@ -2356,7 +2469,38 @@ pub fn kept_declarations(manifest: &crate::manifest::Manifest, stage: &crate::St
         };
         out += &format!("@group({GROUP}) @binding({}) {ty};\n", b.binding);
     }
-    out
+    out + &functions
+}
+
+/// The functions (`kept::float_atomic_names`) through which a pass uses the `atomic<f32>` buffer
+/// `name` it writes: on the GPU's float atomics, or without them on the values' bits in an
+/// `atomic<u32>`, adding by compare and swap. Both leave an index past the end alone.
+fn float_atomic_functions(name: &str, native: bool) -> String {
+    let array = format!("horizon_{name}");
+    let (load, store, add) = match native {
+        true => (
+            format!("atomicLoad(&{array}[i])"),
+            "value",
+            format!("    atomicAdd(&{array}[i], value);\n"),
+        ),
+        false => (
+            format!("bitcast<f32>(atomicLoad(&{array}[i]))"),
+            "bitcast<u32>(value)",
+            format!(
+                "    var old = atomicLoad(&{array}[i]);\n    loop {{\n        \
+                 let sum = bitcast<u32>(bitcast<f32>(old) + value);\n        \
+                 let swap = atomicCompareExchangeWeak(&{array}[i], old, sum);\n        \
+                 if swap.exchanged {{ return; }}\n        old = swap.old_value;\n    }}\n"
+            ),
+        ),
+    };
+    let past = format!("if i >= arrayLength(&{array})");
+    format!(
+        "fn {name}_add(i: u32, value: f32) {{\n    {past} {{ return; }}\n{add}}}\n\
+         fn {name}_load(i: u32) -> f32 {{\n    {past} {{ return 0.0; }}\n    return {load};\n}}\n\
+         fn {name}_store(i: u32, value: f32) {{\n    {past} {{ return; }}\n    \
+         atomicStore(&{array}[i], {store});\n}}\n"
+    )
 }
 
 /// A compute pass's entry point: its workgroup size, every invocation calling `compute`, with
@@ -2381,7 +2525,7 @@ fn compute_entries(stage: &crate::Stage) -> String {
 /// pack with `[ray_tracing]` gets `trace` without the scene (`Tracing::Stub`), which every
 /// device takes.
 pub fn compose(pack: &Pack, kind: StageKind, file: &str) -> Composed {
-    compose_traced(pack, kind, file, None, false)
+    compose_traced(pack, kind, file, None, Build::default())
 }
 
 /// `compose` for a pack with `[ray_tracing]` where the renderer binds the scene: its post
@@ -2389,7 +2533,11 @@ pub fn compose(pack: &Pack, kind: StageKind, file: &str) -> Composed {
 /// function (`TRACE_NAMES`).
 /// Such a module needs a device with ray queries.
 pub fn compose_scene(pack: &Pack, kind: StageKind, file: &str) -> Composed {
-    compose_traced(pack, kind, file, None, true)
+    let build = Build {
+        scene: true,
+        ..Build::default()
+    };
+    compose_traced(pack, kind, file, None, build)
 }
 
 /// The manifest entry of the stage `kind` whose file is `file`: with `at`, the entry at that
@@ -2691,15 +2839,24 @@ fn traces<'a>(mut texts: impl Iterator<Item = &'a str>, lights: bool, step: bool
     texts.any(|text| identifiers(text).iter().any(ray))
 }
 
-/// `compose` (`scene`: `compose_scene`) of the entry `at` of the stage's list (`entry`).
+/// What a device has that a stage is built for; by default nothing, which every device takes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Build {
+    /// The ray-traced scene (`compose_scene`).
+    pub scene: bool,
+    /// Atomic adds to an `f32` in a storage buffer.
+    pub float_atomics: bool,
+}
+
+/// `compose`, for `build`, of the entry `at` of the stage's list (`entry`).
 pub(crate) fn compose_traced(
     pack: &Pack,
     kind: StageKind,
     file: &str,
     at: Option<usize>,
-    scene: bool,
+    build: Build,
 ) -> Composed {
-    let tracing = match (&pack.manifest.ray_tracing, scene) {
+    let tracing = match (&pack.manifest.ray_tracing, build.scene) {
         (None, _) => Tracing::None,
         (Some(_), false) => Tracing::Stub,
         (Some(_), true) => Tracing::Scene,
@@ -2796,6 +2953,7 @@ pub(crate) fn compose_traced(
         held_item: files_name(pack, &["held_item"]),
         selection: files_name(pack, &["selected_block", "selected_block_material"]),
         biome_key: !pack.manifest.biomes.is_empty(),
+        float_atomics: (m.kept.resources.iter()).any(crate::kept::Resource::is_float_atomic),
     };
     let lit = names_lit_tint(pack);
     // Only the stages whose own files name them: a pass that doesn't has no binding 80.
@@ -2814,7 +2972,10 @@ pub(crate) fn compose_traced(
     // Read off the stage as the stub builds it, which has the same files and `RayHit`.
     let looks = rays
         && tracing == Tracing::Scene
-        && crate::check::reads_hit_looks(&compose_traced(pack, kind, file, at, false).text, step);
+        && crate::check::reads_hit_looks(
+            &compose_traced(pack, kind, file, at, Build::default()).text,
+            step,
+        );
     let mut prelude = kind.prelude_rays(
         tracing,
         rays,
@@ -2862,6 +3023,14 @@ pub(crate) fn compose_traced(
     if kind == StageKind::Post && pack.manifest.motion.is_some() {
         prelude += MOTION;
     }
+    // Only the stages whose own files name them: a pass that doesn't has no binding 85.
+    let block_stage = matches!(
+        kind,
+        StageKind::Post | StageKind::Compute | StageKind::BeforeWorld
+    );
+    if block_stage && blocks_on(pack) && names_blocks(files.iter().map(source)) {
+        prelude += BLOCKS;
+    }
     if kind == StageKind::Entity && pack.manifest.entity_surface {
         prelude += &entity_surface(m.surface_material);
     }
@@ -2869,7 +3038,7 @@ pub(crate) fn compose_traced(
         prelude += ENTITY_MAPS;
     }
     if let Some(stage) = stage {
-        prelude += &kept_declarations(m, stage);
+        prelude += &kept_declarations(m, stage, build.float_atomics);
     }
     push("<prelude>", &prelude);
     for f in &files {

@@ -57,12 +57,16 @@ pub fn startup_root(
     server: &[Pack],
     mod_sources: &super::mods::ModsState,
 ) -> horizon_client::Result<horizon_assets::resource_source::ResourceRoot> {
-    let mut all = packs::discover(vanilla, &packs_dir());
+    let mut all = packs::discover_ours(vanilla, &packs_dir());
     all.extend(super::pack_finders::discover(
         mod_api::PackType::ClientResources,
         mod_sources,
     ));
     let mut enabled = packs::enabled(&all, selected);
+    let dark = horizon_client_render::gui_recolor::PACK;
+    if packs::DARK_GUIS.load(std::sync::atomic::Ordering::Relaxed) && !enabled.iter().any(|p| p.id == dark) {
+        enabled.extend(all.iter().find(|p| p.id == dark).cloned());
+    }
     enabled.extend_from_slice(server);
     let base = super::mods::content_root(vanilla, mod_sources)?;
     compose_root(base, &enabled)
@@ -153,7 +157,7 @@ fn vanilla_info(vanilla: &Path) -> PackInfo {
 /// Packs the Resource Packs screen lists: folder and built-in packs, then any
 /// active downloaded server (or world) packs, then vanilla.
 pub(super) fn pack_infos(vanilla: &Path, server: &[Pack], additional: &[Pack]) -> Vec<PackInfo> {
-    let mut infos: Vec<PackInfo> = packs::discover(vanilla, &packs_dir())
+    let mut infos: Vec<PackInfo> = packs::discover_ours(vanilla, &packs_dir())
         .iter()
         .map(info)
         .collect();
@@ -165,7 +169,7 @@ pub(super) fn pack_infos(vanilla: &Path, server: &[Pack], additional: &[Pack]) -
 /// The folder packs' Polytone config entries (#11486), by pack id, for those that have some:
 /// what the Pack Options page edits.
 pub(super) fn pack_configs(vanilla: &Path) -> std::collections::BTreeMap<String, packs::Configs> {
-    packs::discover(vanilla, &packs_dir())
+    packs::discover_ours(vanilla, &packs_dir())
         .into_iter()
         .filter(|p| !p.polytone_configs.entries().is_empty())
         .map(|p| (p.id, p.polytone_configs))
@@ -317,7 +321,7 @@ impl Game<'_> {
     /// screen again, with the error.
     fn selection_reload_failed(&mut self, error: &str) {
         log::warn!("Horizon: resource reload failed: {error}");
-        let mut all = packs::discover(&self.vanilla_root(), &packs_dir());
+        let mut all = packs::discover_ours(&self.vanilla_root(), &packs_dir());
         all.extend(self.discover_mod_packs(mod_api::PackType::ClientResources));
         if packs::able_to_clear_any_pack(&all, &self.settings.resource_packs) {
             // clearResourcePacksOnError.

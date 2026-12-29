@@ -30,6 +30,18 @@ public interface MinecraftAccess {
     void horizon$setMouseHandler(net.minecraft.client.MouseHandler mouse);
 
     @Mutable
+    @Accessor("entityRenderDispatcher")
+    void horizon$setEntityRenderDispatcher(net.minecraft.client.renderer.entity.EntityRenderDispatcher dispatcher);
+
+    @Mutable
+    @Accessor("languageManager")
+    void horizon$setLanguageManager(net.minecraft.client.resources.language.LanguageManager languages);
+
+    @Mutable
+    @Accessor("textureManager")
+    void horizon$setTextureManager(net.minecraft.client.renderer.texture.TextureManager manager);
+
+    @Mutable
     @Accessor("itemRenderer")
     void horizon$setItemRenderer(net.minecraft.client.renderer.entity.ItemRenderer items);
 

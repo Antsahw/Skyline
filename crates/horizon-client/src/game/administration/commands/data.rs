@@ -2007,6 +2007,10 @@ impl Game<'_> {
         {
             return Err(err("commands.summon.failed.uuid", &[]));
         }
+        #[cfg(feature = "java-mods-1710")]
+        if let Some(Target::Mob(id)) = target {
+            crate::game::java_mods_1710::summoned_with(id, nbt);
+        }
         Ok(target)
     }
 }

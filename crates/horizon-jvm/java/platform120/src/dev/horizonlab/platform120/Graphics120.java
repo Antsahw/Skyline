@@ -29,11 +29,13 @@ public final class Graphics120 {
     /** Starts recording; what was recorded before is dropped. */
     public static Graphics120 begin() {
         current = new Graphics120();
+        tint(1f, 1f, 1f, 1f);
         return current;
     }
 
     /** Stops recording and gives what was drawn, in drawing order. */
     public JsonArray finish() {
+        empty();
         current = null;
         return ops;
     }
@@ -51,14 +53,56 @@ public final class Graphics120 {
         return current;
     }
 
+    /** A text box in this frame has the keyboard. */
+    void typing() {
+        op("typing");
+    }
+
     /** The screen stops a single-player world while open (Screen.isPauseScreen): a menu's does not. */
     public void pausing() {
         op("pausing");
     }
 
+    /** What a mod drew through the graphics' buffers (GuiGraphics.bufferSource: Jade's panel) and nobody has flushed. */
+    static net.minecraft.client.renderer.MultiBufferSource.BufferSource batched;
+    private static boolean emptying;
+
+    /** That, drawn now: before the next thing is, as it would have been. */
+    public static void empty() {
+        if (batched == null || emptying) return;
+        emptying = true;
+        try {
+            batched.endBatch();
+        } finally {
+            emptying = false;
+        }
+    }
+
+    /** The pose the next operation is drawn through, when it does more than move it (a mod's half-size text). */
+    private float[] pose;
+
+    /** Where text or an item asked for at (x, y) under `m` goes: moved there, or as asked with the pose sent along. */
+    public int[] placed(org.joml.Matrix4f m, float x, float y) {
+        pose = null;
+        if (m == null) return new int[] {Math.round(x), Math.round(y)};
+        if (Math.abs(m.m00() - 1) < 1e-3 && Math.abs(m.m11() - 1) < 1e-3 && Math.abs(m.m01()) < 1e-3 && Math.abs(m.m10()) < 1e-3) {
+            return new int[] {Math.round(m.m00() * x + m.m10() * y + m.m30()), Math.round(m.m01() * x + m.m11() * y + m.m31())};
+        }
+        pose = new float[] {m.m00(), m.m01(), m.m10(), m.m11(), m.m30(), m.m31()};
+        return new int[] {Math.round(x), Math.round(y)};
+    }
+
     private JsonObject op(String name) {
+        empty();
         JsonObject o = new JsonObject();
         o.addProperty("op", name);
+        // (What drew nothing, a null text, leaves its pose for no other.)
+        if (pose != null && (name.equals("text") || name.equals("item") || name.equals("decorations"))) {
+            JsonArray through = new JsonArray();
+            for (float f : pose) through.add(f);
+            o.add("pose", through);
+        }
+        pose = null;
         // Clipping is kept whoever set it: a mod's drawing inside vanilla's clip stays inside.
         if (modsOnly && !name.endsWith("scissor") && !drawnByMod()) {
             dropped++;
@@ -66,6 +110,16 @@ public final class Graphics120 {
         }
         ops.add(o);
         return o;
+    }
+
+    /** Quads that are no upright rectangles (ScreenMesh120), sorted with those just drawn before them. */
+    void mesh(Render120.Capture capture) {
+        JsonObject last = ops.isEmpty() ? null : ops.get(ops.size() - 1).getAsJsonObject();
+        if (last == null || !last.has("m") || !"mesh".equals(last.get("op").getAsString()) || modsOnly && !drawnByMod()) {
+            last = op("mesh");
+            last.add("m", new JsonArray());
+        }
+        ScreenMesh120.add(last, capture);
     }
 
     /**
@@ -143,10 +197,27 @@ public final class Graphics120 {
     }
 
     /** A filled rectangle. `GuiGraphics.fill`. */
+    /** What everything is drawn under (RenderSystem.setShaderColor). */
+    private static float tintR = 1f, tintG = 1f, tintB = 1f, tintA = 1f;
+
+    public static void tint(float r, float g, float b, float a) {
+        tintR = Math.max(0f, Math.min(1f, r));
+        tintG = Math.max(0f, Math.min(1f, g));
+        tintB = Math.max(0f, Math.min(1f, b));
+        tintA = Math.max(0f, Math.min(1f, a));
+    }
+
+    /** A colour (ARGB) under that. */
+    static int shaded(int argb) {
+        if (tintR == 1f && tintG == 1f && tintB == 1f && tintA == 1f) return argb;
+        return Math.round((argb >>> 24) * tintA) << 24 | Math.round((argb >>> 16 & 0xFF) * tintR) << 16
+                | Math.round((argb >>> 8 & 0xFF) * tintG) << 8 | Math.round((argb & 0xFF) * tintB);
+    }
+
     public void fill(int x0, int y0, int x1, int y1, int color) {
         JsonObject o = op("fill");
         rect(o, Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
-        o.addProperty("color", color);
+        o.addProperty("color", shaded(color));
     }
 
     /** A rectangle shading from one colour to another. `GuiGraphics.fillGradient`. */
@@ -163,8 +234,24 @@ public final class Graphics120 {
      */
     public void blitUv(ResourceLocation texture, int x, int y, int width, int height,
             float u0, float v0, float u1, float v1) {
+        blitUv(texture, x, y, width, height, u0, v0, u1, v1, -1);
+    }
+
+    /** The same, tinted (ARGB; -1 is none). */
+    public void blitUv(ResourceLocation texture, int x, int y, int width, int height,
+            float u0, float v0, float u1, float v1, int tint) {
         if (texture == null) {
             return;
+        }
+        // From an atlas: the picture there, by itself (JEI draws its sprites by their corners).
+        var within = Sprites120.drawnAt(texture, (u0 + u1) / 2, (v0 + v1) / 2);
+        if (within != null) {
+            float us = (float) within[1], du = (float) within[2], vs = (float) within[3], dv = (float) within[4];
+            texture = (ResourceLocation) within[0];
+            u0 = (u0 - us) / du;
+            u1 = (u1 - us) / du;
+            v0 = (v0 - vs) / dv;
+            v1 = (v1 - vs) / dv;
         }
         // 1.20.1's widget sheets are gone in 26.3, whose GUI sprites hold the same pictures.
         Object[] sprite = widgetSprite(texture, u0, v0, u1, v1);
@@ -183,6 +270,8 @@ public final class Graphics120 {
         o.addProperty("v0", v0);
         o.addProperty("u1", u1);
         o.addProperty("v1", v1);
+        int shaded = shaded(tint);
+        if (shaded != -1) o.addProperty("color", shaded);
     }
 
     /**

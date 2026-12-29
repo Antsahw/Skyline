@@ -37,7 +37,8 @@ fn carries_a_hyphenated_id_and_its_texture_namespace() {
         mods: &|_| false,
     };
     let report = carry(&jar, &info, &out, None, &|_| true, &pack, &BTreeMap::new()).unwrap();
-    assert_eq!(report.namespaces, ["cloth-config2"]);
+    // The mod's own id with its hyphen too: the content mod is called `cloth_config`.
+    assert_eq!(report.namespaces, ["cloth-config", "cloth-config2"]);
     assert_eq!(report.outside, ["data/other_lib/loot_table/x.json"]);
     let carried = out.join("carry");
     assert!(

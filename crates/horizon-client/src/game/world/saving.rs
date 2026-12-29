@@ -760,6 +760,8 @@ impl Game<'_> {
         }
         // Check save admission before advancing any save round or touching state.
         self.admit_level_save()?;
+        #[cfg(feature = "java-mods-121")]
+        self.tell_java121_waiting();
         if terminal_shutdown {
             // Only on real shutdown / level close / `stop_region`: force-adopt every queued,
             // held, and waiting parcel for this dimension so no crossed entity is left stranded

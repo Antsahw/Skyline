@@ -698,6 +698,7 @@ pub fn mouse(game: &mut Game<'_>, pressed: bool, right: bool) -> Result<()> {
     if let Some((_, Some(java))) = settings {
         // A Java mod's screen, which the world's server opens (game/java_screen.rs).
         shared::close();
+        shared::set_came_from_menu(true);
         return game.handle_option_events(vec![Event::ButtonClick, Event::JavaModSettings(java)]);
     }
     if let Some((entry, None)) = settings {
@@ -709,6 +710,10 @@ pub fn mouse(game: &mut Game<'_>, pressed: bool, right: bool) -> Result<()> {
         game.open_options_at(from_title, Page::NativeMod(index));
         game.options_to_game = to_game;
         game.handle_option_events(vec![Event::ButtonClick, Event::NativeSettings(index)])?;
+        // JEI has a screen of its own over that page.
+        if game.settings.mods.installed.get(index).is_some_and(|m| m.id == super::justenoughitems::ID) {
+            super::justenoughitems_options::open(game, super::justenoughitems_options::Opened::ModMenu);
+        }
     }
     Ok(())
 }

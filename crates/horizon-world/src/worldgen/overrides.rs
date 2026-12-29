@@ -227,6 +227,29 @@ impl WorldgenOverrides {
         self.templates.insert(id, resource);
     }
 
+    /// What of `other` isn't as here, in a few words, for the log.
+    pub fn differs(&self, other: &Self) -> String {
+        let templates = self.templates.iter().filter(|(id, t)| other.templates.get(*id) != Some(*t)).count();
+        let mut said = format!(
+            "{templates} of {} templates ({} there)",
+            self.templates.len(),
+            other.templates.len()
+        );
+        for (bundle, entries) in &self.entries {
+            let theirs = other.entries.get(bundle);
+            if theirs != Some(entries) {
+                said += &format!(", {bundle} ({} here, {} there)", entries.len(), theirs.map_or(0, BTreeMap::len));
+            }
+        }
+        for bundle in other.entries.keys().filter(|b| !self.entries.contains_key(*b)) {
+            said += &format!(", {bundle} (none here)");
+        }
+        if self.tags != other.tags {
+            said += ", tags";
+        }
+        said
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty() && self.tags.is_empty() && self.templates.is_empty()
     }

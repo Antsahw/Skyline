@@ -55,8 +55,7 @@ copies, the mods' HUD sent as pixels). Without mods: Horizon exactly as it is.
 I maintain it: daily syncs with main, bridge failures never block your merges, CODEOWNERS on its
 paths so its PRs come to me. Upstream as a series of small PRs (hooks, crates, gameplay files,
 launcher, CI with Java 25 and a few headless cases, docs), each under ~500 lines where possible.
-Next: NeoForge 26.3 (boots in the bridge with a test mod) and Forge 1.12 on Cleanroom (SkyFactory
-4's 217 mods boot inside the bridge; not playable in Horizon yet).
+Next: NeoForge 26.3 (boots in the bridge with a test mod).
 
 Questions for you: is providing Mod Menu's public API when Mod Menu isn't installed OK (as the
 bridge provides Fabric API)? Is Java for mods fine as an opt-in feature next to "everything

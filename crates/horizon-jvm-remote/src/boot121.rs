@@ -33,6 +33,10 @@ struct Phase1 {
 
 impl Handler for Phase1 {
     fn call(&mut self, _: &mut Peer, method: &str, _: Vec<Value>) -> Result<Vec<Value>, String> {
+        // Nothing stands anywhere yet (an item's picture that draws a machine asks what is around it).
+        if method == "blockState" {
+            return Ok(vec![Value::Null]);
+        }
         Err(format!(
             "Horizon has no {method} for 1.21.1 yet (M1: no world)"
         ))
@@ -156,7 +160,9 @@ pub fn start(config: &Fabric120) -> Result<(Runtime121, String), String> {
         extra_ns: Default::default(),
         extra_commands: Default::default(),
         hint: None,
+        split: None,
         menu_extra: false,
+        overlay_extra: false,
     };
     let report = runtime.call("start")?;
     Ok((runtime, report))
@@ -177,11 +183,18 @@ pub struct Runtime121 {
     extra_commands: std::collections::HashSet<String>,
     /// A namespace the next call is for (`for_namespace`), when its arguments don't name it.
     hint: Option<bool>,
+    /// For the next call about positions: which of them are the second runtime's blocks ([`Self::split_by`]).
+    split: Option<Vec<bool>>,
     /// Which runtime opened the menu a player has open (its clicks and frames go there).
     menu_extra: bool,
+    /// What lies beside Horizon's inventory (a recipe viewer's list) is the second runtime's.
+    overlay_extra: bool,
 }
 
-/// An entity's id in the second runtime is its own plus this, so two runtimes' ids never meet.
+/// Where a runtime counts its entities' ids from (`Entities121.FIRST_ID`).
+pub const FIRST_ENTITY: i32 = 0x7d00_0000;
+/// An entity's id in the second runtime is its own plus this, so two runtimes' ids never meet: 16 million each, below the
+/// 26.3 bridge's (`java_entities`). (A busy pack makes tens of thousands within minutes: each item dropped is one.)
 pub const ENTITY_OFFSET: i32 = 1 << 24;
 /// A structure start's handle in the second runtime has this bit set.
 const HANDLE_EXTRA: i64 = 1 << 62;
@@ -197,7 +210,9 @@ impl Runtime121 {
             extra_ns: Default::default(),
             extra_commands: Default::default(),
             hint: None,
+            split: None,
             menu_extra: false,
+            overlay_extra: false,
         }
     }
 
@@ -240,6 +255,16 @@ impl Runtime121 {
     /// blocks.
     pub fn mirror_standalone(&mut self) -> Result<(), String> {
         self.call("standalone").map(|_| ())
+    }
+
+    /// The game tests the mods bring whose name has `only` in it, run in the standalone mirror
+    /// (`GameTests121`): a line each, `PASS name` or `FAIL name: why`.
+    pub fn game_tests(&mut self, only: &str) -> Result<Vec<String>, String> {
+        let answers = self.call_answers("gameTests", &[Value::Str(only.to_owned())])?;
+        match answers.first() {
+            Some(Value::Str(lines)) => Ok(lines.lines().map(str::to_owned).collect()),
+            other => Err(format!("gameTests: answer 0 is {other:?}")),
+        }
     }
 
     /// The block at a position of a mirror level, as its state's name.
@@ -512,6 +537,29 @@ impl Runtime121 {
         }
     }
 
+    /// The blocks at the positions of the next call, by name: each of two runtimes is asked of its own alone. (Both were
+    /// asked of all: the second read every machine of the first's, each tick, to find it knows none of them.)
+    pub fn split_by<'a>(&mut self, blocks: impl Iterator<Item = &'a str>) {
+        if self.extra.is_some() {
+            self.split = Some(blocks.map(|id| id.split_once(':').is_some_and(|(ns, _)| self.extra_ns.contains(ns))).collect());
+        }
+    }
+
+    /// `args` of a call about positions (the second of them), those of the second runtime's blocks alone or those of
+    /// the first's; `None` when there are none.
+    fn part(args: &[Value], split: &[bool], extra: bool) -> Option<Vec<Value>> {
+        split.contains(&extra).then(|| {
+            (args.iter().enumerate())
+                .map(|(i, a)| match a {
+                    Value::I32s(at) if i == 1 && at.len() == split.len() * 3 => Value::I32s(
+                        (at.as_chunks::<3>().0.iter().zip(split)).filter(|(_, e)| **e == extra).flat_map(|(at, _)| *at).collect(),
+                    ),
+                    other => other.clone(),
+                })
+                .collect()
+        })
+    }
+
     /// Whether the call goes to the second runtime: the hint, else the first string argument that
     /// names a namespace of its mods.
     fn owner_is_extra(&mut self, args: &[Value]) -> bool {
@@ -544,12 +592,29 @@ impl Runtime121 {
         if self.extra.is_none() {
             return self.inner.call_values(command, args, handler);
         }
+        if let Some(split) = self.split.take() {
+            let mut answer: Option<Vec<Value>> = None;
+            for extra in [false, true] {
+                let Some(args) = Self::part(args, &split, extra) else {
+                    continue;
+                };
+                let theirs = self.run_in(extra, command, &args, handler)?;
+                answer = Some(match answer {
+                    Some(first) => merge_answers(command, first, theirs),
+                    None => theirs,
+                });
+            }
+            return match answer {
+                Some(answer) => Ok(answer),
+                None => self.inner.call_values(command, args, handler),
+            };
+        }
         // An entity's id in the second runtime carries `ENTITY_OFFSET`; a structure handle `HANDLE_EXTRA`.
         let mut args = args.to_vec();
         let mut hint = None;
         if command == "entityAction" {
             if let Some(Value::I32(id)) = args.get_mut(3) {
-                if *id >= ENTITY_OFFSET {
+                if *id >= FIRST_ENTITY + ENTITY_OFFSET {
                     *id -= ENTITY_OFFSET;
                     hint = Some(true);
                 } else {
@@ -569,7 +634,9 @@ impl Runtime121 {
         if command == "command" {
             if let Some(Value::Str(line)) = args.last() {
                 let word = line.trim_start_matches('/').split_whitespace().next().unwrap_or("");
-                self.hint = Some(self.extra_commands.contains(word));
+                // Vanilla's, for entities of a type the second's mods have (`/kill @e[type=naturalist:bear]`).
+                let theirs = line.split("type=").skip(1).any(|kind| self.names_extra(kind));
+                self.hint = Some(self.extra_commands.contains(word) || theirs);
             }
         }
         if command == "commandTree" {
@@ -629,6 +696,15 @@ impl Runtime121 {
             let second = second.first().and_then(Value::as_str).unwrap_or("{}").to_owned();
             return Ok(vec![Value::Str(chain_event_answers(&changed, &second))]);
         }
+        // A click, the wheel: the first runtime whose mods take it ends it.
+        if command == "clientInput" {
+            self.hint = None;
+            let first = self.inner.call_values(command, &args, handler)?;
+            return match self.extra.as_mut() {
+                Some(extra) if first.first() != Some(&Value::Bool(true)) => extra.dispatch_alone(command, &args, handler),
+                _ => Ok(first),
+            };
+        }
         // A vanilla block broken: both runtimes' mods hear it (a vein miner in either).
         if command == "afterBreak"
             && self.hint.is_none()
@@ -640,6 +716,21 @@ impl Runtime121 {
                 None => Vec::new(),
             };
             return Ok(merge_answers(command, first, second));
+        }
+        // Beside Horizon's inventory: the first runtime whose mods draw anything there has its input too.
+        if command == "overlayFrame" {
+            let first = self.inner.call_values(command, &args, handler)?;
+            self.overlay_extra = false;
+            let empty = |a: &[Value]| a.first().and_then(Value::as_str).is_none_or(|f| f.is_empty() || f == "[]");
+            if let (true, Some(extra)) = (empty(&first), self.extra.as_mut()) {
+                let second = extra.dispatch_alone(command, &args, handler)?;
+                self.overlay_extra = !empty(&second);
+                return Ok(second);
+            }
+            return Ok(first);
+        }
+        if command == "overlayInput" {
+            return self.run_in(self.overlay_extra, command, &args, handler);
         }
         if MENU.contains(&command) {
             let extra = self.hint.take().unwrap_or(self.menu_extra);
@@ -664,6 +755,23 @@ impl Runtime121 {
             return Ok(answer);
         }
         self.hint = None;
+        // Both runtimes' entities, the second's by the ids Horizon knows them by.
+        if command == "renderEntities" || command == "renderEntitiesBin" {
+            let first = self.inner.call_values(command, &args, handler)?;
+            let second = match self.extra.as_mut() {
+                Some(extra) => extra.dispatch_alone(command, &args, handler)?,
+                None => Vec::new(),
+            };
+            return Ok(match (first.into_iter().next(), second.into_iter().next()) {
+                (Some(Value::Bytes(mut looks)), Some(Value::Bytes(theirs))) => {
+                    looks.extend(looks_offset(theirs));
+                    vec![Value::Bytes(looks)]
+                }
+                (Some(Value::Str(looks)), Some(Value::Str(theirs))) => vec![Value::Str(json_looks_joined(&looks, &theirs))],
+                (Some(first), _) => vec![first],
+                (None, second) => second.into_iter().collect(),
+            });
+        }
         let first = self.inner.call_values(command, &args, handler)?;
         let mut second = match self.extra.as_mut() {
             Some(extra) => extra.dispatch_alone(command, &args, handler)?,
@@ -675,6 +783,33 @@ impl Runtime121 {
                     entity[0] += f64::from(ENTITY_OFFSET);
                 }
             }
+            let riding = |answer: &[Value]| -> serde_json::Map<String, serde_json::Value> {
+                answer
+                    .get(3)
+                    .and_then(Value::as_str)
+                    .and_then(|json| serde_json::from_str(json).ok())
+                    .unwrap_or_default()
+            };
+            let solids = [&first, &second].map(|answer| match answer.get(4) {
+                Some(Value::F64s(boxes)) => boxes.clone(),
+                _ => Vec::new(),
+            });
+            let mut all = riding(&first);
+            for (player, mut ride) in riding(&second) {
+                if let Some(id) = ride.get("id").and_then(serde_json::Value::as_i64) {
+                    ride["id"] = (id + i64::from(ENTITY_OFFSET)).into();
+                }
+                all.insert(player, ride);
+            }
+            let mut answer = merge_answers(command, first.into_iter().take(3).collect(), second.into_iter().take(3).collect());
+            answer.push(Value::Str(serde_json::Value::Object(all).to_string()));
+            answer.push(Value::F64s(
+                solids
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+            ));
+            return Ok(answer);
         }
         if command == "openedScreens" {
             if second.first().and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
@@ -732,14 +867,88 @@ impl Runtime121 {
 /// The commands that act on one thing, in the runtime that owns it.
 const OWNED: &[&str] = &[
     "useBlock", "breakBlock", "beforeBreak", "afterBreak", "explodeBlock", "spawnEntity", "summon",
-    "entityAction", "renderBlock", "renderEntities", "renderEntitiesBin", "receivePacket", "clientPacket", "entityAt",
+    "entityAction", "renderBlock", "receivePacket", "clientPacket", "entityAt",
     "setSlot", "hopperInsert", "hopperExtract", "placeFeature", "placementChunk", "structureStart",
     "structurePlace", "spawnNatural", "spawnGenerated", "dropItem", "blockAt", "place", "command",
-    "removed", "useItem",
+    "removed", "useItem", "useHeld", "tooltipHeld", "lastsOn",
 ];
 
 /// The commands about the menu a player has open: the runtime that opened it.
 const MENU: &[&str] = &["menuClick", "screenFrame", "screenInput", "screenProbe"];
+
+/// `renderEntitiesBin`'s answer (per entity: id i32, length i32, its meshes) of the second runtime, its ids as Horizon has them.
+fn looks_offset(mut looks: Vec<u8>) -> Vec<u8> {
+    let mut at = 0;
+    while let Some(head) = looks.get(at..at + 8) {
+        let id = i32::from_le_bytes([head[0], head[1], head[2], head[3]]) + ENTITY_OFFSET;
+        let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
+        looks[at..at + 4].copy_from_slice(&id.to_le_bytes());
+        // (A length of -1 is "as it was told last", with nothing after it.)
+        at += 8 + if len == u32::MAX as usize { 0 } else { len };
+    }
+    looks
+}
+
+/// `renderEntities`' answers (`{id: [...]}`) of both, the second's ids as Horizon has them.
+fn json_looks_joined(first: &str, second: &str) -> String {
+    type Looks = serde_json::Map<String, serde_json::Value>;
+    let mut all: Looks = serde_json::from_str(first).unwrap_or_default();
+    let theirs: Looks = serde_json::from_str(second).unwrap_or_default();
+    for (id, look) in theirs {
+        if let Ok(id) = id.parse::<i32>() {
+            all.insert((id + ENTITY_OFFSET).to_string(), look);
+        }
+    }
+    serde_json::Value::Object(all).to_string()
+}
+
+#[cfg(test)]
+mod looks_tests {
+    use super::*;
+
+    #[test]
+    fn those_after_one_that_looks_as_before_get_their_ids_too() {
+        let entry = |id: i32, len: i32, look: &[u8]| [&id.to_le_bytes()[..], &len.to_le_bytes(), look].concat();
+        let answer = [entry(5, 2, &[1, 2]), entry(6, -1, &[]), entry(7, 1, &[3])].concat();
+        let wanted = [
+            entry(5 + ENTITY_OFFSET, 2, &[1, 2]),
+            entry(6 + ENTITY_OFFSET, -1, &[]),
+            entry(7 + ENTITY_OFFSET, 1, &[3]),
+        ];
+        assert_eq!(looks_offset(answer), wanted.concat());
+    }
+
+    #[test]
+    fn each_entity_keeps_its_kind_beside_its_numbers() {
+        let kinds = |all: &[&str]| Value::Strs(all.iter().map(|k| (*k).to_owned()).collect());
+        let joined = merge_answers(
+            "tickEntities",
+            vec![Value::F64s(vec![1.0]), kinds(&["a:crab"]), kinds(&["creature"])],
+            vec![Value::F64s(vec![2.0, 3.0]), kinds(&["b:bear", "b:bear"]), kinds(&["creature", "creature"])],
+        );
+        assert_eq!(joined, vec![Value::F64s(vec![1.0, 2.0, 3.0]), kinds(&["a:crab", "b:bear", "b:bear"]), kinds(&["creature"; 3])]);
+    }
+
+    #[test]
+    fn the_second_runtimes_looks_keep_their_meshes_under_ids_of_their_own() {
+        let look = |id: i32, meshes: &[u8]| {
+            let mut out = id.to_le_bytes().to_vec();
+            out.extend((meshes.len() as u32).to_le_bytes());
+            out.extend(meshes);
+            out
+        };
+        let mut theirs = look(FIRST_ENTITY + 3, b"pig");
+        theirs.extend(look(FIRST_ENTITY + 4, b""));
+        let mut wanted = look(0x7e00_0003, b"pig");
+        wanted.extend(look(0x7e00_0004, b""));
+        assert_eq!(looks_offset(theirs), wanted);
+        let json = json_looks_joined(r#"{"2097152000":[1]}"#, r#"{"2097152000":[2]}"#);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+            serde_json::json!({"2097152000": [1], "2113929216": [2]})
+        );
+    }
+}
 
 /// Two runtimes' answers to one command as one: lists joined (a name once), counts added,
 /// JSON merged.
@@ -761,12 +970,16 @@ fn merge_value(command: &str, a: Value, b: Value) -> Value {
         (Value::I32(a), Value::I32(b)) => Value::I32(a + b),
         (Value::I64(a), Value::I64(b)) => Value::I64(a + b),
         (Value::Bool(a), Value::Bool(b)) => Value::Bool(a || b),
+        // One for each entity, beside their numbers: every one of them stays.
+        (Value::Strs(mut a), Value::Strs(b)) if command == "tickEntities" => {
+            a.extend(b);
+            Value::Strs(a)
+        }
         (Value::Strs(mut a), Value::Strs(b)) => {
-            for s in b {
-                if !a.contains(&s) {
-                    a.push(s);
-                }
-            }
+            // Lists of every block state (138,000 of a big pack's): looked up, not gone through for each.
+            let known: std::collections::HashSet<String> = a.iter().cloned().collect();
+            let mut new = std::collections::HashSet::new();
+            a.extend(b.into_iter().filter(|s| !known.contains(s) && new.insert(s.clone())));
             Value::Strs(a)
         }
         // The redstone of the same positions, asked of both runtimes: each gives its own
@@ -812,6 +1025,8 @@ fn merge_text(command: &str, a: String, b: String) -> String {
             words.join(" ")
         }
         "openedScreens" => format!("{a},{b}"),
+        // A line each.
+        "renderBlockEntities" => format!("{}\n{b}", a.trim_end_matches('\n')),
         "takeEvents" => format!("{a}\n{b}"),
         // `facts` and the like: the namespaces, each once.
         "facts" => {

@@ -152,6 +152,41 @@ public final class Hooks1710 {
         }
     }
 
+    private static final java.util.UUID OWN = java.util.UUID.nameUUIDFromBytes("horizon".getBytes()),
+            VIEWER = java.util.UUID.nameUUIDFromBytes("horizon-viewer".getBytes());
+
+    /**
+     * Horizon's player as `world` has it, asked for by either of its two ids (the bridge's player, and the hidden client's,
+     * which clicks and has the screens): the one acting now, for a mod's "is it theirs" (a hired soldier's captain) to hold
+     * whichever of them it was that hired. Null for anybody else.
+     */
+    public static Object byUuid(Object world, java.util.UUID id) {
+        if (!OWN.equals(id) && !VIEWER.equals(id)) return null;
+        try {
+            Object who;
+            if (Boolean.TRUE.equals(Content1710.field(world, "field_72995_K"))) {
+                Object mc = Content1710.named(World1710.type("net.minecraft.client.Minecraft"), "func_71410_x").invoke(null);
+                who = Content1710.field(mc, "field_71439_g");
+            } else {
+                // Off the server's thread it is a packet of the client's being handled.
+                who = World1710.onServerThread() ? World1710.playerObject() : Gui1710.viewer;
+            }
+            return who != null && Content1710.field(who, "field_70170_p") == world ? who : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** `EntityPlayerMP.setPositionAndUpdate`. */
+    public static void sentTo(Object who, double x, double y, double z) {
+        World1710.sentTo(who, x, y, z);
+    }
+
+    /** `GuiNewChat.printChatMessage` of the hidden client. */
+    public static void clientSaid(Object component) {
+        World1710.clientSaid(component);
+    }
+
     /** The HUD is being drawn for recording (`Gui1710.drawHud`): the client's own `renderGameOverlay` runs then. */
     static volatile boolean hudNow;
 
@@ -184,6 +219,20 @@ public final class Hooks1710 {
 
     public static boolean mouseDown(int button) {
         return button >= 0 && button < 8 && (buttons & (1 << button)) != 0;
+    }
+
+    /** What Horizon's player held with their last click or key on a screen: 1 shift, 2 control, 4 alt (GLFW's). */
+    static volatile int modifiers;
+
+    /** `Keyboard.isKeyDown`: shift, control and alt as Horizon's player holds them (a stack moved by shift); any other key as it was. */
+    public static boolean keyDown(int key) {
+        int held = modifiers;
+        if (held != 0) {
+            if (key == 42 || key == 54) return (held & 1) != 0;
+            if (key == 29 || key == 157) return (held & 2) != 0;
+            if (key == 56 || key == 184) return (held & 4) != 0;
+        }
+        return org.lwjgl.input.Keyboard.isKeyDown(key);
     }
 
     /** The server's move warnings left out (Horizon's players are moved by the bridge); any other warning as it was. */

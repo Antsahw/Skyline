@@ -15,6 +15,8 @@ final class ForgeRuntime120 implements RemoteRuntime {
 
     @Override
     public Object[] call(Peer peer, String method, Object[] args) throws Exception {
+        // Before anything of the mods' runs: one that calls OpenGL with none here would end the runtime.
+        Gl120.here();
         switch (method) {
             case "ping":
                 return new Object[] {"pong"};
@@ -57,6 +59,8 @@ final class ForgeRuntime120 implements RemoteRuntime {
     private Object[] mirror(String method, Object[] args) throws Exception {
         if (!hooked) {
             Mirror120.call = Host::call;
+            Mirror120.aside = Host::aside;
+            Mirror120.here = Host::here;
             Mirror120.event = Host::event;
             hooked = true;
         }

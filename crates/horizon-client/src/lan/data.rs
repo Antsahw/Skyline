@@ -1159,7 +1159,7 @@ impl SyncData {
         // registry's a pack has tag files for (a block made climbable).
         drop(registries_step);
         let tags_step = startup::step("sync.tags");
-        let mut tags = Self::load_tags(resources, &builtin, &dynamic, overlay);
+        let mut tags = Self::load_tags_over(resources, &builtin, &dynamic, overlay, kept.filter(|_| same_files));
         Self::merge_damage_tags(&mut tags, resources, overlay, &builtin, &dynamic)?;
         Self::merge_bound_tags(&mut tags, &builtin, &dynamic, &bound_tags);
         drop(tags_step);
@@ -1539,6 +1539,17 @@ impl SyncData {
         dynamic: &Dynamic,
         overlay: &horizon_world::loot::PackOverlay,
     ) -> UpdateTags {
+        Self::load_tags_over(resources, builtin, dynamic, overlay, None)
+    }
+
+    fn load_tags_over(
+        resources: &Path,
+        builtin: &Builtin,
+        dynamic: &Dynamic,
+        overlay: &horizon_world::loot::PackOverlay,
+        // Read from these very files before: only a registry whose entries are others now is read again.
+        kept: Option<&Self>,
+    ) -> UpdateTags {
         let mut registries = Vec::new();
         let content = horizon_items::content_namespaces::tag_namespaces(resources);
         let enchantments = horizon_world::json_folder::namespaces(&resources.join("data"));
@@ -1551,6 +1562,13 @@ impl SyncData {
         keys.sort();
         keys.dedup();
         for key in keys {
+            if let Some(kept) = kept
+                && builtin.registries.get(key).map(|r| &r.names) == kept.builtin.registries.get(key).map(|r| &r.names)
+                && dynamic.registries.get(key) == kept.dynamic.registries.get(key)
+            {
+                registries.extend(kept.tags.registries.iter().find(|r| r.registry == *key).cloned());
+                continue;
+            }
             // Registries.tagsDirPath: `tags/<path>`, a mod's registry under
             // `tags/<namespace>/<path>`.
             let kind = match key.split_once(':') {

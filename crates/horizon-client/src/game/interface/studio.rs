@@ -22,6 +22,9 @@ pub(super) struct Studio {
     pub(super) topbar: horizon_client::studio::TopBarUi,
     pub(super) rmb_down: bool,
     pub(super) camera_track_dirty: bool,
+    /// The free camera flies for a Java mod (its own free camera), in play: none of the editor's bars, and the player's own
+    /// movement keys.
+    pub(super) by_mod: bool,
 }
 
 /// Studio's editor runs. It is a Horizon extra (docs/layers.md: the replay editor), so a build
@@ -84,7 +87,7 @@ pub(super) fn studio_screen_opens(screen: Screen, blocked: bool) -> Option<bool>
 impl Game<'_> {
     /// Studio is up (its bars, its camera path, its mouse): a replay plays or the free camera flies.
     pub(super) fn studio_up(&self) -> bool {
-        self.replay.playing() || self.studio.flying()
+        self.replay.playing() || self.studio.flying() && !self.studio.by_mod
     }
 
     /// Opens the Studio script screen (`Screen::Studio`) over the world.
@@ -659,6 +662,10 @@ impl Game<'_> {
         button: winit::event::MouseButton,
     ) -> bool {
         let cursor = self.cursor.input();
+        if self.studio.by_mod {
+            // What the player would hit isn't what is in view: a press does nothing, a release lets go.
+            return pressed && self.screen == Screen::Playing;
+        }
         if !EDITOR {
             return self.screen == Screen::Playing && self.replay.playing();
         }
@@ -765,6 +772,18 @@ impl Game<'_> {
         let strafe = held(KeyCode::KeyD) - held(KeyCode::KeyA);
         let vertical = held(KeyCode::KeyE) - held(KeyCode::KeyQ) + held(KeyCode::Space);
         let fast = self.keys.raw(&KeyCode::ControlRight);
+        let (forward, strafe, vertical, fast) = if self.studio.by_mod {
+            use horizon_client::actions::Action;
+            let held = |action| f64::from(u8::from(self.keys.held(action)));
+            (
+                held(Action::Forward) - held(Action::Back),
+                held(Action::Right) - held(Action::Left),
+                held(Action::Jump) - held(Action::Sneak),
+                self.keys.held(Action::Sprint),
+            )
+        } else {
+            (forward, strafe, vertical, fast)
+        };
         self.studio.freecam.update_flight_motion(
             forward,
             strafe,

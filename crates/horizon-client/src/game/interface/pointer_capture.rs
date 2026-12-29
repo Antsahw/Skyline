@@ -123,7 +123,7 @@ impl Game<'_> {
             && self.control.is_none()
             && self.screen == Screen::Playing
             && !self.remote_screen_up()
-            && !studio_suppresses_focus_pause(self.replay.playing(), self.studio.flying())
+            && !studio_suppresses_focus_pause(self.replay.playing(), self.studio.flying() && !self.studio.by_mod)
             && self.player.is_some()
             // LevelLoadingScreen is a screen in vanilla (pauseIfInactive pauses only with
             // none): a pause here held the server's chunks back, and the terrain never came.

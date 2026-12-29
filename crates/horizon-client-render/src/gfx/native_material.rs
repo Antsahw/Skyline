@@ -16,7 +16,7 @@ use super::native_post::kept::StageReads;
 use super::native_post::trace::{TerrainTrace, TraceShape, Traced};
 use super::native_post::{NativeFrame, NativePost, present_constants};
 use super::surface_setup::mesh_shader;
-use super::wgsl_prefix::{TERRAIN, prefixed, section};
+use super::wgsl_prefix::{prefixed, section};
 
 const PREFIX: &str = "horizon_terrain_";
 
@@ -37,6 +37,7 @@ fn horizon_material_fogged(color: vec4<f32>, spherical: f32, cylindrical: f32) -
 // alpha cuts the holes; else the texture's own alpha does, as on Horizon's terrain, and the
 // returned alpha is only translucent terrain's opacity.
 override horizon_material_coverage_pack: bool = false;
+override horizon_material_translucent_coverage_pack: bool = false;
 fn horizon_material_covers(in: HorizonMaterialOut, color: vec4<f32>, cutoff: f32) -> bool {
     if horizon_material_coverage_pack {
         return color.a >= cutoff;
@@ -161,23 +162,8 @@ fn horizon_material_corner(s: horizon_terrain_SectionCorner, vertex: u32, origin
     let s = horizon_terrain_section_corner(vertex);
     return horizon_material_corner(s, vertex, horizon_corner_origin(s));
 }
-// The prelude's `block_texture`: a sprite of the terrain's arrays at a mip level.
 fn horizon_block_size() -> vec2<f32> {
     return vec2<f32>(textureDimensions(horizon_terrain_sprites).xy);
-}
-fn horizon_block_sample(uv: vec2<f32>, layer: u32, lod: f32) -> vec4<f32> {
-    let s = horizon_terrain_sprite_sampler;
-    let l = i32(layer % horizon_terrain_SPRITE_SPLIT);
-    switch layer / horizon_terrain_SPRITE_SPLIT {
-        case 0u: { return textureSampleLevel(horizon_terrain_sprites, s, uv, l, lod); }
-        case 1u: { return textureSampleLevel(horizon_terrain_sprites_1, s, uv, l, lod); }
-        case 2u: { return textureSampleLevel(horizon_terrain_sprites_2, s, uv, l, lod); }
-        case 3u: { return textureSampleLevel(horizon_terrain_sprites_3, s, uv, l, lod); }
-        case 4u: { return textureSampleLevel(horizon_terrain_sprites_4, s, uv, l, lod); }
-        case 5u: { return textureSampleLevel(horizon_terrain_sprites_5, s, uv, l, lod); }
-        case 6u: { return textureSampleLevel(horizon_terrain_sprites_6, s, uv, l, lod); }
-        default: { return textureSampleLevel(horizon_terrain_sprites_7, s, uv, l, lod); }
-    }
 }
 fn horizon_material_color(in: HorizonMaterialOut, translucent: bool) -> vec4<f32> {
     let albedo = horizon_terrain_sprite(in.uv, in.layer & 0x7fffu);
@@ -287,13 +273,13 @@ fn horizon_material_solid_sampled(in: HorizonMaterialOut, multisampled: bool) ->
     return HorizonMaterialMsaa(vec4(0.0), vec4(0u), coverage@depth_msaa@);
 }
 @fragment fn horizon_material_fs_translucent(in: HorizonMaterialOut) -> @location(0) vec4<f32> {
-    // Under `coverage = engine` the texture's alpha cuts: before the material, which would shade
-    // the texel for nothing.
-    if !horizon_material_coverage_pack && horizon_terrain_sprite(in.uv, in.layer & 0x7fffu).a < 0.01 {
+    // Under `translucent_coverage = engine` (or `coverage = engine` when unset) the texture's
+    // alpha cuts: before the material, which would shade the texel for nothing.
+    if !horizon_material_translucent_coverage_pack && horizon_terrain_sprite(in.uv, in.layer & 0x7fffu).a < 0.01 {
         discard;
     }
     let color = horizon_material_faded(in, horizon_material_color(in, true));
-    if !horizon_material_covers(in, color, 0.01) { discard; }
+    if horizon_material_translucent_coverage_pack && color.a < 0.01 { discard; }
     return horizon_material_fogged(color, in.spherical, in.cylindrical);
 }
 ";
@@ -601,9 +587,30 @@ pub(super) fn terrain_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
 fn vanilla_terrain() -> String {
     super::world_warp::with_warp(&prefixed(
         &(super::wgsl_prefix::HDR_LIGHT.to_owned()
-            + section(TERRAIN, "struct Globals {", "// Sky (SkyRenderer)")),
+            + section(&super::bound_terrain(), "struct Globals {", "// Sky (SkyRenderer)")),
         PREFIX,
     ))
+}
+
+/// The prelude's `block_texture`: a sprite of the terrain's arrays at a mip level, from as many of
+/// them as are bound (`arrays`).
+fn block_sample(arrays: u32) -> String {
+    let name = |i: u32| match i {
+        0 => format!("{PREFIX}sprites"),
+        i => format!("{PREFIX}sprites_{i}"),
+    };
+    let last = arrays - 1;
+    let cases: String = (0..last)
+        .map(|i| format!("        case {i}u: {{ return textureSampleLevel({}, s, uv, l, lod); }}\n", name(i)))
+        .collect();
+    format!(
+        "fn horizon_block_sample(uv: vec2<f32>, layer: u32, lod: f32) -> vec4<f32> {{\n    \
+             let s = {PREFIX}sprite_sampler;\n    \
+             let l = i32(layer % {PREFIX}SPRITE_SPLIT);\n    \
+             switch layer / {PREFIX}SPRITE_SPLIT {{\n{cases}        \
+             default: {{ return textureSampleLevel({}, s, uv, l, lod); }}\n    }}\n}}\n",
+        name(last)
+    )
 }
 
 /// The function `name(layer)`, the value of each sprite layer in `table` and 0 for the rest:
@@ -854,7 +861,7 @@ fn shader_source_with(
     let pbr = horizon_shader_api::stages::PBR_MAPS_TERRAIN;
     format!(
         "{source}\n// Horizon's terrain (terrain.wgsl)\n{}{}{}{}{}{}{}{pbr}{}{}",
-        vanilla_terrain(),
+        vanilla_terrain() + &block_sample(super::bound_sprite_arrays()),
         super::native_post::line_helpers(linear),
         if vertex {
             shaded(DISPLACE_PACK)
@@ -971,6 +978,7 @@ impl NativeMaterial {
         constants: &[(String, f64)],
         fog: bool,
         coverage: horizon_shader_api::Coverage,
+        translucent_coverage: horizon_shader_api::Coverage,
         vertex: bool,
         displaced: Option<&DisplacedShape<'_>>,
         kept: Option<StageReads>,
@@ -980,7 +988,14 @@ impl NativeMaterial {
         let writes_albedo = targets.albedo;
         let linear = frame.linear;
         let build = |source: &str, group: &wgpu::BindGroupLayout| {
-            let flags = (fog, vertex, writes_surface, coverage, targets);
+            let flags = (
+                fog,
+                vertex,
+                writes_surface,
+                coverage,
+                translucent_coverage,
+                targets,
+            );
             let terrain = (shape, displaced, constants);
             Self::pipelines(device, terrain, (stage, source), group, flags, linear)
         };
@@ -1076,10 +1091,11 @@ impl NativeMaterial {
         ),
         (stage, source): (&CheckedStage, &str),
         frame_group: &wgpu::BindGroupLayout,
-        (fog, vertex, writes_surface, coverage, targets): (
+        (fog, vertex, writes_surface, coverage, translucent_coverage, targets): (
             bool,
             bool,
             bool,
+            horizon_shader_api::Coverage,
             horizon_shader_api::Coverage,
             SurfaceTargets,
         ),
@@ -1110,7 +1126,12 @@ impl NativeMaterial {
         constants.extend(sprite_names.into_iter().zip(shape.sprites));
         constants.push(("horizon_material_fog", f64::from(u8::from(fog))));
         let pack = coverage == horizon_shader_api::Coverage::Pack;
+        let translucent_pack = translucent_coverage == horizon_shader_api::Coverage::Pack;
         constants.push(("horizon_material_coverage_pack", f64::from(u8::from(pack))));
+        constants.push((
+            "horizon_material_translucent_coverage_pack",
+            f64::from(u8::from(translucent_pack)),
+        ));
         let [(_, write_light), (_, linear)] =
             super::linear_blend::frame_constants(shape.format, linear);
         constants.push(("horizon_terrain_HDR_WRITE_LIGHT", write_light));
@@ -1739,6 +1760,7 @@ override TEST_OVERLAY: u32 = 0u;
 
 #[cfg(test)]
 mod tests {
+    use super::super::wgsl_prefix::TERRAIN;
     use super::*;
     use horizon_shader_api::{MANIFEST, Pack, StageKind, check};
 
@@ -1770,6 +1792,33 @@ mod tests {
         let blend = ((24.0f32 - 16.0) / 16.0).clamp(0.0, 1.0);
         let visibility = 1.0 + (unpacked - 1.0) * blend;
         assert!((visibility - 0.625).abs() < 1.0 / 65535.0);
+    }
+
+    /// A modpack's block textures past the eighth array: each is read from its own, not the eighth.
+    #[test]
+    fn a_packs_block_texture_reads_every_array_that_is_bound() {
+        let more = crate::gfx::MORE_SPRITE_ARRAYS;
+        for arrays in [crate::gfx::SPRITE_ARRAYS, more] {
+            let text = block_sample(arrays);
+            for i in 1..arrays - 1 {
+                let read = format!("case {i}u: {{ return textureSampleLevel({PREFIX}sprites_{i}, s, uv, l, lod); }}");
+                assert!(text.contains(&read), "array {i} of {arrays}");
+            }
+            let last = format!("default: {{ return textureSampleLevel({PREFIX}sprites_{},", arrays - 1);
+            assert!(text.contains(&last), "{arrays}");
+        }
+        let terrain = crate::gfx::more_sprite_arrays(include_str!("../terrain.wgsl"));
+        let source = prefixed(
+            &(crate::gfx::wgsl_prefix::HDR_LIGHT.to_owned()
+                + section(&terrain, "struct Globals {", "// Sky (SkyRenderer)")),
+            PREFIX,
+        );
+        let source = crate::gfx::world_warp::with_warp(&source) + &block_sample(more);
+        let module = naga::front::wgsl::parse_str(&source).expect("parses with sixteen arrays");
+        let bound = (module.global_variables.iter())
+            .filter(|(_, v)| v.name.as_deref().is_some_and(|n| n.starts_with(&format!("{PREFIX}sprites"))))
+            .count();
+        assert_eq!(bound, more as usize);
     }
 
     #[test]

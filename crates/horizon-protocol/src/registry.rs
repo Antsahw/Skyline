@@ -198,9 +198,10 @@ pub const MAX_REGISTRIES: usize = 512;
 pub const MAX_REGISTRY_ENTRIES: usize = 65_536;
 /// The most charged bytes of kept registries (names plus entry NBT, see
 /// [`Dynamic::try_add`]). A vanilla configuration syncs well under a megabyte
-/// of registry data; 32 MiB leaves ample room for datapack registries
-/// while bounding what a hostile server can make the client retain.
-pub const MAX_REGISTRY_BYTES: usize = 32 * 1024 * 1024;
+/// of registry data, a pack of 250 mods more than 32 MiB (its biomes), which a
+/// game's own world goes through too; 256 MiB leaves room for those while
+/// bounding what a hostile server can make the client retain.
+pub const MAX_REGISTRY_BYTES: usize = 256 * 1024 * 1024;
 /// Per-entry overhead charged on top of the entry name and its NBT heap: the
 /// `(String, Option<Tag>)` slot in the vector.
 const REGISTRY_ENTRY_OVERHEAD: usize = 32;

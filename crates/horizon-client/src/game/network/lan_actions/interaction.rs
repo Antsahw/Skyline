@@ -1111,6 +1111,12 @@ impl Game<'_> {
                     {
                         return java(swing);
                     }
+                    // The 1.21.1 mods' client half first, as in the player's own game: a click it
+                    // takes (super glue's corners) goes nowhere else.
+                    #[cfg(feature = "java-mods-121")]
+                    if let Some(swing) = g.java121_use_taken(hand, Some(hit.pos)) {
+                        return java(swing);
+                    }
                     // The same for the 1.20.1 mods' code (their own JVM).
                     #[cfg(feature = "java-mods-120")]
                     if let Some(swing) =
@@ -1162,6 +1168,7 @@ impl Game<'_> {
                 && let Some(host) = self.lan.as_mut()
             {
                 host.hub.send_inventory(gi);
+                java_click_mark(conn, tick);
             }
             let swung = used.map(|u| u.0);
             self.lan_swing_back(conn, swung);
@@ -1215,6 +1222,14 @@ impl Game<'_> {
         if host.hub.guests[gi].spectator() {
             return Ok(false);
         }
+        // The Java mods took this click on its block: a modded game sends no item use after it, but
+        // this player's, which can't know, does (a bucket emptied into a tank poured out as well).
+        if java_click_taken(conn, self.ticks) {
+            if let Some(host) = self.lan.as_mut() {
+                host.hub.send_inventory(gi);
+            }
+            return Ok(false);
+        }
         // What the anticheat makes of a Riptide trident raised, whatever the server's copy does.
         self.guest_riptide_used(conn, hand == Hand::Off);
         // handleUseItem: the client's rotation (Mth.wrapDegrees, then
@@ -1256,6 +1271,11 @@ impl Game<'_> {
                 // ServerPlayerGameMode.useItem's head: a Java mod may take the click.
                 let (yaw, pitch) = rotation.unwrap_or((g.yaw, g.pitch));
                 if let Some(swing) = g.java_use_item(hand == Hand::Off, yaw, pitch) {
+                    return (swing, None, true);
+                }
+                #[cfg(feature = "java-mods-121")]
+                if let Some(swing) = g.java121_use_taken(hand, None) {
+                    java_item_took.set(true);
                     return (swing, None, true);
                 }
                 // The same for a 1.20.1 mod's item.
@@ -1693,6 +1713,22 @@ impl Game<'_> {
 /// The last click on a block the Java mods' code took with a player's main hand: connection,
 /// block and tick. Its off-hand twin in the same tick is dropped (`guest_use_item_on`).
 static JAVA_USED: std::sync::Mutex<Option<(u32, [i32; 3], u64)>> = std::sync::Mutex::new(None);
+
+/// The last click on a block the Java mods' code took, with either hand: connection and tick.
+static JAVA_CLICK: std::sync::Mutex<Option<(u32, u64)>> = std::sync::Mutex::new(None);
+
+fn java_click_mark(conn: u32, tick: u64) {
+    *JAVA_CLICK.lock().unwrap_or_else(|e| e.into_inner()) = Some((conn, tick));
+}
+
+/// Whether the mods took a click of `conn` on a block this tick or the last: its item uses come
+/// in the same client tick, and the next click no sooner than four ticks on.
+fn java_click_taken(conn: u32, tick: u64) -> bool {
+    JAVA_CLICK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some_and(|(c, t)| c == conn && tick.saturating_sub(t) <= 1)
+}
 
 fn java_used_mark(conn: u32, pos: [i32; 3], tick: u64) {
     *JAVA_USED.lock().unwrap_or_else(|e| e.into_inner()) = Some((conn, pos, tick));

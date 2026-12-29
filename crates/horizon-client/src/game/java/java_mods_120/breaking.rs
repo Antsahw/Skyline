@@ -61,12 +61,17 @@ pub(in crate::game) fn stack_to_120(stack: &ItemStack) -> String {
                     &*key,
                     "Damage" | "Enchantments" | "StoredEnchantments" | "display"
                 ) {
-                    rest.insert(k.clone(), v.clone());
+                    // Stacks in it (a crossbow's arrow) are as 26.3 writes them by now.
+                    let mut v = v.clone();
+                    super::stacks::down_120(&mut v);
+                    rest.insert(k.clone(), v);
                 }
             }
         }
         if let Some(entity) = data.other("minecraft:block_entity_data") {
-            rest.insert("BlockEntityTag".into(), entity.clone());
+            let mut entity = entity.clone();
+            super::stacks::down_120(&mut entity);
+            rest.insert("BlockEntityTag".into(), entity);
         }
         if let Some(cost) = data.other("minecraft:repair_cost") {
             rest.insert("RepairCost".into(), cost.clone());
@@ -75,6 +80,12 @@ pub(in crate::game) fn stack_to_120(stack: &ItemStack) -> String {
             let text = horizon_world::snbt_text::to_snbt(&Tag::Compound(rest));
             tag.push(text[1..text.len() - 1].to_owned());
         }
+    }
+    if let Some(seal) = super::stacks::seal_120(stack) {
+        tag.push(format!(
+            "horizon_was:{}",
+            horizon_world::snbt_text::to_snbt(&seal)
+        ));
     }
     let tag = if tag.is_empty() {
         String::new()
@@ -132,6 +143,9 @@ impl super::super::Game<'_> {
             return Break120::Horizon { after: false };
         }
         let theirs = self.java120_block(state);
+        if theirs {
+            super::replaced::handled(pos);
+        }
         let how = if theirs {
             BreakHow::Theirs
         } else {
@@ -271,6 +285,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_stack_in_a_stacks_own_data_goes_down_too() {
+        let bow = r#"{id:"minecraft:crossbow",count:1,components:{"minecraft:custom_data":{ChargedProjectiles:[{id:"minecraft:arrow",count:1}]}}}"#;
+        let bow = horizon_core::nbt::parse_snbt(bow).unwrap().0;
+        let down = stack_to_120(&horizon_items::item_nbt::item_from_nbt(&bow).unwrap());
+        assert!(
+            down.contains("Count:1b,id:\"minecraft:arrow\"")
+                || down.contains("id:\"minecraft:arrow\",Count:1b"),
+            "{down}"
+        );
+    }
+
+    #[test]
     fn a_tool_goes_down_with_its_enchantments_and_wear() {
         let mut pick = ItemStack::new("minecraft:diamond_pickaxe", 1);
         pick.damage = 12;
@@ -316,6 +342,7 @@ impl super::super::Game<'_> {
         if !super::is_mods_id(&name) {
             return false;
         }
+        super::replaced::handled(pos);
         let dimension = self.dim.id().to_owned();
         let _route = super::route_id(&name);
         let blown = {

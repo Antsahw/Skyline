@@ -1007,6 +1007,12 @@ impl Game<'_> {
                                     && let Some(stack) = self.stack_in(slot).cloned()
                                 {
                                     self.use_duration = self.use_duration(&stack);
+                                    #[cfg(feature = "java-mods-121")]
+                                    if self.use_duration == 0
+                                        && let Some((_, ticks)) = crate::game::java_mods_121::holding::use_of(&stack.item)
+                                    {
+                                        self.use_duration = ticks;
+                                    }
                                     self.use_start = super::super::using_item::UseStart::of(stack);
                                 }
                             }

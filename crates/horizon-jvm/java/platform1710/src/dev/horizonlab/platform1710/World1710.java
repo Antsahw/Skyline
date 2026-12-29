@@ -67,6 +67,7 @@ final class World1710 {
                 Tiles1710.tick();
                 entitiesAtTickEnd();
                 looksAtTickEnd();
+                Particles1710.tick();
                 dropsAtTickEnd();
                 changesAtTickEnd();
                 sight();
@@ -163,56 +164,24 @@ final class World1710 {
         return sightDim;
     }
 
-    /** Where the screens' player was last put (x, y, z, dim), and a journey its own code took it on since ("dim|x|y|z"). */
-    private static volatile double[] viewerPlaced;
+    /** A journey the mods' code took the player on since the last call ("dim|x|y|z"). */
     private static volatile String travel = "";
 
-    /** The screens' player was put at its place: what moves it from there now is its own code (LOTR's fast travel). */
-    static void viewerPlaced(Object viewer) {
-        try {
-            viewerPlaced = new double[] {((Number) Content1710.field(viewer, "field_70165_t")).doubleValue(), ((Number) Content1710.field(viewer, "field_70163_u")).doubleValue(),
-                ((Number) Content1710.field(viewer, "field_70161_v")).doubleValue(), ((Number) Content1710.field(viewer, "field_71093_bK")).intValue()};
-        } catch (Throwable t) {
-            viewerPlaced = null;
-        }
-    }
-
-    /** Where the last journey reported went (x, z, dim): told once, not again while Horizon's player gets there. */
-    private static volatile double[] travelled;
-
     /**
-     * A journey of the screens' player's (a map's fast travel, a waypoint): Horizon's player is to make it. The viewer
-     * follows Horizon's player (its client stands where that player stands, each frame), so a journey is the viewer
-     * far from Horizon's player, not far from where it was last put: walking 32 blocks was taken for one, and the
-     * player sent back to the viewer's place a few ticks behind (rubber-banding).
+     * The mods' code puts a player of theirs somewhere (`EntityPlayerMP.setPositionAndUpdate`: a map's fast travel, a staff's
+     * jump): the screens' player's or the bridge's own, Horizon's player is to make the journey. Told of by that call alone:
+     * their places compared, a player here teleported, back to life or in another level was taken for one that had travelled,
+     * and sent back to where it had just been.
      */
-    private static void watchViewer() {
-        Object v = Gui1710.viewer;
-        Object p = player;
-        if (v == null || p == null || viewerPlaced == null) return;
+    static void sentTo(Object who, double x, double y, double z) {
+        if (who == null || who != player && who != Gui1710.viewer) return;
+        double[] at = look;
+        // (Off a mount, out of a bed: a step.)
+        if (at == null || Math.abs(x - at[0]) + Math.abs(y - at[1]) + Math.abs(z - at[2]) <= 8) return;
         try {
-            double x = ((Number) Content1710.field(v, "field_70165_t")).doubleValue();
-            double y = ((Number) Content1710.field(v, "field_70163_u")).doubleValue();
-            double z = ((Number) Content1710.field(v, "field_70161_v")).doubleValue();
-            int dim = ((Number) Content1710.field(v, "field_71093_bK")).intValue();
-            double px = ((Number) Content1710.field(p, "field_70165_t")).doubleValue();
-            double pz = ((Number) Content1710.field(p, "field_70161_v")).doubleValue();
-            int pdim = ((Number) Content1710.field(p, "field_71093_bK")).intValue();
-            double[] look = World1710.look;
-            if (look != null) {
-                px = look[0];
-                pz = look[2];
-            }
-            if (dim == pdim && Math.abs(x - px) + Math.abs(z - pz) <= 64) {
-                travelled = null;
-                return;
-            }
-            double[] last = travelled;
-            if (last != null && (int) last[2] == dim && Math.abs(x - last[0]) + Math.abs(z - last[1]) <= 8) return;
-            travel = dim + "|" + x + "|" + y + "|" + z;
-            travelled = new double[] {x, z, dim};
+            travel = ((Number) Content1710.field(who, "field_71093_bK")).intValue() + "|" + x + "|" + y + "|" + z;
         } catch (Throwable t) {
-            // as it was
+            // it stays
         }
     }
 
@@ -228,7 +197,6 @@ final class World1710 {
 
     /** Where the player is (each tick), for `nearPlayer`. */
     private static void sight() {
-        watchViewer();
         Object p = player;
         if (p == null) return;
         try {
@@ -579,7 +547,6 @@ final class World1710 {
             if (net != null && (dim != now || Math.abs(vx - x) + Math.abs(vy - y) + Math.abs(vz - z) > 1.0)) {
                 Content1710.named(net.getClass(), "func_147364_a", double.class, double.class, double.class, float.class, float.class).invoke(net, x, y, z, 0f, 0f);
             }
-            viewerPlaced = new double[] {x, y, z, dim};
             return null;
         });
     }
@@ -642,6 +609,7 @@ final class World1710 {
         gameMode = -1;
         outbound = null;
         serverTicks = 0;
+        TILES_GIVEN.clear();
         expectedDim = 0;
         pendingDamage = 0;
         itemSpec = null;
@@ -1215,7 +1183,10 @@ final class World1710 {
             for (int[] d : marked) {
                 String k = key(d[0], d[1], d[2]);
                 if (!done.add(k)) continue;
-                String now = at(d[0], d[1], d[2]);
+                Object block = getBlock.invoke(world, d[0], d[1], d[2]);
+                int light = lightOnly(block, world, d[0], d[1], d[2]);
+                String now = light > 0 ? "minecraft:light|" + light
+                        : block.getClass().getSimpleName().equals("LightBlock") ? "minecraft:air|0" : at(d[0], d[1], d[2]);
                 if (now.equals(LAST.getOrDefault(k, "minecraft:air|0"))) continue;
                 LAST.put(k, now);
                 READY.append(k).append('=').append(now).append(';');
@@ -1281,7 +1252,20 @@ final class World1710 {
                     LAVA_PUT.add(k);
                     LAST.put(k, at(x, y, z));
                 }
-            } else if (LAVA_PUT.remove(k) && ("minecraft:lava".equals(name) || "minecraft:flowing_lava".equals(name))) {
+            } else if (as != null && as.startsWith("minecraft:water|")) {
+                // Water beside a machine (a turbine asks how it flows), still as the lava is: with its level, told to nobody.
+                int level = Integer.parseInt(as.substring(16));
+                if (name.startsWith("minecraft:") && !solidHere(here) && !at(x, y, z).equals(as)) {
+                    groundWriting = true;
+                    try {
+                        setBlock.invoke(here(), x, y, z, blockByName.invoke(null, "minecraft:water"), level, 2);
+                    } finally {
+                        groundWriting = false;
+                    }
+                    LAVA_PUT.add(k);
+                    LAST.put(k, at(x, y, z));
+                }
+            } else if (LAVA_PUT.remove(k) && (name.endsWith("lava") || name.endsWith("water")) && name.startsWith("minecraft:")) {
                 groundWriting = true;
                 try {
                     setBlock.invoke(here(), x, y, z, blockByName.invoke(null, "minecraft:air"), 0, 2);
@@ -1330,7 +1314,10 @@ final class World1710 {
             // The same block in another of its metadata that Horizon has as one with this (a machine, a lamp's brightness, a
             // machine's ghost blocks): what is here is right. Set again, 1.7.10 breaks the one there first, and it dropped as an item.
             boolean same = getBlock.invoke(lvl, x, y, z) == block && (getTile.invoke(lvl, x, y, z) != null || Tiles1710.drawnByTile(block));
-            if (!same && !atIn(lvl, x, y, z).equals(want)) setBlock.invoke(lvl, x, y, z, block, meta, 3);
+            if (!same && !atIn(lvl, x, y, z).equals(want)) {
+                setBlock.invoke(lvl, x, y, z, block, meta, 3);
+                TILES_GIVEN.remove(tileKey(x, y, z));
+            }
             if (lvl == world) LAST.put(key(x, y, z), at(x, y, z));
             return null;
         });
@@ -1449,7 +1436,8 @@ final class World1710 {
             float[] on = aim(here(), block, player, x, y, z, side);
             Object result = activated.invoke(block, here(), x, y, z, player, (int) on[0], on[1], on[2], on[3]);
             if (System.getenv("HORIZON_1710_DEBUG_USE") != null) {
-                System.err.println("[horizon] use " + block.getClass().getName() + " -> " + result + ", open " + Content1710.field(player, "field_71070_bA") + ", window " + Content1710.field(player, "field_71139_cq") + ", player at " + Content1710.field(player, "field_70165_t") + "," + Content1710.field(player, "field_70163_u") + "," + Content1710.field(player, "field_70161_v") + " dim " + Content1710.field(player, "field_71093_bK"));
+                System.err.println("[horizon] use " + block.getClass().getName() + " -> " + result + ", open " + Content1710.field(player, "field_71070_bA") + ", window " + Content1710.field(player, "field_71139_cq") + ", player at " + Content1710.field(player, "field_70165_t") + "," + Content1710.field(player, "field_70163_u") + "," + Content1710.field(player, "field_70161_v") + " dim " + Content1710.field(player, "field_71093_bK")
+                        + ", side " + side + " aimed " + java.util.Arrays.toString(on) + ", holding " + Content1710.named(player.getClass(), "func_71045_bC").invoke(player) + ", said [" + chatLog + "]");
             }
             return guiAsked && Boolean.TRUE.equals(result) ? "gui" : String.valueOf(result);
         });
@@ -1751,6 +1739,9 @@ final class World1710 {
                     Content1710.named(provider, "func_73158_c", int.class, int.class).invoke(chunks, cx + dx, cz + dz);
                 }
             }
+            // What it changes is its answer: the stone base laid here is not told as changes (thousands).
+            int marked;
+            synchronized (DIRTY) { marked = DIRTY.size(); }
             // The runtime's world is flat: a stone base under the chunks, as the generators (ores) expect.
             Object stone = blockByName.invoke(null, "minecraft:stone");
             for (int x = cx * 16; x < cx * 16 + 32; x++) {
@@ -1759,6 +1750,9 @@ final class World1710 {
                         if (getBlock.invoke(world, x, y, z) != stone) setBlock.invoke(world, x, y, z, stone, 0, 2);
                     }
                 }
+            }
+            synchronized (DIRTY) {
+                if (DIRTY.size() > marked) DIRTY.subList(marked, DIRTY.size()).clear();
             }
             Class<?> registry = type("cpw.mods.fml.common.registry.GameRegistry");
             Method generate = registry.getMethod("generateWorld", int.class, int.class, w, provider, provider);
@@ -1972,6 +1966,64 @@ final class World1710 {
     }
 
     /** Every loaded tile entity of the world: `x,y,z=hex;`. */
+    /** What {@link #sides} said last of each place. */
+    private static final Map<String, String> SIDES = new java.util.HashMap<>();
+    private static int sidesAsked;
+
+    /**
+     * The faces that have a part in the blocks made of up to six (Electrical Age's six nodes), as their node
+     * says: `x,y,z=faces;` for those that changed, every one now and then (a chunk that came since). A face is its
+     * first letter; `v`: whatever is on the floor fills the block. After a comma how bright it is, in four steps.
+     */
+    static String sides() throws Exception {
+        init();
+        return (String) onServer(() -> {
+            boolean all = ++sidesAsked % 20 == 0;
+            StringBuilder out = new StringBuilder();
+            java.util.Set<String> here = new java.util.HashSet<>();
+            for (Object t : new ArrayList<>((List<?>) Content1710.field(world, "field_147482_g"))) {
+                if (!t.getClass().getSimpleName().startsWith("SixNode")) continue;
+                int x = ((Number) Content1710.field(t, "field_145851_c")).intValue(), y = ((Number) Content1710.field(t, "field_145848_d")).intValue(),
+                        z = ((Number) Content1710.field(t, "field_145849_e")).intValue();
+                String faces;
+                try {
+                    Object block = getBlock.invoke(world, x, y, z);
+                    int light = ((Number) Content1710.named(type("net.minecraft.block.Block"), "getLightValue",
+                            type("net.minecraft.world.IBlockAccess"), int.class, int.class, int.class).invoke(block, world, x, y, z)).intValue();
+                    faces = faces(t) + "," + (light <= 2 ? 0 : light <= 7 ? 5 : light <= 12 ? 10 : 15);
+                } catch (Throwable e) {
+                    continue;
+                }
+                String at = x + "," + y + "," + z;
+                here.add(at);
+                if (!faces.equals(SIDES.put(at, faces)) || all) out.append(at).append('=').append(faces).append(';');
+            }
+            SIDES.keySet().retainAll(here);
+            return out.toString();
+        });
+    }
+
+    /** The faces of a six node with a part: `getNode()`, and of it `getSideEnable(Direction)`. */
+    private static String faces(Object tile) throws Exception {
+        Object node = tile.getClass().getMethod("getNode").invoke(tile);
+        if (node == null) return "";
+        StringBuilder out = new StringBuilder();
+        java.lang.reflect.Method enabled = null;
+        for (java.lang.reflect.Method m : node.getClass().getMethods()) if (m.getName().equals("getSideEnable") && m.getParameterCount() == 1) enabled = m;
+        if (enabled == null) return "";
+        String[][] letters = {{"YN", "d"}, {"XP", "e"}, {"ZN", "n"}, {"ZP", "s"}, {"YP", "u"}, {"XN", "w"}};
+        for (String[] letter : letters) {
+            Object face = enabled.getParameterTypes()[0].getField(letter[0]).get(null);
+            if (Boolean.TRUE.equals(enabled.invoke(node, face))) out.append(letter[1]);
+        }
+        try {
+            if (Boolean.TRUE.equals(node.getClass().getMethod("hasVolume").invoke(node))) out.append('v');
+        } catch (NoSuchMethodException e) {
+            // Every part of its is flat.
+        }
+        return out.toString();
+    }
+
     static String tiles() throws Exception {
         init();
         return (String) onServer(() -> {
@@ -1982,6 +2034,8 @@ final class World1710 {
                 if (x == null || y == null || z == null) continue;
                 try {
                     out.append(x).append(',').append(y).append(',').append(z).append('=').append(tileHex(t)).append(';');
+                    // Horizon's copy is of this one: never given back to it.
+                    TILES_GIVEN.add("0:" + key(((Number) x).intValue(), ((Number) y).intValue(), ((Number) z).intValue()));
                 } catch (Throwable e) {
                     // a tile that does not save
                 }
@@ -2055,7 +2109,17 @@ final class World1710 {
     /** `setTileData` after what was asked before it (the block it is of), not waited for. */
     static void setTileDataLater(int x, int y, int z, String hex) throws Exception {
         init();
-        later(() -> tileDataNow(x, y, z, hex));
+        // Horizon's copy is some seconds old: only for a tile just made, or not given its data since the world was opened. One at
+        // work was turned back by it at each click (what had just been put in came back, and what was taken out).
+        // (Horizon keeps the overworld's only.)
+        later(() -> here() == world && TILES_GIVEN.add(tileKey(x, y, z)) ? tileDataNow(x, y, z, hex) : "kept");
+    }
+
+    /** The places whose tiles were given Horizon's copy of their data in this save (server thread). */
+    private static final Set<String> TILES_GIVEN = new java.util.HashSet<>();
+
+    private static String tileKey(int x, int y, int z) throws Exception {
+        return Content1710.field(Content1710.field(here(), "field_73011_w"), "field_76574_g") + ":" + key(x, y, z);
     }
 
     private static Object tagFrom(String hex) throws Exception {
@@ -2216,6 +2280,7 @@ final class World1710 {
         }
         Popups1710.list(out);
         Tiles1710.list(out);
+        Particles1710.list(out);
         return out.toString();
     }
 
@@ -2281,6 +2346,7 @@ final class World1710 {
 
     /** Entity `id`'s model as `model` answers it, once drawn; "?" while it is being drawn (ask again later). */
     static String modelAsk(int id) {
+        if (id == Particles1710.ID) return Particles1710.model();
         if (Popups1710.is(id)) return Popups1710.model(id);
         if (Tiles1710.is(id)) return Tiles1710.model(id);
         String ready = MODELS_READY.remove(id);
@@ -2956,7 +3022,8 @@ final class World1710 {
         if (path.equals(Popups1710.FONT_PATH)) return Popups1710.font();
         if (path.startsWith(Tiles1710.Sheets1710.PATH)) return Tiles1710.SHEETS.texture(path);
         try (java.io.InputStream in = Runtime1710.class.getClassLoader().getResourceAsStream("assets/" + domain + "/" + path)) {
-            if (in == null) return "";
+            // No file: one the game put together (a horse's coat, markings and armour in layers), read back as the atlases are.
+            if (in == null) return atlas(domain, path);
             java.awt.image.BufferedImage image = javax.imageio.ImageIO.read(in);
             if (image == null) return "";
             int w = image.getWidth(), h = image.getHeight();
@@ -3032,13 +3099,18 @@ final class World1710 {
         List<Integer> ids = new ArrayList<>(LOOKS_WANTED);
         LOOKS_WANTED.clear();
         if (LOOKS_SEEN.size() > 2048) LOOKS_SEEN.clear();
-        for (Integer id : ids) {
-            try {
-                LOOKS_SEEN.put(id, lookNow(id));
-            } catch (Throwable t) {
-                LOOKS_SEEN.remove(id);
+        // By their game's render thread, at its next frame: a renderer asked for a mob's texture may make it there and then
+        // (a horse's, of its coat, markings and armour), and OpenGL on any other thread ends the whole runtime.
+        Gui1710.later(() -> {
+            for (Integer id : ids) {
+                try {
+                    LOOKS_SEEN.put(id, lookNow(id));
+                } catch (Throwable t) {
+                    LOOKS_SEEN.remove(id);
+                }
             }
-        }
+            return null;
+        });
     }
 
     private static String lookNow(int id) throws Exception {
@@ -3154,18 +3226,39 @@ final class World1710 {
     }
 
     /** Spawns the entity `name` at a position; its id, or "" when no mod knows the name. */
-    static String spawn(String name, double x, double y, double z) throws Exception {
+    static String spawn(String name, double x, double y, double z, String data) throws Exception {
         init();
         return (String) onServer(() -> {
             Class<?> w = type("net.minecraft.world.World");
             Class<?> entity = type("net.minecraft.entity.Entity");
             Object level = player != null ? Content1710.field(player, "field_70170_p") : world;
             Object e = Content1710.named(type("net.minecraft.entity.EntityList"), "func_75620_a", String.class, w).invoke(null, name, level);
+            if (e != null && !data.isEmpty()) {
+                // As 1.7.10's own /summon: made from the data (its number arrays, which 1.7.10 can't read, aside).
+                try {
+                    Class<?> compound = type("net.minecraft.nbt.NBTTagCompound");
+                    Object tag = Content1710.named(type("net.minecraft.nbt.JsonToNBT"), "func_150315_a", String.class).invoke(null, data);
+                    Content1710.named(compound, "func_74778_a", String.class, String.class).invoke(tag, "id", name);
+                    Object made = Content1710.named(type("net.minecraft.entity.EntityList"), "func_75615_a", compound, w).invoke(null, tag, level);
+                    if (made != null) e = made;
+                } catch (java.lang.reflect.InvocationTargetException bad) {
+                    System.err.println("[horizon] " + name + " summoned without its data: " + bad.getCause());
+                }
+            }
             if (e == null) return "";
             // A hanging thing (a painting, a frame) made from its name has no wall nor picture: tracking one crashes the server.
             if (type("net.minecraft.entity.EntityHanging").isInstance(e)) return "";
             Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class)
                     .invoke(e, x, y, z, 0f, 0f);
+            // As 1.7.10's own /summon and eggs do: given what it comes with (a soldier's armour and weapon, a horse's coat).
+            Class<?> alive = type("net.minecraft.entity.EntityLiving");
+            if (data.isEmpty() && alive.isInstance(e)) {
+                try {
+                    Content1710.named(alive, "func_110161_a", type("net.minecraft.entity.IEntityLivingData")).invoke(e, (Object) null);
+                } catch (java.lang.reflect.InvocationTargetException bad) {
+                    System.err.println("[horizon] " + name + " summoned without what it comes with: " + bad.getCause());
+                }
+            }
             Content1710.named(w, "func_72838_d", entity).invoke(level, e);
             return String.valueOf(Content1710.field(e, "field_145783_c"));
         });
@@ -3449,6 +3542,20 @@ final class World1710 {
             }
         }
         return true;
+    }
+
+    /** Entity `id` put at a place, as a command does (Horizon's `/tp` of its stand-in). */
+    static String place(int id, double x, double y, double z) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object e = Content1710.named(type("net.minecraft.world.World"), "func_73045_a", int.class).invoke(playerLevel(), id);
+            if (e == null) return "";
+            Class<?> entity = type("net.minecraft.entity.Entity");
+            Content1710.named(entity, "func_70012_b", double.class, double.class, double.class, float.class, float.class)
+                    .invoke(e, x, y, z, Content1710.field(e, "field_70177_z"), Content1710.field(e, "field_70125_A"));
+            Content1710.setField(e, "field_70143_R", 0f);
+            return "1";
+        });
     }
 
     /** Entity `id`'s lead: "p" the player holds it, "k,x,y,z" a fence's knot there, "" none (let go, nothing dropped). */
@@ -3795,11 +3902,7 @@ final class World1710 {
                 try {
                     if (kind.equals("S02PacketChat")) {
                         Object component = Content1710.field(packet, "field_148919_a");
-                        Object text = Content1710.named(component.getClass(), "func_150260_c").invoke(component);
-                        if (text != null && !String.valueOf(text).isEmpty()) {
-                            if (chatLog.length() > 0) chatLog.append('\n');
-                            chatLog.append(String.valueOf(text).replaceAll("\u00a7.", ""));
-                        }
+                        say(component);
                     }
                 } catch (Throwable ignored) {
                 }
@@ -3807,40 +3910,117 @@ final class World1710 {
         }
     }
 
+    /** Whether a line is a player's to read: not one about the screens' own client coming and going. */
+    private static boolean forPlayers(String line) {
+        return !line.isEmpty() && !line.contains("HorizonView");
+    }
+
     /** A chat line for the runtime's player (`EntityPlayerMP.addChatMessage`). */
     static void said(Object to, Object component) {
-        if (to == null || to != player || component == null) return;
+        // (Or to the hidden client's, who clicks and travels for them.)
+        if (to == null || to != player && to != Gui1710.viewer || component == null) return;
         try {
-            Object text = Content1710.named(component.getClass(), "func_150260_c").invoke(component);
-            if (text == null || String.valueOf(text).isEmpty()) return;
-            synchronized (chatLog) {
-                if (chatLog.length() > 0) chatLog.append('\n');
-                chatLog.append(String.valueOf(text).replaceAll("\u00a7.", ""));
-            }
-            saidDirectly = true;
+            say(component);
         } catch (Throwable t) {
             // not said
         }
     }
 
-    private static volatile boolean saidDirectly;
+    /** A line their client wrote in its own chat (LOTR's people speaking: their words go to the client, which writes them),
+     *  while it handles a message for the bridge's player, or right after a click of the player's. */
+    static void clientSaid(Object component) {
+        if (component == null || !Popups1710.handling && System.currentTimeMillis() - actedAt > 3000) return;
+        try {
+            say(component);
+        } catch (Throwable t) {
+            // not said
+        }
+    }
+
+    /** What was said lately, and when: the same words come by more than one way (the player told, its packet, the client). */
+    private static final Map<String, Long> SAID = new HashMap<>();
+
+    private static void say(Object component) throws Exception {
+        // With its colours (`getFormattedText`).
+        Object text = Content1710.named(component.getClass(), "func_150254_d").invoke(component);
+        String line = text == null ? "" : String.valueOf(text).replace("\u00a7r", "\u00a7f").replaceAll("(\u00a7f)+$", "").replaceAll("^(\u00a7f)+", "");
+        // The hidden client's player is Horizon's to whoever speaks to it.
+        if (!line.replaceAll("\u00a7.", "").matches("HorizonView (joined|left) the game")) line = line.replace("HorizonView", playerName);
+        String plain = line.replaceAll("\u00a7.", "");
+        // Nor what a command of theirs told the other operators, one of whom the hidden client's player is.
+        if (!forPlayers(plain) || plain.startsWith("[" + playerName + ": ")) return;
+        long now = System.currentTimeMillis();
+        synchronized (chatLog) {
+            SAID.values().removeIf(at -> now - at > 1500);
+            if (SAID.putIfAbsent(plain, now) != null) return;
+            if (chatLog.length() > 0) chatLog.append('\n');
+            chatLog.append(line);
+        }
+    }
 
     static String chat() throws Exception {
         init();
-        // The packets go on being read (their sounds); their chat lines are already here when the hook has them.
-        if (saidDirectly) {
-            synchronized (chatLog) {
-                String keep = chatLog.toString();
-                drain();
-                chatLog.setLength(0);
-                chatLog.append(keep);
-            }
-        } else {
-            drain();
+        drain();
+        synchronized (chatLog) {
+            String lines = chatLog.toString();
+            chatLog.setLength(0);
+            return lines;
         }
-        String lines = chatLog.toString();
-        chatLog.setLength(0);
-        return lines;
+    }
+
+    /** The names of the mods' commands (`;` between): vanilla's own are 1.7.10's, which Horizon has as its version does. */
+    static String commands() throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Object manager = Content1710.named(type("net.minecraft.server.MinecraftServer"), "func_71187_D").invoke(server);
+            Map<?, ?> all = (Map<?, ?>) Content1710.named(manager.getClass(), "func_71555_a").invoke(manager);
+            StringBuilder out = new StringBuilder();
+            for (Map.Entry<?, ?> e : all.entrySet()) {
+                if (!e.getValue().getClass().getName().startsWith("net.minecraft") && String.valueOf(e.getKey()).matches("[\\w.:+-]+")) {
+                    out.append(e.getKey()).append(';');
+                }
+            }
+            return out.toString();
+        });
+    }
+
+    /** `line` (no slash) run by the bridge's player, who is an operator there from Horizon's permission level 2 on. */
+    static String command(String line, int permission) throws Exception {
+        init();
+        return (String) onServer(() -> {
+            Class<?> serverClass = type("net.minecraft.server.MinecraftServer");
+            Object manager = Content1710.named(serverClass, "func_71187_D").invoke(server);
+            Object players = Content1710.named(serverClass, "func_71203_ab").invoke(server);
+            // `ServerConfigurationManager.commandsAllowedForAll`, for this one line.
+            Object was = Content1710.field(players, "field_72407_n");
+            setField(players, "field_72407_n", permission >= 2);
+            try {
+                return String.valueOf(Content1710.named(manager.getClass(), "func_71556_a", type("net.minecraft.command.ICommandSender"), String.class)
+                        .invoke(manager, player, line));
+            } finally {
+                setField(players, "field_72407_n", was);
+            }
+        });
+    }
+
+    private static volatile String playerName = "Horizon";
+
+    /** The bridge's player goes by the name of Horizon's (what the mods' lines call it); its UUID, which its data is kept
+     *  under, stays. */
+    static String named(String name) throws Exception {
+        init();
+        if (name.isEmpty() || name.equals("HorizonView")) return "";
+        return (String) onServer(() -> {
+            if (player == null) return "";
+            Object profile = Content1710.named(type("net.minecraft.entity.player.EntityPlayer"), "func_146103_bH").invoke(player);
+            Field field = profile.getClass().getDeclaredField("name");
+            field.setAccessible(true);
+            field.set(profile, name);
+            playerName = name;
+            // Forge keeps the shown name once made.
+            type("net.minecraft.entity.player.EntityPlayer").getMethod("refreshDisplayName").invoke(player);
+            return name;
+        });
     }
 
     /** The sounds the runtime played near its player since the last call: `name,x,y,z,volume,pitch;`. */

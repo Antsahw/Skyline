@@ -31,6 +31,8 @@ pub struct Language {
     /// right to left (`ClientLanguage.defaultRightToLeft`).
     bidirectional: bool,
     map: HashMap<String, String>,
+    /// What `deprecated.json` took out of it, under the old keys ([`retired`]).
+    retired: HashMap<String, String>,
 }
 pub const DEFAULT: &str = "en_us";
 
@@ -585,6 +587,7 @@ impl Language {
     /// language a text needs, carried where no language is loaded.
     pub fn of(code: &str, entries: impl IntoIterator<Item = (String, String)>) -> Self {
         Self {
+            retired: HashMap::new(),
             code: code.to_owned(),
             bidirectional: false,
             map: entries.into_iter().collect(),
@@ -634,13 +637,16 @@ impl Language {
                 }
             }
         }
+        let mut retired = HashMap::new();
         // DeprecatedTranslationsInfo.loadFromDefaultResource().applyToMap: the
         // game's own deprecated.json, not a resource pack's.
         if let Some(bytes) = sources
             .iter()
             .find_map(|s| s.read("assets/minecraft/lang/deprecated.json"))
         {
+            retired = map.clone();
             apply_deprecated(&mut map, &bytes);
+            retired.retain(|key, _| !map.contains_key(key));
         }
         let bidirectional = available(sources)
             .iter()
@@ -649,6 +655,7 @@ impl Language {
             code: code.to_owned(),
             bidirectional,
             map,
+            retired,
         }
     }
     pub fn get(&self, key: &str) -> Option<&str> {
@@ -1029,6 +1036,11 @@ pub fn get(key: &str) -> String {
             missed(key);
             key.to_owned()
         })
+}
+/// The text of a key an older version had and this one has retired, in the current language: for the
+/// texts of mods made for that version. Vanilla's own never ask.
+pub fn retired(key: &str) -> Option<String> {
+    current().and_then(|l| l.retired.get(key).cloned())
 }
 /// The translation, or `fallback` when the key is missing.
 pub fn get_or(key: &str, fallback: &str) -> String {

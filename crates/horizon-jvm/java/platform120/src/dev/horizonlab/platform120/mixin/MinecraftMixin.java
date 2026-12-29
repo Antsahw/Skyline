@@ -56,6 +56,11 @@ public abstract class MinecraftMixin {
         cir.setReturnValue(false);
     }
 
+    @Inject(method = "isLocalServer()Z", at = @At("HEAD"), cancellable = true)
+    private void horizon$oneProgram(CallbackInfoReturnable<Boolean> cir) {
+        if (dev.horizonlab.platform120.Screens120.receiving) cir.setReturnValue(true);
+    }
+
     @org.spongepowered.asm.mixin.Shadow
     @org.spongepowered.asm.mixin.Final
     private net.minecraft.client.Timer timer;

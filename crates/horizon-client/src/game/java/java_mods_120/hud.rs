@@ -25,6 +25,8 @@ struct Hud {
     sent: Option<String>,
     /// The field-of-view scale last sent (the mods' zoom), 1 for none.
     view: f32,
+    /// The movement keys the mods took, as last told.
+    let_go: u8,
 }
 
 /// By the player's connection.
@@ -48,6 +50,11 @@ pub(super) fn gui_size(conn: u32) -> Option<(i32, i32)> {
 pub(super) fn forget(conn: u32) {
     huds(|h| h.remove(&conn));
     forget_hud(conn);
+    #[cfg(feature = "java-mods-121")]
+    {
+        super::super::java_mods_121::view::forget(conn);
+        super::super::java_mods_121::forget_input(conn);
+    }
 }
 
 /// The HUD's size from `input` (`{"window": -2, "kind": "size", "width", "height"}`), for
@@ -70,7 +77,7 @@ pub(super) fn take_size(conn: u32, input: &Value) -> bool {
         let hud = h.entry(conn).or_insert(Hud {
             size,
             sent: None,
-            view: 1.0,
+            view: 1.0, let_go: 0,
         });
         hud.size = size;
     });
@@ -78,7 +85,7 @@ pub(super) fn take_size(conn: u32, input: &Value) -> bool {
 }
 
 /// What the runtime is told of a player (Hud120's `state`): Horizon's numbers.
-pub(super) fn state(
+pub(in crate::game) fn state(
     dimension: &str,
     player: &mut horizon_client::motion::PlayerMotion,
     mode: GameMode,
@@ -106,6 +113,10 @@ impl super::super::Game<'_> {
         if self.remote.is_some() {
             return;
         }
+        #[cfg(feature = "java-mods-121")]
+        if !self.ticks.is_multiple_of(self.java_draws_every().min(2)) {
+            return;
+        }
         let Some(host) = self.lan.as_ref() else {
             return;
         };
@@ -116,10 +127,12 @@ impl super::super::Game<'_> {
             .filter(|g| g.placed)
             .map(|g| {
                 // Where the player is and looks: what the client's tick picks (Jade's target).
-                let at = json!({"pos": g.position, "yaw": g.yaw, "pitch": g.pitch});
+                let at = json!({"pos": g.position, "yaw": g.yaw, "pitch": g.pitch, "input": g.input});
                 (g.conn, uuid_string(g.uuid), g.name.clone(), at)
             })
             .collect();
+        #[cfg(feature = "java-mods-121")]
+        self.tick_java121_tooltip_keys();
         for (conn, uuid, name, at) in players {
             self.send_java120_hud(conn, &uuid, &name, &at);
         }
@@ -165,11 +178,14 @@ impl super::super::Game<'_> {
                 if let Some(target) = target {
                     state.insert("target".into(), target);
                 }
+                #[cfg(feature = "java-mods-121")]
+                super::super::java_mods_121::tell_player(g, state);
             }
             let state = state.to_string();
             // Every runtime's mods draw on the HUD: their frames' operations, one after the
             // other. Busy (a click is being run): this tick's frame is skipped, the next comes.
             let mut ops: Vec<Value> = Vec::new();
+            let mut did = Vec::new();
             for loader in super::loaders() {
                 let _route = super::route(loader);
                 let Ok(mut guard) = runtime().try_lock() else {
@@ -177,7 +193,8 @@ impl super::super::Game<'_> {
                 };
                 let runtime = guard.as_mut()?;
                 match runtime.hud_frame(&Level(g), uuid, name, &state, size.0, size.1) {
-                    Ok(frame) => {
+                    Ok((frame, done)) => {
+                        did.push((loader, done));
                         if let Ok(Value::Array(theirs)) = serde_json::from_str(&frame) {
                             ops.extend(theirs);
                         }
@@ -185,20 +202,39 @@ impl super::super::Game<'_> {
                     Err(e) => return Some(Err(e)),
                 }
             }
+            for (loader, done) in did {
+                let _route = super::route(loader);
+                let (set, entities) = (&done.set, &done.block_entities);
+                if !(set.is_empty() && entities.is_empty() && done.spawned.is_empty()) {
+                    g.apply_java120(&dimension, set, entities, &done.spawned);
+                }
+            }
             #[cfg(feature = "java-mods-121")]
             if let Some(theirs) = super::super::java_mods_121::hud_ops(g, uuid, name, &state, size) {
                 ops.extend(theirs);
             }
-            Some(Ok(Value::Array(ops).to_string()))
+            Some(Ok(ops))
         });
+        let let_go;
         let frame = match drawn.flatten() {
-            Some(Ok(frame)) => frame,
+            Some(Ok(mut frame)) => {
+                let_go = take_let_go(&mut frame);
+                frame
+            }
             Some(Err(e)) => {
                 failed_once(&e);
                 return;
             }
             None => return,
         };
+        #[cfg(feature = "java-mods-121")]
+        let frame = {
+            let mut ops = frame;
+            let world = super::super::java_mods_121::view::take(&mut ops);
+            self.send_java121_view(conn, &world);
+            ops
+        };
+        let frame = Value::Array(frame).to_string();
         // The mods' field-of-view scale (a zoom mod's: Hud120's `fov` operation), to the
         // player's game on the 26.3 bridge's view channel when it changes.
         let view = view_scale(&frame);
@@ -207,9 +243,11 @@ impl super::super::Game<'_> {
                 size,
                 sent: None,
                 view: 1.0,
+                let_go: 0,
             });
-            let changed = (hud.view - view).abs() > 1e-4;
+            let changed = (hud.view - view).abs() > 1e-4 || hud.let_go != let_go;
             hud.view = view;
+            hud.let_go = let_go;
             changed
         });
         if view_changed {
@@ -217,7 +255,7 @@ impl super::super::Game<'_> {
                 conn,
                 &C::CustomPayload(CustomPayload {
                     channel: super::super::java_screen::VIEW.into(),
-                    data: serde_json::to_vec(&view).unwrap_or_default(),
+                    data: serde_json::to_vec(&(view, let_go)).unwrap_or_default(),
                 }),
             );
         }
@@ -226,6 +264,7 @@ impl super::super::Game<'_> {
                 size,
                 sent: None,
                 view: 1.0,
+                let_go: 0,
             });
             if hud.sent.as_deref() == Some(frame.as_str()) {
                 return false;
@@ -237,6 +276,19 @@ impl super::super::Game<'_> {
             send_hud_part(self.hub_host(), conn, HudPart::Mods120, &frame);
         }
     }
+}
+
+/// The movement keys the mods took (`PlayerInput`'s bits), out of the frame: each runtime's own.
+fn take_let_go(ops: &mut Vec<Value>) -> u8 {
+    let mut keys = 0;
+    ops.retain(|o| {
+        let theirs = o["op"] == "let_go";
+        if theirs {
+            keys |= o["keys"].as_u64().unwrap_or(0) as u8;
+        }
+        !theirs
+    });
+    keys
 }
 
 /// The field-of-view scale a frame carries (its `fov` operation), 1 without one.
@@ -268,6 +320,17 @@ fn failed_once(e: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_keys_a_remote_control_takes_are_told_and_not_drawn() {
+        let mut ops = vec![
+            json!({"op": "text"}),
+            json!({"op": "let_go", "keys": 1}),
+            json!({"op": "let_go", "keys": 16}),
+        ];
+        assert_eq!(take_let_go(&mut ops), 17);
+        assert_eq!(ops, [json!({"op": "text"})]);
+    }
 
     #[test]
     fn the_hud_size_is_taken_from_its_window_only() {

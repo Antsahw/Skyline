@@ -35,4 +35,29 @@ final class MeasureFontSet120 extends FontSet {
             }
         };
     }
+
+    private static final java.util.Map<Integer, BakedGlyph> GLYPHS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Text a mod writes in the world itself (a number on a value box): ascii.png's characters, by code. */
+    @Override
+    public BakedGlyph getGlyph(int codePoint) {
+        if (codePoint <= 0x20 || codePoint >= 0x7F) return net.minecraft.client.gui.font.glyphs.EmptyGlyph.INSTANCE;
+        return GLYPHS.computeIfAbsent(codePoint, c -> {
+            float u = (c % 16) / 16f, v = (c / 16) / 16f;
+            var types = net.minecraft.client.gui.font.GlyphRenderTypes.createForColorTexture(
+                    new net.minecraft.resources.ResourceLocation("textures/font/ascii.png"));
+            // This version draws three above what the glyph says.
+            return new BakedGlyph(types, u, u + 1 / 16f, v, v + 1 / 16f, 0f, 8f, 3f, 11f);
+        });
+    }
+
+    @Override
+    public BakedGlyph getRandomGlyph(GlyphInfo glyph) {
+        return net.minecraft.client.gui.font.glyphs.EmptyGlyph.INSTANCE;
+    }
+
+    @Override
+    public BakedGlyph whiteGlyph() {
+        return net.minecraft.client.gui.font.glyphs.EmptyGlyph.INSTANCE;
+    }
 }

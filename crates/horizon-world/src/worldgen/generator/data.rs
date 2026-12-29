@@ -513,13 +513,35 @@ impl GeneratorData {
         preset: &str,
         dimension: &str,
     ) -> Result<(), GeneratorError> {
-        let preset_json: Value = serde_json::from_str(
-            self.world_presets
-                .get(preset)
-                .ok_or_else(|| resource(format!("missing world preset {preset}")))?,
-        )?;
-        let source_json =
-            preset_json["dimensions"][dimension]["generator"]["biome_source"].to_string();
+        self.prepare_decoration_with(preset, dimension, None, None)
+    }
+    /// [`Self::prepare_decoration`] for an existing world: its saved level stem, and the biome regions it saved: the biomes they add are decorated too, so it
+    /// is another decoration than the bare preset's.
+    pub fn prepare_decoration_with(
+        self: &Arc<Self>,
+        preset: &str,
+        dimension: &str,
+        saved_stem: Option<&Value>,
+        regions: Option<&RegionLayout>,
+    ) -> Result<(), GeneratorError> {
+        // As the generator picks it (`for_world_with_settings`): the packs', the world's, the preset's.
+        let stem = if let Some(json) = self.dimensions.get(dimension) {
+            serde_json::from_str(json)?
+        } else if let Some(stem) = saved_stem {
+            stem.clone()
+        } else {
+            let preset_json: Value = serde_json::from_str(
+                self.world_presets
+                    .get(preset)
+                    .ok_or_else(|| resource(format!("missing world preset {preset}")))?,
+            )?;
+            preset_json["dimensions"][dimension].clone()
+        };
+        // A level without a noise biome source has its own way.
+        if stem["generator"]["type"] != "minecraft:noise" {
+            return Ok(());
+        }
+        let mut source_json = stem["generator"]["biome_source"].to_string();
         let definition = self.source_catalog.decode(&source_json)?;
         if matches!(definition, BiomeSourceDefinition::Mapped(_)) {
             return Ok(());
@@ -527,6 +549,17 @@ impl GeneratorData {
         let source = definition
             .resolve(&self.presets, 0)
             .map_err(|e| resource(format!("biome source: {e}")))?;
+        let source = if definition.uses_regions() && regions.is_some() {
+            use horizon_core::random::RandomSource as _;
+            // The seed places the regions; which biomes they add doesn't depend on it.
+            let root = horizon_core::random::LegacyRandom::new(0).fork_positional();
+            source
+                .with_regions(regions, &root)
+                .map_err(|e| resource(format!("biome regions: {e}")))?
+        } else {
+            source
+        };
+        super::name_region_biomes(&source, &mut source_json);
         self.decoration_for(&source_json, &source).map(drop)
     }
     pub fn registry(&self) -> &'static BlockRegistry {

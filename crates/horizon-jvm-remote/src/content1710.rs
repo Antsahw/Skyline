@@ -165,7 +165,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 63;
+const FORMAT: u32 = 67;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -758,15 +758,17 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             let is_full = boxes.is_empty()
                 || (boxes.len() == 1 && boxes[0][..3].iter().all(|v| *v <= 0.001) && boxes[0][3..].iter().all(|v| *v >= 0.999));
             // A block that is not a full cube and has no boxes to draw is left out.
-            if !cross && !full_block && is_full && boxes.is_empty() {
+            if !cross && !full_block && is_full && boxes.is_empty() && !id.ends_with("SixNode") {
                 built.shaped += 1;
                 continue;
             }
             // Fences (11), panes (18) and walls (32) join their neighbours: Horizon's connecting block
             // (a PipeBlock) with a post and an arm per side.
+            // Electrical Age's six nodes (a tile renderer of their own): up to six parts in one block, each lying on
+            // a face of it. The state says which faces have one (`World1710.sides`), and each is a plate to aim at.
+            let sided = id.ends_with("SixNode");
             let connect = match render {
-                // Electrical Age's cable nodes (a tile renderer of their own): a joining cable, to each other.
-                _ if id.ends_with("SixNode") => Some(("cable", 4.0)),
+                _ if sided => None,
                 11 if !cross => Some(("fence", 4.0)),
                 // LOTR's fences have a renderer of their own (54): still a fence.
                 _ if !cross && block["class"].as_str().is_some_and(|c| c.ends_with("Fence")) => Some(("fence", 4.0)),
@@ -777,7 +779,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 32 if !cross => Some(("wall", 8.0)),
                 _ => None,
             };
-            let partial = if !cross && !is_full && connect.is_none() && render != 2 { Some(boxes.clone()) } else { None };
+            let partial = if !cross && !is_full && connect.is_none() && !sided && render != 2 { Some(boxes.clone()) } else { None };
             let fallback = faces.iter().flatten().next().cloned();
             let mut textures = serde_json::Map::new();
             for (side, key) in ["down", "up", "north", "south", "west", "east"].iter().enumerate() {
@@ -1174,6 +1176,19 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
                 declaration["template"] = json!("minecraft:chorus_plant");
                 declaration["connects_to"] = json!(format!("#{ns}:{kind}_joins"));
                 declaration["thickness"] = json!(thickness);
+                declaration["properties"]["occludes"] = json!(false);
+            }
+            if sided {
+                let faces: serde_json::Map<String, Value> =
+                    SIDED.iter().map(|(face, _)| ((*face).to_string(), json!({"type": "boolean"}))).collect();
+                let mut faces = faces;
+                faces.insert("glow".into(), json!({"type": "enum", "values": GLOWS}));
+                declaration["state_properties"] = Value::Object(faces);
+                let levels: serde_json::Map<String, Value> =
+                    GLOWS.iter().map(|g| ((*g).to_string(), json!(g.parse::<u8>().unwrap_or(0)))).collect();
+                declaration["state_light"] = json!({"property": "glow", "values": levels, "default": 0});
+                declaration["shapes"] = sided_shapes();
+                declaration["collision_shapes"] = json!({"default": []});
                 declaration["properties"]["occludes"] = json!(false);
             }
             if let Some(list) = &partial {
@@ -2195,6 +2210,9 @@ impl Mod {
     /// `textures/block/` or `textures/item/`; returns its 26.3 reference.
     fn texture(&mut self, jars: &mut Jars, ns: &str, path: &str, kind: &str, built: &mut Built) -> String {
         if ns == "minecraft" {
+            // An item shown as one of vanilla's blocks (LOTR's armour stand, as planks) names it by the blocks' sheet.
+            let on = |sheet: &str| vanilla_file(&format!("assets/minecraft/textures/{sheet}/{path}.png")).is_some();
+            let kind = if kind == "item" && !on("items") && on("blocks") { "block" } else { kind };
             return format!("minecraft:{kind}/{}", modern_texture(path));
         }
         let old = if kind == "block" { "blocks" } else { "items" };
@@ -2278,6 +2296,37 @@ fn connect_boxes(kind: &str) -> (Vec<[f64; 6]>, Vec<[f64; 6]>) {
             vec![[7.0, 6.0, 0.0, 9.0, 9.0, 6.0], [7.0, 12.0, 0.0, 9.0, 15.0, 6.0]],
         ),
     }
+}
+
+/// The faces of a six node, as its state names them, and the plate a part on each is aimed at by. `volume`: the part on
+/// the floor fills the block (a tall lamp).
+const SIDED: [(&str, [f64; 6]); 7] = [
+    ("down", [0.0, 0.0, 0.0, 1.0, 0.1875, 1.0]),
+    ("east", [0.8125, 0.0, 0.0, 1.0, 1.0, 1.0]),
+    ("north", [0.0, 0.0, 0.0, 1.0, 1.0, 0.1875]),
+    ("south", [0.0, 0.0, 0.8125, 1.0, 1.0, 1.0]),
+    ("up", [0.0, 0.8125, 0.0, 1.0, 1.0, 1.0]),
+    ("volume", [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
+    ("west", [0.0, 0.0, 0.0, 0.1875, 1.0, 1.0]),
+];
+
+/// How bright a six node is (a lamp in it), in the steps its state tells apart.
+const GLOWS: [&str; 4] = ["0", "5", "10", "15"];
+
+/// The plates of every combination of faces with a part. With none known (yet) the floor's.
+fn sided_shapes() -> Value {
+    let mut values = serde_json::Map::new();
+    for on in 0..1u32 << SIDED.len() {
+        let has = |i: usize| on & (1 << i) != 0;
+        let key: Vec<&str> = (0..SIDED.len()).map(|i| if has(i) { "true" } else { "false" }).collect();
+        let mut plates: Vec<[f64; 6]> = SIDED.iter().enumerate().filter(|(i, _)| has(*i)).map(|(_, (_, plate))| *plate).collect();
+        if plates.is_empty() {
+            plates.push(SIDED[0].1);
+        }
+        values.insert(key.join(","), json!(plates));
+    }
+    let properties: Vec<&str> = SIDED.iter().map(|(face, _)| *face).collect();
+    json!({"properties": properties, "values": values, "default": [SIDED[0].1]})
 }
 
 /// A model of boxes, all faces drawn with the block's first texture.

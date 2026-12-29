@@ -5,12 +5,18 @@ use super::*;
 impl Game<'_> {
     /// A new server: its Java mods (if any) say which keys they bind once we're in.
     pub(super) fn java_new_server(&mut self) {
+        #[cfg(feature = "java-mods-1710")]
+        super::super::java_mods_1710::sent::left();
         self.java.own_skin_sent = false;
         self.java.binds = Default::default();
         self.java.view = Default::default();
         self.settings.keys.set_mods(Vec::new());
         self.java.overlay = Default::default();
         self.settings.mods.java.clear();
+        #[cfg(feature = "java-mods-120")]
+        super::super::java_mods_120::mobs::forget_seen();
+        #[cfg(feature = "java-mods-121")]
+        super::super::java_mods_121::view::forget_cameras();
     }
 
     /// A payload on one of the Java mods' channels (game/java_screen.rs,
@@ -42,8 +48,24 @@ impl Game<'_> {
             super::super::java_mods_121::block_renders::CHANNEL => {
                 self.remote_java121_block_renders(data)
             }
+            #[cfg(feature = "java-mods-1710")]
+            super::super::java_mods_1710::sent::CHANNEL => self.remote_java1710_drawn(data),
+            #[cfg(feature = "java-mods-120")]
+            super::super::java_mods_120::drawn_sent::CHANNEL => {
+                match super::super::java_mods_120::drawn_sent::bridge(data) {
+                    Some(0) => self.remote_java120_drawn(data),
+                    #[cfg(feature = "java-mods-121")]
+                    Some(1) => self.remote_java121_drawn(data),
+                    _ => {}
+                }
+            }
+            #[cfg(feature = "java-mods-121")]
+            super::super::java_mods_121::view::CHANNEL => self.remote_java121_view(data),
+            #[cfg(all(feature = "java-mods-121", feature = "java-mods"))]
+            super::super::java_mods_121::riding::CHANNEL => self.remote_java121_riding(data),
             super::super::java_screen::KEY_MAPPINGS if !own => self.remote_java_key_mappings(data),
             super::super::java_screen::KEY_MAPPINGS_1710 => self.remote_java1710_key_mappings(data),
+            super::super::java_screen::KEY_MAPPINGS_OLD => self.remote_java_old_key_mappings(data),
             super::super::java_screen::VIEW if !own => self.remote_java_view(data),
             #[cfg(feature = "java-mods")]
             super::super::java_entities::CHANNEL => self.remote_java_entities(data),

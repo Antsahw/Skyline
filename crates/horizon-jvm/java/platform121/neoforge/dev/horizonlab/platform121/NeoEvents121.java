@@ -52,6 +52,14 @@ final class NeoEvents121 {
             Map.entry("rightClickBlock", new Class<?>[] {PlayerInteractEvent.RightClickBlock.class}),
             Map.entry("leftClickBlock", new Class<?>[] {PlayerInteractEvent.LeftClickBlock.class}),
             Map.entry("rightClickItem", new Class<?>[] {PlayerInteractEvent.RightClickItem.class}),
+            Map.entry("clientClick", new Class<?>[] {
+                    net.neoforged.neoforge.client.event.InputEvent.InteractionKeyMappingTriggered.class,
+                    PlayerInteractEvent.RightClickBlock.class, PlayerInteractEvent.LeftClickBlock.class}),
+            Map.entry("clientButton", new Class<?>[] {
+                    net.neoforged.neoforge.client.event.InputEvent.MouseButton.Pre.class,
+                    net.neoforged.neoforge.client.event.InputEvent.MouseButton.Post.class}),
+            Map.entry("clientScroll", new Class<?>[] {net.neoforged.neoforge.client.event.InputEvent.MouseScrollingEvent.class}),
+            Map.entry("clientKey", new Class<?>[] {net.neoforged.neoforge.client.event.InputEvent.Key.class}),
             Map.entry("blockPlaced", new Class<?>[] {BlockEvent.EntityPlaceEvent.class}),
             Map.entry("cropGrowPre", new Class<?>[] {CropGrowEvent.Pre.class}),
             Map.entry("cropGrowPost", new Class<?>[] {CropGrowEvent.Post.class}),
@@ -62,8 +70,10 @@ final class NeoEvents121 {
             Map.entry("xpDrop", new Class<?>[] {LivingExperienceDropEvent.class}),
             Map.entry("chat", new Class<?>[] {ServerChatEvent.class}),
             Map.entry("loggedOut", new Class<?>[] {PlayerEvent.PlayerLoggedOutEvent.class}),
+            Map.entry("wakeUp", new Class<?>[] {net.neoforged.neoforge.event.entity.player.PlayerWakeUpEvent.class}),
             Map.entry("respawn", new Class<?>[] {PlayerEvent.PlayerRespawnEvent.class}),
             Map.entry("changedDimension", new Class<?>[] {PlayerEvent.PlayerChangedDimensionEvent.class}),
+            Map.entry("travel", new Class<?>[] {net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent.class}),
             Map.entry("playerTick", new Class<?>[] {PlayerTickEvent.Pre.class, PlayerTickEvent.Post.class}),
             Map.entry("entityJoin", new Class<?>[] {EntityJoinLevelEvent.class}),
             Map.entry("finalizeSpawn", new Class<?>[] {FinalizeSpawnEvent.class}),
@@ -163,7 +173,7 @@ final class NeoEvents121 {
             }
             case "rightClickBlock" -> {
                 var player = e.playerOrThrow();
-                player.setItemInHand(e.hand(), e.stack());
+                PlayerWatch121.holds(player, e.hand(), e.stack());
                 var pos = e.pos();
                 var hit = new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(pos), e.face(), pos, false);
                 var event = post(new PlayerInteractEvent.RightClickBlock(player, e.hand(), pos, hit));
@@ -174,14 +184,14 @@ final class NeoEvents121 {
             }
             case "leftClickBlock" -> {
                 var player = e.playerOrThrow();
-                player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, e.stack());
+                PlayerWatch121.holds(player, net.minecraft.world.InteractionHand.MAIN_HAND, e.stack());
                 var event = post(new PlayerInteractEvent.LeftClickBlock(player, e.pos(), e.face(),
                         PlayerInteractEvent.LeftClickBlock.Action.START));
                 cancel(e, event);
             }
             case "rightClickItem" -> {
                 var player = e.playerOrThrow();
-                player.setItemInHand(e.hand(), e.stack());
+                PlayerWatch121.holds(player, e.hand(), e.stack());
                 var event = post(new PlayerInteractEvent.RightClickItem(player, e.hand()));
                 cancel(e, event);
                 if (event.isCanceled()) e.set("result", event.getCancellationResult().name());
@@ -246,7 +256,9 @@ final class NeoEvents121 {
                 if (!now.equals(text)) e.set("text", now);
             }
             case "loggedOut" -> post(new PlayerEvent.PlayerLoggedOutEvent(e.playerOrThrow()));
+            case "wakeUp" -> post(new net.neoforged.neoforge.event.entity.player.PlayerWakeUpEvent(e.playerOrThrow(), false, true));
             case "respawn" -> post(new PlayerEvent.PlayerRespawnEvent(e.playerOrThrow(), e.flag("conquered")));
+            case "travel" -> cancel(e, post(new net.neoforged.neoforge.event.entity.EntityTravelToDimensionEvent(e.playerOrThrow(), e.dimension("to"))));
             case "changedDimension" -> post(new PlayerEvent.PlayerChangedDimensionEvent(e.playerOrThrow(), e.dimension("from"), e.dimension("to")));
             case "playerTick" -> {
                 var player = e.playerOrThrow();
@@ -273,14 +285,14 @@ final class NeoEvents121 {
             }
             case "breakSpeed" -> {
                 var player = e.playerOrThrow();
-                player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, e.stack());
+                PlayerWatch121.holds(player, net.minecraft.world.InteractionHand.MAIN_HAND, e.stack());
                 var event = post(new PlayerEvent.BreakSpeed(player, e.state(), e.f("amount"), e.pos()));
                 cancel(e, event);
                 e.set("amount", event.getNewSpeed());
             }
             case "harvestCheck" -> {
                 var player = e.playerOrThrow();
-                player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, e.stack());
+                PlayerWatch121.holds(player, net.minecraft.world.InteractionHand.MAIN_HAND, e.stack());
                 var event = post(new PlayerEvent.HarvestCheck(player, e.state(), e.level, e.pos(), e.flag("success")));
                 e.set("success", event.canHarvest());
             }

@@ -30,6 +30,15 @@ pub trait ForeignStartWorld {
     /// `ChunkGenerator.getBaseHeight`: a heightmap's height (`WORLD_SURFACE_WG`...) of the
     /// terrain this generator makes at a column.
     fn height(&mut self, heightmap: &str, x: i32, z: i32) -> Option<i32>;
+    /// The dimension's id.
+    fn dimension(&mut self) -> String {
+        "minecraft:overworld".to_owned()
+    }
+    /// Whether the structure's biomes hold the one at its position (`Structure.isValidBiome`): asked before its pieces are
+    /// made, which may take long and be for nothing.
+    fn takes_biome(&mut self, _position: [i32; 3]) -> bool {
+        true
+    }
 }
 
 /// Whoever makes and places the structures the generator can't.
@@ -101,6 +110,8 @@ pub struct ForeignPiece {
     pub first: bool,
     pub step: i32,
     pub world_seed: i64,
+    /// The dimension it is in.
+    pub dimension: Arc<str>,
 }
 
 impl LegacyPiece for ForeignPiece {
@@ -123,6 +134,7 @@ impl LegacyPiece for ForeignPiece {
         let chunk = [context.chunk.x, context.chunk.z];
         let mut world = PieceRegion {
             context,
+            dimension: self.dimension.clone(),
             failed: None,
         };
         maker.place(self.handle, self.world_seed, chunk, self.step, &mut world);
@@ -136,6 +148,7 @@ impl LegacyPiece for ForeignPiece {
 /// The chunk a piece is placed in, as a [`ForeignWorld`]: states by name.
 struct PieceRegion<'c, 'a> {
     context: &'c mut PieceContext<'a>,
+    dimension: Arc<str>,
     /// The region's own failure (a chunk not there): the placement's, after the call.
     failed: Option<crate::worldgen::placement::PlacementQueryError>,
 }
@@ -153,10 +166,17 @@ impl PieceRegion<'_, '_> {
 }
 
 impl ForeignWorld for PieceRegion<'_, '_> {
+    fn dimension(&mut self) -> String {
+        self.dimension.to_string()
+    }
     fn block(&mut self, position: [i32; 3]) -> Option<String> {
         let r = self.context.world.block(position);
         let id = self.keep(r)?;
         crate::worldgen::foreign::state_string(self.context.resources.registry, id)
+    }
+    fn block_id(&mut self, position: [i32; 3]) -> Option<crate::registry::BlockStateId> {
+        let r = self.context.world.block(position);
+        self.keep(r)
     }
     fn biome(&mut self, _position: [i32; 3]) -> Option<String> {
         // A piece's region has biome ids, not names: the maker's default.

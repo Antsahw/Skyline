@@ -10,4 +10,10 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 public interface KeyMappingAccess {
     @Accessor("key")
     InputConstants.Key horizon$key();
+
+    @Accessor("clickCount")
+    int horizon$clicks();
+
+    @Accessor("clickCount")
+    void horizon$setClicks(int clicks);
 }

@@ -9,9 +9,10 @@
 //! The result is kept in a cache folder under a stamp of the jars (names, sizes, times) and of
 //! this crate's version, so a start with the same mods reads it back without starting Java.
 
-mod code;
+pub(crate) mod code;
 pub(crate) use code::code_items;
 
+use std::collections::HashSet;
 use crate::boot120::Runtime120;
 use crate::wire::Value;
 use std::path::{Path, PathBuf};
@@ -30,7 +31,7 @@ use std::path::{Path, PathBuf};
 /// files for 26.3 (its pack's overlays for 26.3's format: Geophilic's biomes) go in as they are.
 /// 14: a creative tab whose icon only code draws takes its first item's. 15: the mods' block
 /// tints ([`BLOCK_TINTS`]). 16: their items' tints ([`item_tints`]).
-const FORMAT: u32 = 17;
+const FORMAT: u32 = 34;
 
 /// The file under the cache holding the pools the mods add to loot tables ([`loot_added`]).
 pub const LOOT_ADDED: &str = "loot_added.json";
@@ -38,6 +39,21 @@ pub const LOOT_ADDED: &str = "loot_added.json";
 /// The file under the cache holding the mods' block tints (the runtime's `blockTints`:
 /// `{"mod:block": ["foliage", ...]}`, as the mesher's `set_mod_tints` reads them).
 pub const BLOCK_TINTS: &str = "block_tints.json";
+
+/// The file under the cache holding how the mods' items are held while used (`{"mod:item": {"animation", "ticks"}}`).
+pub const HELD_USES: &str = "held_uses.json";
+
+/// Every item used over time that isn't food, by its id ([`HELD_USES`]).
+pub(crate) fn held_uses(facts: &serde_json::Value) -> String {
+    let uses: serde_json::Map<String, serde_json::Value> = facts["items"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, item)| item["use"].is_object() && item["consume"].is_null())
+        .map(|(id, item)| (id.clone(), item["use"].clone()))
+        .collect();
+    serde_json::Value::Object(uses).to_string()
+}
 
 /// The folder under the cache holding the mods' world generation as a 26.3 data pack.
 pub const WORLDGEN_PACK: &str = "worldgen";
@@ -102,7 +118,7 @@ pub fn cached(jars: &[PathBuf], cache: &Path) -> Option<Vec<PathBuf>> {
 /// The folder content mods under a work folder (`mods/<key>/carry`), in key order. One with
 /// nothing in it but its manifest is left out: every nested jar is inventoried now, and Kotlin's
 /// standard library carries no blocks, items or textures to give the game.
-pub(crate) fn carried(work: &Path) -> Vec<PathBuf> {
+pub fn carried(work: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = std::fs::read_dir(work.join("mods"))
         .into_iter()
         .flatten()
@@ -111,6 +127,265 @@ pub(crate) fn carried(work: &Path) -> Vec<PathBuf> {
         .filter(|p| p.join("horizon-mod.toml").is_file() && has_content(p))
         .collect();
     out.sort();
+    out
+}
+
+/// The mods' blocks that nothing but code draws (invisible in every state of `facts`) and that
+/// have no block state file: given one of a model with nothing in it, in the folder that declares
+/// them, or they were drawn as stone. How many.
+pub fn hide_blocks_without_files(facts: &Path, folders: &[PathBuf]) -> usize {
+    let Some(facts) = std::fs::read(facts)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+    else {
+        return 0;
+    };
+    let mut hidden = 0;
+    for (id, block) in facts["blocks"].as_object().into_iter().flatten() {
+        let Some((ns, path)) = id.split_once(':').filter(|(ns, _)| *ns != "minecraft") else {
+            continue;
+        };
+        let drawn = block["states"].as_object().is_none_or(|s| {
+            s.is_empty() || s.values().any(|s| s["invisible"].as_bool() != Some(true))
+        });
+        let file = |f: &PathBuf| f.join(format!("assets/{ns}/blockstates/{path}.json"));
+        if drawn || folders.iter().any(|f| file(f).exists()) {
+            continue;
+        }
+        let Some(folder) = folders
+            .iter()
+            .find(|f| f.join(format!("data/{ns}/horizon/block/{path}.json")).exists())
+        else {
+            continue;
+        };
+        let model = folder.join(format!("assets/{ns}/models/block/horizon_invisible/none.json"));
+        let state = format!(r#"{{"variants":{{"":{{"model":"{ns}:block/horizon_invisible/none"}}}}}}"#);
+        let put = [(model, r#"{"textures":{"particle":"minecraft:block/stone"}}"#), (file(folder), &state)]
+            .into_iter()
+            .all(|(to, text)| {
+                to.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+                    && std::fs::write(to, text).is_ok()
+            });
+        hidden += usize::from(put);
+    }
+    hidden
+}
+
+/// Where [`old_entity_pictures`] puts them, under a mod's own `textures/entity/`: a content mod
+/// adds nothing among vanilla's.
+pub const OLD_PICTURES: &str = "horizon_old";
+
+/// The entity pictures of the mods' game (`vanilla`, its client jar from the player's own install)
+/// that `resources`, Horizon's 26.3, has no more (moved or renamed since), put beside the pictures
+/// of one of the mods in `folders`: what a mod draws with one of them finds it there. How many.
+pub fn old_entity_pictures(vanilla: &Path, resources: &Path, folders: &[PathBuf]) -> usize {
+    use std::io::Read;
+    const PICTURES: &str = "assets/minecraft/textures/entity/";
+    let own = folders.iter().find_map(|f| {
+        std::fs::read_dir(f.join("assets")).ok()?.flatten().find_map(|ns| {
+            let textures = ns.path().join("textures");
+            (ns.file_name() != "minecraft" && textures.is_dir()).then_some(textures)
+        })
+    });
+    let (Some(own), Ok(file)) = (own, std::fs::File::open(vanilla)) else {
+        return 0;
+    };
+    let Ok(mut zip) = zip::ZipArchive::new(std::io::BufReader::new(file)) else {
+        return 0;
+    };
+    let names: Vec<String> = zip
+        .file_names()
+        .filter(|n| n.starts_with(PICTURES) && n.ends_with(".png") && !n.contains(".."))
+        .filter(|n| !resources.join(n).exists())
+        .map(str::to_owned)
+        .collect();
+    let into = own.join("entity").join(OLD_PICTURES);
+    let mut put = 0;
+    for name in names {
+        let mut bytes = Vec::new();
+        let read = zip
+            .by_name(&name)
+            .is_ok_and(|mut e| e.read_to_end(&mut bytes).is_ok());
+        let to = into.join(&name[PICTURES.len()..]);
+        let made = to.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok());
+        put += usize::from(read && made && std::fs::write(&to, bytes).is_ok());
+    }
+    put
+}
+
+/// The folders of vanilla's pictures and models [`old_block_files`] looks through. (A block's model may name an
+/// entity's picture too: Comforts' rope, the knot of a lead.)
+const OLD_KINDS: [&str; 6] = ["block", "item", "misc", "particle", "map", "entity"];
+
+/// The block and item pictures and models of the mods' game (`vanilla`, as in
+/// [`old_entity_pictures`]) that 26.3 has no more under their names (`block/purpur_pillar`,
+/// `block/beehive`; and `misc/white`, which renderers tint), put beside one mod's own, and every
+/// model, block state and item of the mods in `folders` that names one turned to it. How many files were put and how many turned.
+pub fn old_block_files(vanilla: &Path, resources: &Path, folders: &[PathBuf]) -> (usize, usize) {
+    use std::io::Read;
+    const ASSETS: &str = "assets/minecraft/";
+    let own = folders.iter().find_map(|f| {
+        std::fs::read_dir(f.join("assets")).ok()?.flatten().find_map(|ns| {
+            let name = ns.file_name().into_string().ok()?;
+            (name != "minecraft" && ns.path().join("textures").is_dir()).then(|| (ns.path(), name))
+        })
+    });
+    let (Some((dir, ns)), Ok(file)) = (own, std::fs::File::open(vanilla)) else {
+        return (0, 0);
+    };
+    let Ok(mut zip) = zip::ZipArchive::new(std::io::BufReader::new(file)) else {
+        return (0, 0);
+    };
+    // Their names as they are referred to (`block/chain`), of one kind.
+    let gone = |zip: &zip::ZipArchive<_>, kind: &str, suffix: &str| -> HashSet<String> {
+        zip.file_names()
+            .filter(|n| !n.contains("..") && !resources.join(n).exists())
+            .filter_map(|n| n.strip_prefix(ASSETS)?.strip_prefix(kind)?.strip_suffix(suffix))
+            .filter(|n| OLD_KINDS.iter().any(|k| n.split_once('/').is_some_and(|(kind, _)| kind == *k)))
+            .map(str::to_owned)
+            .collect()
+    };
+    let old = Old {
+        pictures: gone(&zip, "textures/", ".png"),
+        models: gone(&zip, "models/", ".json"),
+        ns,
+    };
+    let mut read = |name: String| {
+        let mut bytes = Vec::new();
+        zip.by_name(&name)
+            .is_ok_and(|mut e| e.read_to_end(&mut bytes).is_ok())
+            .then_some(bytes)
+    };
+    let write = |to: PathBuf, bytes: &[u8]| {
+        to.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+            && std::fs::write(&to, bytes).is_ok()
+    };
+    let mut put = 0;
+    for name in &old.pictures {
+        for suffix in ["png", "png.mcmeta"] {
+            if let Some(bytes) = read(format!("{ASSETS}textures/{name}.{suffix}")) {
+                let to = dir.join("textures").join(format!("{}.{suffix}", old_name(name)));
+                put += usize::from(write(to, &bytes));
+            }
+        }
+    }
+    let mut turned = 0;
+    let mut wanted = Vec::new();
+    for folder in folders {
+        for ns in std::fs::read_dir(folder.join("assets")).into_iter().flatten().flatten() {
+            for kind in ["models", "blockstates", "items"] {
+                let mut files = Vec::new();
+                code::collect(&ns.path().join(kind), &mut files);
+                for file in files {
+                    let Ok(text) = std::fs::read_to_string(&file) else {
+                        continue;
+                    };
+                    let Ok(mut json) = serde_json::from_str(&text) else {
+                        continue;
+                    };
+                    if old.turn(&mut json, "", &mut wanted) {
+                        turned += usize::from(std::fs::write(&file, json.to_string()).is_ok());
+                    }
+                }
+            }
+        }
+    }
+    // The models they name, and the ones those are made from.
+    let mut done = HashSet::new();
+    while let Some(name) = wanted.pop() {
+        if !done.insert(name.clone()) {
+            continue;
+        }
+        let Some(mut json) = read(format!("{ASSETS}models/{name}.json"))
+            .and_then(|b| serde_json::from_slice(&b).ok())
+        else {
+            continue;
+        };
+        old.turn(&mut json, "", &mut wanted);
+        let to = dir.join("models").join(format!("{}.json", old_name(&name)));
+        put += usize::from(write(to, json.to_string().as_bytes()));
+    }
+    (put, turned)
+}
+
+/// Where a mod's folder has vanilla's old `block/x`: `block/horizon_old/x`.
+fn old_name(name: &str) -> String {
+    let (kind, rest) = name.split_once('/').unwrap_or(("block", name));
+    format!("{kind}/{OLD_PICTURES}/{rest}")
+}
+
+/// What 26.3 has no more, and the namespace it is put in ([`old_block_files`]).
+struct Old {
+    pictures: HashSet<String>,
+    models: HashSet<String>,
+    ns: String,
+}
+
+impl Old {
+    /// Every reference in `json`, found under `key`, to one of them turned to its new place;
+    /// the models met are added to `wanted`. Whether there was any.
+    fn turn(&self, json: &mut serde_json::Value, key: &str, wanted: &mut Vec<String>) -> bool {
+        use serde_json::Value as Json;
+        match json {
+            Json::Object(map) => {
+                let mut any = false;
+                for (k, v) in map.iter_mut() {
+                    // A model's `textures` names its own keys: what is in it is a picture.
+                    let key = if key == "textures" { key } else { k };
+                    any |= self.turn(v, key, wanted);
+                }
+                any
+            }
+            Json::Array(list) => list.iter_mut().fold(false, |any, v| self.turn(v, key, wanted) | any),
+            Json::String(name) => {
+                let path = name.strip_prefix("minecraft:").unwrap_or(name);
+                let gone = match key {
+                    "textures" => self.pictures.contains(path),
+                    "parent" | "model" => self.models.contains(path),
+                    _ => false,
+                };
+                if gone {
+                    if key != "textures" {
+                        wanted.push(path.to_owned());
+                    }
+                    *name = format!("{}:{}", self.ns, old_name(path));
+                }
+                gone
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The pictures of [`old_entity_pictures`] and [`old_block_files`] in `folders`: vanilla's old name of each
+/// (`entity/chicken`) and the one it has there (`create:entity/horizon_old/chicken`).
+pub fn old_picture_names(folders: &[PathBuf]) -> Vec<(String, String)> {
+    fn walk(dir: &Path, kind: &str, at: &str, ns: &str, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if entry.path().is_dir() {
+                walk(&entry.path(), kind, &format!("{at}{name}/"), ns, out);
+            } else if let Some(name) = name.strip_suffix(".png") {
+                out.push((
+                    format!("{kind}/{at}{name}"),
+                    format!("{ns}:{kind}/{OLD_PICTURES}/{at}{name}"),
+                ));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for folder in folders {
+        for ns in std::fs::read_dir(folder.join("assets")).into_iter().flatten().flatten() {
+            if let Ok(name) = ns.file_name().into_string() {
+                for kind in OLD_KINDS {
+                    let dir = ns.path().join("textures").join(kind).join(OLD_PICTURES);
+                    walk(&dir, kind, "", &name, &mut out);
+                }
+            }
+        }
+    }
     out
 }
 
@@ -403,6 +678,12 @@ pub(crate) fn foods(facts: &serde_json::Value, carried: &[PathBuf]) -> usize {
         else {
             continue;
         };
+        // What 1.21.1 kept in the food itself.
+        if let Some(food) = components.get_mut("minecraft:food").and_then(|f| f.as_object_mut()) {
+            for old in ["effects", "eat_seconds", "using_converts_to"] {
+                food.remove(old);
+            }
+        }
         components.insert("minecraft:consumable".into(), component);
         if let Some(remainder) = remainder {
             components.insert("minecraft:use_remainder".into(), remainder);
@@ -609,6 +890,10 @@ pub fn build(
     // Every jar is carried: its assets and data under its own namespaces.
     let all: Vec<String> = records.iter().map(|r| r.key.clone()).collect();
     horizon_port_pack::pipeline::carry(&work, Some(resources), &all, &log_line)?;
+    let hidden = hide_blocks_without_files(&facts, &carried(&work));
+    if hidden > 0 {
+        log(format!("1.20.1 mods' content: {hidden} block(s) only their code draws"));
+    }
     let added = loot_added(&runtime.call_with("lootAdded", &[])?);
     let pools: usize = added.values().map(Vec::len).sum();
     if pools > 0 {
@@ -632,6 +917,10 @@ pub fn build(
     }
     let changes = runtime.call_with("biomeChanges", &[])?;
     let modifiers = biome_modifiers(&changes, &carried(&work));
+    match runtime.call_with("biomeRegions", &[]) {
+        Ok(regions) => crate::regions::keep(&regions, cache, resources, &carried(&work), "1.20.1", log)?,
+        Err(e) => log(format!("1.20.1 mods' content: their biome regions were not read: {e}")),
+    }
     if modifiers > 0 {
         log(format!(
             "1.20.1 mods' content: {modifiers} biome modifier(s) from the mods' Fabric biome changes"
@@ -642,6 +931,8 @@ pub fn build(
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
     let effects = mob_effects(&facts_json, &carried(&work));
+    let _ = std::fs::create_dir_all(cache);
+    std::fs::write(cache.join(HELD_USES), held_uses(&facts_json)).map_err(|e| format!("{HELD_USES}: {e}"))?;
     let eaten = foods(&facts_json, &carried(&work));
     let traded = trades(&facts_json, &carried(&work));
     if traded > 0 {
@@ -957,6 +1248,79 @@ fn needs_pack(names: &[String]) -> bool {
     })
 }
 
+/// Leaves out the density functions of a mod's own type that no world generation needs (Lithostitched's
+/// regions, there for mods that ask for them): Horizon's generator knows vanilla's types alone, and one
+/// function it can't read refuses all the rest. With them go those that name them. One a noise setting needs
+/// stays, and the generator says so. Their ids, sorted.
+fn drop_own_densities(files: &mut std::collections::BTreeMap<String, Vec<u8>>) -> Vec<String> {
+    use serde_json::Value as Json;
+    use std::collections::{BTreeMap, BTreeSet};
+    /// Whether some `type` in it isn't vanilla's; every text in it goes in `named`.
+    fn read(v: &Json, named: &mut BTreeSet<String>) -> bool {
+        match v {
+            Json::String(text) => {
+                named.insert(text.clone());
+                false
+            }
+            Json::Array(all) => all.iter().fold(false, |own, v| read(v, named) | own),
+            Json::Object(all) => all.iter().fold(false, |own, (key, v)| {
+                let theirs = key == "type"
+                    && v.as_str().is_some_and(|t| t.contains(':') && !t.starts_with("minecraft:"));
+                read(v, named) | theirs | own
+            }),
+            _ => false,
+        }
+    }
+    let id = |name: &str| {
+        let (ns, path) = name.strip_prefix("data/")?.split_once("/worldgen/density_function/")?;
+        Some(format!("{ns}:{}", path.strip_suffix(".json")?))
+    };
+    let (mut functions, mut needed) = (BTreeMap::new(), BTreeSet::new());
+    let mut out = BTreeSet::new();
+    for (name, bytes) in files.iter() {
+        let function = id(name);
+        if function.is_none() && !name.contains("/worldgen/noise_settings/") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_slice::<Json>(bytes) else {
+            continue;
+        };
+        let mut named = BTreeSet::new();
+        let own = read(&v, &mut named);
+        match function {
+            Some(function) => {
+                if own {
+                    out.insert(function.clone());
+                }
+                functions.insert(function, named);
+            }
+            None => needed.extend(named),
+        }
+    }
+    // What the settings need, through what those need.
+    let mut look: Vec<String> = needed.iter().cloned().collect();
+    while let Some(next) = look.pop() {
+        for more in functions.get(&next).into_iter().flatten() {
+            if needed.insert(more.clone()) {
+                look.push(more.clone());
+            }
+        }
+    }
+    loop {
+        let more: Vec<String> = (functions.iter())
+            .filter(|(id, named)| !out.contains(*id) && named.iter().any(|n| out.contains(n)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        out.extend(more);
+    }
+    out.retain(|id| !needed.contains(id));
+    files.retain(|name, _| id(name).is_none_or(|id| !out.contains(&id)));
+    out.into_iter().collect()
+}
+
 /// Leaves out the carvers of a mod's own type (Deeper and Darker's `noodles`), and the biomes'
 /// mentions of them: Horizon's generator carves only vanilla's types, and refuses a world with
 /// any other. Their ids, sorted.
@@ -1021,7 +1385,7 @@ fn drop_own_carvers(files: &mut std::collections::BTreeMap<String, Vec<u8>>) -> 
 /// every file is upgraded as a 26.2 pack is (`upgrade::upgrade_pack`: 26.3's folder names, block
 /// states, the noise router). How many files were written; none, and no pack, when no mod
 /// changes vanilla's.
-fn worldgen_pack(
+pub(crate) fn worldgen_pack(
     mods: &Path,
     resources: &Path,
     out: &Path,
@@ -1068,6 +1432,16 @@ fn worldgen_pack(
             if !matches!(read, Ok(Ok(_))) {
                 continue;
             }
+            // The generator reads plain JSON, and one file of comments would cost every mod the whole pack.
+            if name.ends_with(".json") && serde_json::from_slice::<serde_json::Value>(&bytes).is_err() {
+                match horizon_port_pack::carry::lenient_json(&bytes) {
+                    Some(plain) => bytes = serde_json::to_vec(&plain).unwrap_or_default(),
+                    None => {
+                        log(format!("older mods' content: {name} is no JSON: left out"));
+                        continue;
+                    }
+                }
+            }
             if let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&bytes)
                 && (horizon_port_pack::legacy120::providers(&mut v)
                     | horizon_port_pack::carry::renamed_ids(&mut v)
@@ -1099,6 +1473,13 @@ fn worldgen_pack(
     if files.keys().chain(native.keys()).all(|n| is_block_tag(n)) {
         return Ok(0);
     }
+    let own_densities = drop_own_densities(&mut files);
+    if !own_densities.is_empty() {
+        log(format!(
+            "older mods' content: density functions of the mods' own types that nothing needs left out: {}",
+            own_densities.join(", ")
+        ));
+    }
     let own_carvers = drop_own_carvers(&mut files);
     if !own_carvers.is_empty() {
         log(format!(
@@ -1125,14 +1506,18 @@ fn worldgen_pack(
                 .strip_prefix("minecraft:")
                 .is_some_and(|p| vanilla.join(format!("{p}.json")).is_file())
     };
-    // 26.3's vanilla biomes' feature order, which the mods' biomes take.
+    // One order of features for all: 26.3's vanilla biomes', and the mods' where it leaves them free.
     let vanilla_biomes: Vec<serde_json::Value> = std::fs::read_dir(&vanilla)
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok())
         .collect();
-    let order = horizon_port_pack::legacy120::feature_order(&vanilla_biomes);
+    let theirs: Vec<serde_json::Value> = (files.iter())
+        .filter(|(name, _)| name.contains("/worldgen/biome/"))
+        .filter_map(|(_, bytes)| serde_json::from_slice(bytes).ok())
+        .collect();
+    let order = horizon_port_pack::legacy120::feature_order_with(&vanilla_biomes, &theirs);
     for (name, bytes) in files.iter_mut() {
         let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(bytes) else {
             continue;
@@ -1170,6 +1555,19 @@ fn worldgen_pack(
         written += usize::from(path != "pack.mcmeta");
     }
     Ok(written)
+}
+
+/// The namespace a file of `ns` goes under in the carried mod `carry`: the mod's own where it has none of `ns` (vanilla's
+/// ore added to a mod's biome), as the game refuses a mod with a file of another's.
+fn own_namespace(carry: &Path, ns: &str) -> String {
+    if ns != "minecraft" && (carry.join("data").join(ns).is_dir() || carry.join("assets").join(ns).is_dir()) {
+        return ns.to_owned();
+    }
+    std::fs::read_to_string(carry.join("horizon-mod.toml"))
+        .ok()
+        .and_then(|t| toml::from_str::<toml::Table>(&t).ok())
+        .and_then(|t| t.get("id").and_then(|i| i.as_str()).map(str::to_owned))
+        .unwrap_or_else(|| ns.to_owned())
 }
 
 /// The mods' Fabric biome changes (platform120's `Worldgen120.biomeChanges`: what each biome's
@@ -1211,7 +1609,7 @@ pub(crate) fn biome_modifiers(changes: &str, carried: &[PathBuf]) -> usize {
             let Some((ns, path)) = id.split_once(':') else {
                 continue;
             };
-            if has_file(kind, id) {
+            if ns == "minecraft" || has_file(kind, id) {
                 continue;
             }
             let Some(carry) = owner(ns) else { continue };
@@ -1278,7 +1676,7 @@ pub(crate) fn biome_modifiers(changes: &str, carried: &[PathBuf]) -> usize {
             .collect();
         let modifier = serde_json::json!({"type": "neoforge:add_spawns", "biomes": biomes,
             "spawners": spawners});
-        let dir = carry.join("data").join(ns).join("neoforge/biome_modifier");
+        let dir = carry.join("data").join(own_namespace(carry, ns)).join("neoforge/biome_modifier");
         if std::fs::create_dir_all(&dir).is_ok()
             && std::fs::write(
                 dir.join(format!("horizon_120_{written:03}.json")),
@@ -1301,7 +1699,7 @@ pub(crate) fn biome_modifiers(changes: &str, carried: &[PathBuf]) -> usize {
             serde_json::json!({"type": "neoforge:remove_features", "biomes": biomes,
                 "features": features, "steps": [step]})
         };
-        let dir = carry.join("data").join(ns).join("neoforge/biome_modifier");
+        let dir = carry.join("data").join(own_namespace(carry, ns)).join("neoforge/biome_modifier");
         if std::fs::create_dir_all(&dir).is_ok()
             && std::fs::write(
                 dir.join(format!("horizon_120_{written:03}.json")),
@@ -1317,6 +1715,78 @@ pub(crate) fn biome_modifiers(changes: &str, carried: &[PathBuf]) -> usize {
 
 #[cfg(test)]
 mod tests {
+    /// A picture 26.3 moved is found under a name of the mod's own; one it still has isn't taken.
+    #[test]
+    fn a_picture_26_3_moved_is_kept_beside_the_mods_own() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("horizon-old-pictures-{}", std::process::id()));
+        let (jar, now, carry) = (dir.join("old.jar"), dir.join("now"), dir.join("carry"));
+        let textures = "assets/minecraft/textures/entity";
+        std::fs::create_dir_all(now.join(textures).join("minecart")).unwrap();
+        std::fs::create_dir_all(carry.join("assets/create/textures")).unwrap();
+        std::fs::write(now.join(textures).join("bat.png"), b"bat").unwrap();
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&jar).unwrap());
+        for name in ["bat", "minecart", "signs/oak"] {
+            zip.start_file(format!("{textures}/{name}.png"), zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(name.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let folders = [carry.clone()];
+        assert_eq!(super::old_entity_pictures(&jar, &now, &folders), 2);
+        let mut names = super::old_picture_names(&folders);
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                ("entity/minecart".to_owned(), "create:entity/horizon_old/minecart".to_owned()),
+                ("entity/signs/oak".to_owned(), "create:entity/horizon_old/signs/oak".to_owned()),
+            ]
+        );
+        let kept = carry.join("assets/create/textures/entity/horizon_old/signs/oak.png");
+        assert_eq!(std::fs::read(kept).unwrap(), b"signs/oak");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_model_naming_what_26_3_renamed_names_the_kept_one() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("horizon-old-blocks-{}", std::process::id()));
+        let (jar, now, carry) = (dir.join("old.jar"), dir.join("now"), dir.join("carry"));
+        let mine = carry.join("assets/betterend");
+        std::fs::create_dir_all(now.join("assets/minecraft/models/block")).unwrap();
+        std::fs::write(now.join("assets/minecraft/models/block/cube.json"), "{}").unwrap();
+        std::fs::create_dir_all(mine.join("models/block")).unwrap();
+        std::fs::create_dir_all(mine.join("textures")).unwrap();
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&jar).unwrap());
+        for (name, bytes) in [
+            ("textures/block/purpur_pillar.png", "pillar"),
+            ("models/block/cube.json", "{}"),
+            ("models/block/beehive.json", r#"{"parent":"block/cube","textures":{"all":"block/purpur_pillar"}}"#),
+        ] {
+            zip.start_file(format!("assets/minecraft/{name}"), zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(bytes.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let model = mine.join("models/block/pedestal.json");
+        std::fs::write(&model, r#"{"parent":"minecraft:block/beehive","textures":{"pillar":"minecraft:block/purpur_pillar","top":"minecraft:block/stone"}}"#).unwrap();
+        assert_eq!(super::old_block_files(&jar, &now, &[carry]), (2, 1));
+        let read = |p: &std::path::Path| -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()
+        };
+        assert_eq!(
+            read(&model),
+            serde_json::json!({"parent": "betterend:block/horizon_old/beehive", "textures": {
+                "pillar": "betterend:block/horizon_old/purpur_pillar", "top": "minecraft:block/stone"}})
+        );
+        assert_eq!(
+            read(&mine.join("models/block/horizon_old/beehive.json")),
+            serde_json::json!({"parent": "block/cube", "textures": {"all": "betterend:block/horizon_old/purpur_pillar"}})
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Farmer's Delight's straw-from-grass pool, as the runtime writes it.
     #[test]
     fn the_pools_mods_add_are_in_26_3s_form() {
@@ -1446,6 +1916,22 @@ mod tests {
         let biome: serde_json::Value =
             serde_json::from_slice(&files["data/dd/worldgen/biome/deeplands.json"]).unwrap();
         assert_eq!(biome["carvers"], serde_json::json!({"air": ["dd:cave"]}));
+    }
+
+    #[test]
+    fn a_density_function_of_a_mods_own_type_goes_only_where_nothing_needs_it() {
+        let own = r#"{"type":"minecraft:mul","left":2,"right":{"type":"lib:fast_noise","y_scale":0}}"#;
+        let mut files: std::collections::BTreeMap<String, Vec<u8>> = [
+            ("data/lib/worldgen/density_function/region.json", own),
+            ("data/lib/worldgen/density_function/on_region.json", r#"{"type":"minecraft:abs","argument":"lib:region"}"#),
+            ("data/land/worldgen/density_function/hills.json", r#"{"type":"minecraft:abs","argument":"land:own"}"#),
+            ("data/land/worldgen/density_function/own.json", own),
+            ("data/land/worldgen/noise_settings/land.json", r#"{"noise_router":{"depth":"land:hills"}}"#),
+        ]
+        .map(|(name, text)| (name.to_owned(), text.as_bytes().to_vec()))
+        .into();
+        assert_eq!(drop_own_densities(&mut files), ["lib:on_region", "lib:region"]);
+        assert_eq!(files.len(), 3);
     }
 
     #[test]

@@ -86,6 +86,104 @@ enum RawJitter {
     While(String),
 }
 
+/// `[sky] clouds`: whether Minecraft's clouds still draw over the pack's sky.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SkyClouds {
+    /// `true` or absent: Minecraft's clouds draw.
+    #[default]
+    On,
+    /// `false`: Minecraft's clouds do not draw (for a pack whose sky draws its own).
+    Off,
+    /// `"<option>"`: Minecraft's clouds draw while the option is not 0 (a bool on, a number other
+    /// than 0).
+    Option(String),
+    /// `{ option = "<option>", values = [...] }`: Minecraft's clouds draw when the option's value
+    /// is in `values` (for a `choice` option's index or an `int` option's value).
+    Values { option: String, values: Vec<i32> },
+}
+
+impl SkyClouds {
+    /// The option this rule reads, if any.
+    pub fn option_id(&self) -> Option<&str> {
+        match self {
+            SkyClouds::On | SkyClouds::Off => None,
+            SkyClouds::Option(id) | SkyClouds::Values { option: id, .. } => Some(id),
+        }
+    }
+
+    /// Whether Minecraft's clouds draw under `options` and the active pipeline `constants`.
+    /// A missing constant falls back to the option's declared default.
+    pub fn shows(&self, options: &[PackOption], constants: &[(String, f64)]) -> bool {
+        let active = |id: &str| {
+            constants
+                .iter()
+                .find(|(k, _)| k == id)
+                .map(|(_, v)| *v)
+                .or_else(|| {
+                    options
+                        .iter()
+                        .find(|o| o.id == id)
+                        .map(|o| o.kind.default_constant())
+                })
+        };
+        match self {
+            SkyClouds::On => true,
+            SkyClouds::Off => false,
+            SkyClouds::Option(id) => active(id).is_none_or(|v| v != 0.0),
+            SkyClouds::Values { option, values } => {
+                active(option).is_some_and(|v| values.iter().any(|want| f64::from(*want) == v))
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SkyClouds {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SkyCloudsVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for SkyCloudsVisitor {
+            type Value = SkyClouds;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a boolean, option id string, or { option, values } table")
+            }
+
+            fn visit_bool<E: serde::de::Error>(self, value: bool) -> Result<Self::Value, E> {
+                Ok(if value { SkyClouds::On } else { SkyClouds::Off })
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(SkyClouds::Option(value.to_owned()))
+            }
+
+            fn visit_string<E: serde::de::Error>(self, value: String) -> Result<Self::Value, E> {
+                Ok(SkyClouds::Option(value))
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> Result<Self::Value, A::Error> {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct RawSkyCloudsValues {
+                    option: String,
+                    values: Vec<i32>,
+                }
+                let raw = RawSkyCloudsValues::deserialize(
+                    serde::de::value::MapAccessDeserializer::new(map),
+                )?;
+                Ok(SkyClouds::Values {
+                    option: raw.option,
+                    values: raw.values,
+                })
+            }
+        }
+
+        deserializer.deserialize_any(SkyCloudsVisitor)
+    }
+}
+
 impl Primaries {
     /// `Frame.luminance`: the weights that give a colour's luminance in these primaries.
     pub const fn luminance(self) -> [f32; 3] {
@@ -100,9 +198,9 @@ impl Primaries {
 /// copy), which takes about 32. Nothing bounds what they cost: `budget.gpu_ms` is metadata a
 /// pack declares, only its range is checked; the post target memory bounds their outputs.
 pub const MAX_POST_PASSES: usize = 40;
-/// Options a pack may declare: a ray-traced pack with pages for water, clouds, sky, lights and
-/// materials declares about 80.
-pub const MAX_OPTIONS: usize = 128;
+/// Options a pack may declare: a port of a full Iris ray-traced pack (camera and lens presets,
+/// colour grading, cloud styles) offers about 810; the pages still bound what one screen lists.
+pub const MAX_OPTIONS: usize = 1024;
 /// Settings pages a pack may declare, and the items one page may hold.
 pub const MAX_PAGES: usize = 32;
 pub const MAX_PAGE_ITEMS: usize = 64;
@@ -164,6 +262,8 @@ pub struct Manifest {
     pub primaries: Primaries,
     /// `[material] coverage`.
     pub material_coverage: Coverage,
+    /// `[material] translucent_coverage`: defaults to `material_coverage` when omitted.
+    pub material_translucent_coverage: Coverage,
     /// `[entity] coverage`.
     pub entity_coverage: Coverage,
     /// 0.2, `[entity] surface`: the entity stage gets `set_surface` and writes the post stage's
@@ -220,6 +320,9 @@ pub struct Manifest {
     pub motion: Option<Motion>,
     /// Whether post passes may read the color and depth before translucent terrain.
     pub post_opaque: bool,
+    /// 0.2: `blocks = true`: the post, compute and `[[before_world]]` stages whose files name
+    /// them get the blocks around the camera (`block_at`, `stages::BLOCK_NAMES`).
+    pub blocks: bool,
     /// 0.2: kept resources and compute passes.
     pub kept: crate::kept::Kept,
 }
@@ -568,6 +671,11 @@ pub struct Stage {
     /// `Manifest::material_coverage` and `Manifest::entity_coverage`.
     #[serde(default)]
     pub coverage: Option<String>,
+    /// The material stage only: overrides `coverage` for translucent terrain (`"engine"` or
+    /// `"pack"`), so solid terrain can keep the depth pre-pass while translucent terrain cuts
+    /// its own holes. Defaults to `coverage` when absent.
+    #[serde(default)]
+    pub translucent_coverage: Option<String>,
     /// 0.2, the entity stage only: whether it gets `set_surface` and writes the post stage's
     /// `scene_surface` where an entity shows (false when absent), `Manifest::entity_surface`.
     #[serde(default)]
@@ -587,9 +695,10 @@ pub struct Stage {
     #[serde(default)]
     pub surface_albedo: Option<bool>,
     /// The sky stage only: whether Minecraft's clouds still draw (true when absent); false for
-    /// a pack whose sky draws its own.
+    /// a pack whose sky draws its own, an option id while it is not 0, or `{ option, values }`
+    /// when the option's value is in `values`.
     #[serde(default)]
-    pub clouds: Option<bool>,
+    pub clouds: Option<SkyClouds>,
     /// The sky stage only: whether Minecraft's sun still draws over the sky (true when absent);
     /// false for a pack whose sky draws its own.
     #[serde(default)]
@@ -782,6 +891,8 @@ struct Raw {
     motion: Option<Motion>,
     #[serde(default)]
     post_opaque: bool,
+    #[serde(default)]
+    blocks: bool,
     kept: Option<crate::kept::RawKept>,
     #[serde(default)]
     resource: Vec<crate::kept::RawResource>,
@@ -927,6 +1038,13 @@ fn check_post_targets(
         if kept.iter().any(|r| r.name == *name) {
             continue;
         }
+        let helper = |r: &&crate::kept::Resource| r.is_float_atomic() && r.names().contains(name);
+        if let Some(r) = kept.iter().find(helper) {
+            return Err(format!(
+                "{}: output {name:?} is a function of the atomic<f32> buffer {:?}",
+                p.file, r.name
+            ));
+        }
         if !target_name(name) || taken(name, ray_tracing, motion, surface_material, surface_albedo)
         {
             return Err(format!(
@@ -1017,6 +1135,20 @@ impl Manifest {
             Some(p) => return Err(err(format!("frame.primaries {p:?}: bt709 or bt2020"))),
         };
         let material_coverage = Coverage::parse(raw.material.as_ref(), "material").map_err(err)?;
+        let material_translucent_coverage = match raw
+            .material
+            .as_ref()
+            .and_then(|s| s.translucent_coverage.as_deref())
+        {
+            None => material_coverage,
+            Some("engine") => Coverage::Engine,
+            Some("pack") => Coverage::Pack,
+            Some(c) => {
+                return Err(err(format!(
+                    "material.translucent_coverage {c:?}: engine or pack"
+                )));
+            }
+        };
         let entity_coverage = Coverage::parse(raw.entity.as_ref(), "entity").map_err(err)?;
         let fog = match raw.frame.as_ref().and_then(|f| f.fog.as_deref()) {
             None | Some("engine") => Fog::Engine,
@@ -1115,6 +1247,21 @@ impl Manifest {
             return Err(err("`entity_maps` is a key of [entity] only".into()));
         }
         let entity_maps = raw.entity.as_ref().and_then(|s| s.entity_maps) == Some(true);
+        if raw
+            .sky
+            .iter()
+            .chain(&raw.vertex)
+            .chain(&raw.weather)
+            .chain(&raw.post)
+            .chain(&raw.tonemap)
+            .chain(&raw.entity)
+            .chain(&raw.before_world)
+            .any(|s| s.translucent_coverage.is_some())
+        {
+            return Err(err(
+                "`translucent_coverage` is a key of [material] only".into()
+            ));
+        }
         if raw
             .sky
             .iter()
@@ -1237,6 +1384,11 @@ impl Manifest {
         if raw.motion.is_some() && raw.post.is_empty() {
             return Err(err(
                 "[motion] needs a [[post]] pass: the motion guide is the post stage's".into(),
+            ));
+        }
+        if raw.blocks && raw.post.is_empty() && kept.before_world.is_empty() {
+            return Err(err(
+                "blocks needs a [[post]] or [[before_world]] pass: `block_at` is theirs".into(),
             ));
         }
         let passes = raw.post.iter().filter(|p| !p.compute).count();
@@ -1377,13 +1529,16 @@ impl Manifest {
             }
         }
         let solid_ids = raw.shadow.iter().any(|s| !s.solid_materials.is_empty());
-        if !raw.materials.is_empty() && raw.material.is_none() && !solid_ids && traced.is_none() {
-            return Err(err(
-                "materials are read by the material stage, `trace` and \
-                 shadow.solid_materials: give it a [material] or a [ray_tracing], or use \
-                 them there"
-                    .into(),
-            ));
+        if !raw.materials.is_empty()
+            && raw.material.is_none()
+            && !solid_ids
+            && traced.is_none()
+            && !raw.blocks
+        {
+            return Err(err("materials are read by the material stage, `trace`, \
+                 shadow.solid_materials and `block_at`: give it a [material], a [ray_tracing] \
+                 or blocks = true, or use them there"
+                .into()));
         }
         if raw.materials.len() > MAX_MATERIALS {
             return Err(err(format!(
@@ -1682,6 +1837,56 @@ impl Manifest {
             }
         }
         if let Some(sky) = &raw.sky {
+            if let Some(clouds) = &sky.clouds {
+                match clouds {
+                    SkyClouds::On | SkyClouds::Off => {}
+                    SkyClouds::Option(id) => {
+                        if !declared(id) {
+                            return Err(err(format!("sky.clouds: `{id}` is no option")));
+                        }
+                    }
+                    SkyClouds::Values { option: id, values } => {
+                        let Some(option) = options.iter().find(|o| o.id == *id) else {
+                            return Err(err(format!("sky.clouds: `{id}` is no option")));
+                        };
+                        if values.is_empty() {
+                            return Err(err("sky.clouds.values: can't be empty".into()));
+                        }
+                        match &option.kind {
+                            OptionKind::Choice {
+                                values: choices, ..
+                            } => {
+                                if let Some(v) = values
+                                    .iter()
+                                    .copied()
+                                    .find(|v| !usize::try_from(*v).is_ok_and(|i| i < choices.len()))
+                                {
+                                    return Err(err(format!(
+                                        "sky.clouds.values: {v} is not an index of choice `{id}` \
+                                         (0..{})",
+                                        choices.len()
+                                    )));
+                                }
+                            }
+                            OptionKind::Int { min, max, .. } => {
+                                if let Some(v) =
+                                    values.iter().copied().find(|v| !(*min..=*max).contains(v))
+                                {
+                                    return Err(err(format!(
+                                        "sky.clouds.values: {v} is not in {min}..={max} for int \
+                                         `{id}`"
+                                    )));
+                                }
+                            }
+                            OptionKind::Bool { .. } | OptionKind::Float { .. } => {
+                                return Err(err(format!(
+                                    "sky.clouds.values: `{id}` is no int or choice option"
+                                )));
+                            }
+                        }
+                    }
+                }
+            }
             let tilt = |v: f64| SUN_PATH_ROTATIONS.contains(&(v as f32));
             if let Some(id) = &sky.sun_path_rotation_option
                 && !numbers_in(&options, id, tilt)
@@ -1784,6 +1989,7 @@ impl Manifest {
             blend,
             primaries,
             material_coverage,
+            material_translucent_coverage,
             entity_coverage,
             entity_surface,
             entity_maps,
@@ -1807,6 +2013,7 @@ impl Manifest {
             ray_tracing: raw.ray_tracing,
             motion: raw.motion,
             post_opaque: raw.post_opaque,
+            blocks: raw.blocks,
             kept,
         })
     }

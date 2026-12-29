@@ -58,6 +58,7 @@ pub mod graphics;
 pub mod graphics_style;
 pub mod graphics_ui;
 pub mod hdr_calibration;
+pub mod gui_recolor;
 pub mod hud;
 pub mod hud_kit;
 pub mod hud_layout;

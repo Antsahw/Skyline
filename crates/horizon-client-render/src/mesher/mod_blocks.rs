@@ -246,9 +246,13 @@ static CODE_MODELS: std::sync::LazyLock<
     >,
 > = std::sync::LazyLock::new(Default::default);
 
-/// Sets which states their mods' code draws per position.
+/// These states too are drawn by their mods' code per position (each version's mods say theirs).
 pub fn set_drawn_by_code(states: &[u32]) {
-    let mut drawn = Vec::new();
+    let mut drawn = Vec::clone(
+        &DRAWN_BY_CODE
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
     for &s in states {
         let s = s as usize;
         if drawn.len() <= s {
@@ -302,6 +306,21 @@ pub fn mod_block_sprites_in(
     out.sort();
     out.dedup();
     out
+}
+
+/// The sprites the mods' own `atlases/blocks.json` sources add to the block atlas (AE2's `part/`), of
+/// the namespaces not vanilla's: those that are a texture file as it is.
+pub fn mod_atlas_sprites_in(source: &crate::resource_source::ResourceSource) -> Vec<String> {
+    let atlases = crate::atlas_sources::atlases(source);
+    let Some(sources) = atlases.get("minecraft:blocks") else {
+        return Vec::new();
+    };
+    let textures = crate::atlas_sources::list_textures(source);
+    let files: std::collections::HashSet<&str> = textures.iter().map(String::as_str).collect();
+    crate::atlas_sources::list(sources, &textures, &mut crate::atlas_sources::unasked)
+        .into_keys()
+        .filter(|name| !name.starts_with("minecraft:") && files.contains(name.as_str()))
+        .collect()
 }
 
 /// `ns:block/path` for every block texture of a namespace not vanilla's under a content

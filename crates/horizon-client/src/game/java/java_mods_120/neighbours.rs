@@ -157,31 +157,99 @@ impl super::super::Game<'_> {
         if self.remote.is_some() {
             return;
         }
-        let me = self.java120_actor();
         for teleport in horizon_jvm_remote::mirror120::take_teleports() {
-            if teleport.uuid != me {
-                continue;
-            }
-            let rotation = Some([teleport.yaw, teleport.pitch]);
-            let target = super::super::commands::Target::Player;
-            if teleport.dimension == self.dim.id() {
-                self.teleport_to_in_level(target, teleport.pos, rotation, [false; 3], false, false);
-            } else {
-                let level = super::super::Dim::from_id(&teleport.dimension);
-                if let Err(e) = self.teleport_across(
-                    target,
-                    level,
-                    teleport.pos,
-                    rotation,
-                    false,
-                    crate::game::vehicle_teleport::TeleportMotion::Stop,
-                ) {
-                    log::warn!(
-                        "1.20.1 mods: a teleport into {} failed: {e:?}",
-                        teleport.dimension
-                    );
+            let conn = self.lan.as_ref().and_then(|host| {
+                let mut players = host.hub.guests.iter();
+                players
+                    .find(|g| super::uuid_string(g.uuid) == teleport.uuid)
+                    .map(|g| g.conn)
+            });
+            match conn {
+                Some(conn) => {
+                    self.as_guest_in_own_level(conn, |g| g.java120_teleport(&teleport));
                 }
+                None if teleport.uuid == self.java120_actor() => self.java120_teleport(&teleport),
+                None => {}
             }
+        }
+    }
+
+    /// The players the mods' code put to bed (a sleeping bag's, a hammock's) lie down there, and the mods hear of it when
+    /// they are up again.
+    pub(in crate::game) fn tick_java12x_sleepers(&mut self) {
+        // (`None`: the host's own player, who is no guest.)
+        static ASLEEP: std::sync::Mutex<Vec<Option<u32>>> = std::sync::Mutex::new(Vec::new());
+        if self.remote.is_some() {
+            return;
+        }
+        for slept in horizon_jvm_remote::mirror120::take_slept() {
+            let conn = self
+                .lan
+                .as_ref()
+                .and_then(|host| host.hub.guests.iter().find(|g| super::uuid_string(g.uuid) == slept.uuid).map(|g| g.conn));
+            let head = slept.pos.map(|c| c.floor() as i32);
+            let lie = |g: &mut Self| {
+                g.dim.id() == slept.dimension && g.is_bed(g.world.block(head[0], head[1], head[2])) && g.lie_in_bed(head)
+            };
+            let lies = match conn {
+                Some(conn) => self.as_guest_in_own_level(conn, lie),
+                None if slept.uuid == self.java120_actor() => Some(lie(self)),
+                None => None,
+            };
+            if lies == Some(true) {
+                ASLEEP.lock().unwrap_or_else(|e| e.into_inner()).push(conn);
+            } else {
+                log::warn!("older mods: a player put to bed at {head:?} in {} can't lie there ({lies:?})", slept.dimension);
+            }
+        }
+        let up: Vec<Option<u32>> = {
+            let mut asleep = ASLEEP.lock().unwrap_or_else(|e| e.into_inner());
+            let in_bed = |conn: Option<u32>| match conn {
+                Some(conn) => self.lan.as_ref().and_then(|host| host.hub.guest(conn)).is_some_and(|g| g.bed.is_some()),
+                None => self.sleeping.is_some(),
+            };
+            let (still, up) = asleep.iter().copied().partition(|conn| in_bed(*conn));
+            *asleep = still;
+            up
+        };
+        #[cfg(feature = "java-mods-121")]
+        for conn in up {
+            let woken = |g: &mut Self| {
+                let dimension = g.dim.id().to_owned();
+                g.java121_whole_player_event(&dimension, "wakeUp", serde_json::json!({}));
+            };
+            match conn {
+                Some(conn) => {
+                    self.as_guest_in_own_level(conn, woken);
+                }
+                None => woken(self),
+            }
+        }
+        #[cfg(not(feature = "java-mods-121"))]
+        drop(up);
+    }
+
+    /// The acting player, teleported by the mods' code.
+    fn java120_teleport(&mut self, teleport: &horizon_jvm_remote::mirror120::Teleport) {
+        let rotation = Some([teleport.yaw, teleport.pitch]);
+        let target = super::super::commands::Target::Player;
+        if teleport.dimension == self.dim.id() {
+            self.teleport_to_in_level(target, teleport.pos, rotation, [false; 3], false, false);
+            return;
+        }
+        let level = super::super::Dim::from_id(&teleport.dimension);
+        if let Err(e) = self.teleport_across(
+            target,
+            level,
+            teleport.pos,
+            rotation,
+            false,
+            crate::game::vehicle_teleport::TeleportMotion::Stop,
+        ) {
+            log::warn!(
+                "older mods: a teleport into {} failed: {e:?}",
+                teleport.dimension
+            );
         }
     }
 }

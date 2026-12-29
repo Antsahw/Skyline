@@ -287,6 +287,10 @@ impl Game<'_> {
                         // The 1.21.1 mods' LeftClickBlock (java_mods_121/events.rs).
                         #[cfg(feature = "java-mods-121")]
                         if !canceled {
+                            canceled = g.java121_client_click("attack", false).is_some();
+                        }
+                        #[cfg(feature = "java-mods-121")]
+                        if !canceled {
                             let held = g.held().cloned();
                             canceled = g
                                 .java121_block_click(
@@ -587,6 +591,10 @@ impl Game<'_> {
                 if self.java_guest_slot_refused(conn, gi, p.slot) {
                     return;
                 }
+                #[cfg(feature = "java-mods-121")]
+                if self.java121_slot_kept(conn, p.slot) {
+                    return;
+                }
                 if !(0..9).contains(&p.slot) {
                     let Some(host) = self.lan.as_ref() else {
                         return;
@@ -757,6 +765,10 @@ impl Game<'_> {
                 self.guest_use_judged(conn, p.sequence);
             }
             // The 1.20.1 mods' own entities (game/java_mods_120/mobs.rs).
+            #[cfg(feature = "java-mods-121")]
+            S::Attack(_) if self.java121_click_taken(conn, "attack", false) => {}
+            #[cfg(feature = "java-mods-121")]
+            S::Interact(ref p) if self.java121_click_taken(conn, "use", p.hand == 1) => {}
             #[cfg(feature = "java-mods-120")]
             S::Attack(p) if self.java120_entity_action(conn, p.id, None) => {}
             #[cfg(feature = "java-mods-120")]
@@ -804,6 +816,7 @@ impl Game<'_> {
                     return;
                 }
                 play.creative_drops += 20;
+                log::info!("creative throw: the player's game sent {} x{} to drop", stack.item, stack.count);
                 self.provenance_player_action(conn, Cause::CreativeSlot, |game| {
                     game.as_guest(conn, |g| g.player_drop(stack));
                 });
@@ -1073,6 +1086,10 @@ impl Game<'_> {
                 // A 1.7.10 mod's key binding pressed (its row on the Controls page): the others hear it too.
                 #[cfg(feature = "java-mods-1710")]
                 self.java1710_bind_input(conn, &p.data);
+                #[cfg(feature = "java-mods-1710")]
+                if self.java1710_screen_packet(conn, &p.data) {
+                    return;
+                }
                 // A 1.20.1 mod's screen takes its own input; any other is the 26.3 bridge's.
                 #[cfg(feature = "java-mods-120")]
                 if self.java120_screen_input(conn, &p.data) {

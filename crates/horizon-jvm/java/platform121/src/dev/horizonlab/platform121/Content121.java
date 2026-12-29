@@ -174,7 +174,18 @@ public final class Content121 {
             }
         }
 
+        /** A tab's icon; one its mod can't give stands behind its first item, rather than for a missing tab. */
+        private static net.minecraft.world.item.ItemStack icon(net.minecraft.world.item.CreativeModeTab tab,
+                java.util.Collection<net.minecraft.world.item.ItemStack> items) {
+            try {
+                return tab.getIconItem();
+            } catch (RuntimeException | LinkageError e) {
+                return items.stream().findFirst().orElse(net.minecraft.world.item.ItemStack.EMPTY);
+            }
+        }
+
         void creativeTabs0() throws IOException {
+            Server121.fire("the client's renderers", Render121::setUp);
             try {
                 Loader121.get().contentConfigs();
                 net.minecraft.world.item.CreativeModeTabs.tryRebuildTabContents(
@@ -189,7 +200,7 @@ public final class Content121 {
                 String icon;
                 try {
                     items = tab.getDisplayItems();
-                    icon = BuiltInRegistries.ITEM.getKey(tab.getIconItem().getItem()).toString();
+                    icon = BuiltInRegistries.ITEM.getKey(icon(tab, items).getItem()).toString();
                 } catch (RuntimeException | LinkageError e) {
                     System.out.println("[horizon-platform121] the creative tab " + id + " couldn't be read: " + e);
                     continue;
@@ -261,7 +272,8 @@ public final class Content121 {
                     json.name("map_color_id").value(color.id);
                     sound(state.getSoundType());
                     json.name("outline");
-                    boxes(state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
+                    // (One that says it is air gets no outline and isn't broken: Create's between two crushing wheels.)
+                    boxes(state.isAir() ? net.minecraft.world.phys.shapes.Shapes.empty() : state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
                     json.name("collision");
                     boxes(state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
                     // The faces it hides beside it (Block.shouldRenderFace): none when it can't occlude.
@@ -341,7 +353,7 @@ public final class Content121 {
             json.beginObject();
             // The codecs of some components name dynamic registries (enchantments, damage types):
             // vanilla's, from the code that makes them.
-            var lookup = net.minecraft.data.registries.VanillaRegistries.createLookup();
+            var lookup = Registries121.vanilla();
             RegistryOps<JsonElement> ops = RegistryOps.create(JsonOps.INSTANCE, lookup);
             // The built-in registries themselves: the holder sets of a tool's blocks belong to
             // them, and are "not valid" in another registry set.
@@ -362,6 +374,21 @@ public final class Content121 {
                 json.name("max_stack_size").value(item.getDefaultMaxStackSize());
                 var rarity = item.components().get(DataComponents.RARITY);
                 json.name("rarity").value(rarity == null ? "common" : rarity.name().toLowerCase(java.util.Locale.ROOT));
+                // Held for a while (a slingshot, a charge): how it is held up, and for how long at most.
+                try {
+                    var one = item.getDefaultInstance();
+                    int ticks = one.getUseDuration(null);
+                    String shown = one.getUseAnimation().name().toLowerCase(java.util.Locale.ROOT);
+                    if (ticks > 0) {
+                        json.name("use");
+                        json.beginObject();
+                        json.name("animation").value(shown);
+                        json.name("ticks").value(ticks);
+                        json.endObject();
+                    }
+                } catch (RuntimeException | LinkageError e) {
+                    // One that asks who holds it: as an item used at once.
+                }
                 if (item instanceof BlockItem bi) {
                     json.name("block").value(BuiltInRegistries.BLOCK.getKey(bi.getBlock()).toString());
                 }
@@ -390,6 +417,7 @@ public final class Content121 {
                 } catch (RuntimeException | LinkageError e) {
                     skipped.merge("attribute_modifiers", 1, Integer::sum);
                 }
+                consume(json, item);
                 // The item's own numbers as its default components, in the components' own JSON.
                 json.name("components");
                 json.beginObject();
@@ -430,6 +458,19 @@ public final class Content121 {
                         json.beginObject();
                         json.name("burn_time").value(burn);
                         json.name("speed_multiplier").value(1.0);
+                        json.endObject();
+                    }
+                    // Worn, and no armour piece (written above): goggles, a hat, a mask. What goes in a hand is used, not worn.
+                    net.minecraft.world.entity.EquipmentSlot worn = null;
+                    try {
+                        worn = item instanceof net.minecraft.world.item.ArmorItem ? null : Loader121.get().wornOn(item.getDefaultInstance());
+                    } catch (RuntimeException | LinkageError e) {
+                        skipped.merge("worn", 1, Integer::sum);
+                    }
+                    if (worn != null && worn.getType() != net.minecraft.world.entity.EquipmentSlot.Type.HAND) {
+                        json.name("minecraft:equippable");
+                        json.beginObject();
+                        json.name("slot").value(worn.getName());
                         json.endObject();
                     }
                     if (compost > 0) {
@@ -497,5 +538,42 @@ public final class Content121 {
         static String name(Property p, Object v) {
             return p.getName((Comparable) v);
         }
+    }
+
+    /** A food as 26.3 eats it: how long, eaten or drunk, the effects it gives with their chances, and what it leaves. */
+    private static void consume(JsonWriter json, Item item) throws java.io.IOException {
+        var stack = new net.minecraft.world.item.ItemStack(item);
+        var food = stack.get(DataComponents.FOOD);
+        if (food == null) return;
+        int ticks;
+        String animation;
+        try {
+            ticks = item.getUseDuration(stack, null);
+            animation = item.getUseAnimation(stack).name().toLowerCase(java.util.Locale.ROOT);
+        } catch (RuntimeException | LinkageError e) {
+            ticks = food.eatDurationTicks();
+            animation = "eat";
+        }
+        json.name("consume");
+        json.beginObject();
+        json.name("seconds").value(ticks / 20.0f);
+        json.name("animation").value(animation);
+        var left = food.usingConvertsTo().filter(s -> !s.isEmpty()).map(net.minecraft.world.item.ItemStack::getItem).orElse(item.getCraftingRemainingItem());
+        if (left != null) json.name("remainder").value(BuiltInRegistries.ITEM.getKey(left).toString());
+        json.name("effects");
+        json.beginArray();
+        for (var possible : food.effects()) {
+            var instance = possible.effect();
+            var effect = instance.getEffect().unwrapKey();
+            if (effect.isEmpty()) continue;
+            json.beginObject();
+            json.name("id").value(effect.get().location().toString());
+            json.name("duration").value(instance.getDuration());
+            json.name("amplifier").value(instance.getAmplifier());
+            json.name("probability").value(possible.probability());
+            json.endObject();
+        }
+        json.endArray();
+        json.endObject();
     }
 }

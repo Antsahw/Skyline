@@ -2009,7 +2009,7 @@ Found in upstream sync 6 (2026-11-05, upstream `41d5649ed`, 1539 commits):
 # Java 25 (JAVA_HOME may point at 21 on these machines; the scripts pick 25)
 export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 PATH=/usr/lib/jvm/java-25-openjdk-amd64/bin:$PATH
 cargo build --profile fast -p horizon-client -p horizon-client-lib --features horizon-client/java-mods-dev   # ~5 min after a Rust change; horizon-ctl is horizon-client-lib's
-cargo test -p horizon-jvm --features dev                                            # bridge tests (+ prototypes for boot112)
+cargo test -p horizon-jvm --features dev                                            # bridge tests
 cargo clippy --profile fast -p horizon-client --features java-mods --bins --lib -- -D warnings -A clippy::manual_range_contains
 ```
 
@@ -2017,8 +2017,7 @@ cargo clippy --profile fast -p horizon-client --features java-mods --bins --lib 
 only for the launcher's owner record ("Ownership"). `java-mods-dev` adds the developers' opt-in
 `HORIZON_JAVA_MODS=1` and the stand-in services variable: every script in `tools/java_bridge/`,
 regress and `lan_e2e --java-mods` build or need it. `java-mods-prototypes` (implies `-dev`) adds
-the NeoForge and Forge 1.12 prototypes (`horizon_jvm::{neoforge,boot112}`, `HORIZON_NEOFORGE`,
-`tests/boot112.rs`); without it the game ignores `HORIZON_NEOFORGE`. **Trap:** a `java-mods` build
+the NeoForge prototype (`horizon_jvm::neoforge`, `HORIZON_NEOFORGE`); without it the game ignores `HORIZON_NEOFORGE`. **Trap:** a `java-mods` build
 started by a script with `HORIZON_JAVA_MODS=1` runs no mods ("no owner record" in the log):
 build with `java-mods-dev`. `tests/test_java_mods_release_features.py` checks the release builds
 name `java-mods` alone.
@@ -2070,7 +2069,7 @@ with an older build installed keeps it until `horizon-launcher java-mods update`
   (`gate::decision`); hand-set variables run nothing (regress `direct`, `forged_word`,
   `forged_record`; `owner` passes with a real record). See "Ownership and licences".
 - A warning before Fabric mods turn on (once per instance); the release build is Fabric-only
-  (dev opt-in and NeoForge/1.12 prototypes behind features no release enables).
+  (dev opt-in and NeoForge prototype behind features no release enables).
 - Windows paths and locked files, first-run fixes (Play stops on the real reason, one download at
   a time, wrong-version and duplicate jars flagged, a player's Fabric API skipped).
 - Mods' key bindings in Controls and mods' FOV; Xaero's maps at full resolution; 3D Skin Layers
@@ -2168,14 +2167,6 @@ Fabric: the mods are constructed and registered, and common setup runs. Nothing 
 yet: no mirror, content or screens. Plan, the Fabric/NeoForge differences, NeoForge's start
 sequence and its traps: [java-bridge-neoforge.md](java-bridge-neoforge.md). **NeoForge and FML are
 LGPL: run them, never read their source** (that page says what's allowed).
-Forge 1.12.2 (SkyFactory 4): plan in [java-bridge-112.md](java-bridge-112.md) (2026-11-04,
-bridge-112-research). Phase 1 runs (2026-11-05, bridge-112-boot): Cleanroom 0.7.14-alpha boots
-hidden in the bridge's JVM from Rust (`horizon_jvm::boot112`, its own start, the Fabric path
-untouched) and reports blocks with stored states, items with subtypes, fluids, entities, biomes,
-dimensions: the fixture in ~8 s, SkyFactory 4 (217 mods) in ~90 s with 4 GB of heap.
-`tools/java_bridge/{fetch112.py,build112.sh,run112.sh}`; status and 1.12 traps on that page.
-**Cleanroom is source-available, not LGPL: run it, never read or redistribute it.**
-`tools/java_bridge/scan112.py <mods>` measures what a 1.12 mods folder needs (classes only).
 Recording and replays (2026-11-04, bridge-replay-1): ReplayMod records in single player and as a
 LAN host (the window's player), and Horizon plays its `.mcpr` recordings (`--replay FILE`).
 Flashback loads, its client command runs, but it can't record or replay yet (told at join). See
@@ -3160,7 +3151,7 @@ The maintainers' conditions, and what holds them:
   compiles the bridge (`platform::ensure_bridge`, 7 sources, a few seconds) then the platform mod against them
   (`work/bridge/<key>/`, `work/platform/<key>/`). A developer's build (no `source`) still compiles
   against the jars it fetches into the checkout's `.local/bridge/lib`, on the developer's machine.
-  The release build is **Fabric only**: the NeoForge and 1.12 prototypes are behind
+  The release build is **Fabric only**: the NeoForge prototype is behind
   `java-mods-prototypes`, which no release enables.
 - **(b) Nothing plays without owning the game, nothing of Mojang's is downloaded for a non-owner.**
   The game downloads nothing of Mojang's, ever (no Java, jars or assets: the game jar is the player's
@@ -3825,3 +3816,11 @@ surface draws as streaks from inside (client).
 - **Mods that apply their mixin configs themselves** (ReplayMod's launcher entrypoint) are
   missing from the census (`HorizonHooks.fire`, read from `fabric.mod.json`): fire such
   handlers with `fireMerged`, which reads the merged class.
+
+## The JVM cuts the main thread's stack (2026-12-25)
+
+HotSpot puts guard pages into the stack of the thread it starts on, as far down as a Java thread's
+default size (1 MB), and Horizon's `run_with` and `start_game` need more. With the JVM up first (the
+start that makes the 1.20.1, 1.21.1 and 1.7.10 mods into content), the game died with a segfault
+in `start_game`'s stack probe and no crash report; a start from the cache went well. The JVM is
+started with `-Xss6m` for it. To see it again: every loader's mods, no `.horizon-cache`.

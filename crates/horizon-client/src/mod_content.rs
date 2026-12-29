@@ -1754,6 +1754,7 @@ impl<'a> Plan<'a> {
                 let count =
                     u32::try_from(states.len() as u64 * combos.len() as u64).unwrap_or(u32::MAX);
                 let count = own_states::own_count(&own).unwrap_or(count);
+                let declared_waterlogged = declared_waterlogged || block_rules::own_waterlogged(&own);
                 next = next.saturating_add(count);
                 rename.states = states;
                 if let Some(s) = &decl.properties.sounds {
@@ -4159,7 +4160,7 @@ fn stamp(
         ))
     };
     let mut parts = vec![
-        "horizon mod content 7".to_owned(),
+        "horizon mod content 8".to_owned(),
         serde_json::to_string(inventory)?,
     ];
     parts.push(meta(&std::env::current_exe()?)?);

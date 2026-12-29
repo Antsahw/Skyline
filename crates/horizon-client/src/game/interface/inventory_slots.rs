@@ -465,6 +465,7 @@ impl Game<'_> {
         }
     }
     pub(super) fn draw_inventory(&mut self, batch: &mut HudBatch) {
+        crate::game::justenoughitems_defer::screen_begins();
         let cursor = self.cursor.pixel();
         screen_info::begin_container("container");
         if self.draw_station(batch) {

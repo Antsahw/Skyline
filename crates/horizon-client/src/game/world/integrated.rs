@@ -944,6 +944,13 @@ impl Game<'_> {
                     // IntegratedServer.tickPaused: only the connections run,
                     // then every player counts Time with World Open.
                     self.tick_server_measured(true)?;
+                    // A mod's screen that pauses the world goes on itself (Ponder's scenes).
+                    #[cfg(feature = "java-mods-120")]
+                    self.tick_java120_screens();
+                    #[cfg(feature = "java-mods-120")]
+                    self.tick_java12x_overlays();
+                    #[cfg(feature = "java-mods-121")]
+                    self.tick_java121_screens();
                     if !export_clock {
                         self.award_paused_world_time();
                     }
@@ -1142,6 +1149,8 @@ impl Game<'_> {
             force_game_mode: false,
         };
         startup::time("server.lan_host", || self.lan_host(settings, net, config))?;
+        // The world is open: nothing asks for the packs' files again.
+        horizon_client::datapack::forget_worldgen_files();
         let commands = self.allow_commands();
         {
             let host = self
@@ -1319,6 +1328,10 @@ impl Game<'_> {
             }
             #[cfg(feature = "java-mods-121")]
             if self.guest_java121_command(conn, command.trim_start_matches('/')) {
+                return vec![String::from("(run by a server mod)")];
+            }
+            #[cfg(feature = "java-mods-1710")]
+            if self.guest_java1710_command(conn, command.trim_start_matches('/')) {
                 return vec![String::from("(run by a server mod)")];
             }
             if self.guest_java_command(conn, command.trim_start_matches('/')) {

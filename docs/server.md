@@ -725,8 +725,9 @@ typed: a file that sets one there and not under `[world]` still starts, the valu
     mid-push, Horizon cancels the duplicate moving-piston copy so the TNT block is not preserved alongside the primed
     TNT entity. Normal TNT priming and pushing unprimed TNT remain unaffected.
 
-  (The legacy 1.21 tripwire string duper, MC-59471, was already patched by Mojang in 1.21.2 and does not exist in
-  26.3 or Horizon.)
+  (The legacy 1.21 tripwire string duper, MC-59471, was patched by Mojang in 1.21.2 and is not in 26.3.
+  Skyline brings it back, tripwire hooks too, with `restore_tripwire_duplication = true`; for the worlds a game hosts
+  itself, start it with `--old-exploits`.)
 
   SMP preset that disables item dupers while keeping TNT entity dupers enabled (add `disable_tnt_duplication = true`
   to disable TNT dupers too):

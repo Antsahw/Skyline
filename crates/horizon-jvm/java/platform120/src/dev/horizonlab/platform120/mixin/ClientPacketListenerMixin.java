@@ -50,4 +50,16 @@ public abstract class ClientPacketListenerMixin {
     private void horizon$noList(CallbackInfoReturnable<net.minecraft.client.multiplayer.PlayerInfo> cir) {
         if (playerInfoMap == null) cir.setReturnValue(null);
     }
+
+    /** The world it is in: the client's now, as it was never told one. */
+    @Inject(method = "getLevel()Lnet/minecraft/client/multiplayer/ClientLevel;", at = @At("HEAD"), cancellable = true)
+    private void horizon$level(CallbackInfoReturnable<net.minecraft.client.multiplayer.ClientLevel> cir) {
+        if (connection == null) cir.setReturnValue(net.minecraft.client.Minecraft.getInstance().level);
+    }
+
+    @Inject(method = "registryAccess()Lnet/minecraft/core/RegistryAccess;", at = @At("HEAD"), cancellable = true)
+    private void horizon$registries(CallbackInfoReturnable<net.minecraft.core.RegistryAccess> cir) {
+        var level = net.minecraft.client.Minecraft.getInstance().level;
+        if (connection == null && level != null) cir.setReturnValue(level.registryAccess());
+    }
 }

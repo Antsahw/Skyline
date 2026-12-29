@@ -4,6 +4,7 @@
 //! a page list, a search field and a description of the hovered setting with its
 //! cost. Which settings it shows, in what pages, with what description and cost,
 //! and what they do live here.
+use crate::graphics::{CLOUD_HIGHEST, CLOUD_LOWEST, CLOUD_STEP};
 use crate::{
     gfx::EffectiveOutput,
     graphics::{
@@ -138,6 +139,8 @@ pub enum H {
     Antialiasing,
     Upscaling,
     UpscalingSharpness,
+    CloudHeight,
+    FlatItemIcons,
     ScreenshotQuality,
     FrameGeneration,
     Hdr,
@@ -285,6 +288,11 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                         v(Opt::MenuBlur, Low, "Blurs the world behind menus."),
                         v(Opt::AttackIndicator, None, "Shows attack cooldown."),
                         v(Opt::Autosave, None, "Shows when the world saves."),
+                        h(
+                            H::FlatItemIcons,
+                            None,
+                            "Inventory and hotbar items without shading: every side equally bright.",
+                        ),
                         v(
                             Opt::FovEffects,
                             None,
@@ -306,6 +314,11 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                             "Cloud layer: off, flat (fast) or 3D (fancy).",
                         ),
                         v(Opt::CloudRange, Low, "How far clouds reach, in chunks."),
+                        h(
+                            H::CloudHeight,
+                            None,
+                            "Draws the clouds higher or lower than the world has them, in blocks.",
+                        ),
                         h(H::Sky, Low, "Draws the sky, sun, moon and stars."),
                         h(
                             H::Fog,
@@ -910,6 +923,9 @@ impl H {
             H::ResolutionScale => Some((g.resolution_scale as f32 - 50.0) / 150.0),
             H::TargetFps => Some((g.target_fps as f32 - 30.0) / 210.0),
             H::UpscalingSharpness => Some(g.upscaling_sharpness as f32 / 100.0),
+            H::CloudHeight => Some(
+                (g.cloud_height - CLOUD_LOWEST) as f32 / (CLOUD_HIGHEST - CLOUD_LOWEST) as f32,
+            ),
             // Auto, then 10..480 by 10.
             H::HdrPaperWhite => Some(crate::graphics::nits_position(g.hdr_paper_white)),
             H::HdrUiBrightness => Some(crate::graphics::nits_position(g.hdr_ui_nits)),
@@ -932,6 +948,7 @@ impl H {
             H::ResolutionScale => Some(30),
             H::TargetFps => Some(42),
             H::UpscalingSharpness => Some(20),
+            H::CloudHeight => Some(((CLOUD_HIGHEST - CLOUD_LOWEST) / CLOUD_STEP) as u32),
             H::HdrPaperWhite | H::HdrUiBrightness => Some(crate::graphics::NITS_STEPS),
             H::HdrPeak => Some(PEAK_POSITIONS),
             H::HdrBlackLevel => Some(100),
@@ -985,6 +1002,7 @@ impl H {
             ),
             H::ParticleCulling => labelled("Particle Culling", g.particle_culling.label()),
             H::LeafCulling => labelled("Leaf Culling", g.leaf_culling.label()),
+            H::FlatItemIcons => labelled("Flat Item Icons", on_off(g.flat_item_icons)),
             H::OpaqueIce => labelled("Opaque Ice", on_off(g.opaque_ice)),
             H::ParallelTick => labelled("Parallel Tick", g.parallel_tick.label()),
             H::CacheShulkerBoxes => labelled("Shulker Boxes", on_off(g.cache_shulker_boxes)),
@@ -1040,6 +1058,10 @@ impl H {
                 },
             ),
             H::Upscaling => labelled("Upscaling", g.upscaling.label()),
+            H::CloudHeight => match g.cloud_height {
+                0 => labelled("Cloud Height", "Default"),
+                by => labelled("Cloud Height", format!("{by:+}")),
+            },
             H::UpscalingSharpness => {
                 labelled("Upscaling Sharpness", format!("{}%", g.upscaling_sharpness))
             }
@@ -1128,6 +1150,10 @@ impl H {
             H::ResolutionScale => g.resolution_scale = (50.0 + (v * 30.0).round() * 5.0) as u32,
             H::TargetFps => g.target_fps = (30.0 + (v * 42.0).round() * 5.0) as u32,
             H::UpscalingSharpness => g.upscaling_sharpness = (v * 20.0).round() as u32 * 5,
+            H::CloudHeight => {
+                let steps = ((CLOUD_HIGHEST - CLOUD_LOWEST) / CLOUD_STEP) as f32;
+                g.cloud_height = CLOUD_LOWEST + (v * steps).round() as i32 * CLOUD_STEP;
+            }
             H::HdrPaperWhite => g.hdr_paper_white = crate::graphics::nits_at(v),
             H::HdrUiBrightness => g.hdr_ui_nits = crate::graphics::nits_at(v),
             H::HdrPeak => {
@@ -1168,6 +1194,7 @@ impl H {
             H::LeafCulling => {
                 g.leaf_culling = step(&LeafCullingMode::ALL, g.leaf_culling, back);
             }
+            H::FlatItemIcons => g.flat_item_icons = !g.flat_item_icons,
             H::OpaqueIce => g.opaque_ice = !g.opaque_ice,
             H::ParallelTick => {
                 g.parallel_tick = step(&ParallelTickMode::ALL, g.parallel_tick, back)
@@ -1315,6 +1342,7 @@ fn graphics_key_item(key: &str) -> Option<H> {
         "particleCulling" => H::ParticleCulling,
         "leafCulling" => H::LeafCulling,
         "opaqueIce" => H::OpaqueIce,
+        "flatItemIcons" => H::FlatItemIcons,
         "blockEntityCacheShulkerBoxes" => H::CacheShulkerBoxes,
         "blockEntityCacheSigns" => H::CacheSigns,
         "blockEntityCacheDecoratedPots" => H::CacheDecoratedPots,
@@ -1340,6 +1368,7 @@ fn graphics_key_item(key: &str) -> Option<H> {
         "fxaa" | "taa" | "msaa4x" => H::Antialiasing,
         "upscaling" => H::Upscaling,
         "upscalingSharpness" => H::UpscalingSharpness,
+        "cloudHeight" => H::CloudHeight,
         "screenshotQuality" => H::ScreenshotQuality,
         "frameGeneration" => H::FrameGeneration,
         "hdr" => H::Hdr,
@@ -1547,6 +1576,7 @@ impl Item {
         Some(match self {
             Item::Horizon(H::CaveCulling) => g.cave_culling,
             Item::Horizon(H::OpaqueIce) => g.opaque_ice,
+            Item::Horizon(H::FlatItemIcons) => g.flat_item_icons,
             Item::Horizon(H::CacheShulkerBoxes) => g.cache_shulker_boxes,
             Item::Horizon(H::CacheSigns) => g.cache_signs,
             Item::Horizon(H::CacheDecoratedPots) => g.cache_decorated_pots,
@@ -2151,7 +2181,8 @@ mod tests {
             found,
             [
                 (Page::Quality, Item::Vanilla(Opt::Clouds)),
-                (Page::Quality, Item::Vanilla(Opt::CloudRange))
+                (Page::Quality, Item::Vanilla(Opt::CloudRange)),
+                (Page::Quality, Item::Horizon(H::CloudHeight))
             ]
         );
         // Words of a description find it too.
@@ -3161,6 +3192,7 @@ mod tests {
             H::ResolutionScale,
             H::TargetFps,
             H::UpscalingSharpness,
+            H::CloudHeight,
             H::HdrPaperWhite,
             H::HdrPeak,
             H::HdrBlackLevel,

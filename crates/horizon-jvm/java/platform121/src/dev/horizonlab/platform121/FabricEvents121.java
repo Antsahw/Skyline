@@ -72,7 +72,7 @@ final class FabricEvents121 {
         for (Object handler : all) {
             try {
                 call.accept((T) handler);
-            } catch (RuntimeException | LinkageError e) {
+            } catch (RuntimeException | LinkageError | AssertionError e) {
                 if (FAILED.add(handler.getClass().getName()))
                     System.err.println("FabricEvents121: " + handler.getClass().getName() + " failed: " + e);
             }
@@ -119,31 +119,31 @@ final class FabricEvents121 {
                 var target = e.target();
                 if (target == null) return;
                 var player = e.playerOrThrow();
-                player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, e.stack());
+                PlayerWatch121.holds(player, net.minecraft.world.InteractionHand.MAIN_HAND, e.stack());
                 result(e, AttackEntityCallback.EVENT.invoker().interact(player, e.level, net.minecraft.world.InteractionHand.MAIN_HAND, target, null));
             }
             case "entityInteract" -> {
                 var target = e.target();
                 if (target == null) return;
                 var player = e.playerOrThrow();
-                player.setItemInHand(e.hand(), e.stack());
+                PlayerWatch121.holds(player, e.hand(), e.stack());
                 result(e, UseEntityCallback.EVENT.invoker().interact(player, e.level, e.hand(), target, null));
             }
             case "rightClickBlock" -> {
                 var player = e.playerOrThrow();
-                player.setItemInHand(e.hand(), e.stack());
+                PlayerWatch121.holds(player, e.hand(), e.stack());
                 var pos = e.pos();
                 var hit = new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(pos), e.face(), pos, false);
                 result(e, UseBlockCallback.EVENT.invoker().interact(player, e.level, e.hand(), hit));
             }
             case "leftClickBlock" -> {
                 var player = e.playerOrThrow();
-                player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, e.stack());
+                PlayerWatch121.holds(player, net.minecraft.world.InteractionHand.MAIN_HAND, e.stack());
                 result(e, AttackBlockCallback.EVENT.invoker().interact(player, e.level, net.minecraft.world.InteractionHand.MAIN_HAND, e.pos(), e.face()));
             }
             case "rightClickItem" -> {
                 var player = e.playerOrThrow();
-                player.setItemInHand(e.hand(), e.stack());
+                PlayerWatch121.holds(player, e.hand(), e.stack());
                 result(e, UseItemCallback.EVENT.invoker().interact(player, e.level, e.hand()).getResult());
             }
             case "respawn" -> {

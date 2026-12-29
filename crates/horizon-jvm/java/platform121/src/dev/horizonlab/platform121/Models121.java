@@ -61,7 +61,7 @@ final class Models121 {
         return out;
     }
 
-    /** The real atlas's sprites the client's baked models use, by the 1/64 cells they cover. */
+    /** The real block atlas's sprites, by the 1/64 cells they cover. */
     private static Map<Integer, java.util.List<net.minecraft.client.renderer.texture.TextureAtlasSprite>> realSprites;
 
     /**
@@ -74,6 +74,9 @@ final class Models121 {
             realSprites = new java.util.HashMap<>();
             var seen = new java.util.HashSet<net.minecraft.client.renderer.texture.TextureAtlasSprite>();
             var random = net.minecraft.util.RandomSource.create(0L);
+            // All of the atlas: a renderer or a connected texture draws from sprites no model names.
+            for (var sprite : Loader121.get().blockSprites()) if (seen.add(sprite)) cells(sprite);
+            System.out.println("Models121: " + seen.size() + " sprites in the client's block atlas");
             for (BakedModel model : topLevel.values()) {
                 try {
                     for (int d = -1; d < 6; d++) {
@@ -81,11 +84,7 @@ final class Models121 {
                         for (var quad : model.getQuads(null, side, random)) {
                             var sprite = quad.getSprite();
                             if (Sprites121.isSlot(sprite) || !seen.add(sprite)) continue;
-                            for (int x = (int) (sprite.getU0() * 64); x <= (int) (sprite.getU1() * 64); x++) {
-                                for (int y = (int) (sprite.getV0() * 64); y <= (int) (sprite.getV1() * 64); y++) {
-                                    realSprites.computeIfAbsent(x * 65 + y, k -> new java.util.ArrayList<>()).add(sprite);
-                                }
-                            }
+                            cells(sprite);
                         }
                     }
                 } catch (RuntimeException | LinkageError e) {
@@ -97,6 +96,27 @@ final class Models121 {
             if (u >= sprite.getU0() && u <= sprite.getU1() && v >= sprite.getV0() && v <= sprite.getV1()) return sprite;
         }
         return null;
+    }
+
+    private static void cells(net.minecraft.client.renderer.texture.TextureAtlasSprite sprite) {
+        for (int x = (int) (sprite.getU0() * 64); x <= (int) (sprite.getU1() * 64); x++) {
+            for (int y = (int) (sprite.getV0() * 64); y <= (int) (sprite.getV1() * 64); y++) {
+                realSprites.computeIfAbsent(x * 65 + y, k -> new java.util.ArrayList<>()).add(sprite);
+            }
+        }
+    }
+
+    /**
+     * The real atlas's sprite a quad centred at (u, v) is drawn from: the one it was baked with,
+     * unless its UVs were moved onto another (a connected texture keeps the plain sprite on its
+     * quads); null for a stand-in slot's.
+     */
+    static net.minecraft.client.renderer.texture.TextureAtlasSprite spriteOf(
+            net.minecraft.client.renderer.texture.TextureAtlasSprite baked, double u, double v) {
+        if (baked != null && Sprites121.isSlot(baked)) return null;
+        if (baked != null && u >= baked.getU0() && u <= baked.getU1() && v >= baked.getV0() && v <= baked.getV1()) return baked;
+        var at = spriteAt(u, v);
+        return at != null ? at : baked;
     }
 
     private static void bake() {
@@ -162,14 +182,50 @@ final class Models121 {
                 // Only a block with a block entity is asked for where it stands (Horizon draws
                 // by code per block entity); any other keeps its files' model (casings).
                 if (mod && state.hasBlockEntity() && state.getRenderShape() == net.minecraft.world.level.block.RenderShape.MODEL
-                        && Loader121.get().drawnByCode(model) && makesEntity(state)) {
+                        && Loader121.get().drawnByCode(model, state) && makesEntity(state)) {
                     drawnByCode.add(state);
                 }
             }
         }
+        if (System.getenv("HORIZON_SCREEN_DUMP") != null) {
+            var why = new java.util.TreeMap<String, String>();
+            for (var state : drawnByCode) why.putIfAbsent(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString(), models.get(state).getClass().getName());
+            System.out.println("Models121: drawn by code: " + why);
+        }
         shaper.replaceCache(models);
         System.out.println("Models121: " + baked.size() + " models baked, " + drawnByCode.size()
                 + " state(s) drawn by code, in " + (System.nanoTime() - started) / 1_000_000 + " ms");
+    }
+
+    /** What a state is drawn with, null when nothing was baked for it. */
+    static BakedModel model(BlockState state) {
+        bake();
+        return models.get(state);
+    }
+
+    /** The models a multipart or weighted one of the game is made of, for `state`; none for any other. */
+    static java.util.List<BakedModel> parts(BakedModel model, BlockState state) {
+        if (!(model instanceof net.minecraft.client.resources.model.MultiPartBakedModel)
+                && !(model instanceof net.minecraft.client.resources.model.WeightedBakedModel)) return java.util.List.of();
+        var out = new java.util.ArrayList<BakedModel>();
+        try {
+            for (var field : model.getClass().getDeclaredFields()) {
+                if (field.getType() != java.util.List.class || java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                field.setAccessible(true);
+                for (Object part : (java.util.List<?>) field.get(model)) {
+                    if (part instanceof org.apache.commons.lang3.tuple.Pair<?, ?> pair && pair.getRight() instanceof BakedModel m) {
+                        @SuppressWarnings("unchecked")
+                        var when = (java.util.function.Predicate<BlockState>) pair.getLeft();
+                        if (when.test(state)) out.add(m);
+                    } else if (part instanceof net.minecraft.util.random.WeightedEntry.Wrapper<?> w && w.data() instanceof BakedModel m) {
+                        out.add(m);
+                    }
+                }
+            }
+        } catch (ReflectiveOperationException e) {
+            return java.util.List.of();
+        }
+        return out;
     }
 
     /**
@@ -196,12 +252,14 @@ final class Models121 {
         BakedModel model = models.get(state);
         Capture capture = new Capture();
         if (model != null) {
+            // A model may ask the client for its item renderer (Sophisticated Storage's barrels show what is in them).
+            Client121.filled();
             var options = Screens121.minecraft().options;
             // Horizon lights and shades the quads itself: they come without ambient occlusion.
             Boolean ao = options == null ? null : options.ambientOcclusion().get();
             if (options != null) options.ambientOcclusion().set(false);
             try {
-                Loader121.get().renderModel(new View(level), model, state, pos, capture, state.getSeed(pos));
+                Loader121.get().renderModel(Loader121.get().drawsIn(level), model, state, pos, capture, state.getSeed(pos));
             } catch (RuntimeException | LinkageError e) {
                 Throwable cause = e;
                 while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
@@ -215,7 +273,13 @@ final class Models121 {
     }
 
     /** The world a block draws in: the mirror level's blocks, full light, no shading of its own. */
-    record View(Level level) implements BlockAndTintGetter {
+    static class View implements BlockAndTintGetter {
+        private final Level level;
+
+        View(Level level) {
+            this.level = level;
+        }
+
         @Override public float getShade(Direction side, boolean shade) { return 1.0f; }
         @Override public LevelLightEngine getLightEngine() { return null; }
         @Override public int getBrightness(LightLayer layer, BlockPos pos) { return 15; }
@@ -284,13 +348,15 @@ final class Models121 {
             double[] flat = new double[quads * 20];
             int[] argb = new int[quads * 4];
             for (int q = 0; q < quads; q++) {
-                double us = 0;
-                for (int c = 0; c < 4; c++) us += corners.get((q * 4 + c) * 5 + 3);
+                double us = 0, vs = 0;
+                for (int c = 0; c < 4; c++) {
+                    us += corners.get((q * 4 + c) * 5 + 3);
+                    vs += corners.get((q * 4 + c) * 5 + 4);
+                }
                 int slot = (int) Math.floor(us / 4);
                 // A quad baked on the runtime's real atlas (NeoForge's client bakes its own):
                 // its sprite, the UVs made the sprite's own.
-                var real = this.sprites.get(q);
-                if (real != null && Sprites121.isSlot(real)) real = null;
+                var real = spriteOf(this.sprites.get(q), us / 4, vs / 4);
                 double u0 = slot, du = 1, v0 = 0, dv = 1;
                 if (real != null) {
                     sprites[q] = real.contents().name().toString();
@@ -299,6 +365,7 @@ final class Models121 {
                 } else {
                     var sprite = Sprites121.slot(slot);
                     sprites[q] = sprite == null ? "minecraft:missingno" : sprite.toString();
+                    if (sprite == null) Dropped121.note(Dropped121.Kind.LOST, "a block's picture drawn by code", "in no atlas the bridge knows");
                 }
                 for (int c = 0; c < 4; c++) {
                     int at = (q * 4 + c) * 5;

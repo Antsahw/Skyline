@@ -26,6 +26,9 @@ const MOB_HEADS: [&str; 4] = [
 /// The [`Cover`] of `m`: its armour slots and its head.
 pub fn cover(m: &super::Mob) -> Cover {
     let equipment = &m.extra.equipment;
+    if equipment.is_empty() {
+        return Cover { armor: 0.0, head: None };
+    }
     let filled = horizon_items::equipment::ARMOR
         .iter()
         .filter(|slot| equipment.get(**slot).is_some())

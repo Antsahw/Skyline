@@ -21,8 +21,33 @@ public abstract class LevelMixin {
         return Mirror121.isMirror((Level) (Object) this);
     }
 
+    /** The mirror level a stand-in client level reads (Client121.level), or null. */
+    private net.minecraft.server.level.ServerLevel horizon$server() {
+        return dev.horizonlab.platform121.Client121.serverFor((Level) (Object) this);
+    }
+
+    /** A chunk of a client level: its mirror level's stand-in. */
+    @Inject(method = "getChunk(IILnet/minecraft/world/level/chunk/status/ChunkStatus;Z)Lnet/minecraft/world/level/chunk/ChunkAccess;",
+            at = @At("HEAD"), cancellable = true)
+    private void horizon$chunk(int x, int z, net.minecraft.world.level.chunk.status.ChunkStatus status, boolean load,
+            CallbackInfoReturnable<net.minecraft.world.level.chunk.ChunkAccess> cir) {
+        var server = horizon$server();
+        if (server != null) cir.setReturnValue(server.getChunk(x, z, status, load));
+    }
+
+    @Inject(method = "getLightEngine", at = @At("HEAD"), cancellable = true)
+    private void horizon$light(CallbackInfoReturnable<net.minecraft.world.level.lighting.LevelLightEngine> cir) {
+        var server = horizon$server();
+        if (server != null) cir.setReturnValue(server.getLightEngine());
+    }
+
     @Inject(method = "getBlockState", at = @At("HEAD"), cancellable = true)
     private void horizon$blockState(BlockPos pos, CallbackInfoReturnable<BlockState> cir) {
+        var server = horizon$server();
+        if (server != null) {
+            cir.setReturnValue(server.getBlockState(pos));
+            return;
+        }
         if (horizon$mirror()) cir.setReturnValue(Mirror121.blockState((Level) (Object) this, pos));
     }
 
@@ -39,6 +64,11 @@ public abstract class LevelMixin {
 
     @Inject(method = "getFluidState", at = @At("HEAD"), cancellable = true)
     private void horizon$fluidState(BlockPos pos, CallbackInfoReturnable<FluidState> cir) {
+        var server = horizon$server();
+        if (server != null) {
+            cir.setReturnValue(server.getFluidState(pos));
+            return;
+        }
         if (horizon$mirror()) cir.setReturnValue(Mirror121.blockState((Level) (Object) this, pos).getFluidState());
     }
 
@@ -53,12 +83,22 @@ public abstract class LevelMixin {
             at = @At("HEAD"), cancellable = true)
     private void horizon$height(net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z,
             CallbackInfoReturnable<Integer> cir) {
+        var server = horizon$server();
+        if (server != null) {
+            cir.setReturnValue(server.getHeight(type, x, z));
+            return;
+        }
         if (horizon$mirror()) cir.setReturnValue(Mirror121.height((Level) (Object) this, type, x, z));
     }
 
     /** The biome manager (never made here): over this level, whose biomes are Horizon's. */
     @Inject(method = "getBiomeManager", at = @At("HEAD"), cancellable = true)
     private void horizon$biomes(CallbackInfoReturnable<net.minecraft.world.level.biome.BiomeManager> cir) {
+        var server = horizon$server();
+        if (server != null) {
+            cir.setReturnValue(server.getBiomeManager());
+            return;
+        }
         if (horizon$mirror()) {
             Level level = (Level) (Object) this;
             cir.setReturnValue(new net.minecraft.world.level.biome.BiomeManager(
@@ -68,7 +108,15 @@ public abstract class LevelMixin {
 
     @Inject(method = "isLoaded", at = @At("HEAD"), cancellable = true)
     private void horizon$isLoaded(BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
-        if (horizon$mirror()) cir.setReturnValue(!((Level) (Object) this).isOutsideBuildHeight(pos));
+        var server = horizon$server();
+        if (server != null) {
+            cir.setReturnValue(server.isLoaded(pos));
+            return;
+        }
+        if (horizon$mirror()) {
+            var level = (Level) (Object) this;
+            cir.setReturnValue(!level.isOutsideBuildHeight(pos) && Mirror121.chunkLoaded(level, pos.getX() >> 4, pos.getZ() >> 4));
+        }
     }
 
     /**
@@ -77,19 +125,24 @@ public abstract class LevelMixin {
      */
     @Inject(method = "getChunkForCollisions", at = @At("HEAD"), cancellable = true)
     private void horizon$collisions(int x, int z, CallbackInfoReturnable<net.minecraft.world.level.BlockGetter> cir) {
+        var server = horizon$server();
+        if (server != null) {
+            cir.setReturnValue((Level) (Object) this);
+            return;
+        }
         if (horizon$mirror()) cir.setReturnValue((Level) (Object) this);
     }
 
     /** No profiler: the constructor that sets it never ran. */
     @Inject(method = "getProfiler", at = @At("HEAD"), cancellable = true)
     private void horizon$profiler(CallbackInfoReturnable<net.minecraft.util.profiling.ProfilerFiller> cir) {
-        if (horizon$mirror()) cir.setReturnValue(net.minecraft.util.profiling.InactiveProfiler.INSTANCE);
+        if (horizon$mirror() || horizon$server() != null) cir.setReturnValue(net.minecraft.util.profiling.InactiveProfiler.INSTANCE);
     }
 
     /** What a mob's goal selectors read the profiler through (the field was never set). */
     @Inject(method = "getProfilerSupplier", at = @At("HEAD"), cancellable = true)
     private void horizon$profilerSupplier(CallbackInfoReturnable<java.util.function.Supplier<net.minecraft.util.profiling.ProfilerFiller>> cir) {
-        if (horizon$mirror()) cir.setReturnValue(() -> net.minecraft.util.profiling.InactiveProfiler.INSTANCE);
+        if (horizon$mirror() || horizon$server() != null) cir.setReturnValue(() -> net.minecraft.util.profiling.InactiveProfiler.INSTANCE);
     }
 
     /** Neighbour updates are Horizon's to run. */
@@ -112,6 +165,11 @@ public abstract class LevelMixin {
     /** Block entities are Horizon's too: loaded from its NBT, one object per call. */
     @Inject(method = "getBlockEntity", at = @At("HEAD"), cancellable = true)
     private void horizon$blockEntity(BlockPos pos, CallbackInfoReturnable<net.minecraft.world.level.block.entity.BlockEntity> cir) {
+        var server = horizon$server();
+        if (server != null) {
+            cir.setReturnValue(dev.horizonlab.platform121.Client121.blockEntity(server, pos));
+            return;
+        }
         if (horizon$mirror()) cir.setReturnValue(Mirror121.blockEntity((Level) (Object) this, pos));
     }
 

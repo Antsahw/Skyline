@@ -374,4 +374,307 @@ final class FabricLoader120 implements Loader120 {
             for (StackTraceElement at : e.getStackTrace()) Mirror120.log("    at " + at);
         }
     }
+
+    @Override
+    public int[] clientInputs() {
+        return FabricInput120.hears()
+                ? new int[] {Keys120.MOUSE - 1, Keys120.MOUSE, Keys120.MOUSE - 2, Keys120.MOUSE - 3, Keys120.MOUSE - 4, Keys120.WHEEL}
+                : new int[] {Keys120.MOUSE - 1};
+    }
+
+    @Override public boolean hearsClicks() { return FabricInput120.hears(); }
+    @Override public Input120.Said clientUse(Minecraft minecraft, InteractionHand hand) { return FabricInput120.use(minecraft, hand); }
+    @Override public Input120.Said clientAttack(Minecraft minecraft) { return FabricInput120.attack(minecraft); }
+    @Override
+    public boolean serverAttack(net.minecraft.server.level.ServerPlayer player, net.minecraft.world.phys.BlockHitResult hit) {
+        return net.fabricmc.fabric.api.event.player.AttackBlockCallback.EVENT.invoker().interact(player, player.level(),
+                net.minecraft.world.InteractionHand.MAIN_HAND, hit.getBlockPos(), hit.getDirection()) != net.minecraft.world.InteractionResult.PASS;
+    }
+    @Override public boolean clientButton(Minecraft minecraft, int button, boolean down) { return FabricInput120.button(button, down); }
+    @Override public boolean clientScroll(Minecraft minecraft, double by) { return FabricInput120.scroll(by); }
+    @Override public void clientKey(Minecraft minecraft, int key, boolean down) { FabricInput120.key(key, down); }
+    @Override public void renderLevel(Minecraft minecraft, net.minecraft.client.Camera camera) { FabricInput120.draw(minecraft, camera); }
+
+    @Override
+    public void clientLevelMade(net.minecraft.client.multiplayer.ClientLevel level) {
+        FabricInput120.world(Minecraft.getInstance(), level);
+    }
+
+    /**
+     * Balm's own word to a block entity that its chunk took it in (`OnLoadHandler`: a waystone finds which it is), which
+     * it hangs on LevelChunk's methods that a mirror level never runs.
+     */
+    private static final ClassValue<java.util.Optional<java.lang.reflect.Method>> BALM_LOADED = new ClassValue<>() {
+        @Override
+        protected java.util.Optional<java.lang.reflect.Method> computeValue(Class<?> type) {
+            for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+                for (Class<?> i : c.getInterfaces()) {
+                    if (!i.getName().equals("net.blay09.mods.balm.api.block.entity.OnLoadHandler")) continue;
+                    try {
+                        return java.util.Optional.of(i.getMethod("onLoad"));
+                    } catch (NoSuchMethodException e) {
+                        return java.util.Optional.empty();
+                    }
+                }
+            }
+            return java.util.Optional.empty();
+        }
+    };
+
+    private static void balmLoaded(net.minecraft.world.level.block.entity.BlockEntity entity) {
+        var loaded = BALM_LOADED.get(entity.getClass());
+        if (loaded.isEmpty()) return;
+        try {
+            loaded.get().invoke(entity);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e.getCause() == null ? e : e.getCause());
+        }
+    }
+
+    @Override
+    public void blockEntityLoaded(net.minecraft.world.level.block.entity.BlockEntity entity, ServerLevel level) {
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerBlockEntityEvents.BLOCK_ENTITY_LOAD.invoker().onLoad(entity, level);
+    }
+
+    @Override
+    public void blockEntityReady(net.minecraft.world.level.block.entity.BlockEntity entity) {
+        balmLoaded(entity);
+    }
+
+    /**
+     * The client is up (Fabric's CLIENT_STARTED): where mods do what waits for all of them, Balm the receivers of every
+     * payload of its mods'. Each is called by itself, as one that wants a window must not keep the others from theirs.
+     */
+    @Override
+    public void clientStarted(Minecraft minecraft) {
+        Object[] listeners;
+        try {
+            var field = Class.forName("net.fabricmc.fabric.impl.base.event.ArrayBackedEvent").getDeclaredField("handlers");
+            field.setAccessible(true);
+            listeners = (Object[]) field.get(net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STARTED);
+        } catch (ReflectiveOperationException e) {
+            System.out.println("FabricLoader120: the listeners of the client's start can't be read: " + e);
+            return;
+        }
+        for (Object listener : listeners) {
+            try {
+                ((net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.ClientStarted) listener).onClientStarted(minecraft);
+            } catch (RuntimeException | LinkageError e) {
+                System.out.println("FabricLoader120: " + listener.getClass().getName() + " failed at the client's start: " + e);
+            }
+        }
+    }
+
+    /**
+     * Fabric has no such interface of its own; the libraries mods ship for it (Porting Lib's) keep
+     * Forge's two methods, known here by their shape.
+     */
+    private static java.lang.reflect.Method spawnMethod(net.minecraft.world.entity.Entity entity, String name) {
+        try {
+            return entity.getClass().getMethod(name, net.minecraft.network.FriendlyByteBuf.class);
+        } catch (NoSuchMethodException | LinkageError e) {
+            return null;
+        }
+    }
+
+    private static final ClassValue<Boolean> SENDS = new ClassValue<>() {
+        @Override protected Boolean computeValue(Class<?> type) {
+            try {
+                type.getMethod("writeSpawnData", net.minecraft.network.FriendlyByteBuf.class);
+                type.getMethod("readSpawnData", net.minecraft.network.FriendlyByteBuf.class);
+                return true;
+            } catch (NoSuchMethodException | LinkageError e) {
+                return false;
+            }
+        }
+    };
+
+    @Override public boolean sendsSpawnData(net.minecraft.world.entity.Entity entity) { return SENDS.get(entity.getClass()); }
+
+    @Override public void spawnData(net.minecraft.world.entity.Entity server, net.minecraft.world.entity.Entity copy) {
+        if (!sendsSpawnData(server) || !sendsSpawnData(copy)) return;
+        var data = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+        try {
+            spawnMethod(server, "writeSpawnData").invoke(server, data);
+            spawnMethod(copy, "readSpawnData").invoke(copy, data);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e.getCause() != null ? e.getCause() : e);
+        } finally {
+            data.release();
+        }
+    }
+
+    @Override
+    public java.util.List<net.minecraft.gametest.framework.TestFunction> gameTests() {
+        java.util.List<net.minecraft.gametest.framework.TestFunction> all = new java.util.ArrayList<>();
+        try {
+            var loader = Class.forName("net.fabricmc.loader.api.FabricLoader");
+            var entries = (java.util.List<?>) loader.getMethod("getEntrypointContainers", String.class, Class.class)
+                    .invoke(loader.getMethod("getInstance").invoke(null), "fabric-gametest", Object.class);
+            var container = Class.forName("net.fabricmc.loader.api.entrypoint.EntrypointContainer");
+            var suites = Class.forName("net.fabricmc.fabric.api.gametest.v1.FabricGameTest");
+            // A suite may put something of its own around each test.
+            var around = suites.getMethod("invokeTestMethod", net.minecraft.gametest.framework.GameTestHelper.class, java.lang.reflect.Method.class);
+            for (var entry : entries) {
+                all.addAll(GameTests120.of(container.getMethod("getEntrypoint").invoke(entry), "", (suite, method, helper) -> {
+                    if (suites.isInstance(suite)) around.invoke(suite, helper, method);
+                    else method.invoke(suite, helper);
+                }));
+            }
+        } catch (ReflectiveOperationException e) {
+            System.out.println("FabricLoader120: the mods' game tests can't be listed: " + e);
+        }
+        return all;
+    }
+
+    /** Fabric's data attachments (its own methods on every chunk, there when that module is). */
+    @Override
+    public void saveChunkData(net.minecraft.server.level.ServerLevel level, net.minecraft.world.level.chunk.LevelChunk chunk, net.minecraft.nbt.CompoundTag tag) {
+        attachments(chunk, "fabric_writeAttachmentsToNbt", tag);
+    }
+
+    @Override
+    public void loadChunkData(net.minecraft.server.level.ServerLevel level, net.minecraft.world.level.chunk.LevelChunk chunk, net.minecraft.nbt.CompoundTag tag) {
+        if (!tag.isEmpty()) attachments(chunk, "fabric_readAttachmentsFromNbt", tag);
+    }
+
+    private static void attachments(Object on, String method, Object... with) {
+        for (var m : on.getClass().getMethods()) {
+            if (!m.getName().equals(method) || m.getParameterCount() != with.length) continue;
+            try {
+                m.invoke(on, with);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(method, e.getCause() == null ? e : e.getCause());
+            }
+            return;
+        }
+    }
+
+    @Override public void serverStop(net.minecraft.server.MinecraftServer server, Iterable<net.minecraft.server.level.ServerLevel> levels) { Events120.stop(server, levels); }
+
+    @Override public void serverStartAgain(net.minecraft.server.MinecraftServer server, Iterable<net.minecraft.server.level.ServerLevel> levels) { Events120.startAgain(server, levels); }
+
+    /** Fabric's data attachments of a level: what its mixin adds to the constructor, over what the last world left. */
+    @Override
+    public void levelData(net.minecraft.server.level.ServerLevel level) throws ReflectiveOperationException {
+        for (Class<?> type = level.getClass(); type != null; type = type.getSuperclass()) {
+            for (var field : type.getDeclaredFields()) {
+                if (!field.getName().contains("fabric_dataAttachments")) continue;
+                field.setAccessible(true);
+                field.set(level, null);
+            }
+        }
+        for (var method : net.minecraft.server.level.ServerLevel.class.getDeclaredMethods()) {
+            if (!method.getName().endsWith("createAttachmentsPersistentState")) continue;
+            method.setAccessible(true);
+            method.invoke(level, new Object[method.getParameterCount()]);
+        }
+    }
+
+    @Override
+    public boolean travels(net.minecraft.server.MinecraftServer server, net.minecraft.server.level.ServerPlayer player,
+            net.minecraft.server.level.ServerLevel from, net.minecraft.server.level.ServerLevel to, boolean before) {
+        if (before) return false;
+        try {
+            // Fabric's entity events, a module this isn't built against and a pack may lack.
+            var event = (net.fabricmc.fabric.api.event.Event<?>) Class.forName("net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents")
+                    .getField("AFTER_PLAYER_CHANGE_WORLD").get(null);
+            var listener = Class.forName("net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents$AfterPlayerChange");
+            for (var method : listener.getMethods()) if (method.getName().equals("afterChangeWorld")) method.invoke(event.invoker(), player, from, to);
+        } catch (ClassNotFoundException e) {
+            // Nobody listens.
+        } catch (ReflectiveOperationException e) {
+            Mirror120.log("a listener of a player changing world failed: " + (e.getCause() == null ? e : e.getCause()));
+        }
+        return false;
+    }
+
+    @Override
+    public net.minecraft.world.inventory.AbstractContainerMenu clientMenu(net.minecraft.world.inventory.MenuType<?> type, int id,
+            net.minecraft.server.level.ServerPlayer player, net.minecraft.world.MenuProvider provider,
+            java.util.function.Consumer<?> data) throws Exception {
+        if (!type.getClass().getName().startsWith("net.fabricmc.fabric.api.screenhandler.")) return type.create(id, player.getInventory());
+        // Fabric's extended menus: their data as the network has it (reached by name: the API may be absent).
+        var read = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+        named(provider, "writeScreenOpeningData", 2).invoke(provider, player, read);
+        return (net.minecraft.world.inventory.AbstractContainerMenu) type.getClass()
+                .getMethod("create", int.class, net.minecraft.world.entity.player.Inventory.class, net.minecraft.network.FriendlyByteBuf.class)
+                .invoke(type, id, player.getInventory(), read);
+    }
+
+    private static java.lang.reflect.Method named(Object of, String name, int takes) throws NoSuchMethodException {
+        for (var method : of.getClass().getMethods()) {
+            if (method.getName().equals(name) && method.getParameterCount() == takes) {
+                method.setAccessible(true);
+                return method;
+            }
+        }
+        throw new NoSuchMethodException(of.getClass().getName() + "." + name);
+    }
+
+    @Override
+    public void screenClosing(net.minecraft.client.gui.screens.Screen screen) {
+        net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.remove(screen).invoker().onRemove(screen);
+    }
+
+    /** Screen.renderWithTooltip, by what it is: the one that takes a frame and is final. */
+    private static final java.lang.reflect.Method SCREEN_DRAWN = java.util.Arrays.stream(net.minecraft.client.gui.screens.Screen.class.getDeclaredMethods())
+            .filter(m -> java.lang.reflect.Modifier.isFinal(m.getModifiers()) && java.util.Arrays.equals(m.getParameterTypes(),
+                    new Class<?>[] {net.minecraft.client.gui.GuiGraphics.class, int.class, int.class, float.class}))
+            .findFirst().orElse(null);
+
+    @Override
+    public void drawScreen(net.minecraft.client.gui.screens.Screen screen, net.minecraft.client.gui.GuiGraphics graphics, int x, int y, float partial) {
+        net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.beforeRender(screen).invoker().beforeRender(screen, graphics, x, y, partial);
+        // Where the game renderer draws it, mods have their own say too (Architectury: REI).
+        var client = Minecraft.getInstance();
+        Object[] locals = {partial, System.nanoTime(), true, x, y, client.getWindow(), new org.joml.Matrix4f(),
+                com.mojang.blaze3d.systems.RenderSystem.getModelViewStack(), graphics};
+        Hud120.renderer(client);
+        if (client.gameRenderer == null || SCREEN_DRAWN == null) {
+            screen.renderWithTooltip(graphics, x, y, partial);
+        } else if (!Constructed120.around(client.gameRenderer, SCREEN_DRAWN, false, locals)) {
+            screen.renderWithTooltip(graphics, x, y, partial);
+            Constructed120.around(client.gameRenderer, SCREEN_DRAWN, true, locals);
+        }
+        net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.afterRender(screen).invoker().afterRender(screen, graphics, x, y, partial);
+    }
+
+    @Override
+    public void screenTick(net.minecraft.client.gui.screens.Screen screen, Runnable its) {
+        net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.beforeTick(screen).invoker().beforeTick(screen);
+        its.run();
+        net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.afterTick(screen).invoker().afterTick(screen);
+    }
+
+    @Override
+    public void screenInput(net.minecraft.client.gui.screens.Screen screen, ScreenInput in, java.util.function.BooleanSupplier its) {
+        switch (in.kind()) {
+            case "press" -> {
+                if (!net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents.allowMouseClick(screen).invoker().allowMouseClick(screen, in.x(), in.y(), in.button())) return;
+                net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents.beforeMouseClick(screen).invoker().beforeMouseClick(screen, in.x(), in.y(), in.button());
+                its.getAsBoolean();
+                net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents.afterMouseClick(screen).invoker().afterMouseClick(screen, in.x(), in.y(), in.button());
+            }
+            case "release" -> {
+                if (!net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents.allowMouseRelease(screen).invoker().allowMouseRelease(screen, in.x(), in.y(), in.button())) return;
+                net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents.beforeMouseRelease(screen).invoker().beforeMouseRelease(screen, in.x(), in.y(), in.button());
+                its.getAsBoolean();
+                net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents.afterMouseRelease(screen).invoker().afterMouseRelease(screen, in.x(), in.y(), in.button());
+            }
+            case "scroll" -> {
+                if (!net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents.allowMouseScroll(screen).invoker().allowMouseScroll(screen, in.x(), in.y(), 0, in.scroll())) return;
+                net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents.beforeMouseScroll(screen).invoker().beforeMouseScroll(screen, in.x(), in.y(), 0, in.scroll());
+                its.getAsBoolean();
+                net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents.afterMouseScroll(screen).invoker().afterMouseScroll(screen, in.x(), in.y(), 0, in.scroll());
+            }
+            case "key" -> {
+                if (!net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents.allowKeyPress(screen).invoker().allowKeyPress(screen, in.key(), in.scancode(), in.mods())) return;
+                net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents.beforeKeyPress(screen).invoker().beforeKeyPress(screen, in.key(), in.scancode(), in.mods());
+                its.getAsBoolean();
+                net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents.afterKeyPress(screen).invoker().afterKeyPress(screen, in.key(), in.scancode(), in.mods());
+            }
+            default -> its.getAsBoolean();
+        }
+    }
 }

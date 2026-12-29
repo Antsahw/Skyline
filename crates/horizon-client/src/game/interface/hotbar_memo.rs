@@ -12,6 +12,7 @@ struct Inputs {
     sprites: usize,
     font: u64,
     baked: u64,
+    flat: bool,
 }
 
 struct Slot {
@@ -33,6 +34,7 @@ impl Game<'_> {
             sprites: atlas.sprites.len(),
             font: atlas.font.epoch(),
             baked: self.pack.item_renderer.baked_epoch(),
+            flat: item_render::gui::is_flat(),
         }
     }
 

@@ -356,6 +356,14 @@ impl JavaTerrain {
 impl ChunkGenerator for JavaTerrain {
     type Worker = <VanillaTerrain as ChunkGenerator>::Worker;
 
+    fn waits_outside(&self) -> bool {
+        self.inner.waits_outside()
+    }
+
+    fn decoration_waits_outside(&self) -> bool {
+        self.inner.decoration_waits_outside()
+    }
+
     fn worker(&self) -> Self::Worker {
         self.inner.worker()
     }

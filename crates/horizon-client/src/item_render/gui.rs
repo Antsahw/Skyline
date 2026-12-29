@@ -15,6 +15,17 @@ use std::{collections::HashMap, f32::consts::PI, sync::Arc};
 
 mod depth;
 
+/// The Flat Item Icons setting: icons without light, each side in its texture's own colours.
+static FLAT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_flat(on: bool) {
+    FLAT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn is_flat() -> bool {
+    FLAT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// `Lighting.DIFFUSE_LIGHT_0` and `DIFFUSE_LIGHT_1`.
 fn diffuse_lights() -> (Vec3, Vec3) {
     (
@@ -106,7 +117,7 @@ fn clip_triangle(tri: [Point; 3], rect: [f32; 4]) -> Vec<Point> {
 /// quad's tint alpha is dropped (vanilla's `item.fsh` tests texel alpha first and
 /// blends nothing, #22148); a translucent quad keeps it.
 pub fn lit_color(q: &ItemQuad, lights: (Vec3, Vec3)) -> u32 {
-    let light = crate::block_entity_render::diffuse(q.normal, lights);
+    let light = if is_flat() { 1.0 } else { crate::block_entity_render::diffuse(q.normal, lights) };
     let [a, r, g, b] = q.color.to_be_bytes();
     let c = |v: u8| (f32::from(v) * light) as u8;
     let a = if q.translucent { a } else { 255 };
@@ -391,6 +402,7 @@ pub(crate) struct DrawnKey {
     at: [u32; 2],
     oversized: bool,
     uses_block_light: bool,
+    flat: bool,
     layers: DrawnLayers,
 }
 impl DrawnKey {
@@ -409,6 +421,7 @@ impl DrawnKey {
             at: [x.to_bits(), y.to_bits()],
             oversized: state.oversized_in_gui,
             uses_block_light: state.uses_block_light(),
+            flat: is_flat(),
             layers,
         })
     }
@@ -481,7 +494,7 @@ fn draw_now(
         rect,
         glint.as_ref(),
         cit,
-        renderer.core_gui_enabled().then_some(block_light),
+        (renderer.core_gui_enabled() && !is_flat()).then_some(block_light),
     );
 }
 

@@ -7,20 +7,20 @@ impl Game<'_> {
     /// This game's player sits on a Java mod's mob (the server says so each tick).
     /// The Java mod's mob it rides jumps as a horse (the bar charges with the jump key).
     pub(in crate::game) fn java_mount_jumps(&self) -> bool {
-        self.riding_java_mob() && self.java.entities.ride.is_some_and(|r| r.jump)
+        self.riding_java_mob() && self.java.entities.ridden().is_some_and(|r| r.jump)
     }
 
     /// The Java mod's mob it rides: its health and max health when it shows hearts.
     pub(in crate::game) fn java_mount_health(&self) -> Option<[f32; 2]> {
         self.java
             .entities
-            .ride
+            .ridden()
             .filter(|_| self.riding.is_none())
             .and_then(|r| r.hp)
     }
 
     pub(in crate::game) fn riding_java_mob(&self) -> bool {
-        self.riding.is_none() && self.java.entities.ride.is_some()
+        self.riding.is_none() && self.java.entities.ridden().is_some()
     }
 
     /// A Java mod's mob (game/java_entities.rs): the server's mirror moves it by this
@@ -28,7 +28,7 @@ impl Game<'_> {
     /// its position packets carry the seat. False when this player rides none.
     pub(in crate::game) fn java_remote_ride(&mut self, jump_key: bool) -> bool {
         if self.riding.is_none()
-            && let Some(ride) = self.java.entities.ride
+            && let Some(ride) = self.java.entities.ridden()
         {
             // The jump bar (the server's mirror charges the jump itself from the keys).
             if ride.jump {

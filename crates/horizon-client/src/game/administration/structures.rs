@@ -32,7 +32,7 @@ impl Game<'_> {
         structures_reaching_in(&self.world, &|| self.end.locator(), pos, wanted)
     }
     /// The structures with a piece containing `pos` (`getStructureWithPieceAt`).
-    pub(super) fn structures_at(&self, pos: [i32; 3]) -> Vec<String> {
+    pub(in crate::game) fn structures_at(&self, pos: [i32; 3]) -> Vec<String> {
         self.structures_reaching(pos)
             .into_iter()
             .filter(|(_, piece)| *piece)

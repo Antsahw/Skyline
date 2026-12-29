@@ -68,7 +68,58 @@ public final class Peer {
         if (Thread.currentThread() != conversation) {
             throw new IllegalStateException("calls into Horizon go from the conversation thread, not " + Thread.currentThread().getName());
         }
+        asking.lock();
+        try {
+            return ask(method, args);
+        } finally {
+            asking.unlock();
+        }
+    }
+
+    /** One question at a time: the conversation's, or one on the side ({@link #aside}). */
+    private final java.util.concurrent.locks.ReentrantLock asking = new java.util.concurrent.locks.ReentrantLock();
+    /** Horizon's calls being handled here, one inside another: while there is one, Horizon waits and answers questions. */
+    private volatile int handling;
+    /** Counts Horizon's calls; the one that couldn't answer a question on the side isn't asked it again. */
+    private volatile long calls;
+    private volatile long refused = -1;
+
+    /**
+     * A question from another thread than the conversation's, asked while Horizon waits for an answer from here and the
+     * conversation's thread isn't asking itself (it waits for a mod's own threads, say). Null when it can't be asked now,
+     * or this call of Horizon's has no answer to it: the asker then does without.
+     */
+    public Object[] aside(String method, Object... args) {
+        if (closed || handling == 0 || refused == calls) return null;
+        try {
+            // Not for long: what the conversation asks meanwhile may need the asker.
+            if (!asking.tryLock(20, java.util.concurrent.TimeUnit.MILLISECONDS)) return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+        try {
+            return closed || handling == 0 ? null : ask(method, args);
+        } catch (RemoteException e) {
+            refused = calls;
+            return null;
+        } finally {
+            asking.unlock();
+        }
+    }
+
+    private static volatile long some = 1;
+
+    /** Uses about as much stack as a question and its answer take. */
+    private static long room(int deep, long a, long b, long c) {
+        return deep == 0 ? a ^ b ^ c : room(deep - 1, b + deep, c, a) + (a & c);
+    }
+
+    private Object[] ask(String method, Object[] args) {
         if (closed) throw new RemoteException("Horizon closed the connection");
+        // A mod gone round in circles runs out of stack somewhere: here, before the question, and not in the middle of
+        // its answer, which would leave the rest of it for the next one.
+        room(120, some, some, some);
         int id = nextId;
         nextId = nextId == Integer.MAX_VALUE ? 1 : nextId + 1;
         try {
@@ -104,9 +155,22 @@ public final class Peer {
         }
     }
 
+    /** Whether this thread is the one Horizon's calls run on. */
+    boolean here() {
+        return Thread.currentThread() == conversation;
+    }
+
+    private void handled() {
+        asking.lock();
+        handling++;
+        calls++;
+        asking.unlock();
+    }
+
     private void dispatch(Wire.Frame f) throws IOException {
         if (f.kind == Wire.CALL) {
             byte[] answer;
+            handled();
             try {
                 Object[] values = handler.call(this, f.text, f.values);
                 answer = Wire.reply(f.id, values == null ? new Object[0] : values);
@@ -115,7 +179,14 @@ public final class Peer {
                 if (root instanceof java.lang.reflect.InvocationTargetException && root.getCause() != null) root = root.getCause();
                 answer = Wire.error(f.id, String.valueOf(root));
             }
-            send(answer, true);
+            // A question on the side is answered before the call it was asked in ends.
+            asking.lock();
+            try {
+                handling--;
+                send(answer, true);
+            } finally {
+                asking.unlock();
+            }
         } else if (f.kind == Wire.EVENT) {
             handler.event(this, f.text, f.values);
         } else {

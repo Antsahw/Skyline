@@ -52,9 +52,10 @@ public abstract class GuiGraphicsMixin {
      */
     @Inject(method = "flush()V", at = @At("HEAD"), cancellable = true)
     private void horizon$flush(CallbackInfo ci) {
-        if (Graphics120.current() != null) {
-            ci.cancel();
-        }
+        if (Graphics120.current() == null) return;
+        // What a mod batched itself is drawn, for the recorder to hear.
+        Graphics120.empty();
+        ci.cancel();
     }
 
     @Inject(method = "fill(Lnet/minecraft/client/renderer/RenderType;IIIIII)V",
@@ -112,6 +113,11 @@ public abstract class GuiGraphicsMixin {
         Graphics120 to = Graphics120.current();
         if (to != null) {
             String texture = dev.horizonlab.platform120.Sprites120.texture(sprite);
+            if (texture == null && sprite != null && sprite.contents() != null) {
+                // One of an atlas a mod stitched itself.
+                var name = dev.horizonlab.platform120.Sprites120.file(sprite.contents().name());
+                texture = name.getNamespace() + ":textures/" + name.getPath() + ".png";
+            }
             if (texture != null) {
                 int[] a = horizon$at(x, y), b = horizon$at(x + width, y + height);
                 to.blitUv(ResourceLocation.tryParse(texture), a[0], a[1], b[0] - a[0],
@@ -129,7 +135,7 @@ public abstract class GuiGraphicsMixin {
             int guiOffset, CallbackInfo ci) {
         Graphics120 to = Graphics120.current();
         if (to != null) {
-            int[] a = horizon$at(x, y);
+            int[] a = to.placed(((GuiGraphics) (Object) this).pose() == null ? null : ((GuiGraphics) (Object) this).pose().last().pose(), x, y);
             to.item(stack, a[0], a[1]);
             ci.cancel();
         }
@@ -142,7 +148,7 @@ public abstract class GuiGraphicsMixin {
             boolean shadow, CallbackInfoReturnable<Integer> cir) {
         Graphics120 to = Graphics120.current();
         if (to != null) {
-            int[] a = horizon$at(x, y);
+            int[] a = to.placed(((GuiGraphics) (Object) this).pose() == null ? null : ((GuiGraphics) (Object) this).pose().last().pose(), x, y);
             to.text(text, a[0], a[1], color, shadow);
             cir.setReturnValue(font == null ? 0 : font.width(text));
         }
@@ -156,7 +162,7 @@ public abstract class GuiGraphicsMixin {
             int color, boolean shadow, CallbackInfoReturnable<Integer> cir) {
         Graphics120 to = Graphics120.current();
         if (to != null) {
-            int[] a = horizon$at(x, y);
+            int[] a = to.placed(((GuiGraphics) (Object) this).pose() == null ? null : ((GuiGraphics) (Object) this).pose().last().pose(), x, y);
             to.text(text, a[0], a[1], color, shadow);
             cir.setReturnValue(font == null ? 0 : font.width(text));
         }
@@ -168,7 +174,7 @@ public abstract class GuiGraphicsMixin {
             boolean shadow, CallbackInfoReturnable<Integer> cir) {
         Graphics120 to = Graphics120.current();
         if (to != null) {
-            int[] a = horizon$at(x, y);
+            int[] a = to.placed(((GuiGraphics) (Object) this).pose() == null ? null : ((GuiGraphics) (Object) this).pose().last().pose(), x, y);
             to.text(text, a[0], a[1], color, shadow);
             cir.setReturnValue(font == null || text == null ? 0 : font.width(text));
         }
@@ -199,7 +205,7 @@ public abstract class GuiGraphicsMixin {
     private void horizon$decorations(Font font, ItemStack stack, int x, int y, String text, CallbackInfo ci) {
         Graphics120 to = Graphics120.current();
         if (to != null) {
-            int[] a = horizon$at(x, y);
+            int[] a = to.placed(((GuiGraphics) (Object) this).pose() == null ? null : ((GuiGraphics) (Object) this).pose().last().pose(), x, y);
             to.decorations(stack, a[0], a[1], text);
             ci.cancel();
         }

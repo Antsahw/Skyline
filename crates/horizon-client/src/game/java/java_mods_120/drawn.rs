@@ -19,25 +19,66 @@ const EVERY: u64 = 10;
 #[derive(Default)]
 struct Server {
     states: Option<HashSet<u32>>,
-    drawn: HashMap<[i32; 3], u64>,
+    /// By dimension on a dedicated server, whose levels take turns; the game's own window has one at a time, and is
+    /// told all of the next as it changes ("").
+    drawn: HashMap<String, HashMap<[i32; 3], u64>>,
 }
 
 static SERVER: Mutex<Option<Server>> = Mutex::new(None);
 
-/// The states drawn by code, once listed.
-static BY_CODE: std::sync::OnceLock<HashSet<u32>> = std::sync::OnceLock::new();
+/// By block state id: the mods' own states, once listed.
+static THEIRS: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
 /// Where a command put one of them.
 static PLACED: Mutex<Vec<[i32; 3]>> = Mutex::new(Vec::new());
 
-/// A command put `state` at `pos`: one drawn by code has a block entity, which only
-/// their side can make.
+/// A command put `state` at `pos`: a mod's block with a block entity needs it to tick and
+/// draw, and only their side can make it.
 pub(super) fn placed(pos: [i32; 3], state: u32) {
-    if BY_CODE.get().is_some_and(|s| s.contains(&state)) {
-        let mut placed = PLACED.lock().unwrap_or_else(|e| e.into_inner());
-        if placed.len() < 1 << 15 {
-            placed.push(pos);
-        }
+    if THEIRS
+        .get()
+        .is_some_and(|s| s.get(state as usize) == Some(&true))
+    {
+        put_back(pos);
     }
+}
+
+/// `pos` waits for its block entity (again, when the runtime was busy).
+pub(super) fn put_back(pos: [i32; 3]) {
+    let mut placed = PLACED.lock().unwrap_or_else(|e| e.into_inner());
+    if placed.len() < 1 << 15 {
+        placed.push(pos);
+    }
+}
+
+/// Whether `state` is one of the 1.20.1 mods' (false until those are known).
+pub(super) fn theirs(state: u32) -> bool {
+    THEIRS
+        .get()
+        .is_some_and(|s| s.get(state as usize) == Some(&true))
+}
+
+/// The data a command gave the blocks in [`PLACED`], as SNBT.
+static PLACED_DATA: Mutex<Vec<([i32; 3], String)>> = Mutex::new(Vec::new());
+
+pub(super) fn placed_data(pos: [i32; 3], snbt: String) {
+    if PLACED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&pos)
+    {
+        let mut data = PLACED_DATA.lock().unwrap_or_else(|e| e.into_inner());
+        data.retain(|(at, _)| *at != pos);
+        data.push((pos, snbt));
+    }
+}
+
+/// The data `pos` was given, once ("" for none).
+pub(super) fn take_placed_data(pos: [i32; 3]) -> String {
+    let mut data = PLACED_DATA.lock().unwrap_or_else(|e| e.into_inner());
+    data.iter()
+        .position(|(at, _)| *at == pos)
+        .map(|i| data.swap_remove(i).1)
+        .unwrap_or_default()
 }
 
 pub(super) fn take_placed() -> Vec<[i32; 3]> {
@@ -45,7 +86,8 @@ pub(super) fn take_placed() -> Vec<[i32; 3]> {
 }
 
 /// Drawn by the server half, for the window: a position's quads, or `None` (gone).
-type Drawn = ([i32; 3], Option<Vec<CodeQuad>>);
+use super::drawn_sent::{Drawn, DrawnSent};
+static SENT: DrawnSent = DrawnSent::new(0);
 static PENDING: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
 
 impl super::super::Game<'_> {
@@ -93,7 +135,16 @@ impl super::super::Game<'_> {
             );
             let list: Vec<u32> = ids.iter().copied().collect();
             horizon_client::mesher::set_drawn_by_code(&list);
-            let _ = BY_CODE.set(ids.clone());
+            SENT.set_states(&list);
+            let _ = THEIRS.set(
+                (0..registry.len() as u32)
+                    .map(|id| {
+                        registry
+                            .state(horizon_world::registry::BlockStateId(id))
+                            .is_some_and(|s| super::owner(s.name.as_str()).is_some())
+                    })
+                    .collect(),
+            );
             server.states = Some(ids);
         }
         let states = server.states.as_ref().expect("set above");
@@ -101,6 +152,14 @@ impl super::super::Game<'_> {
             return;
         }
         let dimension = self.dim.id().to_owned();
+        let level_drawn = server
+            .drawn
+            .entry(if self.is_dedicated_server() {
+                dimension.clone()
+            } else {
+                String::new()
+            })
+            .or_default();
         let here: Vec<[i32; 3]> = self
             .world
             .block_entities
@@ -119,19 +178,18 @@ impl super::super::Game<'_> {
                 level.block_entity(&dimension, x, y, z).hash(&mut h);
                 h.finish()
             };
-            if server.drawn.get(pos) != Some(&key) {
+            if level_drawn.get(pos) != Some(&key) {
                 changed.push((*pos, key));
             }
         }
-        let gone: Vec<[i32; 3]> = server
-            .drawn
+        let gone: Vec<[i32; 3]> = level_drawn
             .keys()
             .filter(|p| !here.contains(p))
             .copied()
             .collect();
         let mut out = Vec::new();
         for pos in gone {
-            server.drawn.remove(&pos);
+            level_drawn.remove(&pos);
             out.push((pos, None));
         }
         for loader in super::loaders() {
@@ -153,17 +211,18 @@ impl super::super::Game<'_> {
             for (pos, key) in mine {
                 match runtime.render_block(&level, &dimension, pos) {
                     Ok(quads) => {
-                        server.drawn.insert(pos, key);
+                        level_drawn.insert(pos, key);
                         out.push((pos, Some(quads)));
                     }
                     Err(e) => {
-                        server.drawn.insert(pos, key);
+                        level_drawn.insert(pos, key);
                         log::warn!("1.20.1 mods: the block at {pos:?} didn't draw: {e}");
                     }
                 }
             }
         }
-        if !out.is_empty() {
+        self.send_drawn_by_code(&SENT, &out);
+        if !out.is_empty() && !self.is_dedicated_server() {
             let quads: usize = out
                 .iter()
                 .filter_map(|(_, q)| q.as_ref().map(Vec::len))
@@ -180,6 +239,15 @@ impl super::super::Game<'_> {
                 .unwrap_or_else(|e| e.into_inner())
                 .extend(out);
         }
+    }
+
+    /// A joined player's window: what the server's mods drew.
+    pub(in crate::game) fn remote_java120_drawn(&mut self, data: &[u8]) {
+        let drawn = self.take_drawn_by_code(&SENT, data);
+        PENDING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(drawn);
     }
 
     /// The window: the blocks drawn by code since, into the mesher, their sections meshed again.
@@ -210,12 +278,17 @@ impl super::super::Game<'_> {
             .iter()
             .map(|q| {
                 let positions = q.corners.map(|c| [c[0], c[1], c[2]]);
-                let layer = layers.get(&q.sprite).copied().unwrap_or(missing);
+                let layer = layers
+                    .get(&q.sprite)
+                    .copied()
+                    .unwrap_or_else(|| moved_sprite(layers, &q.sprite).unwrap_or(missing));
+                let mut uv = q.corners.map(|c| [c[3], c[4]]);
+                let layer = horizon_client::sprites::loaded_piece(layers, &q.sprite, &mut uv).unwrap_or(layer);
                 let color = q.colors[0];
                 BakedFace::new(
                     ModelQuad {
                         positions,
-                        uv: q.corners.map(|c| [c[3], c[4]]),
+                        uv,
                         facing: facing(&positions),
                         cull: None,
                         material: horizon_assets::model::Material {
@@ -302,5 +375,43 @@ mod tests {
             [0.0, 1.0, 0.0],
         ];
         assert_eq!(super::facing(&north), D::North);
+    }
+}
+
+/// The layer of a picture the block atlas hasn't under its name: one of vanilla's that 26.3 has no
+/// more, kept beside the mods' own ([`super::mobs::old_picture`]).
+pub(in crate::game) fn moved_sprite(
+    layers: &std::collections::BTreeMap<String, u32>,
+    name: &str,
+) -> Option<u32> {
+    let kept = super::mobs::old_picture(name).and_then(|now| layers.get(&now).copied());
+    if kept.is_none() {
+        unknown_sprite(name);
+    }
+    kept
+}
+
+/// A picture a mod's renderer (a mob's, a block entity's) draws with that isn't packed: said once
+/// a picture, as nothing is seen of it.
+pub(in crate::game) fn unknown_picture(name: &str) {
+    if say_once(name) {
+        log::warn!(
+            "Java mods: the picture {name}, which their renderers draw with, isn't known: left out"
+        );
+    }
+}
+
+/// Whether `name` hasn't been said yet.
+fn say_once(name: &str) -> bool {
+    static SAID: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    !said.contains(name) && said.insert(name.to_owned())
+}
+
+/// A picture a mod's code draws from that the block atlas hasn't: said once a picture.
+fn unknown_sprite(name: &str) {
+    if say_once(name) {
+        log::warn!("Java mods: the block atlas has no {name}, which their code draws with");
     }
 }

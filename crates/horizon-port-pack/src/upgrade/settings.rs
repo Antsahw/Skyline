@@ -254,6 +254,62 @@ fn ore_veins(toggle: &Value, ridged: &Value, gap: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// A surface rule of before 26.3 as a material rule of it, naming only vanilla's biomes and `biomes`. A rule or condition of
+/// a mod's own type, which nothing here reads, takes its branch along; `None` where nothing is left.
+pub fn material_rule(rule: &Value, biomes: &std::collections::BTreeSet<String>) -> Option<Value> {
+    let mut rule = known(rule)?;
+    states(&mut rule);
+    undefined_biomes(&mut rule, biomes);
+    Some(rule)
+}
+
+fn known(rule: &Value) -> Option<Value> {
+    let mut out = rule.as_object()?.clone();
+    match kind(rule)? {
+        "block" | "bandlands" => {}
+        "sequence" => {
+            let of: Vec<Value> = out
+                .get("sequence")?
+                .as_array()?
+                .iter()
+                .filter_map(known)
+                .collect();
+            if of.is_empty() {
+                return None;
+            }
+            out.insert("sequence".into(), Value::Array(of));
+        }
+        "condition" => {
+            if !known_condition(out.get("if_true")?) {
+                return None;
+            }
+            let then = known(out.get("then_run")?)?;
+            out.insert("then_run".into(), then);
+        }
+        _ => return None,
+    }
+    Some(Value::Object(out))
+}
+
+fn known_condition(condition: &Value) -> bool {
+    match kind(condition) {
+        Some("not") => condition.get("invert").is_some_and(known_condition),
+        Some(
+            "biome"
+            | "noise_threshold"
+            | "vertical_gradient"
+            | "y_above"
+            | "water"
+            | "temperature"
+            | "steep"
+            | "hole"
+            | "above_preliminary_surface"
+            | "stone_depth",
+        ) => true,
+        _ => false,
+    }
+}
+
 /// Drops the biomes of other namespaces than vanilla's that the pack does
 /// not define from the rule's biome conditions: 1.21.1 read `biome_is` as
 /// keys, so such a name (another mod's biome, a "comment") never matched,

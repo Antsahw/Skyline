@@ -11,4 +11,17 @@ public interface TextureAtlasAccess {
     @Mutable
     @Accessor("location")
     void horizon$setLocation(ResourceLocation location);
+
+    @Accessor("texturesByName")
+    java.util.Map<ResourceLocation, net.minecraft.client.renderer.texture.TextureAtlasSprite> horizon$sprites();
+
+    @Mutable
+    @Accessor("texturesByName")
+    void horizon$setSprites(java.util.Map<ResourceLocation, net.minecraft.client.renderer.texture.TextureAtlasSprite> sprites);
+
+    @Accessor("width")
+    void horizon$setWidth(int width);
+
+    @Accessor("height")
+    void horizon$setHeight(int height);
 }

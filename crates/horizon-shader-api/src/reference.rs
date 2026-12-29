@@ -380,10 +380,17 @@ fn kept() -> String {
     out += &format!(
         "A pass's prelude declares the resources it lists, the pack's resource i at binding {KEPT_BINDING} + 2i of group\n\
          {GROUP} and its `_previous` at {} + 2i: a buffer `var<storage, read_write> x: array<element>` where written,\n\
-         `var<storage, read>` where only read (an `atomic<u32>` buffer then reads as `array<u32>`); a texture\n\
+         `var<storage, read>` where only read (an `atomic<u32>` buffer then reads as `array<u32>`, an\n\
+         `atomic<f32>` one as `array<f32>`); a texture\n\
          `texture_storage_2d<format, write>` where written, else `texture_2d<f32>` (`texture_2d<u32>` for\n\
          `rgba32uint` and `r32uint`, which only a compute pass writes). An `r32float`, `rgba32float`, `rgba32uint` or\n\
          `r32uint` texture is read with `textureLoad` only: the check refuses sampling or gathering one, also through a function's argument. Data is data: Horizon doesn't decode, clamp or force the alpha of a kept resource.\n\n\
+         A pass that writes an `atomic<f32>` buffer `x` has three functions instead of the array, since not every GPU\n\
+         has atomics on floats: `x_add(i: u32, value: f32)` adds to element i, however many invocations add to it at\n\
+         once, `x_load(i: u32) -> f32` reads it and `x_store(i: u32, value: f32)` sets it. An `i` past the end changes\n\
+         nothing and reads 0. `frame.has_float_atomics` is 1 where an add is one instruction of the GPU's; where it is\n\
+         0 (always on DirectX 12 and OpenGL) it is a compare-and-swap loop, which retries while other invocations\n\
+         change the element. The sum is the same but for the order of the adds, which floats round by.\n\n\
          `[[before_world]]` resources (bind group {GROUP}):\n\n\
          | Binding | Declaration | Meaning |\n| --- | --- | --- |\n",
         KEPT_BINDING + 1
@@ -435,6 +442,10 @@ they are. `material`, and every function it calls, may not `discard`: the check 
 holes sets `coverage = \"pack\"`: the returned alpha then drives the alpha test (below 0.5 on solid and cutout
 terrain, below 0.01 on translucent) and the stage may `discard`. Normal and parallax shading that keeps the
 silhouette needs no `\"pack\"`, and neither do `[vertex]` and `[displacement]`, which move geometry, not coverage.
+A pack that only needs translucent terrain (such as alpha-0 glass) to reach `material` and decide its own opacity
+sets `translucent_coverage = \"pack\"` beside `coverage = \"engine\"`: translucent terrain skips the engine's
+alpha pre-cut and cuts on the returned alpha (below 0.01), while solid terrain keeps the engine's coverage and its
+depth pre-pass (so `discard` stays disallowed while `coverage = \"engine\"`).
 The stage writes no depth of its own either way.
 
 ## `[entity] coverage`
@@ -528,6 +539,36 @@ the light act on rgb only. `lightmap` holds no coloured light: where `colored_li
 adds it to the light colour, and the expression above leaves it out.
 
 ";
+
+/// `blocks = true`: the blocks around the camera.
+fn blocks() -> String {
+    use crate::stages::{BLOCK_GRID, BLOCK_GRID_BINDING, BLOCK_IDS_BINDING};
+    format!(
+        "### Blocks around the camera\n\n\
+         With `blocks = true` at the manifest root (it needs a `[[post]]` or `[[before_world]]` pass), the post, compute\n\
+         and `[[before_world]]` stages whose files name one of the names below get them all; the others, and a pack\n\
+         without the key, have none of them, and pay nothing for the grid. They read a grid of {BLOCK_GRID}³ blocks around the\n\
+         player's camera, one cell a block, moved in steps of 16 blocks so the camera stays near its middle. The game\n\
+         builds it off the render thread when the camera moves on to another step and, at most every 100 ms, when blocks\n\
+         change or chunks load, and uploads the 16-block slices that changed; the grid can lag a frame or two behind an\n\
+         edit.\n\n\
+         - `var block_ids: texture_3d<u32>` (binding {BLOCK_IDS_BINDING}): one `r32uint` texel a block; read it through\n  \
+         `block_at`.\n\
+         - `var<uniform> block_grid: vec4<f32>` (binding {BLOCK_GRID_BINDING}): xyz the grid's corner, camera-relative, in\n  \
+         blocks; w the side of a cell, 1, or 0 while the grid holds no blocks of the current world yet (after a world\n  \
+         change, until its first rebuild lands), when `block_at` reads air everywhere.\n\
+         - `struct GridBlock {{ material: u32, fluid: u32, fluid_level: u32, filled: bool }}`: the pack's `[[materials]]`\n  \
+         id of the block's model, as `RayHit.material` and `RayLight.material` report it (from one fixed model of the\n  \
+         state, its first face whose sprite has an id), 0 for none; the fluid in it, a waterlogged block's included\n  \
+         (`BLOCK_FLUID_NONE`, `BLOCK_FLUID_WATER`, `BLOCK_FLUID_LAVA`, `BLOCK_FLUID_OTHER` for a mod's); the fluid's\n  \
+         amount, 1 to 8 (8 a source or a falling column), 0 without one; and whether the block is anything but air.\n\
+         - `fn block_cell(position: vec3<f32>) -> vec3<i32>`: the cell holding a camera-relative point (it may lie\n  \
+         outside the grid).\n\
+         - `fn block_corner(cell: vec3<i32>) -> vec3<f32>`: a cell's camera-relative corner, its lowest x, y and z.\n\
+         - `fn block_at(cell: vec3<i32>) -> GridBlock`: the block in a cell; air (every field 0) outside the grid and in\n  \
+         chunks not loaded.\n\n"
+    )
+}
 
 /// The post stage's motion guide: `{binding}` stands for `MOTION_BINDING`.
 const MOTION_NOTES: &str = "\
@@ -714,6 +755,7 @@ pub fn markdown() -> String {
                     `scene_depth` still contain the scene after translucency.\n\n";
             out += &ray_tracing();
             out += &kept();
+            out += &blocks();
             out += &MOTION_NOTES.replace("{binding}", &MOTION_BINDING.to_string());
         }
     }
@@ -772,6 +814,9 @@ pub fn markdown() -> String {
          `[sky]`'s `moon_period_option` or `sun_path_rotation_option`, or the `option` of a `[[post]]`, `[[before_world]]`\n\
          or `[[resource]]` entry.\n\
          An `override` without a matching option needs a default.\n\n\
+         A compute pass that writes an `atomic<f32>` buffer is parsed and validated once more as built on the GPU's float\n\
+         atomics. The check doesn't translate that build: only `x_add`, `x_load` and `x_store`, which are Horizon's, differ\n\
+         from the one it translates.\n\n\
          ## Tables and constants\n\n\
          On Vulkan, a read of a module-level `const` array with an index known only at run time first stores the whole array\n\
          to a temporary, again on each turn of a loop, which can cost milliseconds a frame. Declare such a table\n\

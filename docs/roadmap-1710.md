@@ -45,8 +45,49 @@ breaking with the block under it, banner hits, Middle-earth worlds opening with 
 mobs no longer hopping over mod plants (clover), LOTR's alignment bar, its faction cycling (keys), the on-screen
 compass, and the mods' key bindings on Horizon's Controls page.
 
+## 2026-12-26: looked at in the game (LOTR 36.15, Electrical Age 1.24.8)
+
+Seen working: 713 kinds of LOTR's blocks (stairs, slabs, doors and other repeats aside), all 420 of its mobs summoned (a sample of each
+people looked at close to), Electrical Age's 397 items, a source, cables and a lamp at midnight; LOTR's oven, forge, barrel, menu, shields,
+alignment bar and compass, the Ring's portal to Middle-earth (a gold ring in a fire; the feet must reach the ring, some 4 blocks up), riding,
+trading, banners on the ground and on a wall.
+
+Mended:
+- **Looks are asked for on their render thread** (`World1710.looksAtTickEnd`, `Gui1710.later`): a horse's texture is made as it is asked for,
+  and OpenGL on the server thread ended the whole runtime. A texture with no file (a horse's layers) is read back from OpenGL.
+- **The Giant is a body only** (`creatures/mod.rs`, `is_java1710_kind`): every mob type of theirs is declared on the game's Giant, for its hitbox,
+  health and armour. It is never drawn: it showed until the mob's own look had come, and to spectators through it.
+- **Mobs come with what they carry** (`World1710.spawn`: `onSpawnWithEgg`, as 1.7.10's `/summon`), so soldiers have their armour.
+- **Their client clicks a mob too** (`Gui1710.openEntityNow`): LOTR's traders open their screen on the client's side alone.
+- **`/damage` and `/tp`** reach their mobs (`dealt_by_something`, `World1710.place`). What a stand-in suffers where it stands is not passed on:
+  a banner on a wall "suffocated" and fell.
+- **The hidden window is hidden** (`Hidden.java`, `@Lwjgl3Aware`), and does not pause for being out of focus (`pauseOnLostFocus:false`).
+- 256 places for their mobs' textures (were 128: a battle ran out).
+
+Later the same day:
+- **What is moved in a machine's window is the player's own** (`java1710_screen_packet`): the window's game used to handle it itself, on its
+  copy of the inventory, so items were doubled or came back; it is sent to the server now, which acts as that player. On a server of its own
+  these windows did not work at all before.
+- **A click does not turn a machine back** (`World1710.setTileDataLater`, `TILES_GIVEN`): each click gave the block Horizon's copy of its
+  contents, up to five seconds old. The copy is only for a block just made, or first seen since the world was opened.
+- **Two players**: a window another player opens closes the first one's properly (`java1710_close_others`); the HUD and the chat are the
+  turn's player's alone. The mods still know one player with one screen at a time.
+- **Teleports and deaths are no journeys** (`World1710.sentTo`): only the mods' own `setPositionAndUpdate` is one (LOTR's fast travel).
+- **People's words are in the chat** (`Popups1710.SPOKEN`, `World1710.clientSaid`, `say`), in their colours, with the player's name
+  (`World1710.named`). Speech bubbles are not drawn.
+- **The mods' commands** (`java_mods_1710/commands.rs`): `/alignment`, `/lotrWaypoints`..., at the player's permission level.
+- **The mods' own particles** (`Particles1710`): noted as `EntityFX` is made, drawn by their code into one model a tick.
+- **Horizon's player is one to the mods** (`Hooks1710.byUuid`): asked for by either of its two ids, it is the one acting (a hired soldier
+  knows who hired it).
+- Screens clip (`glScissor` in `Recorder1710.draw`: the map's names ran out of its frame); a mob summoned has its ground first; a click
+  on a mob, heard twice, opens its screen once.
+- `tests/forge1710.rs` runs to its end again (the portal, another save, the egg, a command).
+
+Open: speech bubbles; quests, invasions, Utumno, fellowships not tried; ordering a hired soldier about not tried.
+
 ## Next, in this order
-1. **Keys held down**: only presses reach the mods' bindings, not holds.
+(The banners of 2 are done, see above.)
+1. (Keys held down are done: `pressBinding` holds until `releaseBinding`.)
 2. **Banners** (entities, not blocks):
    - standing banner sits one block too low on bare ground (top block at the aim, bottom clipped into the ground). LOTR puts the entity at the block above the clicked one, so the runtime's place is right; the offset is in how Horizon shows the stand-in (a bat, positioned by the entity's feet) or the captured model. Needs a run with a log of the entity's y and the model's lowest point.
    - wall banner is refused on full blocks of Horizon's walls (the runtime lacks those blocks; widen the grounded area)

@@ -122,6 +122,49 @@ Overall: about 91% (2026-11-29). Each milestone's share is a rough count of its 
 - [x] the mods' HUD: Fabric's `HudRenderCallback` runs each tick with the player's numbers (a client player stand-in sharing the mirror player's fields), its drawing joins the 1.20.1 mods' frame to the player's game (`Hud121`, `java_mods_121::hud_ops`); with the real mods the callbacks run clean and draw nothing until a target/overlay is active
 - [x] key bindings: the mods' Fabric key mappings (`Keys121`, `KeyMappingAccess`) are listed (7 with the real mods) and told to the player's game with the 1.20.1 ones; a press sets and clicks the mapping, then each server tick a client tick runs for that player (Fabric's `ClientTickEvents`), so a mod's key reaches its server half
 - [x] screens a mod opens itself (`Minecraft.setScreen` from a payload receiver or a key tick: `MinecraftScreenMixin`, `Screens121.setFree`): shown on that player's game, drawn and given input like a menu's, Escape closes; tested with a fixture panel. Mod Menu's screen opens with the command `/modmenu` (registered when Mod Menu is among the mods; tested: it draws its list and buttons with the real mods), and Cloth Config's config screens open from its buttons through the same path (not clicked through in a test yet)
+- [x] the mods' client half (`Client121`): once a tick for each player their client tick runs with a client level that reads the mirror's (`LevelMixin`, `ClientLevelMixin`), the player's own armour and hands, what the crosshair is on, the camera and the keys held. What it does to the world is dropped, as a client's prediction is; the payloads it sends its server half, its particles and its sounds go out
+- [x] what mods draw in the world on no block or entity (`World121`: Create's value boxes, placement ghosts, selections): NeoForge's `RenderLevelStageEvent` runs and every buffer drawn is read back, by its render type (`RenderTypeMixin`) or the shader's texture (`BufferUploaderMixin`). It leaves in the HUD frame as the operation `world` and goes to that player alone on `horizon:java121_view` (`java_mods_121/view.rs`).
+- [x] text drawn with the font past `GuiGraphics` (`FontMixin`: tooltip components, Create's goggles panel), and `RenderGuiLayerEvent` around the game's own layers
+- [x] tooltips of the mods' items and the lines tooltip mods add, asked again with Shift, Control or Alt held (`Mirror121.tooltip`, `java_mods_120/tooltips.rs`; 1.20.1's take the keys too)
+- [x] a click gives the held stack back whole when its components changed (`Mirror121.heldAfter`; a belt remembers its first shaft), and item cooldowns run out (nothing ticks the mirror's players)
+- [x] dust particles with their colour and size; other particles with settings of a mod's own are still left out
+- [x] a player's clicks, buttons, wheel and keys reach the mods' client half before the game does anything with them (`Input121`, `java_mods_121/input.rs`): NeoForge's `InputEvent.InteractionKeyMappingTriggered`, then the client's own `RightClickBlock`/`LeftClickBlock`, `MouseButton`, `MouseScrollingEvent` and `Key`. A click a mod takes goes nowhere else; asked once a click, however many packets it makes. A wheel turn it takes puts the hotbar back. The payloads that half sends run at once in the server half with the player's inventory, and what they change in it comes back (`receivePacket`'s last argument)
+- [x] a mod that kept `Minecraft.getInstance()` from start-up holds NeoForge's own client, not the stand-in: `Client121.loaded` keeps that one's level, player, target and screen as the stand-in's, they share one `Options` (a second set of key mappings hid the mods'), and the stand-in's missing fields are filled from it. **A handler that does nothing and logs nothing: check which client it holds.** Create's value boxes work by their own code since, and `Create121` only stands in where the client half hears no clicks
+- [x] a client level's block entity is one object from tick to tick (`ClientBlockEntities121.current`), as a client's is
+- [x] a mod's key held over a stack in a screen (Ponder's W): the window says when it starts and ends (`tooltipkey`), and the tooltip is asked for each tick with the key down (`tooltipHeld`)
+- [x] what a mod's screen draws that is no upright rectangle (Ponder's scenes): the operation `mesh` (`ScreenMesh121`), its quads sorted far to near by the window. A screen that pauses the world still gets its frames
+- [x] players on the mods' entities (seats): `Riders121`, `java_mods_121/riding.rs`, seated each tick from the keys they hold; off by sneaking
+- [x] what mods say to a player (chat, over the hotbar) from either half
+- [x] a mod's particles with settings of their own: made, ticked and drawn by the mod's code with what it draws in the world (`Particles121`), where the loader has a client (NeoForge)
+- [x] Fabric's `WorldRenderEvents` run for `World121` too
+- [x] Horizon's items, mobs and players on or in the mods' blocks: told each tick as `Entity.move` tells a block (`HorizonEntities121.touch`: `updateEntityAfterFallOn`, `stepOn`, `entityInside`), before the blocks tick, and watched through that tick (`ticking`), as a belt moves who is on it there. A basin takes what is dropped in it, a belt carries. A player's move goes to their game as a `carry`
+- [x] the mods' moving blocks are solid to the player (`Solids121`: each block of an entity that has `getContraption().getBlocks()` and `toGlobalVector`, or the box of one that `canBeCollidedWith`): the game collides with the boxes and moves with the one stood on (`riding.rs`, `carried`). Mobs and dropped items don't collide with them yet
+- [x] the client's part of a right-click on the mods' blocks and with their items (`Input121.use`), where many open their screen; a mod's refusal (`InteractionResult.FAIL`) ends the click
+- [x] a mod's own screen is told as it closes or is replaced (`Screen.removed`), where many save what was set in it
+- [x] blocks a command puts down are told they came (`blocksPlaced`: `onPlace`), also those placed in a world's first seconds
+- [x] the client's own copies of the mods' entities (`ClientEntities121`), for what only the client's tick readies or looks for (a train's carriage, a contraption's seats and controls). Drawn only when the server's object draws nothing
+- [x] what mods keep in a world (`SavedData`: train networks) is read from and saved to the world's `data/skyline/mods121/<loader>/<dimension>/`
+- [x] a runtime with Sodium in it stays up (its hook in the loaded client's last frames asked the stand-in for a profiler). Far-terrain mods that generate and draw through Minecraft's own (SGVK) load and find nothing to do: the mirror's generator is a stand-in (`Generator121`) and the loaded client draws no frames
+
+### One folder for every mod
+
+Jars put into `mods/` beside `options.txt` are sorted at start into the folder their loader and Minecraft version have
+(`horizon-jvm-remote`'s `sort_mods.rs`, called once before any runtime's jars are listed), 1.7.10's and 26.3's too. Where a
+`mods/` already holds something that is no jar (this repository's does), the folder is `mods-unsorted/`. Jars are moved, never
+over another; the log says where each went, and which stayed because it is for nothing Skyline runs.
+
+- A jar says it itself: `neoforge.mods.toml`, `mods.toml`, `fabric.mod.json`, or 1.7.10's `mcmod.info`, and the Minecraft
+  range in it. Kotlin for Forge and others that only wrap jars: what is in them.
+- Many of 1.21.1's NeoForge mods say `[1.21,1.21.1)`, which leaves 1.21.1 out; they are taken for it.
+- One that takes several of our versions (`>=1.20`, none at all) goes by its file's name, else where most of the others go.
+- A jar with Connector's `connector:placeholder` sign is the Fabric mod it holds.
+
+### Mods left out at start
+
+`engine_mods.rs` leaves out what replaces the renderer or the engine (Sodium, Iris, C2ME, Lithium, Connector...), what adds to
+those, and (Neo)Forge mods that need one that isn't there, which would stop the whole loader. The jars stay where they are;
+the log names each with its reason.
+
 ### M7 (97%) the NeoForge child (`mods-java-neoforge-1.21.1/`), its own platform jar
 - [x] NeoForge's own systems Horizon's gameplay reaches (2026-12-09; tested in `tests/neoforge121.rs` with Traveler's Backpack, Create and Farmer's Delight, in the game untested):
   - hoppers and droppers into and out of a 1.21.1 mod's block, both loaders (`Loader121.hopperInsert`/`hopperExtract`: NeoForge's item handler capability, Fabric's Transfer API, a plain Container else; `java_mods_121/hoppers.rs`): a hopper takes out of and feeds a placed backpack
@@ -150,7 +193,7 @@ Overall: about 91% (2026-11-29). Each milestone's share is a rough count of its 
 - [x] run in the game with Traveler's Backpack beside the Fabric mods (both runtimes joined). Fixed on the way: NeoForge's patched collections on a mirror level (`ServerLevel.capturedBlockSnapshots`, `dragonParts`); creative tabs read with the mods' configs loaded and a registry level for the client; a held item's menu isn't closed by its own still-held check; Shift reaches a held item's use (a backpack places only then); client receivers get a client player; screens get a window the size Horizon shows (a backpack's rows come from it); items drawn by code on NeoForge's own atlas keep each quad's sprite (`Render121`'s capture reads it from `putBulkData`). Tested in `tests/neoforge121.rs` (`neoforge_backpack_opens_and_places`: opens, draws its screen, places with its block entity, the block draws 96 quads; the cactus backpack's item model has its own texture; 51 of 53 code-drawn items draw)
 - [x] the content carry-over of its mods (blocks, items, recipes) and the runtime's mirror, as M2-M5 for Fabric: the same `content121::build` and mirror calls (tested with Create and Farmer's Delight)
 - [ ] **Traveler's Backpack: on hold (2026-12-10).** Done: a full backpack places through its mod (`use_block` reads the stack's top-level id), draws and drops its contents when placed; foreign items (another runtime's, 26.3's) go in as carried paper (`Foreign121`) and come out as themselves; no ghost block on the client (no placement prediction for 1.21.1 items); JEI search typing. Still missing, as the user found in the game:
-  - a backpack opened **from the hand**: what is put in or taken out doesn't reach Horizon (taken items come back on reopening: duplicates; put items are lost). Tried: keeping a like stack's object per slot, then pinning the screen's own stack (`HELD_OPEN`) to its slot in `takeInventory`; neither helped in the game. Next: test it in `tests/neoforge121.rs` (open from the hand, shift-click a stack in and out, close, read `slots`), and check whether the backpack's wrapper writes its contents to the stack at all before the screen closes (it may keep them in its own handler until `removed()`), and whether Horizon re-sends the hand from the stale copy between inputs (`screens.rs`, `send_inventory` after `useItem`)
+  - (fixed 2026-12-25, tested) a backpack opened **from the hand** lost what was put in and doubled what was taken out: `useBlock` didn't pin the stack its screen works on (`HELD_OPEN`), as `useItem` did, and `Mirror121.key` told stacks apart by `getComponentsPatch()`'s text, where a mod's component may print as its name alone. The player's `selected` is Horizon's now too
   - carried items still show as paper in its screen while inside (the frame's stacks are the runtime's)
   - an empty backpack used in the air doesn't open (no log of it reached yet)
 
@@ -328,8 +371,8 @@ Fabric's lifecycle events fire as a server's would: `SERVER_STARTING` when the s
 for each level and `SERVER_STARTED` after the first, `ServerPlayConnectionEvents.JOIN` when a player
 first appears (the fixture's welcome packet), and `serverTick` fires the start/end tick events of
 the server and its levels (`server_tick_in_world`). A listener that throws is said and skipped. A
-level's chunk source holds only its saved-data storage (`SavedData`, in a folder of the run's for
-now), so mods' world state works; a hollow `ChunkMap` (with a hollow `WorldGenContext`) is there too. One `SERVER_STARTED` listener of
+level's chunk source holds only its saved-data storage (`SavedData`, in the open world's own
+folder), so mods' world state works; a hollow `ChunkMap` (with a hollow `WorldGenContext`) is there too. One `SERVER_STARTED` listener of
 the 12-mod pack still reaches for the chunk generator (world generation, Horizon's); it is said and
 skipped.
 
@@ -345,3 +388,380 @@ content mods like the 1.20.1 ones: from the cache when the jars are the ones it 
 runtime then boots beside the game's start), else made with the runtime, which then stays up. The
 runtime gets Horizon's block states (`States121`). Needs `fetch121.py`'s folder and `build121.sh`'s
 platform jar. A right-click on a 1.21.1 mod's block or with its item runs the mods' own `useItemOn` on Horizon's world (`java121_use_block`, after the 1.20.1 hook; the feature turns `java-mods-120` on for the shared world glue); what it set, dropped and did to the held stack lands. Their block entities and Fabric's server tick events run each game tick (`tick_java121`). Not yet: menus shown, payloads to the client half. (The client is type-checked with the feature on by `tools/java_bridge/check_client121.sh`, which stubs the audio and HID system libraries a build container lacks; a real build and a run still need a machine that has them.)
+
+## What Mekanism and Sophisticated Storage needed (2026-12-25)
+
+None of it is about those mods alone:
+
+- **The side is the thread's group.** NeoForge and Forge tell the client from the server by it
+  (`EffectiveSide`), and one thread is both here. `Mirror121.half(client)` moves the thread between
+  `SidedThreadGroups` as it switches `clientHalf`; `Mirror120` does the same. Before, Mekanism's
+  cable networks were filed as the client's copies: they filled and gave nothing.
+- **A block entity that comes in invalidates its position's capabilities** (`blockEntityLoaded`), as
+  `clearRemoved` does. A neighbour that asked too early never asked again.
+- **A block entity whose class has its own `setChanged`** isn't heard by the mixin on vanilla's:
+  `Mirror121.quiet` finds those by class, and `finish` looks at them after every call.
+- **`ChunkMap` has an empty `PlayerMap`** and empty maps, not nulls: mods ask who watches a chunk before they send.
+- **The server has a `StructureTemplateManager`.**
+- **The stand-in client is filled from the loaded one (`Client121.filled`) before a model or a renderer
+  draws**: a model may ask for the item renderer as it gives its quads.
+- Pictures outside `textures/` are carried there too (`mekanism:gui/base.png`), and names with gaps
+  (`"%s%sBarrel"`) without them (port-pack `carry.rs`).
+
+## The night of 2026-12-25: what more mods asked for
+
+- **A tick asks once.** `Mirror121.ahead` fetches every machine's state and data in one question
+  (`blocksAhead`), and a call that looks around reads in 4x4x4 cubes (`blockStates`); a machine
+  Horizon's copy of which is what this side last told is neither parsed nor saved again (`Told`).
+  1,479 turning shafts: 96 ms a tick before, 23 after; 510: 36 and 13. Frames stayed at 120 a second.
+- **A block may count as air and be a mod's** (what is between Create's crushing wheels). Only
+  `Blocks.AIR` itself stands for "another runtime's block"; `isAir()` is never the test.
+- **What a mod sends through its own block goes through** though Horizon's one shape for all would hold
+  it (`HorizonEntities121.onlyHorizonStops`); what a mod noted on an item it dropped
+  (`getPersistentData`) is noted on that item's stand-in (`born`, `remember`).
+- **`sendBlockUpdated` counts as a change**, as `setChanged` does. The same block in another state keeps
+  its block entity, read before the write.
+- **The same stack is the same object** while nothing about it changed (`sameStack`): Create's arm
+  forgets its targets when the held stack is another object.
+- **Foods** tell how they are eaten (`consume`), and a use that takes time is left to Horizon.
+- **Fabric**: `ServerPlayNetworking.canSend` answers by the registered payloads; the mods'
+  translations are loaded (their screens measure names); a resource pack a mod only offers is off.
+- **Atlases other than the blocks' are slots too** (`Sprites121.atlas`): a mod's chest was drawn from
+  the blocks' atlas.
+- The stand-in client has a light texture and the overlay's parts (Jade).
+- A stack-shaped entry whose id is of a mod here is that mod's own, not a foreign stack (`Foreign121.ours`).
+- **1.21.1's code never reads the world through the 1.20.1 level's `block_state`.** That one gives
+  stand-ins for what 1.20.1 lacks, and with 1.20.1 mods beside them every 1.21.1 mod's block read
+  as stone to its own mod: no block entity from a command, and machines drawn as stone cubes.
+- **Mobs and items stand on the mods' moving blocks** (`Solids121` gives the boxes near them too; the server
+  half holds them: `riding.rs` `held`). Blocks that begin to move turn into an entity in the same tick, so any
+  tick in which a mod changed blocks asks for its entities at once (`blocks_changed`), not at the next idle look:
+  a pig fell through a lift in the half second before.
+- **A cart that carries a mod's entity lives on the Java side** (`HorizonEntities121.kept`), where that entity can
+  ride it, and is Horizon's again once it carries none (`released`). Horizon's carts are told of the mods' rails
+  (`Loader121.cartPassed`), may roll on any block with vanilla's rails tag and a `shape`, and pass through one that
+  only stops others (`minecart_moves.rs` `PastRails`). A cart that carries something (a rider, a chest's things) looks
+  occupied to them (`HorizonEntities12x.taken`): a rail pushes it, nothing is built onto it, and it can't be taken
+  away, as the stand-in has none of what it carries. The same on 1.20.1.
+- **Vanilla moved 137 entity pictures between 1.21.1 and 26.3** (128 or so from 1.20.1): a mod that draws with one
+  drew nothing. The content build copies them from the player's own old jar under the mod's namespace
+  (`content120::old_entity_pictures`), never under `minecraft`: the content check turns the whole mod away for that.
+- **The mods' key bindings are on Horizon's Controls page** for 1.20.1 and 1.21.1 too (`KEY_MAPPINGS_OLD`); the game
+  tells the chosen keys before the first press after a change (`{"kind":"bind","chosen":{..}}`), and
+  `Keys121.chosen` puts them on the mappings. Create's wrench wheel has no key until the player sets one.
+- **A texture that repeats** (coordinates past 1) runs into its neighbours in an atlas: such quads are cut into one
+  per repeat (`mobs.rs` `tiled`). Screens' shaped drawing takes triangle strips and fans too (radial menus).
+- Create's trains: controls face forward and the driver (a blaze burner) sits on their front; a line's end stations
+  face outward; a train that turns back needs controls and a driver at both ends.
+- **A block entity taken from the level hears it** (`Mirror121.going`: `setRemoved`, as `LevelChunk.removeBlockEntity`
+  tells it). It never did: Create's shafts turned on until its own three-second check, and a mod's network kept a
+  machine that was gone. `removed` uses the live object, which the mod's other blocks know, not a copy from NBT.
+- **Vanilla's block entities are one object while their block stands**, and are read again before each tick
+  (`vanillas`, both versions): Create keeps the chest its funnel once looked up, by its item handler. With a new
+  object each time, what it put in arrived up to half a minute late (1.21.1) or not at all (1.20.1).
+- **Stacks are whole after a trip through an older version** (`java_mods_120/stacks.rs`): what it can't say of one is
+  sealed in the stack's custom data (`horizon_was`) and put back on return. A chest beside any 1.20.1 machine lost its
+  enchanted books' lore, potions' effects and shulker boxes' contents; on 1.21.1 names and lore.
+- A mod's screen that opens while a button is held: every key goes up then (`java_binds_let_go`), as
+  `Minecraft.setScreen` does. The release went to the screen, and the mods saw the button held for good.
+- **What a block entity shows clients alone** (`ClientBlockEntities121.data`, both versions): its client copy was made
+  anew only when its *saved* data changed. A station's "its train can be taken apart" is only in the update tag, so its
+  button stayed dead. A block entity that tells of a change (`sendBlockUpdated`, or straight through
+  `ServerChunkCache.blockChanged`, which is Create's way) has its update tag looked at again.
+- **Keys a mod lets go of** (`LetGo121`, `KeyMapping.setDown(false)` in the client tick): the player doesn't walk on them
+  (`JavaView::without_taken`), though the server still hears them. A linked controller's W walked its player away.
+- **The client half's use** starts with the item's say before the block (`onItemUseFirst`), and its `LeftClickBlock` ends
+  nothing: the server's own event does. It was skipped for the mods' own blocks (Create's clipboard broke what it was
+  to paste to).
+- **A moving platform that becomes blocks again** does so on the grid, up to a block above or below: who stood on it is
+  put on those (`java121_put_on_blocks`), or falls through them from inside.
+- Drawing: a block's meshes are told as `=` while they are as last told; a render type's texture name is remembered; the
+  HUD's frame is text once. Eight belts carrying items took Java 23 ms a tick, now 10.
+- A redstone link placed by `/setblock` as a receiver has no link of its own in the real game either: give it data
+  (`{Transmitter:0b}`). A one-sided signal makes its track one-way, and a station is entered from one side.
+- **What mods keep on a player** (`PlayerNotes121`, `PlayerNotes120`): all that is in what the player saves and isn't
+  vanilla's, so it holds however a mod or library keeps it (attachments, capabilities, Balm's own part). It was
+  NeoForge's attachments alone; on Fabric nothing, on 1.20.1 nothing at all (now `players-<loader>.dat` beside the mods'
+  world data). A world saved before, with attachments alone, still loads (`horizon_notes` marks the new form).
+- **A block entity hears it is ready** (`blockEntityReady`: Forge's `onLoad`, Balm's `OnLoadHandler`) at once when it is loaded,
+  and after the call that placed it when it is new, as `setPlacedBy` comes between in the real game. 1.20.1 never told any.
+- **Teleports**: `Mirror121.teleported`, as 1.20.1's; Horizon moves whichever player it is, in the level they are in.
+  A teleport may ask for its chunk first (`getChunkFuture`): answered at once.
+- **The world's mod data is open before any mod's block entity loads** (`Mirror121.openFirst`, both versions; Horizon says which
+  world by `World120::mods_data`). A HUD that looked at a waystone before the first tick opened it made the waystone take
+  itself for a new one and save that over what it was. What was loaded for another world is dropped as one opens.
+- A screen the server half closes with what a click told it closes at once (`screenInput`).
+- 1.20.1: a packet's receiver runs in the half it is for (`Mirror120.in`). Create's funnel, told in the server's to flap, told
+  itself again without end, and the machines of that tick stood still.
+- Fabric 1.21.1's client half hears clicks too (`UseBlockCallback`, `AttackBlockCallback`, `ClientPreAttackCallback`).
+
+### The client half's start, and items held in use (same day, later; also in the 1.20.1 child)
+
+- **Client started**: Fabric's `CLIENT_STARTED` is told once, before anything needs the client half
+  (`Client121.started()`, `Hud120.started()`), each listener by itself so one failing doesn't stop
+  the rest. Balm sets up its client packet handlers there; without it Jade never got waystones' names.
+- **A packet to the client half** is handled in the client's level with the client's player
+  (`Mirror121.clientPacket`), not the server's.
+- **`isDedicatedServer` is false** (`DedicatedServerMixin`): the child has a client half too.
+- **Closing a screen**: a mod's screen calling `player.closeContainer()` closes Horizon's
+  (`Screens121.closeAsked`).
+- **Held and released items** (bows, crossbows, slingshots): `useItem` answers "still using";
+  Horizon counts the ticks (`java_mods_121/holding.rs`) and calls `useHeld` each tick and on release.
+  Food and drink stay Horizon's. Their own client is told as the use begins and ends (`LivingEntity`'s flags,
+  `java121_tell_using`) and then slows them down and holds the item up, as the content cache says each is
+  (`held_uses.json`). A use key moved off the mouse isn't seen being let go.
+- **Stacks inside a stack's custom data** (1.20.1's `ChargedProjectiles`) are rewritten to the older
+  format too (`stack_to_120`).
+
+### Joining a level, and what mods ask of the client (same day, evening; 1.20.1 too)
+
+- **`clearRemoved`** is called as a block entity joins its mirror level (`joins`), as
+  `LevelChunk.setBlockEntity` does, and `setRemoved` as its block goes. Tech Reborn's casings sign
+  up with their multiblock there.
+- **Packets see the open screen**: a client receiver runs with `Minecraft.screen` as the screen the
+  player has open, made first if no frame drew it yet (`Screens12x.shown`). Mods send their menus'
+  numbers themselves (RebornCore's heat bar).
+- **A menu's screen opened by a packet is ignored** (`Screens121.setFree`): Fabric's `open_screen`
+  makes a second menu on the client's copy of the block, and what was put into it was lost.
+- **GLFW asked directly** (`Glfw12x`): `glfwGetMouseButton`/`glfwGetKey` answer from the player's
+  input, every other function about a window does nothing. LWJGL refused the null window and the
+  mod's screen closed.
+- **Vanilla's bars run for what mods inject into them** (`FabricLoader121.hud`, `GuiAccess`): the hotbar,
+  hearts and food are drawn into a recorder that keeps only the mods' operations
+  (`Graphics121.modsOnly`), as 1.20.1's. AppleSkin's and Farmer's Delight's hunger are such.
+- **The player's effects and exhaustion** are in the state both versions' runtimes get.
+- **OpenGL called by a mod itself** does nothing (`Gl12x`): with no context LWJGL ended the JVM. It also
+  puts back Java's whole table of JNI functions, of which LWJGL 3.3 copies too few on Java 24 and later.
+
+### What was dropped: the report
+
+`Dropped12x.note(kind, what, why)` counts what the mods sent or did that went nowhere, and the game's
+`logs/skyline-dropped-<version>-<loader>.txt` has it. LOST: meant to arrive. FAILED: it threw, or the
+bridge said so in the log. EXPECTED: Horizon does it itself. Read it, with the bridge's warnings:
+
+```sh
+tools/java_bridge/dropped.py <game folder> [--all]
+```
+
+Note a new kind wherever the bridge returns early on something a mod did.
+
+### The loaders' own tests
+
+```sh
+HORIZON_121_GAMETESTS=<Fabric API, its -testmod and fabric-gametest-api jars> \
+  cargo test -p horizon-jvm-remote --test gametests121 -- --nocapture      # gametests120: HORIZON_120_GAMETESTS
+HORIZON_NEO_GAMETESTS=<testframework and the built neotests jar> \
+  cargo test -p horizon-jvm-remote --test neoforge121 neoforges_own -- --nocapture
+```
+
+`HORIZON_GAMETEST=<part of a name>` runs a few. `GameTests12x` puts each test 64 blocks from the last in a
+mirror with no Horizon behind it and ticks it there. Any mod's game tests run so.
+
+### A world's life, as the mods see it (all four loaders)
+
+- **Their server stops and starts as a world opens**, and stops as the game ends (`Mirror12x.openWorldData`,
+  `atEnd`): mods read and write their data then. The start at boot, before any world, is one more, of an empty world.
+- **What they attach to a chunk or a level** is kept in the world's folder: chunks in `skyline_chunks.dat`
+  (`ChunkNotes12x`), levels by the loader's own SavedData (`Loader12x.levelData`: a mirror's constructor never ran).
+- **A code-drawn item is asked through its model's overrides** (`ItemRenderer.getModel`): Immersive Engineering's
+  tools are another model for each stack.
+
+### What mods do to a player (1.20.1 and 1.21.1)
+
+- **Health, food, experience, effects, air, a push, damage, items**, from anywhere in the mods' code (a machine, an
+  entity, an event): `PlayerWatch12x` compares the mirror's player with what Horizon last gave, as each call ends, and
+  tells the difference (`playerChanged`); `player_changes.rs` does it to Horizon's player at the next tick. Damage goes
+  through Horizon's own (armour, shield, totem, death). Before this none of it arrived.
+- **The bridge's own writes** to a mirror player must end in `PlayerWatch12x.given`, or they count as a mod's.
+- **Items** are only compared in calls that don't answer with the slots themselves (events, ticks: `withItems`).
+- **`travel` and `changedDimension`** (1.21.1) carry the whole player with the ender chest and mode, and set the slots
+  as the mods leave them: DimSwap saves the inventory at the first and puts another in its place at the second. The
+  arrival is only told to a runtime that heard the departure (`LEFT` in `events.rs`): one that missed it (busy, not up)
+  would take an inventory it never kept. 1.20.1 the same (`Mirror120.playerTravels`).
+- **Block events** (`Level.blockEvent`: a pulley's rope, a bell, a lid) run at the level's next tick, on the server's
+  block and then on a player's client copy (`BlockEvents12x`). Vanilla's blocks' are Horizon's, and so are points of
+  interest (`onBlockStateChange` does nothing here).
+- **What a Forge 1.20.1 client answers its server** is handled in the server's half (`ForgeLoader120.fromClient`): sent
+  while a client's code ran, it was given the client's copies of block entities (Create's arm lost its targets).
+
+### What a pack of 280 mods showed (2026-12-25, night; 1.20.1 too unless said)
+
+- **Terrain heights off the conversation thread** (`Generator121.getBaseHeight`) come from vanilla's own generator over the
+  world's seed and noises (`Noises121`). Each height copies the noise tree; `Density121` makes shared parts of it be copied
+  once and looks up only the nodes the copy replaces. The heights are the same (compared over 20,000 of them), in half the time.
+- **A mob's reads** are kept five ticks (`MOB_READS`), in cubes, and Horizon's entities around are asked by 16-block cells for
+  the length of the tick (`HorizonEntities121.cells`).
+- **A web lookup** a mod makes with no limit of its own ends after 2 s to connect and 3 s to read (`child.rs`,
+  `network_options`): Java's default is for ever, and mods look up supporters on the game's thread as a player joins.
+- **`WorldStem`** is made as vanilla's loader does before the levels: WorldWeaver learns the world's registries there.
+- **Fields a mixin adds with a value** (`FieldInits121`): the mixin's constructor is followed for objects made without theirs.
+- **`Minecraft.isLocalServer`** is true while the client half takes a packet: both halves are one program, and a config that
+  came across is not to be put over the server's own (SpectreLib, NeoForge's configs).
+- **Per-tick events** wait 25 ms for the runtime, not a click's 1.5 s; whatever waited over 200 ms is in the log with its place
+  in the code ("the game waited").
+
+- **Whole sections** (`section`): a call that reads a fourth cube of a 16x16x16 section gets the rest of it at once, its states
+  as a list and two bytes each. Land with the pack came five times as fast, together with the next one.
+- **Generator threads take turns** (`worker_lock` holds `WORKERS` too): one that didn't was taken for the game by the others,
+  who then left the runtime alone for 3 ms after each of its calls; it stood idle most of the time.
+- **Bare heights from Horizon's generator** (`baseHeight`), asked by a mod's own threads through `Peer.aside`: a question on the
+  side while Horizon waits for an answer from Java. Null when it can't be asked, and Java works the height out itself.
+- **Off the conversation thread** (`OffThread121`): mods that find paths on threads of their own read whole sections, up to a
+  second old; what they set, and what blocks hold, stays with Horizon's thread.
+- **Biomes and structures of the live level** (`biome`, `structuresAt`): `Level` answered the first only while generating, so
+  every mod stood in plains. `Structures121` is each level's `StructureManager`.
+- **A block entity is at its place before it is told it came** (`load`): a mod that looks itself up there had it loaded again,
+  for ever, and running out of stack inside an answer broke the connection (`Peer.room` now runs out before the question).
+- **`Level121Ref`** passes on every question a generator's world answers. A method missing in such a wrapper gets the trait's
+  own answer without a word: when one is added to `World120`, look at all its wrappers.
+
+- **Entity ids** (`boot121::FIRST_ENTITY`, `ENTITY_OFFSET`): 1.20.1 Fabric `0x7b…`, Forge `0x7c…`, 1.21.1 Fabric `0x7d…`, NeoForge
+  `0x7e…`, the 26.3 bridge from `0x7fff_0000`; 16 million each. With Fabric and NeoForge side by side the second's used to
+  overflow: every NeoForge mob had one id, none was drawn (`renderEntitiesBin` went to Fabric alone) and `/summon` said no.
+- **One listener that fails** as Fabric's client resources load is its own failure (`Resources121.Alone`): it used to take every
+  other mod's with it. `ParticleEngine121` is the particle engine a Fabric client that never started doesn't have.
+- **`LogicalSidedProvider`** knows the mirror's server and client: work a NeoForge mod hands over for the next tick is run.
+
+### Found by placing and clicking every block that holds something (`trymod.py`, 2026-12-26)
+
+- **The client's own menu** (`ClientMenus121`, `ClientMenus120`). One menu, the server's, serves both halves, and nearly every
+  screen is content with it. One whose code keeps something on the client's copy alone isn't: ComputerCraft's terminal, every
+  screen of Refined Storage (`ServerProperty` where `ClientProperty` is asked for). When a screen can't be made from the server's
+  menu, the client's is made as its type makes it (`Loader121.clientMenu`: NeoForge's and Forge's data writer, Fabric's
+  `ExtendedScreenHandlerType`), its slots, numbers and carried stack are brought up to the server's before each frame, clicks go
+  to the server's, and it is what the client's player has open, so packets find it.
+- **A screen is drawn, ticked and given its input through the loader** (`Loader121.drawScreen`, `screenTick`, `screenInput`,
+  `screenOpening`, `screenClosing`; `Loader120` the same): NeoForge's and Forge's `ScreenEvent`s, Fabric's `ScreenEvents`,
+  `ScreenMouseEvents` and `ScreenKeyboardEvents`, with `Minecraft.screen` the one it is about. Nothing drew beside a machine's
+  screen on 1.20.1 before, and nowhere could it be clicked or typed in. `renderWithTooltip` is the entry, so widgets' own
+  tooltips show.
+- **A mod's own screen over a menu** (JEI's recipes over a machine) is what shows; closed, the machine's comes back
+  (`Screens121.back`, `Screens120.back`, `CLIENT_OVER`).
+- **Beside Horizon's own inventory** (`Overlay121`, `Overlay120`, `java_mods_120/overlay.rs`): as the 26.3 bridge does it. A container
+  screen that draws nothing itself is open while Horizon's inventory is; the first runtime whose mods draw anything has it.
+  26.3 mods, when there are any, keep it for themselves. `HORIZON_SCREEN_DUMP=1` logs every input a screen is given.
+- **An atlas a mod stitches itself** (`Sprites12x.stitched`, `drawnAt`): each quad drawn from it is traced to its own picture.
+- **The one with empty hands** who holds an item for its picture is nobody (`Mirror12x.nobody`): it used to join, and every mod
+  heard of a player before there was a world.
+- **Inputs go through the game's own mouse and keyboard handlers** (`Inputs121`, `Inputs120`): `MouseHandler.onPress` and `onScroll`,
+  `KeyboardHandler.keyPress` and `charTyped`, with `Minecraft.screen` set. EMI, REI and all of Architectury's mods hook in there,
+  and both loaders fire their screen events from there. Drags and moves still go through `Loader121.screenInput`. Should the
+  handlers fail, it says so once and falls back to that for good.
+- **Listeners on the login packets** (`Constructed121.heard`): what mods put into the client's handling of the recipes and the tags is
+  called as a player joins, head first, end last (EMI and REI start on it). Names are looked up in each mixin's reference map.
+- **Around a call the bridge makes itself** (`Constructed121.around`): what mods put before and after `Screen.renderWithTooltip` in
+  the game renderer is called around our own drawing of a screen (Architectury: REI is drawn there).
+- **The client's world and connection stay between calls** once a player is in (`Client121.inLevel`), as in the game: EMI and REI read
+  their recipes on threads of their own. They go when the last player leaves.
+- **Buffers kept on the graphics card** (`VertexBuffers121`): what is put in one is kept, and drawing it records its vertices under the
+  matrix given (EMI's list). Render types may set up the light and overlay textures, which are none here.
+- **Items drawn straight with the item renderer** in a screen (`ItemRendererMixin`) are recorded as items (REI's lists).
+- **What moves items into the inventory's own crafting grid** (JEI's `+`): the grid goes with every input and comes back as slots 100 to
+  103 (`with_craft`, `lan_set_craft_grid`). Without it the items were lost.
+- **A crash report some mod makes and keeps to itself** is in the log with `HORIZON_SCREEN_DUMP=1`, and `horizon-holders.txt` in the
+  runtime's game folder lists the mods' blocks that hold something.
+- **Chunk tickets** (`Tickets121`, `Tickets120`): vanilla's region tickets and the loader's own form of them. One that lasts keeps its
+  chunks loaded in Horizon until its last owner lets go. Before, NeoForge's failed (no distance manager), and with it the block.
+- **A sprite's metadata** (`Sprites121.pixels`): how it stretches (JEI's panels ask on every screen) and the size of one frame.
+- **Where a GUI sprite's picture is** (`Sprites121.guiFile`): `gui/sprites/`, or where a mod's `atlases/gui.json` says (single files
+  and folders; ComputerCraft's borders).
+- **What a joined client's connection has** (`Client121.connection`): the features that are on (without them no creative tab holds an
+  item, and JEI's list was empty), scoreboard, brewing, the players, the dimensions.
+- **The middle of the client's constructor** (`Constructed121.clientBegins`): injections there that ask for nothing are run once
+  the mods' client halves have started, before any model is read (Fusion's model types on Fabric).
+- **`LevelRenderer.setSectionDirty`** does nothing where there are no sections (Iron Chests' packet).
+- **A teleport's place is absolute** whatever its relative flags say: they are for the client's packet.
+
+Found by looking at a picture of each of the pack's 1,234 kinds of blocks (nothing of it was in the log):
+
+- **Only a model that is a mod's own code is asked of Java** (`NeoLoader121.drawnByCode`). The default of `getModelData` is in NeoForge's
+  extension of `BakedModel`, so every block with a block entity counted; those whose block entity is Horizon's (chiseled bookshelves,
+  beehives) drew nothing. Multipart and weighted models go by their parts.
+- **Packs mods make as they run** (`Made121`, `Made120`: Moonlight's, Puzzles Lib's, ARRP's) go into the working copies of the jars
+  before the content is made, assets and data, where the jar has no such file.
+  On Fabric mods add such packs to the client's repository and to a new world's (`AddedPacks121`), and fill them as the client's resources
+  reload and in `WorldLoader.load`: both are begun once for that. Every Compat makes over 30,000 files this way.
+- **A block wearing another's model by code** (`Borrowed121`; Easy Anvils, Easy Magic: stone in their files) is told by comparing what is
+  baked with what its file names, and gets the other block's entry in its block state file.
+- **What 26.3 renamed or dropped** (`content120::old_block_files`): `block/purpur_pillar`, `block/quartz_pillar`, `block/chain`, the
+  beehive's model... are kept beside a mod's own and the mods' models turned to them; what code draws by the old name finds them too.
+- **`_head`, `_skull` and `_banner` are vanilla's only by vanilla's names** (`containers.rs`): a mod's head had an empty vanilla skull in
+  place of its block entity. One whose type is vanilla's is kept as the mod's (`save::java_mods_own`) and drawn by vanilla's renderer in Java.
+- **A block with no block state file that only code draws** gets an empty model, or it was stone (Epic Knights' pavises).
+- **Tilted quads of items drawn by code** are elements turned by `x`, `y` and `z` (`content120/code.rs`); they were left out, and an item
+  all of them (a piglin) had no picture.
+- **An item whose model is code alone, without any file** (`Render121.onlyInCode`; on Fabric 1.20.1 every machine of Modern
+  Industrialization, Tech Reborn's cells) is drawn as the others are and gets a model file and an item definition, held as its code says.
+  So is one whose file only names a `loader` (ComputerCraft's turtles, Supplementaries' flute), as it looks in a slot (`Loader121.inSlot`).
+- **A picture a mod's renderer draws with that isn't packed is said once** ("the picture ... isn't known"). A mod's `model/`, `misc/`, `map/`
+  and `effect/` folders are packed now (Botania's avatar, bellows and brewery).
+- **Fabric's older name for a block entity's render data** (`AttachedView121`): models cast the world to `RenderAttachedBlockView`
+  (Modern Industrialization's pipes and hatches).
+- **Items drawn by code have a client's world** as their pictures are made (Easy Villagers' villagers).
+
+Recipe viewers tried beside the survival and creative inventory, a chest and a machine: JEI (NeoForge 1.21.1, Forge 1.20.1), EMI (Fabric
+1.21.1 and 1.20.1), all with search, recipe pages and back. REI (Fabric 1.21.1): search bar and buttons, but its list stays empty until its
+option `newFastEntryRendering` is off; why its fast way draws nothing isn't known yet.
+
+## Where a block stands (shapes, models, saving)
+
+- **Shapes** that hang on the block entity or the neighbours (AE2's cables): `java_mods_121/shapes.rs` asks every third tick
+  for the mods' block entities within 9 blocks of a player; `Mirror121.blockShapes` answers only what changed.
+- **Models drawn by code**: `NeoLoader121.drawnByCode` (a model with `getModelData`, or a mod's own whose block entity gives
+  the data). The game's own window takes them in the process, joined players over `java_mods_120/drawn_sent.rs`.
+- **Saving**: a block entity set by a mod marks its chunk (`set_block_entity_120`); `World::set` with the same block doesn't.
+- `horizon-client` and the platform jars go together: `blockShapes` and `loadPlayers` changed their shape on 2026-12-25.
+
+## A real Create factory (2026-12-26)
+
+A player's own 1.21.1 world, thousands of machines loaded: 335 ms a tick at first, 48 to 52 ms on 2026-12-27 with its
+230 mod creatures and contraptions in it (vanilla's budget is 50). What it took, and what to keep in mind:
+
+- **Measure first.** `HORIZON_RUNTIME_TIMES=1` prints every ten seconds what each call into the runtimes took and what
+  each question they asked back took (`peer.rs`, `times`). `tools`-side scripts are in `target/skyline-test/scratch-keep`
+  (`round4.sh`, `prof2.sh`: a JFR profile by command; `tl.py`: own time by span of a `horizon-ctl trace`).
+- **What a runtime knows of the world is kept between calls** (`Mirror121.Sections`). Each call asks once what changed
+  since ("changed"), by the change counters of Horizon's chunks and block entities.
+- **Within a call the last answers are in a flat table** (`SURE_*`), dropped by `unsure()`. Anything new that writes
+  `WRITES`, `READS` or `ENTITIES` must call it.
+- **What a machine's own tick changed is told late** (`later`, up to 40 ticks) and before a save (`tellWaiting`). So
+  `/data get block` may show a machine as it was up to two seconds ago.
+- **Two runtimes joined**: calls about positions go only to the runtime whose blocks they are (`Runtime121::split_by`).
+- **Machines tick only within the simulation distance**, as vanilla's.
+- **Behind, the server draws less often** (`Game::java_draws_every`).
+- **`isLoaded` must be true to the world** (`Mirror121.chunkLoaded`). Always "yes" made Create discard a contraption far
+  from the player: its glue and blocks weren't there. It is asked by every pipe each tick, so 64 chunks are remembered a call.
+- **Creatures look around through cells**: the mods' own by 8 blocks (`Entities121.near`), Horizon's by columns of 32
+  (`HorizonEntities121.in`), a question a column a tick. Light is kept half a second, biomes ten.
+- **A creature is drawn as often as it is looked at** (`Render121.stands`); between, a length of -1 says "as before"
+  (`split_looks`). Behind, those over 32 blocks from every player tick every second time (`Entities121.behind`).
+- **Large turning meshes are posed on the GPU** (`SkinJob::MESH`), not with a shader pack on (`packs_read_entities`).
+
+- **A message that says "as before" (-1) passes `Runtime121` too**: `looks_offset` renumbers the second runtime's
+  entities, and took -1 for a length: all entities after it, contraptions among them, were drawn no more (2026-12-28).
+- **What a block does to the player's place is a move with collisions** (`java121_belt`). Added to the position, it put
+  them into the wall beside a belt; the server took them back, and 26.3 answers a click meanwhile with "build.tooHigh".
+- **A render type's culling is kept** (`Render121.FRONT_ONLY`): models lay the inside of a thin wall where its outside is.
+- **Shader packs see at most as many sprite arrays as the terrain** (`bound_terrain`, `block_sample`): 16 of 2,048.
+
+**The mods' entities of a world Java saved** (contraptions, glue, creatures) lie in its chunks as Horizon found them.
+`java121_from_chunks` hands them to the runtime once, and first writes each to `data/skyline/from_java.snbt` in the world.
+From then on they are saved with the runtime's.
+
+What the player's own game does in Java, and the bridge therefore has to do itself:
+
+- A block that sets a player's motion without `hurtMarked` (a fan) relies on the client doing the same.
+  `HorizonEntities121.players` sends the difference as a push. The players are among the entities a level finds in a box.
+- Belts move the player on the client, twenty times a second: when the server is late, one step stands for several.
+- A texture that slides with Create's clock is found by drawing the block at several times (`Render121.scrolling`) and
+  slid every frame by the game (`"s"` of a mesh, `block_renders.rs`), as turning parts are (`"r"`).
+
+The mods' settings are the game folder's `config` (`shared_config.rs`): at a start the player's files go to the runtime,
+what the mods' screens changed there comes back, and of a file changed on both sides the player's stands. `fml.toml` and
+`flywheel-client.toml` stay each side's own.
+
+**Tests of `horizon-client-render --lib` that fail on the last commit too** (dd6fd2b8f7, checked 2026-12-26, on this
+machine): five of `cache_behavior_tests`, two of `frame_gen::hdr_tests`, three of `native_post::kept::trace_tests`,
+`every_horizon_id_in_en_us_is_one_the_code_names`, `the_emote_key_moves_from_options_txt_to_the_extras_file`,
+`a_forced_chunks_ring_is_ranked_around_it`, `prepared_vanilla_edition`. `tests/neoforge121.rs` needs `HORIZON_NEO_MODS`
+(a folder with Create in it), or its first test fails.

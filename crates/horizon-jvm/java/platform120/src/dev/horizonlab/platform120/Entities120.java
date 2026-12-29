@@ -30,25 +30,38 @@ import net.minecraft.world.phys.AABB;
  */
 public final class Entities120 implements LevelEntityGetter<Entity> {
     /** Where the mods' entities' ids start: Horizon's own are below. */
-    public static final int FIRST_ID = 0x7ffe_0000;
+    public static final int FIRST_ID = 0x7b00_0000;
 
     /**
      * Where the Forge runtime's start: the range's upper half, so Horizon tells the two
      * runtimes' mobs apart by id and sends a call about one to its own runtime (Horizon's
      * `java_mods_120::FORGE_IDS` is the same number).
      */
-    public static final int FORGE_FIRST_ID = FIRST_ID + 0x8000;
+    public static final int FORGE_FIRST_ID = FIRST_ID + 0x0100_0000;
 
     private static final Map<Level, Entities120> LEVELS = new HashMap<>();
     private static int nextId = Loader120.get().firstEntityId();
 
     private final List<Entity> entities = new ArrayList<>();
 
-    private Entities120() {}
+    /** A level's entities of the mods, as they are now. */
+    static synchronized List<Entity> all(Level level) {
+        return new ArrayList<>(of(level).entities);
+    }
+
+    private final Level level;
+
+    private Entities120(Level level) {
+        this.level = level;
+    }
+
+    private Level level() {
+        return level;
+    }
 
     /** A level's entities, made empty the first time it is asked for. */
     public static synchronized Entities120 of(Level level) {
-        return LEVELS.computeIfAbsent(level, l -> new Entities120());
+        return LEVELS.computeIfAbsent(level, Entities120::new);
     }
 
     /** Whether `entity` is a mod's: not vanilla's (Horizon's) and not a player. */
@@ -60,7 +73,9 @@ public final class Entities120 implements LevelEntityGetter<Entity> {
     /** Level.addFreshEntity for a mod's entity: it lives here from now on. */
     public static synchronized boolean add(Level level, Entity entity) {
         Entities120 here = of(level);
-        if (here.entities.contains(entity)) return false;
+        // (This very one: entities are equal by their ids, and a new one's, until it gets its own below, may be that of
+        // one that is here.)
+        for (Entity e : here.entities) if (e == entity) return false;
         entity.setId(nextId++);
         here.entities.add(entity);
         return true;
@@ -96,6 +111,8 @@ public final class Entities120 implements LevelEntityGetter<Entity> {
         for (var player : level.players()) players.add(new int[] {player.chunkPosition().x, player.chunkPosition().z});
         for (Entity entity : now) {
             if (entity.isRemoved()) continue;
+            // One riding another ticks after it, in its place on it (ServerLevel.tickPassenger).
+            if (entity.getVehicle() != null && now.contains(entity.getVehicle())) continue;
             if (!loaded.contains(net.minecraft.world.level.ChunkPos.asLong(entity.blockPosition()))) continue;
             try {
                 // ServerLevel.tick: a mob far from every player may go (Mob.checkDespawn), asked
@@ -105,7 +122,14 @@ public final class Entities120 implements LevelEntityGetter<Entity> {
                 if (!players.isEmpty() && !simulated(entity, players)) continue;
                 entity.setOldPosAndRot();
                 entity.tickCount++;
+                if (HorizonEntities120.released(entity)) continue;
                 entity.tick();
+                for (Entity rider : entity.getIndirectPassengers()) {
+                    if (!now.contains(rider) || rider.isRemoved()) continue;
+                    rider.setOldPosAndRot();
+                    rider.tickCount++;
+                    rider.rideTick();
+                }
             } catch (RuntimeException | LinkageError e) {
                 String type = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
                 if (FAILED.add(type)) {
@@ -243,12 +267,17 @@ public final class Entities120 implements LevelEntityGetter<Entity> {
     @Override
     public void get(AABB box, Consumer<Entity> consumer) {
         for (Entity e : getAll()) if (e.getBoundingBox().intersects(box)) consumer.accept(e);
+        for (Entity e : HorizonEntities120.in(level(), box)) consumer.accept(e);
     }
 
     @Override
     public <U extends Entity> void get(EntityTypeTest<Entity, U> test, AABB box, AbortableIterationConsumer<U> consumer) {
         for (Entity e : getAll()) {
             if (!e.getBoundingBox().intersects(box)) continue;
+            U u = test.tryCast(e);
+            if (u != null && consumer.accept(u).shouldAbort()) return;
+        }
+        for (Entity e : HorizonEntities120.in(level(), box)) {
             U u = test.tryCast(e);
             if (u != null && consumer.accept(u).shouldAbort()) return;
         }

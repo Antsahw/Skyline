@@ -2065,9 +2065,12 @@ impl<'a> Game<'a> {
             laps.lap("sn_level");
             #[cfg_attr(not(feature = "java-mods-120"), allow(unused_mut))]
             let mut counted = self.natural_counted();
-            // The 1.20.1 mods' mobs count toward the caps too (their runtime's, last tick).
+            // The 1.20.1 and 1.21.1 mods' mobs count toward the caps too (their runtime's, last tick).
             #[cfg(feature = "java-mods-120")]
-            let theirs = super::java_mods_120::mobs::seen_in(self.dim.id());
+            #[cfg_attr(not(feature = "java-mods-121"), allow(unused_mut))]
+            let mut theirs = super::java_mods_120::mobs::seen_in(self.dim.id());
+            #[cfg(feature = "java-mods-121")]
+            theirs.extend(super::java_mods_121::mobs::seen_in(self.dim.id()));
             #[cfg(feature = "java-mods-120")]
             counted.extend(theirs.iter().map(|m| Counted {
                 entity: &m.kind,

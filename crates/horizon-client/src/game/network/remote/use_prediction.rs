@@ -582,6 +582,10 @@ impl Game<'_> {
         if self.mod_use(stack) {
             return true;
         }
+        #[cfg(feature = "java-mods-121")]
+        if self.using.is_some() && crate::game::java_mods_121::holding::use_of(&stack.item).is_some() {
+            return true;
+        }
         self.items()
             .get(&stack.item)
             .is_some_and(|i| i.is("minecraft:bow"))

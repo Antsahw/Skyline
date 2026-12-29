@@ -8,8 +8,8 @@ Started 2026-12-10. Targets, as the user asked:
 - **Electrical Age (ELN)**, `curseforge.com/minecraft/mc-mods/electrical-age-eln`: the maintained
   fork (age-series / jrddunbr's edition), 1.7.10 Forge 10.13.4.1614, LGPL-3.0.
 
-Nothing here runs yet. Read [java-bridge.md](java-bridge.md) and the 1.12 plan
-([java-bridge-112.md](java-bridge-112.md)) first: 1.7.10 reuses their shape (a mirror of Horizon's
+Nothing here runs yet. Read [java-bridge.md](java-bridge.md) first:
+1.7.10 reuses its shape (a mirror of Horizon's
 world on the Java side; Horizon stays the game).
 
 ## The answer in short
@@ -27,10 +27,10 @@ world on the Java side; Horizon stays the game).
   ids with damage, NBT has no data version; FML keeps the world's id map in `level.dat`
   (`FML.ItemData`). Horizon's vanilla flattening tables (`horizon-world/src/datafix/`) cover the
   vanilla half; mod blocks get Horizon content ids from the mod's own registry names
-  (`modid:name` + meta → a 26.3 state with a `meta` property, as the 1.12 plan does).
+  (`modid:name` + meta → a 26.3 state with a `meta` property).
 - **Rendering is the hard part**: 1.7.10 mods draw everything with raw GL through `Tessellator`,
   `RenderBlocks`, `ISimpleBlockRenderingHandler`, `IItemRenderer` and TESRs; there are no JSON
-  block models. Plan: the 1.12 route, a hidden real GL context in the child, block and item
+  block models. Plan: a hidden real GL context in the child, block and item
   shapes recorded from the Tessellator as quads (the shape is fixed per block+meta for most
   blocks), and dynamic renderers recorded per frame like the 1.21.1 block entity renderers.
 
@@ -121,11 +121,11 @@ checker: building `cargo-horizon-mod` is slow, so it waits for the one build aft
 
 0. **Foundation (this round).** This plan; `tools/java_bridge/fetch1710.py` (Mojang 1.7.10,
    Forge 10.13.4.1614 universal and its libraries, lwjgl3ify's component list and
-   forgePatches jar, UniMixins; writes `launch.json`); `tools/java_bridge/scan1710.py` (scan112's
+   forgePatches jar, UniMixins; writes `launch.json`); `tools/java_bridge/scan1710.py` (scan_forge's
    reader with 1.7.10's names: `cpw.mods.fml`, `BiomeGenBase`, `ISimpleBlockRenderingHandler`,
    `IItemRenderer`, RF/IC2 energy, no capabilities).
 1. **Boot hidden.** `build1710.sh` (the platform mod against an SRG-named compile jar dumped
-   once, as `build112.sh` does), `horizon-jvm-remote/src/forge1710.rs` starting the child with
+   once), `horizon-jvm-remote/src/forge1710.rs` starting the child with
    `launch.json`, a hidden window (lwjgl3ify's GLFW, as `NeoWindowHiddenMixin` does for
    NeoForge), the platform mod connecting back and reporting mods, blocks, items, biomes,
    entities. Regress: a fixture mod with one block with metadata and one item.
@@ -139,7 +139,7 @@ checker: building `cargo-horizon-mod` is slow, so it waits for the one build aft
 4. **Shapes and renderers.** Block shapes from the Tessellator (`renderBlockByRenderType` into a
    recording Tessellator), item icons, TESRs and entity renderers recorded per frame.
 5. **Screens.** `GuiContainer`/`GuiScreen` drawn in the hidden GL context and read back, input
-   sent back (the 1.12 plan's route; the 1.21.1 screens' channel carries the frames).
+   sent back (the 1.21.1 screens' channel carries the frames).
 6. **Electrical Age playable.** Node blocks, its simulator thread ticking against the mirror,
    wires drawn, its GUIs. The milestone: a battery, a wire and a lamp that lights.
 7. **Middle-earth.** The world type and the dimension: its chunk generator run in the child for
@@ -529,6 +529,23 @@ Today a mod's mob is a Horizon stand-in copied from a zombie: no AI, invisible, 
 9. **Leads (done).** A stand-in's lead (the player's, a fence knot's) is their mob's (`leash`).
 10. **Horizon's mobs in their world (done, not compiled).** Horizon's own vanilla mobs within 48 blocks are ghosts there (`ghosts`, every 4 ticks: made by their `EntityList` name, no AI tasks, moved to Horizon's, not listed back, never hurt). An attack by one of their entities on a ghost is cancelled there and dealt to Horizon's mob (`command_damage_mob`, `MobAttack` from where the attacker stood). Other players aren't ghosts yet.
 7. **Spawning (left).** Natural spawning stays the runtime's (LOTR's biome rules). Eggs and `/summon` make the runtime's mob. Eggs get the mob's own colours (LOTR's egg info).
+
+## Phase 56 - Electrical Age in the game (2026-12-25)
+
+- A six node is one block whose state says which faces have a part (`down`, `east`... and `volume`), so
+  what it is stood on, clicked and outlined by is what is there. Asked by `sides`, every 5 ticks.
+- Block changes are queued and set 4,096 a tick: past 256 they were dropped, and their ore generator
+  runs as a player builds.
+- Text boxes take typing (lwjgl3ify's `TextFieldHandler.textBuffer`), Enter and backspace.
+- A screen is lent the slot in the player's hand, not always the first.
+- Each world has a runtime save of its own name, so a world made again under a deleted one's name is new.
+- A lamp lights by a block of light in the air before it: `minecraft:light` in Horizon, in the overworld
+  as in the mods' dimensions.
+- Shift, control and alt held with a click reach their screens (`Hooks1710.keyDown`): a stack moves by shift-click.
+- What a mod says to the player goes to that player's chat. It went to the server's half's own, which nobody
+  sees since the server has a thread of its own (a multimeter seemed to do nothing).
+- Known: for some 20 seconds after joining, while the runtime opens its world, clicks on the mods'
+  blocks are lost.
 
 ## Working on this bridge (handoff)
 

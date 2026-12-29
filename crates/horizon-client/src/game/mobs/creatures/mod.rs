@@ -1815,16 +1815,19 @@ impl Game<'_> {
         // A set, as for the bindings above: a scan of every mob for each dead
         // one is quadratic on mass death. `mob_died` can add or remove mobs,
         // so rebuild when its callback changes the list.
-        let mut live: horizon_client::fast_hash::FxHashSet<u32> =
-            self.mobs.iter().map(|m| m.id).collect();
-        for m in dead {
-            let before = self.mobs.len();
-            self.mob_died(&m);
-            if self.mobs.len() != before {
-                live = self.mobs.iter().map(|m| m.id).collect();
-            }
-            if !live.contains(&m.id) {
-                self.last_hurt_by_player.remove(&m.id);
+        // No death means no callback or membership lookup needs the live set.
+        if !dead.is_empty() {
+            let mut live: horizon_client::fast_hash::FxHashSet<u32> =
+                self.mobs.iter().map(|m| m.id).collect();
+            for m in dead {
+                let before = self.mobs.len();
+                self.mob_died(&m);
+                if self.mobs.len() != before {
+                    live = self.mobs.iter().map(|m| m.id).collect();
+                }
+                if !live.contains(&m.id) {
+                    self.last_hurt_by_player.remove(&m.id);
+                }
             }
         }
         let mut fuse_corpses = Vec::new();
@@ -9572,6 +9575,11 @@ impl Game<'_> {
             // LevelRenderer: the entity the view looks out of is not drawn
             // in first person.
             if self.hides_as_camera(mob.id) {
+                return;
+            }
+            // A type of the 1.7.10 mods' has a body here only (a giant's): its look is drawn by itself, and until it has
+            // come nothing is; a spectator saw the giant through it.
+            if crate::game::is_java1710_kind(&mob.kind.id) {
                 return;
             }
             let is_player = &*mob.kind.id == "minecraft:player";

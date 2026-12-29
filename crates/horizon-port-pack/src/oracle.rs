@@ -693,10 +693,12 @@ impl Facts {
         }
         // 26.3 components as the bridge's exporter writes them, carried as they are.
         let mut components = components::carried(item, id, &mut differences);
-        // An older exporter's food numbers, as upstream reads them.
+        // An older exporter's food numbers.
+        // So does 1.21.1's component, which holds the eating time and effects itself: 26.3 keeps
+        // those in `consumable`, and its exporter always writes that beside `food`.
         if food
-            && !components.contains_key("minecraft:food")
-            && let Some(f) = item.food.as_ref()
+            && !item.components.contains_key("minecraft:consumable")
+            && let Some(f) = item.components.get("minecraft:food").or(item.food.as_ref())
         {
             components.extend(food_26_3(f, &mut differences));
         }
@@ -719,7 +721,12 @@ impl Facts {
         }
         // The component patch over the template's, from the numbers 1.21.1's exporter keeps
         // beside its components: over the carried ones where both say.
-        components.extend(self.item_components(item, template, owned));
+        let mut own = self.item_components(item, template, owned);
+        // (1.21.1's own form of food, converted above.)
+        if !item.components.contains_key("minecraft:consumable") {
+            own.retain(|key, _| key != "minecraft:food");
+        }
+        components.extend(own);
         if !components.is_empty() {
             decl["components"] = Value::Object(components);
         }
@@ -965,6 +972,19 @@ mod tests {
         let north = by("north");
         assert!(north.get("outline").is_none() && north.get("collision").is_none());
         assert_eq!(north["occlusion"], json!([]));
+        // A stand-in with the very same boxes is no reason to leave them out: a mod may have given it them.
+        let low = json!([[0, 0, 0, 1, 0.25, 1]]);
+        let facts: Facts = serde_json::from_value(json!({
+            "blocks": {
+                "minecraft:stone": block(&class, json!({}), json!({"": state(1.5, "stone", cube.clone())})),
+                "minecraft:chorus_flower": block(&class, json!({}), json!({"": state(1.5, "stone", low.clone())})),
+                "m:layers": block(&["m.Layers", class[0]], json!({"layers": ["3"]}), json!({"layers=3": state(1.5, "stone", low.clone())})),
+            },
+            "items": {}
+        }))
+        .unwrap();
+        let (_, layers) = facts.own_states("m:layers", &|_: &str| true).unwrap();
+        assert_eq!((&layers[0]["outline"], &layers[0]["collision"]), (&low, &low));
         // Many states: the table's shape entries carry the boxes.
         let table = compact_states(vec![down.clone(); STATE_TABLE_FROM]);
         assert_eq!(table["shapes"][0]["like"], json!("minecraft:stone[]"));

@@ -131,6 +131,8 @@ pub struct HudAtlas {
     pub width: u32,
     pub height: u32,
     pub sprites: HashMap<String, Rect>,
+    /// The windows' pictures a pack's colours were given to (`gui_recolor`).
+    pub recolored: crate::gui_recolor::Recolored,
     /// GUI sprites published by `minecraft:gui` (`assets/minecraft/atlases/gui.json`, including
     /// mod sprite sources), keyed by canonical GUI id (`container/slot`, `mymod:panel`): `Some`
     /// for a live sprite, `None` for one removed by a filter/`Remove` or whose origin failed.
@@ -1283,6 +1285,7 @@ impl HudAtlas {
             width: 1,
             height: 1,
             sprites: HashMap::new(),
+            recolored: Default::default(),
             gui_sprites: HashMap::new(),
             at_scale_one: HashMap::new(),
             object_skins: HashMap::new(),
@@ -1361,6 +1364,7 @@ impl HudAtlas {
             width,
             height,
             sprites,
+            recolored: Default::default(),
             gui_sprites: HashMap::new(),
             at_scale_one: HashMap::new(),
             translucent: HashSet::new(),
@@ -1810,6 +1814,19 @@ impl HudAtlas {
                 images.push(image);
             }
         }
+        // Dark GUIs: every window's picture, whichever mod's or pack's, in the colours a pack says.
+        let colors = crate::gui_recolor::Recolor::read(root);
+        let mut recolored: Vec<String> = Vec::new();
+        if let Some(colors) = &colors {
+            for (name, w, h, rgba) in &mut images {
+                // The mouse's slot, lit for grey ones: it would glare on dark.
+                if name.contains("slot_highlight") {
+                    rgba.chunks_exact_mut(4).for_each(|p| p[3] = (u16::from(p[3]) * 2 / 5) as u8);
+                } else if crate::gui_recolor::Recolor::is_window(name) && colors.apply(name, *w, *h, rgba) {
+                    recolored.push(name.clone());
+                }
+            }
+        }
         // The title screen's "JAVA EDITION" banner reads "RUST EDITION".
         // Without horizon-extras the original static banner is retained; with it, the
         // live overlay is also disabled when a pack claims LIVE_SPRITE.
@@ -2090,6 +2107,7 @@ impl HudAtlas {
             packed: None,
             width,
             height,
+            recolored: crate::gui_recolor::Recolored { places: recolored.iter().filter_map(|n| sprites.get(n).copied()).collect(), colors },
             sprites,
             gui_sprites,
             at_scale_one,
@@ -3281,6 +3299,24 @@ impl HudBatch {
     pub fn text_width(atlas: &HudAtlas, text: &str) -> f32 {
         atlas.font.width(text)
     }
+    /// A label's colour at `at`: dark grey is light on a window recoloured dark (`gui_recolor`), its own anywhere else.
+    pub fn label_color(&self, atlas: &HudAtlas, at: [f32; 2], color: u32, shadow: bool) -> u32 {
+        let Some(colors) = &atlas.recolored.colors else {
+            return color;
+        };
+        if shadow || !crate::gui_recolor::Recolor::is_dark(color) {
+            return color;
+        }
+        // What was drawn last there, under the label's first letter.
+        let [x, y] = [at[0] + 1.0, at[1] + 4.0];
+        let under = self.vertices.rchunks_exact(6).take(20_000).find_map(|quad| {
+            let (a, c) = (&quad[0], &quad[2]);
+            let inside = |v: f32, p: f32, q: f32| v >= p.min(q) && v < p.max(q);
+            (a.text == 0 && inside(x, a.pos[0], c.pos[0]) && inside(y, a.pos[1], c.pos[1]))
+                .then(|| atlas.recolored.has([(a.uv[0] + c.uv[0]) / 2.0, (a.uv[1] + c.uv[1]) / 2.0]))
+        });
+        if under == Some(true) { colors.label(color) } else { color }
+    }
     /// Draw plain text (legacy `§` codes are honoured); returns the advance.
     pub fn text(
         &mut self,
@@ -3305,6 +3341,7 @@ impl HudBatch {
         shadow: bool,
         scratch: &mut HudGlyphScratch,
     ) -> f32 {
+        let color = self.label_color(atlas, [x, y], color, shadow);
         if !crate::lang::bidirectional() && text.is_ascii() {
             scratch.0.clear();
             let cursor = prepare_glyphs_plain_ascii(
@@ -3337,6 +3374,7 @@ impl HudBatch {
         color: u32,
         shadow: bool,
     ) -> f32 {
+        let color = self.label_color(atlas, [x, y], color, shadow);
         self.styled_text(
             atlas,
             text,
@@ -3385,6 +3423,7 @@ impl HudBatch {
         shadow: bool,
         scratch: &mut HudGlyphScratch,
     ) -> f32 {
+        let color = self.label_color(atlas, [x, y], color, shadow);
         self.styled_text_into(
             atlas,
             text,

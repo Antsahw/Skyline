@@ -48,7 +48,7 @@ import net.minecraftforge.items.IItemHandler;
  * only into the Forge platform jar. Written from Forge's public API (its documentation and the
  * signatures of its public classes), never from its sources, which are LGPL.
  */
-final class ForgeLoader120 implements Loader120 {
+public final class ForgeLoader120 implements Loader120 {
     private static final Set<String> FAILED = new HashSet<>();
     private boolean started;
     /** Forge's start of the mirror server has run (it can run once: it modifies the biomes). */
@@ -57,11 +57,15 @@ final class ForgeLoader120 implements Loader120 {
 
     /** Posts `event` on Forge's bus; a listener that throws is said once and the call goes on. */
     private static <T extends Event> T post(T event, String what) {
-        try {
-            MinecraftForge.EVENT_BUS.post(event);
-        } catch (RuntimeException | LinkageError e) {
-            if (FAILED.add(what)) Mirror120.log(what + ": a mod's listener failed: " + e);
-        }
+        // Each on its own: the bus ends an event at the first listener that throws, and every mod after it would miss it.
+        MinecraftForge.EVENT_BUS.post(event, (listener, one) -> {
+            try {
+                listener.invoke(one);
+            } catch (RuntimeException | LinkageError e) {
+                var at = e.getStackTrace();
+                if (FAILED.add(what + (at.length > 0 ? at[0] : ""))) Mirror120.log(what + ": a mod's listener failed: " + e + root(e));
+            }
+        });
         return event;
     }
 
@@ -109,10 +113,21 @@ final class ForgeLoader120 implements Loader120 {
     @Override
     public void playerJoined(MinecraftServer server, ServerPlayer player) {
         post(new PlayerEvent.PlayerLoggedInEvent(player), "player join");
+        Screens120.clientPlayer(player);
+        var client = Minecraft.getInstance();
+        Mirror120.in(true, player.level(), () -> {
+            post(new net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingIn(client.gameMode, client.player, Screens120.clientConnection()), "client join");
+            // What the server's packets bring next: its recipes, its tags.
+            post(new net.minecraftforge.client.event.RecipesUpdatedEvent(server.getRecipeManager()), "client recipes");
+            post(new net.minecraftforge.event.TagsUpdatedEvent(client.level.registryAccess(), true, true), "client tags");
+        });
     }
 
     @Override
     public void playerLeft(MinecraftServer server, ServerPlayer player) {
+        Screens120.clientPlayer(player);
+        var client = Minecraft.getInstance();
+        Mirror120.in(true, player.level(), () -> post(new net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingOut(client.gameMode, client.player, Screens120.clientConnection()), "client leave"));
         post(new PlayerEvent.PlayerLoggedOutEvent(player), "player leave");
     }
 
@@ -243,9 +258,13 @@ final class ForgeLoader120 implements Loader120 {
     @Override
     public void toClient(ServerPlayer player, Packet<?> packet) {
         if (!(packet instanceof net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket payload)
-                || player == null) return;
+                || player == null) {
+            Dropped120.note(Dropped120.Kind.EXPECTED, "packet to the client " + packet.getClass().getSimpleName(), "vanilla's own");
+            return;
+        }
         Screens120.clientPlayer(player);
-        deliver("to the client on " + payload.getIdentifier(), payload, Screens120.clientConnection());
+        // In the client's half: Forge refuses a client's packet on the server's side (EffectiveSide), and says nothing.
+        Mirror120.in(true, player.level(), () -> Screens120.receiving(() -> deliver("to the client on " + payload.getIdentifier(), payload, Screens120.clientConnection())));
     }
 
     @Override
@@ -258,7 +277,9 @@ final class ForgeLoader120 implements Loader120 {
         // group, which is the conversation's meanwhile.
         dev.horizonlab.bridge.remote.Host.lend(net.minecraftforge.fml.util.thread.SidedThreadGroups.SERVER,
                 "Horizon server work",
-                () -> deliver("to the server on " + payload.getIdentifier(), payload, player.connection.connection));
+                // In the server's half: sent while a client's code runs, it found the client's copies of block entities.
+                () -> Mirror120.in(false, player.level(),
+                        () -> deliver("to the server on " + payload.getIdentifier(), payload, player.connection.connection)));
     }
 
     private static final java.util.Set<String> PACKETS_FAILED = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -268,6 +289,7 @@ final class ForgeLoader120 implements Loader120 {
         boolean trace = System.getenv("HORIZON_120_PACKETS") != null;
         try {
             boolean taken = net.minecraftforge.network.NetworkHooks.onCustomPayload(payload, connection);
+            if (!taken) Dropped120.note(Dropped120.Kind.LOST, "packet " + what, "Forge gave it to nobody");
             if (trace) System.out.println("ForgeLoader120: " + what + (taken ? "" : " (nobody took it)"));
         } catch (RuntimeException | LinkageError e) {
             if (PACKETS_FAILED.add(what + " " + e.getClass().getName())) {
@@ -282,14 +304,32 @@ final class ForgeLoader120 implements Loader120 {
 
     /** The client's own packs, as Forge's client loaded them: vanilla's and every mod's. */
     @Override
-    public MultiPackResourceManager clientResources() {
-        var repository = Minecraft.getInstance().getResourcePackRepository();
-        return new MultiPackResourceManager(PackType.CLIENT_RESOURCES, repository.openAllSelected());
+    public synchronized MultiPackResourceManager clientResources() {
+        if (resources == null) {
+            var repository = Minecraft.getInstance().getResourcePackRepository();
+            resources = new MultiPackResourceManager(PackType.CLIENT_RESOURCES, repository.openAllSelected());
+        }
+        return resources;
     }
+
+    /** Opened once: it is asked for each picture. Nobody closes it. */
+    private MultiPackResourceManager resources;
 
     @Override
     public Map<ResourceLocation, BakedModel> topLevel() {
         return Minecraft.getInstance().getModelManager().getModelBakery().getBakedTopLevelModels();
+    }
+
+    @Override
+    public java.util.Collection<net.minecraft.client.renderer.texture.TextureAtlasSprite> blockSprites() {
+        try {
+            var atlas = Minecraft.getInstance().getModelManager().getAtlas(net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS);
+            var sprites = ((dev.horizonlab.platform120.mixin.TextureAtlasAccess) atlas).horizon$sprites();
+            return sprites == null ? List.of() : sprites.values();
+        } catch (RuntimeException e) {
+            Mirror120.log("Forge's block atlas can't be read: " + e);
+            return List.of();
+        }
     }
 
     @Override
@@ -316,12 +356,18 @@ final class ForgeLoader120 implements Loader120 {
             if ("minecraft".equals(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace())) continue;
             // Only a block with a block entity is asked for where it stands (Horizon draws by
             // code per block entity); any other keeps its files' model (Create's casings).
-            if (!state.hasBlockEntity()) continue;
-            String model = entry.getValue().getClass().getName();
-            if (model.startsWith("net.minecraft.") || model.startsWith("net.minecraftforge.")) continue;
+            if (!state.hasBlockEntity() || !Models120.makesEntity(state)) continue;
+            if (!byCode(entry.getValue(), state)) continue;
             out.add(net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(state));
         }
         return out.toArray(new String[0]);
+    }
+
+    /** Whether `model`, or one a multipart or weighted one is made of, is a mod's own code. */
+    private static boolean byCode(net.minecraft.client.resources.model.BakedModel model, BlockState state) {
+        for (var part : Models120.parts(model, state)) if (byCode(part, state)) return true;
+        String name = model.getClass().getName();
+        return !name.startsWith("net.minecraft.") && !name.startsWith("net.minecraftforge.");
     }
 
     /**
@@ -370,7 +416,14 @@ final class ForgeLoader120 implements Loader120 {
             Models120.View view, BlockPos pos, List<String> sprites, List<Double> corners, List<Integer> colors) {
         int[] vertices = quad.getVertices();
         if (vertices.length < 32) return;
-        var sprite = quad.getSprite();
+        // Where its UVs lie: a connected texture moves them and keeps the plain sprite.
+        double us = 0, vs = 0;
+        for (int c = 0; c < 4; c++) {
+            us += Float.intBitsToFloat(vertices[c * (vertices.length / 4) + 4]);
+            vs += Float.intBitsToFloat(vertices[c * (vertices.length / 4) + 5]);
+        }
+        var real = Sprites120.realOf(quad.getSprite(), us / 4, vs / 4);
+        var sprite = real != null ? real : quad.getSprite();
         float u0 = sprite.getU0(), du = sprite.getU1() - u0, v0 = sprite.getV0(), dv = sprite.getV1() - v0;
         int tint = -1;
         if (quad.isTinted()) {
@@ -574,4 +627,393 @@ final class ForgeLoader120 implements Loader120 {
      */
     @Override
     public void featureRenderers(net.minecraft.client.renderer.entity.EntityRendererProvider.Context context) {}
+
+    /**
+     * The loader tells the sides apart by the thread's group (EffectiveSide), and one thread is both here: put in the
+     * group of the half it runs. Taken for the client's, a mod's networks on the server were its client's copies
+     * (Mekanism's cables filled and gave nothing).
+     */
+    @Override
+    public void side(boolean client) {
+        if (GROUP < 0) return;
+        var group = client ? net.minecraftforge.fml.util.thread.SidedThreadGroups.CLIENT : net.minecraftforge.fml.util.thread.SidedThreadGroups.SERVER;
+        var thread = Thread.currentThread();
+        if (thread.getThreadGroup() == group) return;
+        var unsafe = unsafe();
+        unsafe.putObject(unsafe.getObject(thread, HOLDER), GROUP, group);
+    }
+
+    private static final long HOLDER, GROUP;
+
+    static {
+        long holder = -1, group = -1;
+        try {
+            var unsafe = unsafe();
+            var field = Thread.class.getDeclaredField("holder");
+            holder = unsafe.objectFieldOffset(field);
+            group = unsafe.objectFieldOffset(field.getType().getDeclaredField("group"));
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            System.err.println("ForgeLoader120: the thread's side can't be set: " + e);
+        }
+        HOLDER = holder;
+        GROUP = group;
+    }
+
+    private static sun.misc.Unsafe unsafe() {
+        try {
+            var field = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+            field.setAccessible(true);
+            return (sun.misc.Unsafe) field.get(null);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public void keepNotes(net.minecraft.world.entity.Entity from, net.minecraft.world.entity.Entity to) {
+        to.getPersistentData().merge(from.getPersistentData());
+    }
+
+    @Override
+    public int[] clientInputs() {
+        return new int[] {Keys120.MOUSE - 1, Keys120.MOUSE, Keys120.MOUSE - 2, Keys120.MOUSE - 3, Keys120.MOUSE - 4, Keys120.WHEEL};
+    }
+
+    @Override
+    public boolean hearsClicks() {
+        return true;
+    }
+
+    @Override
+    public Input120.Said clientUse(Minecraft minecraft, InteractionHand hand) {
+        var event = post(new net.minecraftforge.client.event.InputEvent.InteractionKeyMappingTriggered(
+                1, minecraft.options.keyUse, hand), "a click");
+        if (event.isCanceled()) return new Input120.Said(true, event.shouldSwingHand());
+        if (minecraft.hitResult instanceof net.minecraft.world.phys.BlockHitResult hit
+                && hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK) {
+            // Its answer is the client's alone: the click goes to the server either way.
+            var click = post(new PlayerInteractEvent.RightClickBlock(minecraft.player, hand, hit.getBlockPos(), hit), "a client's click");
+            if (click.isCanceled()) return Input120.Said.ENDED;
+        }
+        return Input120.Said.NOTHING;
+    }
+
+    @Override
+    public Input120.Said clientAttack(Minecraft minecraft) {
+        var event = post(new net.minecraftforge.client.event.InputEvent.InteractionKeyMappingTriggered(
+                0, minecraft.options.keyAttack, InteractionHand.MAIN_HAND), "a hit");
+        if (event.isCanceled()) return new Input120.Said(true, event.shouldSwingHand());
+        if (minecraft.hitResult instanceof net.minecraft.world.phys.BlockHitResult hit
+                && hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK) {
+            // Its answer is the client's alone: the server hears the hit either way (serverAttack).
+            post(new PlayerInteractEvent.LeftClickBlock(minecraft.player, hit.getBlockPos(), hit.getDirection(),
+                    PlayerInteractEvent.LeftClickBlock.Action.START), "a client's hit");
+        }
+        return Input120.Said.NOTHING;
+    }
+
+    @Override
+    public boolean serverAttack(net.minecraft.server.level.ServerPlayer player, net.minecraft.world.phys.BlockHitResult hit) {
+        return post(new PlayerInteractEvent.LeftClickBlock(player, hit.getBlockPos(), hit.getDirection(),
+                PlayerInteractEvent.LeftClickBlock.Action.START), "a hit").isCanceled();
+    }
+
+    @Override
+    public boolean clientButton(Minecraft minecraft, int button, boolean down) {
+        if (post(new net.minecraftforge.client.event.InputEvent.MouseButton.Pre(button, down ? 1 : 0, 0), "a button").isCanceled()) return true;
+        post(new net.minecraftforge.client.event.InputEvent.MouseButton.Post(button, down ? 1 : 0, 0), "a button");
+        return false;
+    }
+
+    @Override
+    public boolean clientScroll(Minecraft minecraft, double by) {
+        return post(new net.minecraftforge.client.event.InputEvent.MouseScrollingEvent(by, false, false, false, 0, 0), "the wheel").isCanceled();
+    }
+
+    @Override
+    public void clientKey(Minecraft minecraft, int key, boolean down) {
+        post(new net.minecraftforge.client.event.InputEvent.Key(key, 0, down ? 1 : 0, 0), "a key");
+    }
+
+    @Override
+    public void clientLevelMade(net.minecraft.client.multiplayer.ClientLevel level) {
+        try {
+            provides(level);
+            var gather = net.minecraftforge.common.capabilities.CapabilityProvider.class.getDeclaredMethod("gatherCapabilities");
+            gather.setAccessible(true);
+            gather.invoke(level);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            Mirror120.log("the client's world has no capabilities: " + (e.getCause() == null ? e : e.getCause()));
+        }
+        post(new LevelEvent.Load(level), "the client's world");
+    }
+
+    private static net.minecraftforge.client.gui.overlay.ForgeGui overlaid;
+    private static final java.util.Set<ResourceLocation> OVERLAYS_FAILED = new java.util.HashSet<>();
+
+    /** The overlays registered for ForgeGui to draw (RegisterGuiOverlaysEvent), the mods' own. */
+    @Override
+    public void hud(net.minecraft.client.gui.Gui gui, net.minecraft.client.gui.GuiGraphics graphics, int width, int height) {
+        if (overlaid == null) {
+            // Made without its constructor, with what the stand-in Gui has.
+            overlaid = Allocate.make(net.minecraftforge.client.gui.overlay.ForgeGui.class);
+            for (var field : net.minecraft.client.gui.Gui.class.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                Allocate.copy(field, gui, overlaid);
+            }
+        }
+        overlaid.leftHeight = 39;
+        overlaid.rightHeight = 39;
+        for (var named : net.minecraftforge.client.gui.overlay.GuiOverlayManager.getOverlays()) {
+            if ("minecraft".equals(named.id().getNamespace())) continue;
+            try {
+                named.overlay().render(overlaid, graphics, 1f, width, height);
+            } catch (RuntimeException | LinkageError e) {
+                if (OVERLAYS_FAILED.add(named.id())) {
+                    System.out.println("ForgeLoader120: the overlay " + named.id() + " failed: " + e);
+                    var at = e.getStackTrace();
+                    for (int i = 0; i < Math.min(at.length, 6); i++) System.out.println("    at " + at[i]);
+                }
+            }
+        }
+    }
+
+    /** Each stage of a level's drawing, in the renderer's order (RenderLevelStageEvent). */
+    @Override
+    public void renderLevel(Minecraft minecraft, net.minecraft.client.Camera camera) {
+        var projection = new org.joml.Matrix4f().perspective((float) Math.toRadians(70), 16f / 9f, 0.05f, 512f);
+        var turn = new org.joml.Matrix4f().rotation(camera.rotation().conjugate(new org.joml.Quaternionf()));
+        var frustum = new net.minecraft.client.renderer.culling.Frustum(turn, projection);
+        var eye = camera.getPosition();
+        frustum.prepare(eye.x, eye.y, eye.z);
+        int tick = (int) minecraft.level.getGameTime();
+        for (var stage : new net.minecraftforge.client.event.RenderLevelStageEvent.Stage[] {
+                net.minecraftforge.client.event.RenderLevelStageEvent.Stage.AFTER_ENTITIES,
+                net.minecraftforge.client.event.RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES,
+                net.minecraftforge.client.event.RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS,
+                net.minecraftforge.client.event.RenderLevelStageEvent.Stage.AFTER_TRIPWIRE_BLOCKS,
+                net.minecraftforge.client.event.RenderLevelStageEvent.Stage.AFTER_PARTICLES,
+                net.minecraftforge.client.event.RenderLevelStageEvent.Stage.AFTER_WEATHER,
+                net.minecraftforge.client.event.RenderLevelStageEvent.Stage.AFTER_LEVEL}) {
+            post(new net.minecraftforge.client.event.RenderLevelStageEvent(stage, minecraft.levelRenderer,
+                    new com.mojang.blaze3d.vertex.PoseStack(), projection, tick, 1f, camera, frustum), "the level's drawing");
+        }
+    }
+
+    @Override
+    public net.minecraft.world.InteractionResult useFirst(net.minecraft.world.item.ItemStack stack,
+            net.minecraft.world.item.context.UseOnContext context) {
+        return stack.onItemUseFirst(context);
+    }
+
+    @Override
+    public void blockEntityReady(net.minecraft.world.level.block.entity.BlockEntity entity) {
+        entity.onLoad();
+    }
+
+    @Override
+    public boolean sendsSpawnData(net.minecraft.world.entity.Entity entity) {
+        return entity instanceof net.minecraftforge.entity.IEntityAdditionalSpawnData;
+    }
+
+    @Override
+    public void spawnData(net.minecraft.world.entity.Entity server, net.minecraft.world.entity.Entity copy) {
+        if (!(server instanceof net.minecraftforge.entity.IEntityAdditionalSpawnData from)
+                || !(copy instanceof net.minecraftforge.entity.IEntityAdditionalSpawnData to)) return;
+        var data = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+        try {
+            from.writeSpawnData(data);
+            to.readSpawnData(data);
+        } finally {
+            data.release();
+        }
+    }
+
+    @Override
+    public void clientEntityJoined(net.minecraft.world.entity.Entity copy, net.minecraft.client.multiplayer.ClientLevel level) {
+        net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new net.minecraftforge.event.entity.EntityJoinLevelEvent(copy, level));
+    }
+
+    @Override
+    public void clientEntityLeft(net.minecraft.world.entity.Entity copy) {
+        net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new net.minecraftforge.event.entity.EntityLeaveLevelEvent(copy, copy.level()));
+    }
+
+    @Override
+    public void gameEvent(ServerLevel level, net.minecraft.world.level.gameevent.GameEvent event,
+            net.minecraft.world.phys.Vec3 at, net.minecraft.world.level.gameevent.GameEvent.Context context) {
+        net.minecraftforge.common.ForgeHooks.onVanillaGameEvent(level, event, at, context);
+    }
+
+    /** Forge's capabilities, and what mods write as a chunk is saved. */
+    @Override
+    public void saveChunkData(net.minecraft.server.level.ServerLevel level, net.minecraft.world.level.chunk.LevelChunk chunk, net.minecraft.nbt.CompoundTag tag) {
+        var caps = chunk.writeCapsToNBT();
+        if (caps != null && !caps.isEmpty()) tag.put("ForgeCaps", caps);
+        post(new net.minecraftforge.event.level.ChunkDataEvent.Save(chunk, level, tag), "chunk data");
+    }
+
+    @Override
+    public void loadChunkData(net.minecraft.server.level.ServerLevel level, net.minecraft.world.level.chunk.LevelChunk chunk, net.minecraft.nbt.CompoundTag tag) {
+        if (tag.contains("ForgeCaps")) chunk.readCapsFromNBT(tag.getCompound("ForgeCaps"));
+        post(new net.minecraftforge.event.level.ChunkDataEvent.Load(chunk, tag, net.minecraft.world.level.chunk.ChunkStatus.ChunkType.LEVELCHUNK), "chunk data");
+    }
+
+    @Override
+    public void serverStop(net.minecraft.server.MinecraftServer server, Iterable<net.minecraft.server.level.ServerLevel> levels) {
+        post(new net.minecraftforge.event.server.ServerStoppingEvent(server), "server stopping");
+        for (ServerLevel level : levels) post(new LevelEvent.Unload(level), "level unload");
+        post(new net.minecraftforge.event.server.ServerStoppedEvent(server), "server stopped");
+    }
+
+    /** By their events alone: the configs are loaded, and this is the current server already. */
+    @Override
+    public void serverStartAgain(net.minecraft.server.MinecraftServer server, Iterable<net.minecraft.server.level.ServerLevel> levels) {
+        post(new ServerAboutToStartEvent(server), "server about to start");
+        post(new ServerStartingEvent(server), "server starting");
+        for (ServerLevel level : levels) post(new LevelEvent.Load(level), "level load");
+        post(new ServerStartedEvent(server), "server started");
+    }
+
+    /** The first cause of a failure that others wrap, and where it was: a crash report's own words say neither. */
+    private static String root(Throwable e) {
+        Throwable first = e;
+        while (first.getCause() != null && first.getCause() != first) first = first.getCause();
+        if (first == e) return "";
+        return ": " + first + (first.getStackTrace().length > 0 ? " at " + first.getStackTrace()[0] : "");
+    }
+
+    private static net.minecraftforge.network.ConnectionData connectionData;
+
+    /** Every mod and channel here, as a client or a server with the same ones says at login. */
+    public static synchronized net.minecraftforge.network.ConnectionData ownConnectionData() {
+        if (connectionData == null) {
+            try {
+                var versions = net.minecraftforge.network.NetworkRegistry.class.getDeclaredMethod("buildChannelVersions");
+                versions.setAccessible(true);
+                var mods = new java.util.HashMap<String, org.apache.commons.lang3.tuple.Pair<String, String>>();
+                for (var mod : net.minecraftforge.fml.ModList.get().getMods()) {
+                    mods.put(mod.getModId(), org.apache.commons.lang3.tuple.Pair.of(mod.getDisplayName(), mod.getVersion().toString()));
+                }
+                var made = net.minecraftforge.network.ConnectionData.class.getDeclaredConstructor(java.util.Map.class, java.util.Map.class);
+                made.setAccessible(true);
+                connectionData = made.newInstance(mods, versions.invoke(null));
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                Mirror120.log("what the other side of a connection has can't be told: " + e);
+            }
+        }
+        return connectionData;
+    }
+
+    /** What a level's constructor sets before mods attach their capabilities to it (Immersive Engineering's wires). */
+    private static void provides(net.minecraft.world.level.Level level) throws ReflectiveOperationException {
+        // What its constructor sets first: of what the capabilities are, and that they are there.
+        var type = net.minecraftforge.common.capabilities.CapabilityProvider.class;
+        var of = type.getDeclaredField("baseClass");
+        of.setAccessible(true);
+        if (of.get(level) == null) of.set(level, net.minecraft.world.level.Level.class);
+        var valid = type.getDeclaredField("valid");
+        valid.setAccessible(true);
+        valid.set(level, true);
+    }
+
+    @Override
+    public void levelData(net.minecraft.server.level.ServerLevel level) throws ReflectiveOperationException {
+        provides(level);
+        var init = net.minecraft.server.level.ServerLevel.class.getDeclaredMethod("initCapabilities");
+        init.setAccessible(true);
+        init.invoke(level);
+    }
+
+    @Override
+    public void cartPassed(net.minecraft.server.level.ServerLevel level, net.minecraft.core.BlockPos at,
+            net.minecraft.world.entity.vehicle.AbstractMinecart cart) {
+        var state = level.getBlockState(at);
+        if (state.getBlock() instanceof net.minecraft.world.level.block.BaseRailBlock rail) rail.onMinecartPass(state, level, at, cart);
+    }
+
+    @Override
+    public boolean travels(MinecraftServer server, ServerPlayer player, ServerLevel from, ServerLevel to, boolean before) {
+        if (before) return MinecraftForge.EVENT_BUS.post(new net.minecraftforge.event.entity.EntityTravelToDimensionEvent(player, to.dimension()));
+        post(new net.minecraftforge.event.entity.player.PlayerEvent.PlayerChangedDimensionEvent(player, from.dimension(), to.dimension()), "changed dimension");
+        return false;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public net.minecraft.world.inventory.AbstractContainerMenu clientMenu(net.minecraft.world.inventory.MenuType<?> type, int id,
+            net.minecraft.server.level.ServerPlayer player, net.minecraft.world.MenuProvider provider,
+            java.util.function.Consumer<?> data) {
+        if (data == null) return type.create(id, player.getInventory());
+        var buf = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+        ((java.util.function.Consumer<net.minecraft.network.FriendlyByteBuf>) data).accept(buf);
+        return type.create(id, player.getInventory(), buf);
+    }
+
+    @Override
+    public net.minecraft.client.gui.screens.Screen screenOpening(net.minecraft.client.gui.screens.Screen before, net.minecraft.client.gui.screens.Screen next) {
+        var event = new net.minecraftforge.client.event.ScreenEvent.Opening(before, next);
+        MinecraftForge.EVENT_BUS.post(event);
+        return event.getNewScreen() == null ? next : event.getNewScreen();
+    }
+
+    @Override
+    public void screenClosing(net.minecraft.client.gui.screens.Screen screen) {
+        MinecraftForge.EVENT_BUS.post(new net.minecraftforge.client.event.ScreenEvent.Closing(screen));
+    }
+
+    @Override
+    public void drawScreen(net.minecraft.client.gui.screens.Screen screen, net.minecraft.client.gui.GuiGraphics graphics, int x, int y, float partial) {
+        net.minecraftforge.client.ForgeHooksClient.drawScreen(screen, graphics, x, y, partial);
+    }
+
+    @Override
+    public void screenInput(net.minecraft.client.gui.screens.Screen screen, ScreenInput in, java.util.function.BooleanSupplier its) {
+        switch (in.kind()) {
+            case "press" -> {
+                if (net.minecraftforge.client.ForgeHooksClient.onScreenMouseClickedPre(screen, in.x(), in.y(), in.button())) return;
+                net.minecraftforge.client.ForgeHooksClient.onScreenMouseClickedPost(screen, in.x(), in.y(), in.button(), its.getAsBoolean());
+            }
+            case "release" -> {
+                if (net.minecraftforge.client.ForgeHooksClient.onScreenMouseReleasedPre(screen, in.x(), in.y(), in.button())) return;
+                net.minecraftforge.client.ForgeHooksClient.onScreenMouseReleasedPost(screen, in.x(), in.y(), in.button(), its.getAsBoolean());
+            }
+            case "drag" -> {
+                if (net.minecraftforge.client.ForgeHooksClient.onScreenMouseDragPre(screen, in.x(), in.y(), in.button(), in.dx(), in.dy()) || its.getAsBoolean()) return;
+                net.minecraftforge.client.ForgeHooksClient.onScreenMouseDragPost(screen, in.x(), in.y(), in.button(), in.dx(), in.dy());
+            }
+            case "scroll" -> {
+                if (scrolled(screen, in, true) || its.getAsBoolean()) return;
+                scrolled(screen, in, false);
+            }
+            case "key" -> {
+                if (net.minecraftforge.client.ForgeHooksClient.onScreenKeyPressedPre(screen, in.key(), in.scancode(), in.mods()) || its.getAsBoolean()) return;
+                net.minecraftforge.client.ForgeHooksClient.onScreenKeyPressedPost(screen, in.key(), in.scancode(), in.mods());
+            }
+            case "char" -> {
+                if (net.minecraftforge.client.ForgeHooksClient.onScreenCharTypedPre(screen, in.typed(), in.mods()) || its.getAsBoolean()) return;
+                net.minecraftforge.client.ForgeHooksClient.onScreenCharTypedPost(screen, in.typed(), in.mods());
+            }
+            default -> its.getAsBoolean();
+        }
+    }
+
+    /** The wheel's two events, whose hooks read where the mouse is from the client's own handler. */
+    private static boolean scrolled(net.minecraft.client.gui.screens.Screen screen, ScreenInput in, boolean before) {
+        if (!before) {
+            MinecraftForge.EVENT_BUS.post(new net.minecraftforge.client.event.ScreenEvent.MouseScrolled.Post(screen, in.x(), in.y(), in.scroll()));
+            return false;
+        }
+        return MinecraftForge.EVENT_BUS.post(new net.minecraftforge.client.event.ScreenEvent.MouseScrolled.Pre(screen, in.x(), in.y(), in.scroll()));
+    }
+
+    @Override
+    public void screenBackground(net.minecraft.client.gui.screens.Screen screen, net.minecraft.client.gui.GuiGraphics graphics) {
+        MinecraftForge.EVENT_BUS.post(new net.minecraftforge.client.event.ScreenEvent.BackgroundRendered(screen, graphics));
+    }
+
+    @Override
+    public net.minecraft.client.resources.model.BakedModel inSlot(net.minecraft.client.resources.model.BakedModel model) {
+        return model.applyTransform(net.minecraft.world.item.ItemDisplayContext.GUI, new com.mojang.blaze3d.vertex.PoseStack(), false);
+    }
 }

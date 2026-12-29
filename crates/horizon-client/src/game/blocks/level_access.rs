@@ -39,6 +39,13 @@ impl LevelAccess for GameLevel<'_> {
         }
         Game::java_fluid_changed(pos);
     }
+    fn foreign_neighbor_changed(&mut self, _pos: BlockPos, _state: BlockStateId) -> bool {
+        #[cfg(feature = "java-mods-121")]
+        if java_mods_121::redstone::hears(_pos, _state) {
+            return true;
+        }
+        false
+    }
     fn liquid_interaction(&mut self, pos: BlockPos) -> bool {
         Game::java_liquid_interaction(pos)
     }
@@ -80,6 +87,9 @@ impl LevelAccess for GameLevel<'_> {
     fn disable_tnt_duplication(&self) -> bool {
         self.exploits.disable_tnt_duplication
     }
+    fn restore_tripwire_duplication(&self) -> bool {
+        self.exploits.restore_tripwire_duplication
+    }
     fn place_sound_type(
         &self,
         pos: BlockPos,
@@ -110,15 +120,19 @@ impl LevelAccess for GameLevel<'_> {
         }
     }
     fn observe_block_changed(&self, pos: BlockPos, old: BlockStateId, new: BlockStateId) {
-        // One of the 1.21.1 mods' blocks gave way: its own going at the next tick.
-        #[cfg(feature = "java-mods-121")]
+        // One of the 1.20.1 or 1.21.1 mods' blocks gave way: its own going at the next tick.
+        #[cfg(feature = "java-mods-120")]
         if self.native_authoritative {
-            crate::game::java_mods_121::redstone::block_replaced([pos.x, pos.y, pos.z], old.0, new.0, || {
+            let entity = || {
                 let key = (pos.x, pos.y, pos.z);
                 let entity = self.world.block_entities.get(&key)?;
                 let tag = horizon_client::save::block_entity_data(key, entity, &self.facts.get(old).name, None);
                 Some(horizon_world::snbt_text::to_snbt(&tag))
-            });
+            };
+            let at = [pos.x, pos.y, pos.z];
+            crate::game::java_mods_120::replaced::block_replaced(at, old.0, new.0, entity);
+            #[cfg(feature = "java-mods-121")]
+            crate::game::java_mods_121::redstone::block_replaced(at, old.0, new.0, entity);
         }
         if self.native_authoritative {
             self.native_block_changed(self.dimension, pos, old, new);
@@ -829,6 +843,12 @@ impl LevelAccess for GameLevel<'_> {
             state,
             survives,
         );
+        // A 1.21.1 mod's block says so itself: its own code hears each of its neighbours change, and takes it away then (a
+        // plant for sand, which its template, a large fern, never stands on).
+        #[cfg(feature = "java-mods-121")]
+        if survives.is_none() && crate::game::java_mods_121::redstone::theirs(state) {
+            *survives = Some(true);
+        }
     }
     fn before_can_sustain_plant(
         &self,

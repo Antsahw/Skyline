@@ -35,7 +35,7 @@ public abstract class AbstractContainerScreenMixin {
     private void horizon$click(Slot slot, int slotId, int button, ClickType type, CallbackInfo ci) {
         var player = dev.horizonlab.platform120.Screens120.acting();
         if (player != null) {
-            this.menu.clicked(slot != null ? slot.index : slotId, button, type, player);
+            dev.horizonlab.platform120.ClientMenus120.server(player, this.menu).clicked(slot != null ? slot.index : slotId, button, type, player);
         }
         ci.cancel();
     }
@@ -73,5 +73,11 @@ public abstract class AbstractContainerScreenMixin {
     private void horizon$close(CallbackInfo ci) {
         dev.horizonlab.platform120.Screens120.closeAsked();
         ci.cancel();
+    }
+
+    /** Beside Horizon's own inventory the slots are Horizon's to draw (Overlay120). */
+    @Inject(method = "renderSlot(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/world/inventory/Slot;)V", at = @At("HEAD"), cancellable = true)
+    private void horizon$slotsOfHorizon(net.minecraft.client.gui.GuiGraphics graphics, Slot slot, CallbackInfo ci) {
+        if ((Object) this instanceof dev.horizonlab.platform120.Overlay120) ci.cancel();
     }
 }

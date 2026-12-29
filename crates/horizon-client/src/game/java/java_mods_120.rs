@@ -78,7 +78,7 @@ pub(in crate::game) fn current() -> Loader {
 
 /// Where the Forge runtime's mobs' ids start (`Entities120.FORGE_FIRST_ID`): the upper half of
 /// the mods' range (`mobs::IDS`), the Fabric runtime's the lower.
-pub(in crate::game) const FORGE_IDS: i32 = 0x7ffe_8000;
+pub(in crate::game) const FORGE_IDS: i32 = 0x7c00_0000;
 
 /// The runtime whose mob entity `id` is.
 pub(in crate::game) fn loader_of_entity(id: i32) -> Loader {
@@ -169,7 +169,38 @@ fn jars(dir: &Path) -> Vec<PathBuf> {
         .filter(|p| p.extension().is_some_and(|e| e == "jar"))
         .collect();
     out.sort();
-    out
+    let (kept, left) = horizon_jvm_remote::engine_mods::split(&out);
+    static SAID: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    for one in left {
+        if !said.contains(&one.jar) {
+            log::warn!("1.20.1 mods: {}", one.line());
+            said.push(one.jar);
+        }
+    }
+    kept
+}
+
+/// The folder Fabric reads `dir`'s mods from: itself, or one of links to those not left out ([`jars`]).
+fn kept_folder(dir: &Path, home: &Path) -> Result<PathBuf, String> {
+    let kept = jars(dir);
+    let all = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    if all.filter(|e| e.path().extension().is_some_and(|x| x == "jar")).count() == kept.len() {
+        return Ok(dir.to_path_buf());
+    }
+    let folder = home.join("mods-kept");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    for jar in kept {
+        let Some(name) = jar.file_name() else {
+            continue;
+        };
+        let to = folder.join(name);
+        std::fs::hard_link(&jar, &to)
+            .or_else(|_| std::fs::copy(&jar, &to).map(|_| ()))
+            .map_err(|e| format!("{}: {e}", to.display()))?;
+    }
+    Ok(folder)
 }
 
 /// fetch120.py's folder for 1.20.1.
@@ -289,7 +320,7 @@ static STARTING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize
 
 /// One more runtime starting (`true`) or one done (`false`): the generator's wait for the mods'
 /// features lasts while any is.
-fn foreign_pending(starting: bool) {
+pub(in crate::game) fn foreign_pending(starting: bool) {
     use std::sync::atomic::Ordering::SeqCst;
     let left = if starting {
         STARTING.fetch_add(1, SeqCst) + 1
@@ -301,7 +332,37 @@ fn foreign_pending(starting: bool) {
 
 /// Hands the mods' block tints in the content cache to the mesher (Simple Farming's fruit
 /// leaves take the foliage colour).
+/// Declares the regions the mods lay their biomes out in (`horizon_jvm_remote::regions`), as a native mod's are.
+pub(super) fn remember_regions(cache: &Path) {
+    let regions = horizon_jvm_remote::regions::read(cache);
+    let biomes = regions.iter().map(|r| r.points.len()).sum::<usize>();
+    if biomes > 0 {
+        log::info!("Java mods: {} region(s) of biomes among vanilla's, {biomes} climates", regions.len());
+    }
+    horizon_client::save::biome_regions::declare_java(regions.into_iter().map(|r| {
+        let owner = r.id.split(':').next().unwrap_or_default().to_owned();
+        let points = r
+            .points
+            .into_iter()
+            .map(|(biome, p)| mod_api::BiomePoint {
+                biome,
+                temperature: (p[0], p[1]),
+                humidity: (p[2], p[3]),
+                continentalness: (p[4], p[5]),
+                erosion: (p[6], p[7]),
+                depth: (p[8], p[9]),
+                weirdness: (p[10], p[11]),
+                offset: p[12],
+            })
+            .collect();
+        mod_api::__private::BiomeRegionDeclaration::new(owner, r.id, mod_api::BiomeRegion::new(r.dimension, r.weight, points))
+    }));
+}
+
 fn remember_tints(cache: &Path) {
+    remember_regions(cache);
+    #[cfg(feature = "java-mods-121")]
+    super::java_mods_121::holding::remember_uses(cache);
     let Ok(json) = std::fs::read_to_string(cache.join(horizon_jvm_remote::content120::BLOCK_TINTS))
     else {
         return;
@@ -341,29 +402,89 @@ pub(crate) fn loot_table_load(id: &str, table: &mut serde_json::Value) {
     }
 }
 
+/// The structures the mods in a runtime's converted content add with data alone (jigsaw camps and castles), each mod's
+/// folder a pack of which the generator reads only those, as the 26.3 bridge's jars.
+/// A folder of the older mods' data as a pack, opened once: the world generation's shared bundle knows a pack by the opened
+/// source its templates are read from, and one opened anew at each question was another pack each time.
+fn opened(id: &str, dir: &Path) -> horizon_client::datapack::DataPack {
+    type Opened = HashMap<(String, PathBuf), (Option<std::time::SystemTime>, horizon_client::datapack::DataPack)>;
+    static OPENED: Mutex<Option<Opened>> = Mutex::new(None);
+    let made = std::fs::metadata(dir).and_then(|m| m.modified()).ok();
+    let mut all = OPENED.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = all.get_or_insert_with(HashMap::new).entry((id.to_owned(), dir.to_owned()));
+    let kept = kept.or_insert_with(|| (made, horizon_client::datapack::DataPack::folder(id, dir)));
+    // Made again meanwhile (another set of mods).
+    if kept.0 != made {
+        *kept = (made, horizon_client::datapack::DataPack::folder(id, dir));
+    }
+    kept.1.clone()
+}
+
+fn structures_in(content: &Path, version: &str) -> Vec<horizon_client::datapack::DataPack> {
+    let mut mods: Vec<PathBuf> = std::fs::read_dir(content.join("work/mods"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path().join("carry"))
+        .filter(|carry| {
+            let spaces = std::fs::read_dir(carry.join("data")).into_iter().flatten().flatten();
+            spaces.map(|ns| ns.path()).any(|ns| ns.join("worldgen/structure_set").is_dir())
+        })
+        .collect();
+    mods.sort();
+    mods.iter()
+        .map(|carry| {
+            let id = carry.parent().and_then(|p| p.file_name()).unwrap_or_default().to_string_lossy();
+            opened(&format!("mod/{version}/{id}"), carry).structures_only()
+        })
+        .collect()
+}
+
+/// The older mods' own structures ([`structures_in`]), of every runtime chosen.
+pub(in crate::game) fn structure_packs() -> Vec<horizon_client::datapack::DataPack> {
+    let mut packs: Vec<_> = chosen()
+        .into_iter()
+        .flat_map(|(loader, _)| {
+            let version = match loader {
+                Loader::Fabric => "fabric-1.20.1",
+                Loader::Forge => "forge-1.20.1",
+            };
+            structures_in(&runtime_home(loader).join("content"), version)
+        })
+        .collect();
+    #[cfg(feature = "java-mods-121")]
+    for (version, home) in super::java_mods_121::homes() {
+        packs.extend(structures_in(&home.join("content"), version));
+    }
+    packs
+}
+
 /// The mods' changes to vanilla's world generation as a data pack (`content120::worldgen_pack`:
 /// Terralith's overworld), which Horizon's generator and the world's biome table read under the
 /// world's own packs, as Fabric adds a mod's data. None when no mod changes it.
 pub(in crate::game) fn worldgen_packs() -> Vec<horizon_client::datapack::DataPack> {
-    chosen()
-        .into_iter()
-        .filter_map(|(loader, _)| {
-            let dir = runtime_home(loader)
-                .join("content")
-                .join(horizon_jvm_remote::content120::WORLDGEN_PACK);
-            let name = match loader {
-                Loader::Fabric => "mod/fabric-1.20.1",
-                Loader::Forge => "mod/forge-1.20.1",
-            };
+    let homes = chosen().into_iter().map(|(loader, _)| {
+        let name = match loader {
+            Loader::Fabric => "fabric-1.20.1",
+            Loader::Forge => "forge-1.20.1",
+        };
+        (name, runtime_home(loader))
+    });
+    #[cfg(feature = "java-mods-121")]
+    let homes = homes.chain(super::java_mods_121::homes());
+    homes
+        .filter_map(|(name, home)| {
+            let dir = home.join("content").join(horizon_jvm_remote::content120::WORLDGEN_PACK);
             dir.join("pack.mcmeta")
                 .is_file()
-                .then(|| horizon_client::datapack::DataPack::folder(name, &dir))
+                .then(|| opened(&format!("mod/{name}"), &dir))
         })
         .collect()
 }
 
 /// The namespaces under `loader`'s content mods' `assets/`, but vanilla's: theirs from now on.
 fn remember_namespaces(loader: Loader, folders: &[PathBuf]) {
+    mobs::remember_old_pictures(folders);
     let names: HashSet<String> = folders
         .iter()
         .flat_map(|f| {
@@ -493,7 +614,7 @@ fn start(loader: Loader, dir: &Path, home: &Path) -> Result<(Runtime120, String)
         install,
         bridge,
         game_dir: home.join("game"),
-        mods: Some(dir.to_path_buf()),
+        mods: Some(kept_folder(dir, home)?),
         platform: Some(platform),
         side: Side::Client,
         max_heap: "3G".into(),
@@ -528,6 +649,18 @@ fn make(
     // Kept: the mods' code runs in it from now on.
     keep(loader, runtime);
     let folders = built?;
+    let old = horizon_jvm_remote::content120::old_entity_pictures(
+        &install().join("versions/1.20.1.jar"),
+        base,
+        &folders,
+    );
+    log::info!("1.20.1 mods: {old} entity picture(s) of 1.20.1's that 26.3 has no more");
+    let (put, turned) = horizon_jvm_remote::content120::old_block_files(
+        &install().join("versions/1.20.1.jar"),
+        base,
+        &folders,
+    );
+    log::info!("1.20.1 mods: {put} block and item file(s) of 1.20.1's that 26.3 has no more, {turned} file(s) of theirs name one");
     // Stamped with the platform jar too: a new bridge build (build120.sh) may write more of
     // what the mods register (their creative tabs), so it makes the content again.
     let _ = std::fs::write(
@@ -569,7 +702,12 @@ const BUSY_WAIT: Duration = Duration::from_millis(250);
 /// The runtime, waited for while another call has it. None when it stayed busy: the click
 /// passes, and that is said rather than left silent, because a click that quietly does nothing
 /// reads as a broken mod.
-fn wait_for_runtime() -> Option<std::sync::MutexGuard<'static, Option<Runtime120>>> {
+/// Whether there is any 1.20.1 runtime (one busy with something is one).
+pub(in crate::game) fn some_running() -> bool {
+    RUNTIMES.iter().any(|r| r.try_lock().map_or(true, |r| r.is_some()))
+}
+
+pub(in crate::game) fn wait_for_runtime() -> Option<std::sync::MutexGuard<'static, Option<Runtime120>>> {
     let until = std::time::Instant::now() + BUSY_WAIT;
     // The chunk workers placing the mods' features step aside meanwhile (`worldgen_runtime`):
     // they take it again for every placement, and a lock that isn't fair let them keep it.
@@ -673,23 +811,37 @@ fn runtime_within(wait: Duration) -> Option<std::sync::MutexGuard<'static, Optio
     }
 }
 
-/// 26.3's item stacks in `tag`, wherever they are, as 1.20.1 saves them: `count` (an int) is
-/// `Count` (a byte). Components have no way down yet (stack_to_120's are for held items).
-fn stacks_to_120(tag: &mut horizon_core::nbt::Tag) {
-    use horizon_core::nbt::Tag;
-    match tag {
-        Tag::Compound(c) => {
-            let stack = c.contains_key(&"id".into()) && !c.contains_key(&"Count".into());
-            if stack && let Some(Tag::Int(count)) = c.get(&"count".into()).cloned() {
-                c.remove(&"count".into());
-                c.insert("Count".into(), Tag::Byte(count.clamp(0, 127) as i8));
-            }
-            for value in c.values_mut() {
-                stacks_to_120(value);
-            }
-        }
-        Tag::List(items) => items.iter_mut().for_each(stacks_to_120),
-        _ => {}
+fn near_mob(m: &horizon_client::mobs::Mob) -> horizon_jvm_remote::mirror120::NearEntity {
+    horizon_jvm_remote::mirror120::NearEntity {
+        id: m.id as i32,
+        kind: m.kind.id.clone(),
+        pos: [m.position.x, m.position.y, m.position.z],
+        health: m.health,
+        stack: String::new(),
+    }
+}
+
+/// A dropped item, its stack as 1.20.1 saves one.
+/// A cart, for the mods' rails: theirs may put blocks on a plain one nobody sits in. One that carries something
+/// says so in place of a stack, as the stand-in has nothing of it.
+pub(super) fn near_cart(game: &super::Game<'_>, c: &super::minecarts::Minecart) -> horizon_jvm_remote::mirror120::NearEntity {
+    let empty = c.kind == super::minecarts::CartKind::Rideable && game.seated_passengers(c.id).is_empty();
+    horizon_jvm_remote::mirror120::NearEntity {
+        id: c.id as i32,
+        kind: c.kind.id().to_owned(),
+        pos: [c.position.x, c.position.y, c.position.z],
+        health: 0.0,
+        stack: if empty { String::new() } else { "taken".to_owned() },
+    }
+}
+
+fn near_item(d: &horizon_client::entities::ItemEntity) -> horizon_jvm_remote::mirror120::NearEntity {
+    horizon_jvm_remote::mirror120::NearEntity {
+        id: d.id as i32,
+        kind: "minecraft:item".to_owned(),
+        pos: [d.position.x, d.position.y, d.position.z],
+        health: d.health as f32,
+        stack: breaking::stack_to_120(&d.stack),
     }
 }
 
@@ -724,7 +876,7 @@ const DATA_VERSION_120: i32 = 3465;
 /// matters is 1.20.5's `ItemStackComponentizationFix`, which is what turns `tag` into
 /// components, and the chain already has every item fix since. So an enchanted tool a machine
 /// spat out keeps its enchantments, and a renamed one its name.
-fn stack_from_120(snbt: &str) -> Option<horizon_client::items::ItemStack> {
+pub(in crate::game) fn stack_from_120(snbt: &str) -> Option<horizon_client::items::ItemStack> {
     use horizon_world::datafix::{self, schema::Ty};
     let (mut tag, _) = match horizon_core::nbt::parse_snbt(snbt) {
         Ok(parsed) => parsed,
@@ -739,6 +891,7 @@ fn stack_from_120(snbt: &str) -> Option<horizon_client::items::ItemStack> {
         DATA_VERSION_120,
         horizon_core::version::DATA_VERSION,
     );
+    stacks::open(&mut tag);
     let stack = horizon_client::save::item_from_nbt(&tag);
     if stack.is_none() {
         log::warn!("1.20.1 mods: a dropped item was not understood: {snbt}");
@@ -837,6 +990,26 @@ pub(in crate::game) fn uuid_string(u: u128) -> String {
 pub(in crate::game) struct Level<'a, 'g>(pub(in crate::game) &'a super::Game<'g>);
 
 impl World120 for Level<'_, '_> {
+    fn world_seed(&self) -> Option<i64> {
+        Some(self.0.level.seed)
+    }
+
+    fn mods_data(&self) -> Option<String> {
+        Some(mobs::world_data_at(&self.0.world_root).display().to_string())
+    }
+
+    fn biome(&self, dimension: &str, x: i32, y: i32, z: i32) -> Option<String> {
+        let game = self.0;
+        if dimension != game.dim.id() || !game.world.loaded(x, z) {
+            return None;
+        }
+        game.biome_name_at_block([x, y, z])
+    }
+
+    fn structures_at(&self, dimension: &str, pos: [i32; 3]) -> Vec<String> {
+        if dimension != self.0.dim.id() { Vec::new() } else { self.0.structures_at(pos) }
+    }
+
     fn block_state(&self, dimension: &str, x: i32, y: i32, z: i32) -> Option<String> {
         let game = self.0;
         if dimension != game.dim.id() || !game.world.loaded(x, z) {
@@ -871,14 +1044,18 @@ impl World120 for Level<'_, '_> {
                 Some(horizon_core::nbt::Tag::String(id)) if id.to_string().is_ok_and(|id| id.starts_with("minecraft:"))
             );
             if vanilla {
-                stacks_to_120(&mut tag);
+                stacks::down_120(&mut tag);
             }
         }
-        Some(horizon_world::snbt_text::to_snbt(&tag))
+        Some(horizon_jvm_remote::mirror120::old_snbt(horizon_world::snbt_text::to_snbt(&tag)))
     }
 
     fn play_sound(&self, sound: &horizon_jvm_remote::mirror120::PlayedSound) {
         effects::heard(sound);
+    }
+
+    fn block_cracks(&self, dimension: &str, by: i32, pos: [i32; 3], progress: i32) {
+        effects::cracked(dimension, by, pos, progress);
     }
 
     fn send_particles(&self, particles: &horizon_jvm_remote::mirror120::SentParticles) {
@@ -889,12 +1066,70 @@ impl World120 for Level<'_, '_> {
         effects::added(dimension, snbt);
     }
 
+    fn entities_in_120(&self, dimension: &str, [x0, y0, z0, x1, y1, z1]: [f64; 6]) -> Vec<horizon_jvm_remote::mirror120::NearEntity> {
+        let game = self.0;
+        if dimension != game.dim.id() {
+            return Vec::new();
+        }
+        let inside = |p: &horizon_core::geometry::Vec3| p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1 && p.z >= z0 && p.z <= z1;
+        let mobs = game.mobs.iter().filter(|m| !m.removed && inside(&m.position)).take(256).map(near_mob);
+        let carts = game.carts.iter().filter(|c| inside(&c.position)).take(256).map(|c| near_cart(game, c));
+        mobs.chain(game.dropped.iter().filter(|d| inside(&d.position)).take(256).map(near_item)).chain(carts).collect()
+    }
+
+    fn entity_changed(&self, dimension: &str, change: horizon_jvm_remote::mirror121::EntityChange) {
+        effects::changed(dimension, change);
+    }
+
+    fn chunks_loaded(&self, dimension: &str, chunks: &[i32]) -> Vec<i32> {
+        let game = self.0;
+        (chunks.chunks_exact(2))
+            .map(|c| i32::from(dimension != game.dim.id() || game.world.loaded(c[0] << 4, c[1] << 4)))
+            .collect()
+    }
+
+    fn entities_tick(&self, dimension: &str, chunks: &[i32]) -> Vec<i32> {
+        let game = self.0;
+        let levels = game.tickets.levels();
+        (chunks.chunks_exact(2))
+            .map(|c| {
+                // (Another level's: nothing known here to stop them by.)
+                let ticks = dimension != game.dim.id()
+                    || game.world.loaded(c[0] << 4, c[1] << 4) && levels.entity_ticking(c[0], c[1]);
+                i32::from(ticks)
+            })
+            .collect()
+    }
+
+    fn force_chunk(&self, dimension: &str, chunk: [i32; 2], on: bool) {
+        effects::forced(dimension, chunk, on);
+    }
+
+    fn player_changed(&self, player: &str, json: &str, from_121: bool) {
+        player_changes::changed(player, json, from_121);
+    }
+
+    fn player_carried(&self, player: &str, by: [f64; 3]) {
+        effects::carried(player, by);
+    }
+
     fn tell(&self, player: &str, json: &str, overlay: bool) {
         commands::told(player, json, overlay);
     }
 
     /// Vanilla's heightmaps, as Horizon's spawner computes them (a mod's mob finding the
     /// surface to spawn on, a flying one its height above ground).
+    fn heights(&self, dimension: &str, heightmap: &str, chunk: [i32; 2]) -> Option<Vec<i32>> {
+        use horizon_client::mobs::spawn_selection::{Heightmap, NaturalLevel as _};
+        let game = self.0;
+        let (x, z) = (chunk[0] << 4, chunk[1] << 4);
+        if dimension != game.dim.id() || !game.world.loaded(x, z) {
+            return None;
+        }
+        let (level, map) = (game.natural_level(), Heightmap::from_name(heightmap));
+        Some((0..256).map(|i| level.heightmap(map, x + (i & 15), z + (i >> 4))).collect())
+    }
+
     fn height(&self, dimension: &str, heightmap: &str, x: i32, z: i32) -> Option<i32> {
         use horizon_client::mobs::spawn_selection::{Heightmap, NaturalLevel as _};
         let game = self.0;
@@ -1006,9 +1241,13 @@ impl super::Game<'_> {
             face: face.clamp(0, 5) as u8,
             hit: point,
             hand: u8::from(off_hand),
+            // One with components goes whole, as 1.20.1 NBT (a belt with its first shaft).
             item: held
                 .as_ref()
-                .map(|h| h.item.to_string())
+                .map(|h| match h.extra {
+                    Some(_) => breaking::stack_to_120(h),
+                    None => h.item.to_string(),
+                })
                 .unwrap_or_default(),
             count: held.as_ref().map_or(0, |h| h.count as i32),
             damage: held.as_ref().map_or(0, |h| h.damage as i32),
@@ -1046,7 +1285,12 @@ impl super::Game<'_> {
         let before = held.as_ref().map_or(("minecraft:air", 0, 0), |h| {
             (&*h.item, h.count as i32, h.damage as i32)
         });
-        if after != before {
+        if used.item.starts_with('{') {
+            // Its NBT changed: the whole stack.
+            if let Some(stack) = stack_from_120(&used.item) {
+                self.with_hand(hand, |g| *g.held_mut() = Some(stack));
+            }
+        } else if after != before {
             self.with_hand(hand, |g| {
                 let extra = g.held().and_then(|h| h.extra.clone());
                 *g.held_mut() = (used.count > 0 && used.item != "minecraft:air").then(|| {
@@ -1088,6 +1332,11 @@ impl super::Game<'_> {
         if self.remote.is_some() {
             return;
         }
+        // Without 1.20.1 mods what is left here is the shapes kept in a loaded world, another bridge's too: now and then.
+        if !some_running() && !self.ticks.is_multiple_of(5) {
+            return;
+        }
+        self.java120_replaced_tick();
         // Their block entities, which Horizon keeps as `BlockEntity::Mod`: a mod's own type,
         // kept as its NBT. Vanilla's are Horizon's to tick.
         let mut positions: Vec<i32> = Vec::new();
@@ -1097,7 +1346,9 @@ impl super::Game<'_> {
             }
         }
         // Those a command put down without one: their side makes it when asked there.
-        for [x, y, z] in drawn::take_placed() {
+        let placed = drawn::take_placed();
+        self.tell_java120_placed(&placed);
+        for [x, y, z] in placed {
             if !self.world.block_entities.contains_key(&(x, y, z)) {
                 positions.extend([x, y, z]);
             }
@@ -1132,7 +1383,11 @@ impl super::Game<'_> {
         }
         // A mod's block with no shape kept (a world saved before shapes were, or one whose
         // runtime hadn't read the block entity when asked): asked again, for a second.
-        let unasked: Vec<[i32; 3]> = {
+        // (Nobody to ask in a game without 1.20.1 mods: these are another bridge's.)
+        let theirs = some_running();
+        let unasked: Vec<[i32; 3]> = if !theirs {
+            Vec::new()
+        } else {
             let mut once = SHAPE_ASKED.lock().unwrap_or_else(|e| e.into_inner());
             let once = once.get_or_insert_with(HashMap::new);
             positions
@@ -1194,6 +1449,7 @@ impl super::Game<'_> {
             .chunks_exact(3)
             .map(|p| [p[0], p[1], p[2]])
             .collect();
+        self.tick_java120_touching();
         for (loader, group) in self.java120_by_owner(&all) {
             let _route = route(loader);
             let positions: Vec<i32> = group.iter().flatten().copied().collect();
@@ -1201,17 +1457,114 @@ impl super::Game<'_> {
         }
     }
 
+    /// Those a command put down: their mods hear of them, with the data it gave.
+    fn tell_java120_placed(&mut self, placed: &[[i32; 3]]) {
+        let dimension = self.dim.id().to_owned();
+        for (loader, group) in self.java120_by_owner(placed) {
+            let _route = route(loader);
+            let data: Vec<String> = group.iter().map(|&pos| drawn::take_placed_data(pos)).collect();
+            let done = {
+                let Ok(mut guard) = runtime().try_lock() else {
+                    // Busy: at the next tick.
+                    for (&pos, snbt) in group.iter().zip(data) {
+                        drawn::put_back(pos);
+                        if !snbt.is_empty() {
+                            drawn::placed_data(pos, snbt);
+                        }
+                    }
+                    continue;
+                };
+                let Some(runtime) = guard.as_mut() else {
+                    continue;
+                };
+                runtime.blocks_placed(&Level(self), &dimension, &group, &data)
+            };
+            match done {
+                Ok(done) => self.apply_java120(&dimension, &done.set, &done.block_entities, &done.spawned),
+                Err(e) => tick_failed_once(&e),
+            }
+        }
+    }
+
+    /// Horizon's items, mobs and players in or on the 1.20.1 mods' blocks, told to those blocks
+    /// before they tick (`HorizonEntities120.touch`).
+    fn tick_java120_touching(&mut self) {
+        /// More than these at once are left for the next ticks.
+        const MOST: usize = 512;
+        let touches = |p: [f64; 3], half: f64, tall: f64| {
+            let (x0, x1) = ((p[0] - half).floor() as i32, (p[0] + half).floor() as i32);
+            let (z0, z1) = ((p[2] - half).floor() as i32, (p[2] + half).floor() as i32);
+            let (y0, y1) = ((p[1] - 0.2).floor() as i32, (p[1] + tall).floor() as i32);
+            (y0..=y1).any(|y| (x0..=x1).any(|x| (z0..=z1).any(|z| drawn::theirs(self.world.block(x, y, z).0))))
+        };
+        let at = |p: &horizon_core::geometry::Vec3| [p.x, p.y, p.z];
+        let items = self.dropped.iter().filter(|d| touches(at(&d.position), 0.125, 0.25)).map(|d| (near_item(d), d.on_ground));
+        let mobs = self
+            .mobs
+            .iter()
+            .filter(|m| !m.removed && touches(at(&m.position), (m.kind.width / 2.0).min(4.0), 1.0))
+            .map(|m| (near_mob(m), m.on_ground));
+        let carts = self
+            .carts
+            .iter()
+            .filter(|c| touches(at(&c.position), 0.49, 0.7))
+            .map(|c| (near_cart(self, c), c.on_ground));
+        let entities: Vec<_> = carts.chain(items).chain(mobs).take(MOST).collect();
+        let players: Vec<_> = self
+            .java120_players_here()
+            .into_iter()
+            .filter(|p| touches(p.pos, 0.3, 1.8))
+            .map(|p| {
+                let ground = self
+                    .lan
+                    .as_ref()
+                    .is_some_and(|h| h.hub.guests.iter().any(|g| g.on_ground && uuid_string(g.uuid) == p.uuid));
+                (p, ground)
+            })
+            .collect();
+        if entities.is_empty() && players.is_empty() {
+            return;
+        }
+        let dimension = self.dim.id().to_owned();
+        for loader in loaders() {
+            let _route = route(loader);
+            let done = {
+                let Ok(mut guard) = runtime().try_lock() else {
+                    continue;
+                };
+                let Some(runtime) = guard.as_mut() else {
+                    continue;
+                };
+                runtime.entities_touch(&Level(self), &dimension, &entities, &players)
+            };
+            match done {
+                Ok(done) => self.apply_java120(&dimension, &done.set, &done.block_entities, &done.spawned),
+                Err(e) => tick_failed_once(&e),
+            }
+        }
+    }
+
     /// Ticks the block entities at `positions` in the runtime calls go to now, its mods' own.
     fn tick_java120_block_entities_of(&mut self, dimension: &str, positions: &[i32]) {
         let dimension = dimension.to_owned();
+        let missing: Vec<i32> = positions
+            .chunks_exact(3)
+            .filter(|p| !self.world.block_entities.contains_key(&(p[0], p[1], p[2])))
+            .flatten()
+            .copied()
+            .collect();
         let ticked = {
             let Ok(mut guard) = runtime().try_lock() else {
+                // Those placed without a block entity are asked for next tick.
+                for p in missing.chunks_exact(3) {
+                    drawn::put_back([p[0], p[1], p[2]]);
+                }
                 return;
             };
             let Some(runtime) = guard.as_mut() else {
                 return;
             };
-            runtime.tick_block_entities(&Level(self), &dimension, positions)
+            runtime.tick_block_entities(&Level(self), &dimension, positions, &missing)
         };
         let ticked = match ticked {
             Ok(ticked) => ticked,
@@ -1238,6 +1591,8 @@ impl super::Game<'_> {
         block_entities: &[SetBlockEntity],
         spawned: &[SpawnItem],
     ) {
+        #[cfg(feature = "java-mods-121")]
+        super::java_mods_121::riding::blocks_changed(1 + current().index() as u8, set.iter().map(|s| s.pos));
         let registry = self.pack.assets.registry;
         for s in set {
             if s.dimension != dimension {
@@ -1247,6 +1602,7 @@ impl super::Game<'_> {
             match super::render_control::parse_state(registry, &worldgen::state_from_120(&s.state))
             {
                 Ok(state) => {
+                    replaced::handled(s.pos);
                     if let Err(e) = self.place_state(s.pos, state, false, false) {
                         log::warn!("1.20.1 mods: placing {}: {e:?}", s.state);
                     }
@@ -1504,16 +1860,49 @@ impl super::Game<'_> {
                 return;
             }
         };
-        let Some((_, entity)) = horizon_client::save::decode_block_entity(&tag) else {
+        // Vanilla's (a chest beside a machine): its stacks as 26.3 has them, whole. A mod's own is opaque.
+        let mut tag = tag;
+        if let horizon_core::nbt::Tag::Compound(c) = &mut tag
+            && let Some(horizon_core::nbt::Tag::String(id)) = c.get(&"id".into())
+            && id.to_string_lossy().starts_with("minecraft:")
+        {
+            c.values_mut().for_each(stacks::up);
+        }
+        let Some(decoded) = horizon_client::save::decode_block_entity(&tag) else {
             log::warn!("1.20.1 mods: a block entity at {x} {y} {z} was not read");
             return;
         };
-        self.world.block_entities.insert((x, y, z), entity);
-        // Redraw and resend what shows it.
         let state = self.world.block(x, y, z);
+        let block = &self.res.facts().get(state).name;
+        let (_, entity) = horizon_client::save::java_mods_own(decoded, &tag, block);
+        self.world.block_entities.insert((x, y, z), entity);
+        // Its chunk is saved again: the block being the same, `set` below doesn't say so.
+        self.world.modified.insert((x >> 4, z >> 4));
+        // Redraw and resend what shows it.
         let _ = self.world.set(x, y, z, state);
+        if let Some(revision) = self.world.block_entities.revision(&(x, y, z)) {
+            let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+            let here = written.entry(self.dim.id().to_owned()).or_default();
+            if here.len() > 100_000 {
+                here.clear();
+            }
+            here.insert([x, y, z], revision);
+        }
     }
 }
+
+/// Block entities as the mods' calls last wrote them: the revision each had then, by dimension.
+type Written = std::collections::HashMap<String, std::collections::HashMap<[i32; 3], u64>>;
+static WRITTEN: std::sync::LazyLock<Mutex<Written>> = std::sync::LazyLock::new(Default::default);
+
+/// The revision the block entity at `pos` had once the mods' last write of it was in.
+pub(super) fn written_by_mods(dimension: &str, pos: [i32; 3]) -> Option<u64> {
+    WRITTEN.lock().unwrap_or_else(|e| e.into_inner()).get(dimension)?.get(&pos).copied()
+}
+
+#[cfg(test)]
+#[path = "java_mods_120/saved_tests.rs"]
+mod saved_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1524,7 +1913,7 @@ mod tests {
             r#"{id:"minecraft:furnace",Items:[{Slot:0b,id:"minecraft:iron_ore",count:5},{Slot:1b,id:"minecraft:coal",count:300}],CookTime:3s}"#,
         )
         .expect("snbt");
-        super::stacks_to_120(&mut tag);
+        super::stacks::down_120(&mut tag);
         let snbt = horizon_world::snbt_text::to_snbt(&tag);
         assert!(
             snbt.contains("Count:5b") && snbt.contains("Count:127b"),
@@ -1607,6 +1996,8 @@ mod tests {
     }
 }
 
+#[path = "java_mods_120/player_changes.rs"]
+pub(in crate::game) mod player_changes;
 #[path = "java_mods_120/block_renders.rs"]
 pub(in crate::game) mod block_renders;
 #[path = "java_mods_120/breaking.rs"]
@@ -1620,12 +2011,21 @@ mod levels;
 pub(in crate::game) use fluids::{changed as fluid_changed, is_fluid};
 #[path = "java_mods_120/config.rs"]
 pub(in crate::game) mod config;
+#[path = "java_mods_120/drawn_sent.rs"]
+pub(in crate::game) mod drawn_sent;
 #[path = "java_mods_120/drawn.rs"]
-mod drawn;
+pub(in crate::game) mod drawn;
+#[path = "java_mods_120/replaced.rs"]
+pub(crate) mod replaced;
 
 /// A command put `state` at `pos` (see `drawn::placed`).
 pub(in crate::game) fn placed(pos: [i32; 3], state: u32) {
     drawn::placed(pos, state);
+}
+
+/// The data that command gave it, as SNBT.
+pub(in crate::game) fn placed_data(pos: [i32; 3], snbt: String) {
+    drawn::placed_data(pos, snbt);
 }
 #[path = "java_mods_120/effects.rs"]
 mod effects;
@@ -1639,13 +2039,18 @@ pub(in crate::game) use breaking::Break120;
 #[path = "java_mods_120/hoppers.rs"]
 mod hoppers;
 #[path = "java_mods_120/hud.rs"]
-mod hud;
+pub(in crate::game) mod hud;
 #[path = "java_mods_120/items.rs"]
 pub(in crate::game) mod items;
 #[path = "java_mods_120/keys.rs"]
-mod keys;
+pub(in crate::game) mod keys;
+#[path = "java_mods_120/overlay.rs"]
+pub(in crate::game) mod overlay;
 #[path = "java_mods_120/screens.rs"]
 pub(in crate::game) mod screens;
+
+#[path = "java_mods_120/stacks.rs"]
+pub(in crate::game) mod stacks;
 #[path = "java_mods_120/ticks.rs"]
 mod ticks;
 #[path = "java_mods_120/tooltips.rs"]
@@ -1660,5 +2065,69 @@ pub(in crate::game) fn snbt_id(snbt: &str) -> Option<String> {
     match tag.get("id")? {
         horizon_core::nbt::Tag::String(id) => id.to_string().ok(),
         _ => None,
+    }
+}
+
+impl super::Game<'_> {
+    /// A change the mods' code made to one of Horizon's entities, made here; `read`: a stack as their version saves it.
+    pub(in crate::game) fn java_entity_change(
+        &mut self,
+        change: &horizon_jvm_remote::mirror121::EntityChange,
+        read: fn(&str) -> Option<horizon_client::items::ItemStack>,
+    ) {
+        use horizon_jvm_remote::mirror121::EntityChange;
+        let id = |i: &i32| u32::try_from(*i).ok();
+        match change {
+            EntityChange::Removed(i) => {
+                let Some(i) = id(i) else { return };
+                if let Some(at) = self.dropped.iter().position(|d| d.id == i) {
+                    self.remove_dropped(at);
+                } else if self.carts.iter().any(|c| c.id == i) {
+                    self.carts.retain(|c| c.id != i);
+                } else {
+                    self.remove_mob_now(i, false);
+                }
+            }
+            EntityChange::Item(i, snbt) => {
+                let Some(i) = id(i) else { return };
+                match (snbt.is_empty(), read(snbt)) {
+                    (false, Some(stack)) if stack.count > 0 && !stack.item.is_empty() => {
+                        if let Some(item) = self.dropped_item_mut(i) {
+                            item.stack = stack;
+                        }
+                    }
+                    _ => {
+                        if let Some(at) = self.dropped.iter().position(|d| d.id == i) {
+                            self.remove_dropped(at);
+                        }
+                    }
+                }
+            }
+            EntityChange::Hurt(i, amount, kind) => {
+                let Some(i) = id(i) else { return };
+                if self.mobs.iter().any(|m| m.id == i && !m.removed) {
+                    self.hurt_target(super::commands::Target::Mob(i), *amount, kind, None, None, None);
+                }
+            }
+            EntityChange::Moved(i, pos, velocity) => {
+                let Some(i) = id(i) else { return };
+                let (p, v) = (
+                    horizon_core::geometry::Vec3::new(pos[0], pos[1], pos[2]),
+                    horizon_core::geometry::Vec3::new(velocity[0], velocity[1], velocity[2]),
+                );
+                if let Some(item) = self.dropped_item_mut(i) {
+                    item.position = p;
+                    item.velocity = v;
+                } else if let Some(m) = self.mobs.iter_mut().find(|m| m.id == i && !m.removed) {
+                    m.position = p;
+                    m.velocity = v;
+                } else if let Some(at) = self.carts.iter().position(|c| c.id == i) {
+                    self.carts.update(at, |c| {
+                        c.position = p;
+                        c.velocity = v;
+                    });
+                }
+            }
+        }
     }
 }

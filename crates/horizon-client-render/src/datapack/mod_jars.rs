@@ -11,6 +11,7 @@ impl DataPack {
             id: id.into(),
             source: ResourceSource::directory(dir.to_path_buf()),
             structures_only: false,
+            upgraded: false,
             selection: None,
         }
     }
@@ -22,6 +23,7 @@ impl DataPack {
             id: id.into(),
             source: ResourceSource::archive(path)?,
             structures_only: false,
+            upgraded: false,
             selection: None,
         })
     }

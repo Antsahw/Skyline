@@ -276,6 +276,61 @@ fn a_dispatched_mesh_keeps_streaming_busy_until_its_result_is_adopted() {
     assert!(!streaming.busy());
 }
 
+/// A server's column whose neighbours are still to come is drawn after a moment, not when the last of them is here: one
+/// walked in ground that couldn't be seen. A neighbour that comes has it drawn again.
+#[test]
+fn a_column_is_drawn_before_its_neighbours_come() {
+    use crate::streaming::{ChunkGenerator, Proto, Streaming, WorkerContext};
+    use crate::world::World;
+    use horizon_world::registry::BlockStateId;
+    use std::time::Duration;
+
+    struct Received;
+    impl ChunkGenerator for Received {
+        type Worker = ();
+        fn worker(&self) {}
+        fn proto(&self, _: &mut (), _: i32, _: i32) -> Proto {
+            unreachable!("a remote view only meshes received columns")
+        }
+        fn finish(&self, _: Proto) -> Chunk {
+            unreachable!("a remote view only meshes received columns")
+        }
+    }
+    let (_scratch, assets, render, tables, biomes) = fixture();
+    let context = Arc::new(WorkerContext {
+        assets: Arc::new(assets),
+        render: Arc::new(render),
+        tables: Arc::new(tables),
+        biomes: Arc::new(biomes),
+        light: Arc::new(crate::light::tests::tables()),
+        hidden_states: Arc::from([]),
+        part_tables: Default::default(),
+    });
+    let mut streaming = Streaming::new(Arc::new(Received), context, 1);
+    streaming.remote = true;
+    streaming.radius = 4;
+    let mut world = World::new(BlockStateId(0), 0);
+    let ground = |x, z| {
+        let mut chunk = Chunk::empty(x, z);
+        chunk.set(8, -64, 8, 1);
+        chunk
+    };
+    let drawn = |streaming: &mut Streaming, world: &mut World| {
+        let mut all = streaming.update(world).0;
+        streaming.wait(Duration::from_secs(5));
+        all.extend(streaming.update(world).0);
+        all.iter().any(|(at, _)| *at == (0, 0, 0))
+    };
+    streaming.insert_remote(&mut world, ground(0, 0));
+    assert!(!drawn(&mut streaming, &mut world), "its neighbours have a moment to come");
+    std::thread::sleep(Duration::from_millis(450));
+    assert!(drawn(&mut streaming, &mut world), "alone, and seen");
+    streaming.insert_remote(&mut world, ground(1, 0));
+    assert!(!drawn(&mut streaming, &mut world));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(drawn(&mut streaming, &mut world), "again, with the one that came");
+}
+
 #[test]
 fn terrain_source_cpu_multipart_and_waterlogged_faces_keep_their_owner() {
     let (_scratch, assets, render, tables, biomes) = fixture();

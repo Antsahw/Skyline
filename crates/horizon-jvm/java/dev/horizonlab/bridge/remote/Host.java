@@ -33,6 +33,18 @@ public final class Host {
         p.event(method, args);
     }
 
+    /** Whether this thread may {@link #call}: the one Horizon's calls run on. */
+    public static boolean here() {
+        Peer p = peer;
+        return p == null || p.here();
+    }
+
+    /** A question from any thread, null when it can't be asked now (see {@link Peer#aside}). */
+    public static Object[] aside(String method, Object... args) {
+        Peer p = peer;
+        return p == null ? null : p.aside(method, args);
+    }
+
     /** A call into Horizon (see {@link Peer#call}). */
     public static Object[] call(String method, Object... args) {
         Peer p = peer;

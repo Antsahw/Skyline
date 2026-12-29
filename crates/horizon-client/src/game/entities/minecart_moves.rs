@@ -4,7 +4,111 @@ use super::Game;
 use super::minecarts::{CartKind, Minecart};
 use horizon_client::collisions::SceneCollisions;
 use horizon_core::geometry::Vec3;
+use horizon_core::geometry::{Aabb, VoxelShape};
+use horizon_core::position::{BlockPos, ChunkPos};
+use horizon_world::block_collision_scan::{BlockCollisionWorld, CollisionBlock};
+use horizon_world::collision_context::CollisionContext;
+use horizon_world::entity_obstruction::EntityIdentity;
+use horizon_world::world_movement::EntityMovementWorld;
+use std::io;
+
+/// The blocks a cart collides with. A Java mod's rail may stand in the way of everyone else (Create's
+/// cart assembler, a block with a track through it) but lets a cart through, as its `getCollisionShape`
+/// says of one; Horizon keeps the shape everyone else sees.
+struct PastRails<'a, 'w, 'r> {
+    blocks: SceneCollisions<'w, 'r>,
+    rails: &'a [[i32; 3]],
+}
+
+impl<'w> BlockCollisionWorld for PastRails<'_, 'w, '_> {
+    type Error = io::Error;
+    type Chunk = <SceneCollisions<'w, 'w> as BlockCollisionWorld>::Chunk;
+    fn collision_chunk(&mut self, p: ChunkPos) -> io::Result<Option<Self::Chunk>> {
+        self.blocks.collision_chunk(p)
+    }
+    fn collision_block(&mut self, chunk: Self::Chunk, p: BlockPos) -> io::Result<CollisionBlock> {
+        let mut block = self.blocks.collision_block(chunk, p)?;
+        block.empty_shape |= self.rails.contains(&[p.x, p.y, p.z]);
+        Ok(block)
+    }
+    fn may_reach_out(&mut self, chunk: Self::Chunk, section_y: i32) -> io::Result<bool> {
+        self.blocks.may_reach_out(chunk, section_y)
+    }
+    fn section_is_empty(&mut self, chunk: Self::Chunk, section_y: i32) -> io::Result<bool> {
+        self.blocks.section_is_empty(chunk, section_y)
+    }
+    fn missing_chunks_stay_missing(&self) -> bool {
+        self.blocks.missing_chunks_stay_missing()
+    }
+    fn is_suffocating(
+        &mut self,
+        chunk: Self::Chunk,
+        block: CollisionBlock,
+        p: BlockPos,
+    ) -> io::Result<bool> {
+        self.blocks.is_suffocating(chunk, block, p)
+    }
+    fn context_shape(
+        &mut self,
+        block: CollisionBlock,
+        p: BlockPos,
+        context: &CollisionContext<'_>,
+    ) -> io::Result<VoxelShape> {
+        self.blocks.context_shape(block, p, context)
+    }
+}
+
+impl EntityMovementWorld for PastRails<'_, '_, '_> {
+    type Error = io::Error;
+    fn entity_collisions(
+        &mut self,
+        entity: EntityIdentity,
+        bounds: Aabb,
+    ) -> io::Result<Vec<VoxelShape>> {
+        self.blocks.entity_collisions(entity, bounds)
+    }
+    fn movement_border(
+        &mut self,
+        entity: EntityIdentity,
+        bounds: Aabb,
+    ) -> io::Result<Option<VoxelShape>> {
+        self.blocks.movement_border(entity, bounds)
+    }
+}
+
 impl Game<'_> {
+    /// The Java mods' rails `c` meets on its way by `delta`.
+    fn java_rails_around(&self, c: &Minecart, delta: Vec3) -> Vec<[i32; 3]> {
+        if !cfg!(feature = "java-mods") || delta.length_squared() == 0.0 {
+            return Vec::new();
+        }
+        let way = c.bounds().expand_towards(delta);
+        let cells = |lo: f64, hi: f64| lo.floor() as i32..=hi.floor() as i32;
+        let mut rails = Vec::new();
+        for x in cells(
+            way.min(horizon_core::geometry::Axis::X),
+            way.max(horizon_core::geometry::Axis::X),
+        ) {
+            for y in cells(
+                way.min(horizon_core::geometry::Axis::Y) - 0.5,
+                way.max(horizon_core::geometry::Axis::Y),
+            ) {
+                for z in cells(
+                    way.min(horizon_core::geometry::Axis::Z),
+                    way.max(horizon_core::geometry::Axis::Z),
+                ) {
+                    if self
+                        .rail(None, x, y, z)
+                        .is_some_and(|r| !r.name.starts_with("minecraft:"))
+                    {
+                        rails.push([x, y, z]);
+                    }
+                }
+            }
+        }
+        rails
+    }
+
     /// `AbstractMinecart.move`: the experimental movement rides on
     /// `NewMinecartBehavior.pushAndPickupEntities` after the move, and
     /// when that picks a rider up without pushing anything the remainder
@@ -48,10 +152,14 @@ impl Game<'_> {
             c.stuck = Vec3::ZERO;
             c.velocity = Vec3::ZERO;
         }
-        let scene = SceneCollisions {
-            world: &self.world,
-            binding: self.collision,
-            subject: None,
+        let rails = self.java_rails_around(c, delta);
+        let scene = PastRails {
+            blocks: SceneCollisions {
+                world: &self.world,
+                binding: self.collision,
+                subject: None,
+            },
+            rails: &rails,
         };
         // A zero move stays zero whatever surrounds it (`Entity.collide`, and the
         // step-up needs a blocked horizontal move): a cart standing on its rails,
@@ -90,7 +198,7 @@ impl Game<'_> {
             {
                 c.on_ground = delta.y < 0.0 && moved.y > delta.y;
                 horizon_client::entities::check_body_support(
-                    &mut scene.blocks,
+                    &mut scene.blocks.blocks,
                     c.position,
                     c.bounds(),
                     c.on_ground,

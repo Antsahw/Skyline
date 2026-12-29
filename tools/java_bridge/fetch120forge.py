@@ -195,6 +195,8 @@ def main():
     if not os.path.exists(patched):
         subprocess.run([java(), "-jar", jar, "--installClient", forge_dir], check=True)
     launch(base, forge_dir, version)
+    # For a machine with no display (a server).
+    subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "fetch_glfw.py"), base], check=False)
     if a.boot and not boot(forge_dir, version, jar):
         sys.exit(1)
 

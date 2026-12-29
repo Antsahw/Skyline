@@ -27,6 +27,10 @@ impl Revised {
     pub(super) fn revision(&self, pos: &Pos) -> Option<u64> {
         self.revisions.get(pos).copied()
     }
+    /// The positions written since `token` was given out.
+    pub(super) fn since(&self, token: u64) -> impl Iterator<Item = Pos> {
+        self.revisions.iter().filter(move |(_, r)| **r > token).map(|(pos, _)| *pos)
+    }
     pub(super) fn get_mut(&mut self, pos: &Pos) -> Option<&mut BlockEntity> {
         let entity = self.map.get_mut(pos)?;
         self.revisions.insert(*pos, next_token());

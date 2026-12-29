@@ -18,6 +18,9 @@ pub struct Outcome {
     pub set: Vec<SetBlock>,
     pub block_entities: Vec<SetBlockEntity>,
     pub spawned: Vec<SpawnItem>,
+    /// Vanilla's other entities the mods put into the world (an arrow, a minecart): the dimension and
+    /// the entity as 1.21.1 saves it.
+    pub added: Vec<(String, String)>,
     /// The payloads mods sent players (`ServerPlayNetworking.send`), for Horizon to deliver to
     /// their client halves.
     pub packets: Vec<Packet121>,
@@ -32,7 +35,18 @@ pub struct Outcome {
     pub scoreboard: Vec<String>,
     /// What the mods' code did to Horizon's own entities it found (`HorizonEntities121`).
     pub entities: Vec<EntityChange>,
+    /// The players on the mods' entities, by UUID, after their tick.
+    pub riding: Vec<(String, Riding)>,
+    /// Boxes of the mods' entities near the players that they bump into and stand on: the entity
+    /// and which of its boxes, and the box now (`Solids121`).
+    pub solids: Vec<crate::riding::Solid>,
+    /// How far the mods' blocks moved players that stood on them (a belt), by UUID.
+    pub carried: Vec<(String, [f64; 3])>,
+    /// What the mods' code did to players, by UUID (`PlayerWatch121`'s JSON).
+    pub players: Vec<(String, String)>,
 }
+
+pub use crate::riding::Riding;
 
 /// A change the mods' code made to one of Horizon's entities, by its id.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +70,26 @@ pub struct Packet121 {
     pub body: Vec<u8>,
 }
 
+/// What a payload for the mods' server half did.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Received121 {
+    /// Whether a receiver took it.
+    pub taken: bool,
+    /// The player's inventory slots it changed (as [`ScreenInput121::slots`]; 40 is the off hand).
+    pub slots: Vec<(usize, Option<String>)>,
+    pub outcome: Outcome,
+}
+
+/// `{slot: SNBT, or "" for emptied}`, by slot.
+fn changed_slots(json: &str) -> Result<Vec<(usize, Option<String>)>, String> {
+    let changed: std::collections::BTreeMap<usize, String> =
+        serde_json::from_str(json).map_err(|e| format!("the changed slots don't read: {e}"))?;
+    Ok(changed
+        .into_iter()
+        .map(|(slot, snbt)| (slot, (!snbt.is_empty()).then_some(snbt)))
+        .collect())
+}
+
 /// What an input on a screen did.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScreenInput121 {
@@ -71,6 +105,9 @@ pub struct ScreenInput121 {
 /// A player's use of an item on a block: the game's result and what the call did.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Used121 {
+    /// The player's other slots it changed (as [`ScreenInput121::slots`]; 36 to 39 the armour from the feet up, 40 the
+    /// off hand).
+    pub slots: Vec<(usize, Option<String>)>,
     /// 0 passed (Horizon may try the item's own use), 1 consumed, 2 consumed with the arm swung.
     pub result: i32,
     /// The held item after, and its count.
@@ -130,6 +167,14 @@ impl Handler for InWorld<'_> {
                         .map_or(Value::Null, Value::Str),
                 ])
             }
+            "loaded" => match args.get(1) {
+                Some(Value::I32s(chunks)) => Ok(vec![Value::I32s(self.world.chunks_loaded(dimension, chunks))]),
+                other => Err(format!("loaded: {other:?}")),
+            },
+            "entitiesTick" => match args.get(1) {
+                Some(Value::I32s(chunks)) => Ok(vec![Value::I32s(self.world.entities_tick(dimension, chunks))]),
+                other => Err(format!("entitiesTick: {other:?}")),
+            },
             "entitiesIn" => {
                 let bounds = [
                     float(&args, 1)?,
@@ -156,6 +201,10 @@ impl Handler for InWorld<'_> {
                 let light = self.world.light(dimension, x, y, z).unwrap_or(0xF0);
                 Ok(vec![Value::I32(i32::from(light))])
             }
+            "structureTakes" => {
+                let pos = [int(&args, 1)?, int(&args, 2)?, int(&args, 3)?];
+                Ok(vec![Value::Bool(self.world.takes_biome(pos))])
+            }
             "height" => {
                 let heightmap = text(&args, 1)?;
                 let (x, z) = (int(&args, 2)?, int(&args, 3)?);
@@ -165,6 +214,10 @@ impl Handler for InWorld<'_> {
                         .map_or(Value::Null, Value::I32),
                 ])
             }
+            "heights" => {
+                let chunk = [int(&args, 2)?, int(&args, 3)?];
+                Ok(vec![self.world.heights(dimension, text(&args, 1)?, chunk).map_or(Value::Null, Value::I32s)])
+            }
             "biome" => {
                 let (x, y, z) = (int(&args, 1)?, int(&args, 2)?, int(&args, 3)?);
                 Ok(vec![
@@ -173,6 +226,95 @@ impl Handler for InWorld<'_> {
                         .map_or(Value::Null, Value::Str),
                 ])
             }
+            "blockStates" => {
+                let Some(Value::I32s(positions)) = args.get(1) else {
+                    return Err("blockStates: no positions".into());
+                };
+                let name = |p: &[i32; 3]| self.world.block_state(dimension, p[0], p[1], p[2]).unwrap_or_else(|| "minecraft:air".into());
+                // Few kinds in one place: each is named once.
+                let mut kinds: Vec<(u32, String)> = Vec::new();
+                let states = positions
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|p| {
+                        let Some(number) = self.world.state_number(dimension, p[0], p[1], p[2]) else {
+                            return name(p);
+                        };
+                        if let Some((_, known)) = kinds.iter().find(|(n, _)| *n == number) {
+                            return known.clone();
+                        }
+                        let new = name(p);
+                        kinds.push((number, new.clone()));
+                        new
+                    })
+                    .collect();
+                Ok(vec![Value::Strs(states)])
+            }
+            "baseHeight" => {
+                let Some(Value::Str(kind)) = args.get(1) else {
+                    return Err("baseHeight: no heightmap".into());
+                };
+                Ok(vec![
+                    self.world
+                        .base_height(dimension, kind, int(&args, 2)?, int(&args, 3)?)
+                        .map_or(Value::Null, Value::I32),
+                ])
+            }
+            "structuresAt" => {
+                let pos = [int(&args, 1)?, int(&args, 2)?, int(&args, 3)?];
+                Ok(vec![Value::Strs(self.world.structures_at(dimension, pos))])
+            }
+            "section" => {
+                let at = [int(&args, 1)?, int(&args, 2)?, int(&args, 3)?];
+                let mut whole = Box::new([0u32; 4096]);
+                let read = self.world.section_numbers(dimension, at, &mut whole);
+                // Each kind of block is named once.
+                Ok(crate::mirror120::section_numbered(
+                    at,
+                    |x, y, z| match read {
+                        true => Some(whole[((y & 15) << 8 | (z & 15) << 4 | x & 15) as usize]),
+                        false => self.world.state_number(dimension, x, y, z),
+                    },
+                    |x, y, z| self.world.block_state(dimension, x, y, z).unwrap_or_else(|| "minecraft:air".into()),
+                ))
+            }
+            "changed" => {
+                let since = match (args.get(1), args.get(2)) {
+                    (Some(Value::I64(blocks)), Some(Value::I64(entities))) => [*blocks, *entities],
+                    _ => return Err("changed: no numbers".into()),
+                };
+                let Some(Value::I32s(chunks)) = args.get(3) else {
+                    return Err("changed: no chunks".into());
+                };
+                let Some(changed) = self.world.changed(dimension, since, chunks.as_chunks::<2>().0) else {
+                    return Ok(Vec::new());
+                };
+                Ok(vec![
+                    Value::I64(changed.now[0]),
+                    Value::I64(changed.now[1]),
+                    Value::I32s(changed.chunks.into_flattened()),
+                    Value::I32s(changed.ours.into_flattened()),
+                    Value::I32s(changed.others.into_flattened()),
+                ])
+            }
+            "blocksAhead" => {
+                let Some(Value::I32s(positions)) = args.get(1) else {
+                    return Err("blocksAhead: no positions".into());
+                };
+                let (mut states, mut held) = (Vec::new(), Vec::new());
+                for &[x, y, z] in positions.as_chunks::<3>().0 {
+                    states.push(
+                        self.world
+                            .block_state(dimension, x, y, z)
+                            .unwrap_or_else(|| "minecraft:air".into()),
+                    );
+                    held.push(self.world.block_entity(dimension, x, y, z).unwrap_or_default());
+                }
+                Ok(vec![Value::Strs(states), Value::Strs(held)])
+            }
+            "worldData" => Ok(vec![Value::Str(self.world.mods_data().unwrap_or_default())]),
+            "worldSeed" => Ok(self.world.world_seed().map(Value::I64).into_iter().collect()),
             "blockEntity" => {
                 let (x, y, z) = (int(&args, 1)?, int(&args, 2)?, int(&args, 3)?);
                 Ok(vec![
@@ -210,6 +352,11 @@ impl Handler for InWorld<'_> {
                     text(&args, 1)?,
                     int(&args, 2)?
                 )),
+                "playerCarried" => self.out.carried.push((
+                    text(&args, 0)?.to_owned(),
+                    [float(&args, 1)?, float(&args, 2)?, float(&args, 3)?],
+                )),
+                "playerChanged" => self.out.players.push((text(&args, 0)?.to_owned(), text(&args, 1)?.to_owned())),
                 "entityRemoved" => self.out.entities.push(EntityChange::Removed(int(&args, 1)?)),
                 "entityItem" => self.out.entities.push(EntityChange::Item(int(&args, 1)?, text(&args, 2)?.to_owned())),
                 "entityHurt" => self.out.entities.push(EntityChange::Hurt(
@@ -222,6 +369,9 @@ impl Handler for InWorld<'_> {
                     [float(&args, 2)?, float(&args, 3)?, float(&args, 4)?],
                     [float(&args, 5)?, float(&args, 6)?, float(&args, 7)?],
                 )),
+                "message" => self.world.tell(text(&args, 0)?, text(&args, 1)?, int(&args, 2)? != 0),
+                "teleport" => crate::mirror120::teleported(&args, &self.log),
+                "sleep" => crate::mirror120::slept(&args, &self.log),
                 "advancement" => self.out.advancements.push((
                     text(&args, 0)?.to_owned(),
                     text(&args, 1)?.to_owned(),
@@ -239,6 +389,12 @@ impl Handler for InWorld<'_> {
                     snbt: text(&args, 7)?.to_owned(),
                     experience: 0,
                 }),
+                "forceChunk" => self.world.force_chunk(
+                    text(&args, 0)?,
+                    [int(&args, 1)?, int(&args, 2)?],
+                    matches!(args.get(3), Some(Value::Bool(true))),
+                ),
+                "addEntity" => self.out.added.push((text(&args, 0)?.to_owned(), text(&args, 1)?.to_owned())),
                 "spawnXp" => self.out.spawned.push(SpawnItem {
                     dimension: text(&args, 0)?.to_owned(),
                     pos: [float(&args, 1)?, float(&args, 2)?, float(&args, 3)?],
@@ -262,6 +418,12 @@ impl Handler for InWorld<'_> {
                         other => return Err(format!("argument 2: bytes expected, not {other:?}")),
                     },
                 }),
+                "cracks" => self.world.block_cracks(
+                    text(&args, 0)?,
+                    int(&args, 1)?,
+                    [int(&args, 2)?, int(&args, 3)?, int(&args, 4)?],
+                    int(&args, 5)?,
+                ),
                 "sound" => self.world.play_sound(&PlayedSound {
                     dimension: text(&args, 0)?.to_owned(),
                     pos: [float(&args, 1)?, float(&args, 2)?, float(&args, 3)?],
@@ -278,7 +440,7 @@ impl Handler for InWorld<'_> {
                     spread: [float(&args, 6)?, float(&args, 7)?, float(&args, 8)?],
                     speed: float(&args, 9)?,
                 }),
-                _ => {}
+                _ => return Err(format!("nothing of Horizon's takes it: {args:?}").chars().take(200).collect()),
             }
             Ok(())
         })();
@@ -417,6 +579,41 @@ impl Runtime121 {
         Ok(flat.chunks_exact(12).map(|c| std::array::from_fn(|i| c[i].clamp(0, 15) as u8)).collect())
     }
 
+    /// Of the blocks at `positions`, those whose shape isn't what this last gave: the boxes to aim at
+    /// (`getShape`) and to walk into (`getCollisionShape`); `None` where both are their state's own. `states`:
+    /// the state id Horizon has at each, which the answer is kept for (given again once it is another).
+    #[allow(clippy::type_complexity)]
+    pub fn block_shapes_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        positions: &[i32],
+        states: &[i32],
+    ) -> Result<Vec<([i32; 3], Option<[Vec<[f64; 6]>; 2]>)>, String> {
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::I32s(positions.to_vec()),
+            Value::I32s(states.to_vec()),
+        ];
+        let (values, _) = self.in_world(world, "blockShapes", &args)?;
+        let (Some(Value::I32s(which)), Some(Value::F64s(flat))) = (values.first(), values.get(1)) else {
+            return Err("blockShapes: not indices and boxes".into());
+        };
+        // Each: its index in `positions`, then how many boxes of each kind (-1: its state's own).
+        let mut boxes = flat.chunks_exact(6).map(|b| std::array::from_fn(|i| b[i]));
+        which
+            .chunks_exact(3)
+            .map(|w| {
+                let at = usize::try_from(w[0]).map_err(|e| e.to_string())? * 3;
+                let pos = positions.get(at..at + 3).ok_or("blockShapes: no such position")?;
+                let shapes = (w[1] >= 0).then(|| {
+                    [w[1], w[2]].map(|n| boxes.by_ref().take(usize::try_from(n).unwrap_or(0)).collect())
+                });
+                Ok(([pos[0], pos[1], pos[2]], shapes))
+            })
+            .collect()
+    }
+
     /// Horizon updated the neighbours of `positions` (x, y, z each): the mods' blocks beside them
     /// hear it (their shape for that side, then `neighborChanged`). How many heard, and what
     /// their code did.
@@ -425,8 +622,9 @@ impl Runtime121 {
         world: &dyn World120,
         dimension: &str,
         positions: &[i32],
+        alone: &[i32],
     ) -> Result<(i32, Outcome), String> {
-        let args = [Value::Str(dimension.to_owned()), Value::I32s(positions.to_vec())];
+        let args = [Value::Str(dimension.to_owned()), Value::I32s(positions.to_vec()), Value::I32s(alone.to_vec())];
         let (values, out) = self.in_world(world, "neighbours", &args)?;
         match values.first() {
             Some(Value::I32(n)) => Ok((*n, out)),
@@ -651,6 +849,51 @@ impl Runtime121 {
         }
     }
 
+    /// The mods' blocks Horizon put down itself (a command's): their code hears each is there, and
+    /// its block entity reads the data it was given (`data`: SNBT each, "" for none).
+    pub fn blocks_placed_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        positions: &[[i32; 3]],
+        data: &[String],
+    ) -> Result<Outcome, String> {
+        let flat: Vec<i32> = positions.iter().flatten().copied().collect();
+        let args = [Value::Str(dimension.into()), Value::I32s(flat), Value::Strs(data.to_vec())];
+        self.in_world(world, "blocksPlaced", &args).map(|(_, outcome)| outcome)
+    }
+
+    /// Horizon's items and mobs in or on the mods' blocks this tick, each with whether it stands on
+    /// the ground: the blocks' own code answers (a basin takes the item that landed in it).
+    pub fn entities_touch_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        entities: &[(crate::mirror120::NearEntity, bool)],
+        players: &[(crate::mirror120::PlayerHere, u8)],
+    ) -> Result<Outcome, String> {
+        let numbers = entities
+            .iter()
+            .flat_map(|(e, ground)| [e.pos[0], e.pos[1], e.pos[2], f64::from(e.health), f64::from(u8::from(*ground))])
+            .collect();
+        let args = [
+            Value::Str(dimension.into()),
+            Value::I32s(entities.iter().map(|(e, _)| e.id).collect()),
+            Value::Strs(entities.iter().map(|(e, _)| e.kind.clone()).collect()),
+            Value::F64s(numbers),
+            Value::Strs(entities.iter().map(|(e, _)| e.stack.clone()).collect()),
+            Value::Strs(players.iter().map(|(p, _)| p.uuid.clone()).collect()),
+            Value::Strs(players.iter().map(|(p, _)| p.name.clone()).collect()),
+            Value::F64s(
+                players
+                    .iter()
+                    .flat_map(|(p, is)| [p.pos[0], p.pos[1], p.pos[2], f64::from(*is)])
+                    .collect(),
+            ),
+        ];
+        self.in_world(world, "entitiesTouch", &args).map(|(_, outcome)| outcome)
+    }
+
     /// A player uses `item` on the block at `at` (its top face) in Horizon's world, through the
     /// game's own game mode; the result, the menu it opened, and what the call did.
     #[allow(clippy::too_many_arguments)]
@@ -704,6 +947,7 @@ impl Runtime121 {
                 Value::Str(menu),
                 Value::Str(title),
             ] => Ok(Used121 {
+                slots: Vec::new(),
                 result: *result,
                 item: item.clone(),
                 count: *count,
@@ -748,7 +992,8 @@ impl Runtime121 {
         ];
         let (values, outcome) = self.in_world(world, "useItem", &args)?;
         match values.as_slice() {
-            [Value::I32(result), Value::Str(item), Value::I32(count), Value::Str(menu), Value::Str(title)] => Ok(Used121 {
+            [Value::I32(result), Value::Str(item), Value::I32(count), Value::Str(menu), Value::Str(title), Value::Str(slots)] => Ok(Used121 {
+                slots: changed_slots(slots)?,
                 result: *result,
                 item: item.clone(),
                 count: *count,
@@ -762,6 +1007,8 @@ impl Runtime121 {
     /// A payload the player's client half sent the server (`channel` and the payload's bytes as
     /// the mod's codec reads them), given to the receiver the mod registered. Whether one took
     /// it, and what the receiver did (its answers are in `outcome.packets`).
+    /// `state`: the player as [`Self::hud_frame_in_world`]'s, for the receiver to find them with what
+    /// they carry; empty, they are as the runtime last had them.
     pub fn receive_packet_in_world(
         &mut self,
         world: &dyn World120,
@@ -769,18 +1016,73 @@ impl Runtime121 {
         dimension: &str,
         channel: &str,
         body: &[u8],
-    ) -> Result<(bool, Outcome), String> {
+        state: &str,
+    ) -> Result<Received121, String> {
         let args = [
             Value::Str(player.0.into()),
             Value::Str(player.1.into()),
             Value::Str(dimension.into()),
             Value::Str(channel.into()),
             Value::Bytes(body.to_vec()),
+            Value::Str(state.into()),
         ];
+        self.for_id(channel);
         let (values, outcome) = self.in_world(world, "receivePacket", &args)?;
         match values.as_slice() {
-            [Value::Str(taken)] => Ok((taken == "true", outcome)),
+            [Value::Str(taken), Value::Str(changed)] => Ok(Received121 {
+                taken: taken == "true",
+                slots: changed_slots(changed)?,
+                outcome,
+            }),
             other => Err(format!("receivePacket: unexpected answer {other:?}")),
+        }
+    }
+
+    /// `player` goes on using `item`, which they hold (a slingshot drawn), or lets go of it: `taken` says whether they
+    /// still use it.
+    pub fn use_held_in_world(
+        &mut self,
+        world: &dyn World120,
+        player: (&str, &str),
+        dimension: &str,
+        item: &str,
+        state: &str,
+        release: bool,
+    ) -> Result<Received121, String> {
+        let args = [
+            Value::Str(player.0.into()),
+            Value::Str(player.1.into()),
+            Value::Str(dimension.into()),
+            Value::Str(state.into()),
+            Value::Bool(release),
+        ];
+        self.for_id(item);
+        let (values, outcome) = self.in_world(world, "useHeld", &args)?;
+        match values.as_slice() {
+            [Value::Str(using), Value::Str(changed)] => Ok(Received121 {
+                taken: using == "true",
+                slots: changed_slots(changed)?,
+                outcome,
+            }),
+            other => Err(format!("useHeld: unexpected answer {other:?}")),
+        }
+    }
+
+    /// A player's click, wheel or key for the mods' client half (`Input121.run`'s JSON): whether a
+    /// mod took it, whether the arm swings, and what their code did.
+    pub fn client_input_in_world(
+        &mut self,
+        world: &dyn World120,
+        uuid: &str,
+        name: &str,
+        state: &str,
+        input: &str,
+    ) -> Result<(bool, bool, Outcome), String> {
+        let args = [uuid, name, state, input].map(|a| Value::Str(a.into()));
+        let (values, outcome) = self.in_world(world, "clientInput", &args)?;
+        match values.as_slice() {
+            [Value::Bool(taken), Value::Bool(swing)] => Ok((*taken, *swing, outcome)),
+            other => Err(format!("clientInput: unexpected answer {other:?}")),
         }
     }
 
@@ -810,8 +1112,26 @@ impl Runtime121 {
     }
 
     /// Takes back what [`Self::save_players`] gave, applied to each player as they come.
-    pub fn load_players(&mut self, json: &str) -> Result<(), String> {
-        self.call_with("loadPlayers", &[Value::Str(json.into())]).map(|_| ())
+    /// Whoever waited for it joins then, as far as the mods know: what they send is in the answer.
+    pub fn load_players(&mut self, world: &dyn World120, json: &str) -> Result<Outcome, String> {
+        self.in_world(world, "loadPlayers", &[Value::Str(json.into())]).map(|(_, out)| out)
+    }
+
+    /// The world open now keeps the mods' own data (`SavedData`) in `folder`: read from there, and
+    /// written there by [`Self::save_world_data_in_world`].
+    pub fn open_world_data_in_world(&mut self, world: &dyn World120, folder: &str) -> Result<Outcome, String> {
+        self.in_world(world, "openWorldData", &[Value::Str(folder.into())]).map(|(_, out)| out)
+    }
+
+    /// Writes the mods' own data of the open world.
+    /// Player `uuid` left the game (`Mirror121.playerLeft`): the mods hear it on both halves.
+    pub fn player_left_in_world(&mut self, world: &dyn World120, uuid: &str) -> Result<(), String> {
+        self.in_world(world, "playerLeft", &[Value::Str(uuid.to_owned())])
+            .map(|_| ())
+    }
+
+    pub fn save_world_data_in_world(&mut self, world: &dyn World120) -> Result<(), String> {
+        self.in_world(world, "saveWorldData", &[]).map(|_| ())
     }
 
     /// The mods' block states whose look is their code (a model made per position), as Horizon
@@ -831,14 +1151,14 @@ impl Runtime121 {
         world: &dyn World120,
         dimension: &str,
         pos: [i32; 3],
-    ) -> Result<Vec<crate::mirror120::CodeQuad>, String> {
+    ) -> Result<(Vec<crate::mirror120::CodeQuad>, Outcome), String> {
         let args = [
             Value::Str(dimension.to_owned()),
             Value::I32(pos[0]),
             Value::I32(pos[1]),
             Value::I32(pos[2]),
         ];
-        let (values, _) = self.in_world(world, "renderBlock", &args)?;
+        let (values, outcome) = self.in_world(world, "renderBlock", &args)?;
         let (Some(Value::Strs(sprites)), Some(Value::F64s(corners)), Some(Value::I32s(colors))) =
             (values.first(), values.get(1), values.get(2))
         else {
@@ -847,7 +1167,7 @@ impl Runtime121 {
         if corners.len() != sprites.len() * 20 || colors.len() != sprites.len() * 4 {
             return Err("renderBlock: answers of different lengths".into());
         }
-        Ok(sprites
+        let quads = sprites
             .iter()
             .enumerate()
             .map(|(q, sprite)| crate::mirror120::CodeQuad {
@@ -857,7 +1177,8 @@ impl Runtime121 {
                 }),
                 colors: std::array::from_fn(|c| colors[q * 4 + c] as u32),
             })
-            .collect())
+            .collect();
+        Ok((quads, outcome))
     }
 
     /// What the mods' block entities at `positions` (x, y, z each) look like as their renderers
@@ -867,14 +1188,15 @@ impl Runtime121 {
         world: &dyn World120,
         dimension: &str,
         positions: &[i32],
-    ) -> Result<String, String> {
+    ) -> Result<(String, Outcome), String> {
         let args = [
             Value::Str(dimension.to_owned()),
             Value::I32s(positions.to_vec()),
         ];
-        let (values, _) = self.in_world(world, "renderBlockEntities", &args)?;
+        // A draw may make a block entity (placed by a command): its outcome is to be applied.
+        let (values, outcome) = self.in_world(world, "renderBlockEntities", &args)?;
         match values.first() {
-            Some(Value::Str(json)) => Ok(json.clone()),
+            Some(Value::Str(json)) => Ok((json.clone(), outcome)),
             other => Err(format!("renderBlockEntities: answer 0 is {other:?}")),
         }
     }
@@ -912,20 +1234,29 @@ impl Runtime121 {
     }
 
     /// A tick of the mods' entities in `dimension` (their AI, paths and physics, on Horizon's
-    /// blocks), and where they are after.
+    /// blocks), and where they are after. `others`: where Horizon's own mobs and items are that may
+    /// stand on one of theirs.
     pub fn tick_entities_in_world(
         &mut self,
         world: &dyn World120,
         dimension: &str,
         players: &[crate::mirror120::PlayerHere],
+        others: &[[f64; 3]],
     ) -> Result<(Vec<crate::mirror120::ModEntity>, Outcome), String> {
         let args = [
             Value::Str(dimension.into()),
             Value::Strs(players.iter().map(|p| p.uuid.clone()).collect()),
             Value::Strs(players.iter().map(|p| p.name.clone()).collect()),
             Value::F64s(players.iter().flat_map(|p| p.pos).collect()),
+            Value::F64s(others.concat()),
         ];
-        let (values, outcome) = self.in_world(world, "tickEntities", &args)?;
+        let (values, mut outcome) = self.in_world(world, "tickEntities", &args)?;
+        if let Some(Value::Str(json)) = values.get(3) {
+            outcome.riding = crate::riding::riding(json)?;
+        }
+        if let Some(Value::F64s(boxes)) = values.get(4) {
+            outcome.solids = crate::riding::solids(boxes);
+        }
         let (Some(Value::F64s(numbers)), Some(Value::Strs(kinds)), Some(Value::Strs(categories))) =
             (values.first(), values.get(1), values.get(2))
         else {
@@ -942,9 +1273,9 @@ impl Runtime121 {
                 rot: [n[4] as f32, n[5] as f32, n[6] as f32, n[7] as f32],
                 size: [n[8] as f32, n[9] as f32],
                 health: (n[10] >= 0.0).then_some(n[10] as f32),
-                category: category.clone(),
-                is_mob: false,
-                persistent: false,
+                category: category.split(':').next().unwrap_or_default().to_owned(),
+                is_mob: category.contains(':'),
+                persistent: category.ends_with(":kept"),
             })
             .collect();
         Ok((entities, outcome))
@@ -967,6 +1298,7 @@ impl Runtime121 {
         creative: bool,
         sneaking: bool,
         stance: ([f64; 3], f64, f64),
+        charged: i32,
     ) -> Result<Used121, String> {
         let args = [
             Value::Str(player.0.into()),
@@ -984,10 +1316,12 @@ impl Runtime121 {
             Value::F64(stance.0[2]),
             Value::F64(stance.1),
             Value::F64(stance.2),
+            Value::I32(charged),
         ];
         let (values, outcome) = self.in_world(world, "entityAction", &args)?;
         match values.as_slice() {
             [Value::I32(result), Value::Str(item), Value::I32(count)] => Ok(Used121 {
+                slots: Vec::new(),
                 result: *result,
                 item: item.clone(),
                 count: *count,
@@ -1092,7 +1426,9 @@ impl Runtime121 {
 
     /// What the mods draw on `player`'s HUD at a `width`x`height` GUI: the frame's drawing
     /// operations as JSON (`[...]`, empty when they draw nothing). `state` is as the 1.20.1
-    /// runtime's: the player as Horizon has them, a JSON object (with `dimension`).
+    /// runtime's: the player as Horizon has them, a JSON object (with `dimension`; `sneaking`,
+    /// `creative` and what they carry for the mods' client half, which runs a tick first). One
+    /// operation, `world`, is what the mods draw in the world itself: `{op, at, m}`.
     pub fn hud_frame_in_world(
         &mut self,
         world: &dyn World120,
@@ -1101,7 +1437,7 @@ impl Runtime121 {
         state: &str,
         width: i32,
         height: i32,
-    ) -> Result<String, String> {
+    ) -> Result<(String, Outcome), String> {
         let args = [
             Value::Str(player.into()),
             Value::Str(name.into()),
@@ -1109,8 +1445,41 @@ impl Runtime121 {
             Value::I32(width),
             Value::I32(height),
         ];
-        let (values, _) = self.in_world(world, "hud", &args)?;
-        Ok(values.first().and_then(Value::as_str).unwrap_or("[]").to_owned())
+        let (values, outcome) = self.in_world(world, "hud", &args)?;
+        Ok((values.first().and_then(Value::as_str).unwrap_or("[]").to_owned(), outcome))
+    }
+
+    /// What the mods add to a stack's tooltip: `(hover, after)`, JSON lists of components as
+    /// [`crate::boot120::Runtime120::tooltip`]'s. `snbt` is the stack as 1.21.1 saves it
+    /// (`{id, count, components}`); `flags`: 1 F3+H's tooltips, 2 shift held, 4 control, 8 alt.
+    pub fn tooltip_in_world(&mut self, world: &dyn World120, snbt: &str, flags: u8) -> Result<(String, String), String> {
+        let args = [Value::Str(snbt.into()), Value::I32(i32::from(flags))];
+        let (values, _) = self.in_world(world, "tooltip", &args)?;
+        match values.as_slice() {
+            [Value::Str(hover), Value::Str(after), ..] => Ok((hover.clone(), after.clone())),
+            other => Err(format!("tooltip: answer {other:?}")),
+        }
+    }
+
+    /// [`Self::tooltip_in_world`] as a player holds `key` (GLFW's) over the stack in a screen, one
+    /// tick of it (Ponder counts them), and what the mods did (a screen opened). [`Self::for_id`]
+    /// says whose stack it is.
+    pub fn tooltip_held_in_world(
+        &mut self,
+        world: &dyn World120,
+        player: (&str, &str),
+        state: &str,
+        snbt: &str,
+        flags: u8,
+        key: i32,
+    ) -> Result<(String, String, Outcome), String> {
+        let mut args = [player.0, player.1, state, snbt].map(|a| Value::Str(a.into())).to_vec();
+        args.extend([Value::I32(i32::from(flags)), Value::I32(key)]);
+        let (values, outcome) = self.in_world(world, "tooltipHeld", &args)?;
+        match values.as_slice() {
+            [Value::Str(hover), Value::Str(after), ..] => Ok((hover.clone(), after.clone(), outcome)),
+            other => Err(format!("tooltipHeld: answer {other:?}")),
+        }
     }
 
     /// The mods' placed features (not vanilla's), which Horizon's generator hands to this side.
@@ -1140,6 +1509,9 @@ impl Runtime121 {
             Value::I32(place.origin[0]),
             Value::I32(place.origin[1]),
             Value::I32(place.origin[2]),
+            Value::I64(place.region),
+            Value::I32(place.call),
+            Value::I32s(place.changed.clone()),
         ];
         let (values, outcome) = self.in_world(world, "placeFeature", &args)?;
         match values.as_slice() {
@@ -1161,6 +1533,15 @@ impl Runtime121 {
         match self.in_world(world, "modPlacementTypes", &[])?.0.first() {
             Some(Value::Strs(ids)) => Ok(ids.clone()),
             other => Err(format!("modPlacementTypes: answer 0 is {other:?}")),
+        }
+    }
+
+    /// Whether a mod's block lasts on that ground, air around it.
+    pub fn lasts_on_in_world(&mut self, world: &dyn World120, plant: &str, ground: &str) -> Result<bool, String> {
+        let args = [Value::Str(plant.into()), Value::Str(ground.into())];
+        match self.in_world(world, "lastsOn", &args)?.0.first() {
+            Some(Value::Str(b)) => Ok(b == "true"),
+            other => Err(format!("lastsOn: answer 0 is {other:?}")),
         }
     }
 
@@ -1234,6 +1615,20 @@ impl Runtime121 {
         Ok((matches!(values.first(), Some(Value::Str(b)) if b == "true"), outcome))
     }
 
+    /// The open world's data packs, lowest first: the mods' machines work by their recipes too. How many were read.
+    pub fn world_packs_in_world(&mut self, world: &dyn World120, packs: &[String]) -> Result<i32, String> {
+        let (values, _) = self.in_world(world, "worldPacks", &[Value::Str(packs.join("\n"))])?;
+        match values.first() {
+            Some(Value::I32(read)) => Ok(*read),
+            other => Err(format!("worldPacks: answer 0 is {other:?}")),
+        }
+    }
+
+    /// What the machines of `dimension` changed and has not been told yet (`Mirror121.later`), before the world is saved.
+    pub fn tell_waiting_in_world(&mut self, world: &dyn World120, dimension: &str) -> Result<Outcome, String> {
+        Ok(self.in_world(world, "tellWaiting", &[Value::Str(dimension.to_owned())])?.1)
+    }
+
     /// The mods' recipes of their own types, as JSON (see `Runtime120::mod_recipes`).
     pub fn mod_recipes_in_world(&mut self, world: &dyn World120) -> Result<String, String> {
         let (values, _) = self.in_world(world, "modRecipes", &[])?;
@@ -1241,6 +1636,14 @@ impl Runtime121 {
             Some(Value::Str(json)) => Ok(json.clone()),
             other => Err(format!("modRecipes: answer 0 is {other:?}")),
         }
+    }
+
+    /// The mods with a settings screen: id and name. One opens as the input `{"kind": "config", "mod": id}`
+    /// ([`Self::client_input_in_world`]).
+    pub fn config_mods_in_world(&mut self, world: &dyn World120) -> Result<std::collections::BTreeMap<String, String>, String> {
+        let (values, _) = self.in_world(world, "configMods", &[])?;
+        let json = values.first().and_then(Value::as_str).unwrap_or("{}");
+        serde_json::from_str(json).map_err(|e| format!("configMods: {e}"))
     }
 
     /// The players the mods opened a screen for themselves (a payload, a key) since the last call.
@@ -1455,6 +1858,7 @@ impl Runtime121 {
         at: [f64; 3],
         permission: i32,
         command: &str,
+        each: bool,
     ) -> Result<(i32, Vec<String>, Outcome), String> {
         let args = [
             Value::Str(player.0.into()),
@@ -1466,7 +1870,7 @@ impl Runtime121 {
             Value::I32(permission),
             Value::Str(command.into()),
         ];
-        let (values, outcome) = self.in_world(world, "command", &args)?;
+        let (values, outcome) = self.in_world(world, if each { "commandEach" } else { "command" }, &args)?;
         let Some((Value::I32(result), said)) = values.split_first() else {
             return Err(format!("command: unexpected answer {values:?}"));
         };
@@ -1494,7 +1898,38 @@ impl Runtime121 {
         size: (i32, i32),
         mouse: (i32, i32),
     ) -> Result<Option<String>, String> {
-        let args = [
+        self.frame_by("screenFrame", world, player, inventory, at, size, mouse, &[])
+    }
+
+    /// What the mods draw beside Horizon's own inventory (a recipe viewer's list), as a frame of a screen:
+    /// `panel` is the inventory's window there (left, top, width, height).
+    #[allow(clippy::too_many_arguments)]
+    pub fn overlay_frame(
+        &mut self,
+        world: &dyn World120,
+        player: &str,
+        inventory: &str,
+        at: [f64; 3],
+        size: (i32, i32),
+        mouse: (i32, i32),
+        panel: [i32; 4],
+    ) -> Result<Option<String>, String> {
+        self.frame_by("overlayFrame", world, player, inventory, at, size, mouse, &panel)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn frame_by(
+        &mut self,
+        command: &str,
+        world: &dyn World120,
+        player: &str,
+        inventory: &str,
+        at: [f64; 3],
+        size: (i32, i32),
+        mouse: (i32, i32),
+        more: &[i32],
+    ) -> Result<Option<String>, String> {
+        let mut args = vec![
             Value::Str(player.into()),
             Value::Str(inventory.into()),
             Value::F64(at[0]),
@@ -1505,9 +1940,10 @@ impl Runtime121 {
             Value::I32(mouse.0),
             Value::I32(mouse.1),
         ];
-        match self.in_world(world, "screenFrame", &args)?.0.as_slice() {
+        args.extend(more.iter().map(|v| Value::I32(*v)));
+        match self.in_world(world, command, &args)?.0.as_slice() {
             [Value::Str(json)] => Ok((!json.is_empty()).then(|| json.clone())),
-            other => Err(format!("screenFrame: unexpected answer {other:?}")),
+            other => Err(format!("{command}: unexpected answer {other:?}")),
         }
     }
 
@@ -1520,30 +1956,40 @@ impl Runtime121 {
         inventory: &str,
         input: &str,
     ) -> Result<ScreenInput121, String> {
+        self.input_by("screenInput", world, player, inventory, input)
+    }
+
+    /// An input for what lies beside Horizon's inventory ([`Self::overlay_frame`]).
+    pub fn overlay_input(
+        &mut self,
+        world: &dyn World120,
+        player: &str,
+        inventory: &str,
+        input: &str,
+    ) -> Result<ScreenInput121, String> {
+        self.input_by("overlayInput", world, player, inventory, input)
+    }
+
+    fn input_by(
+        &mut self,
+        command: &str,
+        world: &dyn World120,
+        player: &str,
+        inventory: &str,
+        input: &str,
+    ) -> Result<ScreenInput121, String> {
         let args = [
             Value::Str(player.into()),
             Value::Str(inventory.into()),
             Value::Str(input.into()),
         ];
-        let (values, outcome) = self.in_world(world, "screenInput", &args)?;
+        let (values, outcome) = self.in_world(world, command, &args)?;
         let open = match values.first() {
             Some(Value::Bool(open)) => *open,
-            other => return Err(format!("screenInput: answer 0 is {other:?}")),
+            other => return Err(format!("{command}: answer 0 is {other:?}")),
         };
         let changed = values.get(1).and_then(Value::as_str).unwrap_or("{}");
-        let changed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(changed)
-            .map_err(|e| format!("screenInput: the changed slots don't read: {e}"))?;
-        let mut slots: Vec<(usize, Option<String>)> = changed
-            .into_iter()
-            .filter_map(|(slot, snbt)| {
-                let snbt = snbt.as_str()?;
-                Some((
-                    slot.parse().ok()?,
-                    (!snbt.is_empty()).then(|| snbt.to_owned()),
-                ))
-            })
-            .collect();
-        slots.sort();
+        let slots = changed_slots(changed)?;
         Ok(ScreenInput121 {
             open,
             slots,
@@ -1637,7 +2083,18 @@ impl Runtime121 {
         world: &dyn World120,
         game_time: i64,
     ) -> Result<Outcome, String> {
-        let (_, outcome) = self.in_world(world, "serverTick", &[Value::I64(game_time)])?;
+        self.server_tick_under(world, game_time, (game_time, 0))
+    }
+
+    /// [`Self::server_tick_in_world`] at a time of day, in a weather (1 for rain, 2 for thunder).
+    pub fn server_tick_under(
+        &mut self,
+        world: &dyn World120,
+        game_time: i64,
+        (day_time, weather): (i64, i32),
+    ) -> Result<Outcome, String> {
+        let args = [Value::I64(game_time), Value::I64(day_time), Value::I32(weather)];
+        let (_, outcome) = self.in_world(world, "serverTick", &args)?;
         Ok(outcome)
     }
 }

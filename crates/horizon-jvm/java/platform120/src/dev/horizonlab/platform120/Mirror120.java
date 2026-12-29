@@ -62,6 +62,10 @@ public final class Mirror120 {
      * loader would load a second copy of, with no connection.
      */
     public static volatile BiFunction<String, Object[], Object[]> call;
+    /** A question from any thread, null when it can't be asked just now (Peer.aside). */
+    public static volatile BiFunction<String, Object[], Object[]> aside = (method, args) -> null;
+    /** Whether this thread is the one that may {@link #call} (Host.here). */
+    public static volatile java.util.function.BooleanSupplier here = () -> true;
 
     public static volatile BiConsumer<String, Object[]> event;
 
@@ -76,7 +80,7 @@ public final class Mirror120 {
     private static final Map<String, ServerLevel> LEVELS = new HashMap<>();
     private static final Map<UUID, ServerPlayer> PLAYERS = new HashMap<>();
     /** Horizon's state names (26.3's) as 1.20.1 states, as read so far. */
-    private static final Map<String, BlockState> STATES = new HashMap<>();
+    private static final Map<String, BlockState> STATES = new java.util.concurrent.ConcurrentHashMap<>();
     /** This call's writes, per level, by packed position. */
     private static final Map<Level, Map<Long, BlockState>> WRITES = new HashMap<>();
     /**
@@ -103,13 +107,77 @@ public final class Mirror120 {
      */
     private static final Map<BlockEntity, String> ENTITY_NBT = new java.util.IdentityHashMap<>();
 
+    /**
+     * The mods' client code runs over the level (ClientBlockEntities120): what it would do to the
+     * world is dropped, and block entities it asks for are the client's copies.
+     */
+    static boolean clientHalf;
+
+    /** Which half runs from here on this thread: the client's or the server's, which the loader is told too. */
+    static void half(boolean client) {
+        clientHalf = client;
+        Loader120.get().side(client);
+    }
+
+    /**
+     * Runs `code` in one half, and the caller's again after: `level` says it is that one's, and block entities asked for
+     * are its own. A receiver of a packet runs in the half it is for, whichever sent it: Create's funnel, told in the
+     * server's to flap, told itself again without end.
+     */
+    static void in(boolean client, Level level, Runnable code) {
+        boolean half = clientHalf;
+        boolean side = level != null && level.isClientSide;
+        var access = (dev.horizonlab.platform120.mixin.LevelAccess) level;
+        half(client);
+        if (access != null) access.horizon$setClientSide(client);
+        try {
+            code.run();
+        } finally {
+            if (access != null) access.horizon$setClientSide(side);
+            half(half);
+        }
+    }
+
+    /** To Horizon, unless it is the mods' client half's doing. */
+    static void emit(String name, Object[] args) {
+        if (!clientHalf) event.accept(name, args);
+        else Dropped120.note(Dropped120.Kind.EXPECTED, "client half's " + name, "only the server half changes the world");
+    }
+
+    private static final Map<Long, net.minecraft.world.level.chunk.LevelChunk> STAND_IN_CHUNKS = new java.util.LinkedHashMap<>(64, 0.75f, true);
+
+    /** The chunk at {@code x}, {@code z} of `level` for code that asks for a chunk itself: it reads through to the level. */
+    public static synchronized net.minecraft.world.level.chunk.LevelChunk standInChunk(Level level, int x, int z) {
+        long k = net.minecraft.world.level.ChunkPos.asLong(x, z) ^ ((long) System.identityHashCode(level) << 1);
+        var chunk = STAND_IN_CHUNKS.get(k);
+        if (chunk == null || chunk.getLevel() != level) {
+            chunk = new StandInChunk120(level, new net.minecraft.world.level.ChunkPos(x, z));
+            STAND_IN_CHUNKS.put(k, chunk);
+            ChunkNotes120.give(chunk);
+            // The one not asked for longest is let go, what the mods keep on it kept.
+            if (STAND_IN_CHUNKS.size() > 256) {
+                var eldest = STAND_IN_CHUNKS.entrySet().iterator().next();
+                ChunkNotes120.take(eldest.getValue());
+                STAND_IN_CHUNKS.remove(eldest.getKey());
+            }
+        }
+        return chunk;
+    }
+
     static synchronized void setUp() {
         if (server != null) return;
         server = Allocate.make(DedicatedServer.class);
         playerList = Allocate.make(DedicatedPlayerList.class);
         ((dev.horizonlab.platform120.mixin.MinecraftServerAccess) server).horizon$setPlayerList(playerList);
         ((dev.horizonlab.platform120.mixin.PlayerListAccess) playerList).horizon$setServer(server);
-        ((dev.horizonlab.platform120.mixin.PlayerListAccess) playerList).horizon$setPlayers(new java.util.concurrent.CopyOnWriteArrayList<>());
+        var onIt = new java.util.concurrent.CopyOnWriteArrayList<ServerPlayer>();
+        ((dev.horizonlab.platform120.mixin.PlayerListAccess) playerList).horizon$setPlayers(onIt);
+        // Forge's view of them is a list of its own, which getPlayers gives and is added to here:
+        // the same one, or broadcastAll goes through one that stays empty.
+        for (var field : PlayerList.class.getDeclaredFields()) {
+            if (field.getType() != List.class || java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+            Allocate.unsafe().putObject(playerList, Allocate.unsafe().objectFieldOffset(field), onIt);
+        }
         ((dev.horizonlab.platform120.mixin.PlayerListAccess) playerList).horizon$setPlayersByUUID(new java.util.concurrent.ConcurrentHashMap<>());
         // Empty, as a new server's, never read from or written to a file: nobody is an op, and
         // a mod asking (a written book resolving its text asks the reader's permission level)
@@ -143,14 +211,47 @@ public final class Mirror120 {
         layers = layers.replaceFrom(net.minecraft.server.RegistryLayer.DIMENSIONS, dimensions);
         registries = layers.compositeAccess();
         try {
-            data = net.minecraft.server.ReloadableServerResources.loadResources(packs,
-                    layers.getAccessForLoading(net.minecraft.server.RegistryLayer.RELOADABLE),
-                    net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS, net.minecraft.commands.Commands.CommandSelection.DEDICATED, 2,
-                    net.minecraft.Util.backgroundExecutor(), Runnable::run).get();
+            var reloadable = layers.getAccessForLoading(net.minecraft.server.RegistryLayer.RELOADABLE);
+            data = OneThread120.await(here -> net.minecraft.server.ReloadableServerResources.loadResources(packs,
+                    reloadable,
+                    net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS, net.minecraft.commands.Commands.CommandSelection.INTEGRATED, 2,
+                    net.minecraft.Util.backgroundExecutor(), here));
         } catch (InterruptedException | java.util.concurrent.ExecutionException e) {
             throw new IllegalStateException("the data packs didn't load", e);
         }
         data.updateRegistryTags(registries);
+        services(server);
+        for (var field : net.minecraft.server.MinecraftServer.class.getDeclaredFields()) {
+            if (field.getType() != net.minecraft.server.bossevents.CustomBossEvents.class) continue;
+            Allocate.unsafe().putObject(server, Allocate.unsafe().objectFieldOffset(field), new net.minecraft.server.bossevents.CustomBossEvents());
+        }
+        // What mods have run each tick (addTickable): serverTick does.
+        for (var field : net.minecraft.server.MinecraftServer.class.getDeclaredFields()) {
+            if (field.getType() != List.class) continue;
+            Allocate.unsafe().putObject(server, Allocate.unsafe().objectFieldOffset(field), TICKABLES);
+            break;
+        }
+        // The packs and what was read of them, which the server's commands and functions are asked of.
+        for (var field : net.minecraft.server.MinecraftServer.class.getDeclaredFields()) {
+            var type = field.getType();
+            if (!type.isRecord() || type.getRecordComponents().length != 2
+                    || type.getRecordComponents()[1].getType() != data.getClass()) continue;
+            try {
+                var how = type.getDeclaredConstructors()[0];
+                how.setAccessible(true);
+                Allocate.unsafe().putObject(server, Allocate.unsafe().objectFieldOffset(field), how.newInstance(packs, data));
+            } catch (ReflectiveOperationException e) {
+                log("the server's data can't be given to it: " + e);
+            }
+        }
+        // The structures in the mods' data (one placed by an item, a multiblock's picture in a book).
+        for (var field : net.minecraft.server.MinecraftServer.class.getDeclaredFields()) {
+            if (field.getType() != net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager.class) continue;
+            Allocate.unsafe().putObject(server, Allocate.unsafe().objectFieldOffset(field),
+                    new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager(packs, storage(),
+                            net.minecraft.util.datafix.DataFixers.getDataFixer(),
+                            net.minecraft.core.registries.BuiltInRegistries.BLOCK.asLookup()));
+        }
         worldData = new net.minecraft.world.level.storage.PrimaryLevelData(
                 new net.minecraft.world.level.LevelSettings("Horizon", GameType.SURVIVAL, false, net.minecraft.world.Difficulty.NORMAL,
                         true, new net.minecraft.world.level.GameRules(), net.minecraft.world.level.WorldDataConfiguration.DEFAULT),
@@ -158,6 +259,13 @@ public final class Mirror120 {
                 net.minecraft.world.level.storage.PrimaryLevelData.SpecialWorldProperty.NONE,
                 com.mojang.serialization.Lifecycle.stable());
         ((dev.horizonlab.platform120.mixin.MinecraftServerAccess) server).horizon$setWorldData(worldData);
+        // What vanilla's loader hands the server over in: libraries wait for it to learn the world's registries
+        // (BCLib), and may put their own dimensions in.
+        try {
+            registries = new net.minecraft.server.WorldStem(packs, data, layers, worldData).registries().compositeAccess();
+        } catch (RuntimeException | LinkageError | AssertionError e) {
+            log("a mod failed as the world's data was handed over: " + e);
+        }
         // Statistics award score to objectives: an empty board (Horizon keeps the real one).
         ((dev.horizonlab.platform120.mixin.MinecraftServerAccess) server).horizon$setScoreboard(new net.minecraft.server.ServerScoreboard(server));
         overworldType = registries.registryOrThrow(Registries.DIMENSION_TYPE).getHolderOrThrow(BuiltinDimensionTypes.OVERWORLD);
@@ -348,8 +456,12 @@ public final class Mirror120 {
             sl.horizon$setCustomSpawners(java.util.List.of());
             sl.horizon$setDragonParts(new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>());
             sl.horizon$setSleepStatus(new net.minecraft.server.players.SleepStatus());
-            // Ticks mods schedule: kept, not run (Horizon's ticks: a later step).
-            sl.horizon$setBlockTicks(new net.minecraft.world.ticks.LevelTicks<>(pos -> true, () -> net.minecraft.util.profiling.InactiveProfiler.INSTANCE));
+            for (var field : ServerLevel.class.getDeclaredFields()) {
+                if (field.getType() != net.minecraft.world.level.StructureManager.class) continue;
+                Allocate.unsafe().putObject(level, Allocate.unsafe().objectFieldOffset(field), new Structures120(level));
+            }
+            // The ticks mods' blocks ask for: kept, and run as they fall due (runDueTicks).
+            sl.horizon$setBlockTicks(new Ticks120<>());
             // The mods' fluids' ticks are kept and run (FluidTicks120).
             sl.horizon$setFluidTicks(new FluidTicks120());
             sl.horizon$setRandomSequences(new net.minecraft.world.RandomSequences(0L));
@@ -358,9 +470,7 @@ public final class Mirror120 {
             var chunks = Allocate.make(net.minecraft.server.level.ServerChunkCache.class);
             var chunkAccess = (dev.horizonlab.platform120.mixin.ServerChunkCacheAccess) chunks;
             chunkAccess.horizon$setLevel(level);
-            java.io.File data = new java.io.File("horizon-mirror/" + d.replace(':', '/') + "/data");
-            data.mkdirs();
-            chunkAccess.horizon$setDataStorage(new net.minecraft.world.level.storage.DimensionDataStorage(data, net.minecraft.util.datafix.DataFixers.getDataFixer()));
+            chunkAccess.horizon$setDataStorage(storage(d));
             // An empty chunk storage behind it. Nothing here holds chunks, but mods reach this
             // field through their own mixins to ask who is watching a chunk before sending a
             // block entity's network update (LibNetworkStack does, so Wired Redstone does when
@@ -384,8 +494,14 @@ public final class Mirror120 {
             updating.defaultReturnValue(holder);
             mapAccess.horizon$setVisibleChunkMap(visible);
             mapAccess.horizon$setUpdatingChunkMap(updating);
+            // Its level, by which it answers who sees a chunk (ChunkMapMixin), and nobody in its own lists: a funnel
+            // that tells who is near of an item stopped at the missing ones.
+            Allocate.put(chunkMap, net.minecraft.server.level.ChunkMap.class, ServerLevel.class, level);
+            Allocate.put(chunkMap, net.minecraft.server.level.ChunkMap.class, net.minecraft.server.level.PlayerMap.class,
+                    new net.minecraft.server.level.PlayerMap());
             chunkAccess.horizon$setChunkMap(chunkMap);
             sl.horizon$setChunkSource(chunks);
+            Noises120.set(level, chunkMap);
             // Per-level state mods hang off the chunk storage rather than the level: GraphLib
             // builds the graph world every Wired Redstone cable is a node in at the end of
             // ChunkMap's constructor, and without it the cable's first tick throws before it
@@ -410,6 +526,7 @@ public final class Mirror120 {
         ServerLevel level = makeLevel(dimension);
         if (!known) {
             serverLevels().put(level.dimension(), level);
+            Loader120.get().readLevelData(level);
             if (Loader120.get().serverStarted()) Loader120.get().levelLoaded(server, level);
         }
         return level;
@@ -424,6 +541,8 @@ public final class Mirror120 {
      */
     static synchronized net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess storage() {
         if (storage == null) {
+            // Until a world opens (worldFolder).
+            new java.io.File("horizon-mirror").mkdirs();
             storage = Allocate.make(net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess.class);
             ((dev.horizonlab.platform120.mixin.LevelStorageAccessAccess) storage)
                     .horizon$setLevelDirectory(
@@ -442,33 +561,46 @@ public final class Mirror120 {
         return SERVER_LEVELS;
     }
 
+    /** Someone with empty hands, for code that wants a player where there is none yet: nobody joined, and no mod hears of them. */
+    static ServerPlayer nobody(ServerLevel level) {
+        return made(new UUID(0, 0), "Horizon", level);
+    }
+
+    private static ServerPlayer made(UUID id, String name, ServerLevel level) {
+        var player = new ServerPlayer(server, level, new GameProfile(id, name));
+        // A packet listener that swallows what is sent to it. A mod telling "the player"
+        // about something sends through here, and vanilla's send would throw on the
+        // connection a mirror player has not got (ServerGamePacketListenerMixin).
+        player.connection = Allocate.make(
+                net.minecraft.server.network.ServerGamePacketListenerImpl.class);
+        // Whose connection it is: a packet sent through it goes to this player's client
+        // half (ServerGamePacketListenerMixin, Packets120).
+        player.connection.player = player;
+        var connection = Allocate.make(net.minecraft.network.Connection.class);
+        ((dev.horizonlab.platform120.mixin.ConnectionAccess) connection)
+                .horizon$setChannel(new io.netty.channel.embedded.EmbeddedChannel());
+        ((dev.horizonlab.platform120.mixin.ConnectionAccess) connection).horizon$setListener(player.connection);
+        ((dev.horizonlab.platform120.mixin.ServerGamePacketListenerAccess) player.connection)
+                .horizon$setConnection(connection);
+        return player;
+    }
+
     /** Horizon's player as a ServerPlayer of `level`, made once (vanilla's constructor). */
     static synchronized ServerPlayer player(String uuid, String name, ServerLevel level) {
         UUID id = UUID.fromString(uuid);
         ServerPlayer player = PLAYERS.get(id);
         if (player == null) {
-            player = new ServerPlayer(server, level, new GameProfile(id, name));
-            // A packet listener that swallows what is sent to it. A mod telling "the player"
-            // about something sends through here, and vanilla's send would throw on the
-            // connection a mirror player has not got (ServerGamePacketListenerMixin).
-            player.connection = Allocate.make(
-                    net.minecraft.server.network.ServerGamePacketListenerImpl.class);
-            // Whose connection it is: a packet sent through it goes to this player's client
-            // half (ServerGamePacketListenerMixin, Packets120).
-            player.connection.player = player;
-            var connection = Allocate.make(net.minecraft.network.Connection.class);
-            ((dev.horizonlab.platform120.mixin.ConnectionAccess) connection)
-                    .horizon$setChannel(new io.netty.channel.embedded.EmbeddedChannel());
-            ((dev.horizonlab.platform120.mixin.ConnectionAccess) connection).horizon$setListener(player.connection);
-            ((dev.horizonlab.platform120.mixin.ServerGamePacketListenerAccess) player.connection)
-                    .horizon$setConnection(connection);
+            player = made(id, name, level);
+            CONNECTIONS.put(((dev.horizonlab.platform120.mixin.ServerGamePacketListenerAccess) player.connection).horizon$getConnection(), player);
             PLAYERS.put(id, player);
             // On the server's player list, as a player who joined is: a mod's tick looking for
             // the players (getPlayers, getPlayer by UUID) finds Horizon's.
             playerList.getPlayers().add(player);
             ((dev.horizonlab.platform120.mixin.PlayerListAccess) playerList).horizon$setPlayersByUUID(
                     playersByUuid());
-            Loader120.get().playerJoined(server, player);
+            // What the mods kept on this player last session.
+            notes(player);
+            join(player);
         }
         if (player.level() != level) player.setServerLevel(level);
         return player;
@@ -514,17 +646,37 @@ public final class Mirror120 {
     }
 
     /**
+     * The time of day and the weather, which the mods ask of a level (whether one can sleep, burns in the sun, grows in the rain):
+     * {@code weather} 1 for rain, 2 for thunder with it. How dark it is follows from them, as a level's tick has it.
+     */
+    private static void sky(java.util.Collection<ServerLevel> levels, long dayTime, int weather) {
+        boolean rain = (weather & 1) != 0, thunder = (weather & 2) != 0;
+        var data = worldData;
+        data.setDayTime(dayTime);
+        data.setRaining(rain);
+        data.setThundering(thunder);
+        for (var level : levels) {
+            boolean open = level.dimensionType().hasSkyLight() && !level.dimensionType().hasCeiling();
+            level.setRainLevel(open && rain ? 1 : 0);
+            level.setThunderLevel(open && thunder ? 1 : 0);
+            level.updateSkyBrightness();
+        }
+    }
+
+    /**
      * One server tick of `dimension` at Horizon's game time `gameTime` (phase 5): the 1.20.1
      * mods hear it through Fabric API's tick events (Events120), the server started first if it
      * hasn't. The server's tick count is Horizon's, so a mod doing something every 20 ticks
      * does it every second. Gives whether any mod listens to ticks: when none does, Horizon
      * asks less often. What the mods' listeners set and dropped goes back as every call's does.
      */
-    public static Object[] serverTick(String dimension, long gameTime) {
+    public static Object[] serverTick(String dimension, long gameTime, long dayTime, int weather) {
         begin();
         try {
             ServerLevel level = level(dimension);
             worldData.setGameTime(gameTime);
+            sky(LEVELS.values(), dayTime, weather);
+            up();
             ((dev.horizonlab.platform120.mixin.MinecraftServerAccess) server).horizon$setTickCount((int) gameTime);
             Loader120.get().serverStart(server, LEVELS.values());
             // The players' client ticks, where the mods read the keys pressed since the last.
@@ -532,7 +684,29 @@ public final class Mirror120 {
             // What the mods inject into a player's tick (Architectury's and Collective's player
             // tick events): Horizon ticks its players itself.
             boolean playerTicks = Mixins120.tickPlayers(level, PLAYERS.values());
-            if (!Loader120.get().anyTickListeners()) return new Object[] {playerTicks};
+            // Their age, which mods count by: their tick is Horizon's.
+            for (ServerPlayer player : PLAYERS.values()) if (player.level() == level) player.tickCount++;
+            // Their open menus as ServerPlayer.tick has it: what changed in them meanwhile is told (AE2's list of a network).
+            for (ServerPlayer player : List.copyOf(PLAYERS.values())) {
+                var menu = player.containerMenu;
+                if (menu == null || menu == player.inventoryMenu || player.level() != level) continue;
+                try {
+                    menu.broadcastChanges();
+                } catch (RuntimeException | LinkageError e) {
+                    if (MENU_FAILED.add(menu.getClass())) log(menu.getClass().getName() + " failed as it ticked: " + e);
+                }
+            }
+            // Asked again next tick while a block waits for its own.
+            boolean waiting = runDueTicks(level, gameTime);
+            BlockEvents120.run(level);
+            for (var each : TICKABLES) {
+                try {
+                    each.run();
+                } catch (RuntimeException | LinkageError e) {
+                    log("what a mod runs each tick failed: " + e);
+                }
+            }
+            if (!Loader120.get().anyTickListeners()) return new Object[] {playerTicks || waiting || !TICKABLES.isEmpty()};
             Loader120.get().serverTick(server, level, gameTime);
             return new Object[] {true};
         } finally {
@@ -540,7 +714,45 @@ public final class Mirror120 {
         }
     }
 
+    private static final List<Runnable> TICKABLES = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /** A block asked for a tick: Horizon calls {@link #serverTick} at the next one. */
+    static void ticksAsked() {
+        var e = event;
+        if (e != null) e.accept("ticksAsked", new Object[0]);
+    }
+
+    /** The mods' blocks whose own tick threw: said once, not run again. */
+    private static final Set<net.minecraft.world.level.block.Block> BLOCK_TICK_FAILED = new java.util.HashSet<>();
+    private static final Set<Class<?>> MENU_FAILED = new java.util.HashSet<>();
+    /**
+     * The block ticks the mods' code asked for ({@code scheduleTick}) that are due, run as the
+     * server level runs its own, on Horizon's blocks: a pump that looks along its pipes, a button
+     * that lets go. Vanilla's blocks tick by Horizon. Whether any still wait.
+     */
+    private static boolean runDueTicks(ServerLevel level, long gameTime) {
+        level.getBlockTicks().tick(gameTime, 65536, (pos, block) -> {
+            BlockState state = blockState(level, pos);
+            if (!state.is(block) || BLOCK_TICK_FAILED.contains(block)) return;
+            if ("minecraft".equals(BuiltInRegistries.BLOCK.getKey(block).getNamespace())) return;
+            try {
+                state.tick(level, pos, level.random);
+            } catch (RuntimeException | LinkageError e) {
+                if (BLOCK_TICK_FAILED.add(block)) log("the scheduled tick of " + BuiltInRegistries.BLOCK.getKey(block)
+                        + " failed, and is left out from now on: " + e);
+            }
+        });
+        return level.getBlockTicks().count() > 0;
+    }
+
     /** The dimension a mirror level stands for. */
+    /** Whether the structure being started may stand in the biome at `pos`, as Horizon says it. */
+    static synchronized boolean structureTakes(Level level, BlockPos pos) {
+        if (call == null) return true;
+        Object[] answer = call.apply("structureTakes", new Object[] {dimension(level), pos.getX(), pos.getY(), pos.getZ()});
+        return answer == null || answer.length == 0 || !Boolean.FALSE.equals(answer[0]);
+    }
+
     static String dimension(Level level) {
         return level.dimension().location().toString();
     }
@@ -562,9 +774,14 @@ public final class Mirror120 {
      * and the positions found empty (a block can gain a block entity between calls).
      */
     static void begin() {
+        Dropped120.tick();
+        Gl120.here();
+        Loader120.get().side(clientHalf);
         BIOMES.clear();
         WRITES.clear();
+        OffThread120.serve();
         READS.clear();
+        SECTIONS.clear();
         LIGHT_READS.clear();
         NO_ENTITY.clear();
     }
@@ -575,6 +792,10 @@ public final class Mirror120 {
      * the mod's change and not another serializer's spelling.
      */
     static void finish() {
+        Screens120.openingOver();
+        placedReady();
+        HorizonEntities120.flush();
+        PlayerWatch120.flush(PLAYERS.values());
         // Only those that said they changed (setChanged), and those Horizon has no copy from this side of yet; all
         // of them every 20th call, for a mod that changes one without saying so.
         boolean all = ++finishes % 20 == 0;
@@ -582,7 +803,7 @@ public final class Mirror120 {
             String dimension = dimension(level.getKey());
             for (Map.Entry<Long, BlockEntity> made : level.getValue().entrySet()) {
                 BlockEntity entity = made.getValue();
-                if (!all && !CHANGED.contains(entity) && ENTITY_NBT.containsKey(entity)) continue;
+                if (!all && !CHANGED.contains(entity) && !quiet(entity) && !ENTITY_NBT.getOrDefault(entity, "").isEmpty()) continue;
                 String now;
                 try {
                     now = entity.saveWithFullMetadata().toString();
@@ -603,11 +824,69 @@ public final class Mirror120 {
 
     /** Block entities that said they changed since the last call's end (BlockEntityChangedMixin). */
     private static final Set<BlockEntity> CHANGED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** A block told to those who see it (sendBlockUpdated): what its block entity shows them changed, said or not. */
+    public static synchronized void updated(Level level, BlockPos pos) {
+        BlockEntity entity = ENTITIES.getOrDefault(level, Map.of()).get(pos.asLong());
+        if (entity == null) return;
+        CHANGED.add(entity);
+        ClientBlockEntities120.told(entity);
+    }
+
     private static long finishes;
+
+    /**
+     * Whether a block entity's own setChanged stands in for vanilla's (Mekanism's): what it changes is not heard of,
+     * and it is looked at after every call it was in.
+     */
+    private static boolean quiet(BlockEntity entity) {
+        return QUIET.get(entity.getClass());
+    }
+
+    private static final ClassValue<Boolean> QUIET = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            // This method alone, never the class's list of them: that loads every class they name, a mod's that isn't
+            // here among them (Create's name ComputerCraft's).
+            try {
+                var lookup = java.lang.invoke.MethodHandles.publicLookup();
+                var found = lookup.findVirtual(type, SET_CHANGED, java.lang.invoke.MethodType.methodType(void.class));
+                return lookup.revealDirect(found).getDeclaringClass() != BlockEntity.class;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                return true;
+            }
+        }
+    };
+    /** BlockEntity.setChanged's name as it runs here (Fabric's games run under other names). */
+    private static final String SET_CHANGED = setChangedName();
+
+    private static String setChangedName() {
+        // The only method of BlockEntity's own that takes nothing, gives nothing, is public and that Container has too.
+        for (var method : BlockEntity.class.getDeclaredMethods()) {
+            if (method.getParameterCount() != 0 || method.getReturnType() != void.class || !java.lang.reflect.Modifier.isPublic(method.getModifiers())) continue;
+            for (var other : net.minecraft.world.Container.class.getMethods()) {
+                if (other.getParameterCount() == 0 && other.getName().equals(method.getName())) return method.getName();
+            }
+        }
+        return "setChanged";
+    }
 
     /** A block entity said it changed (its setChanged). */
     public static void changed(BlockEntity entity) {
         CHANGED.add(entity);
+    }
+
+    /**
+     * The block entity of a mod's block that Horizon holds as the vanilla one the block is modelled on, which can't stand
+     * there: the block makes its own, with what the other had.
+     */
+    private static BlockEntity ownKind(BlockState state, BlockPos pos, net.minecraft.nbt.CompoundTag tag) {
+        var id = ResourceLocation.tryParse(tag.getString("id"));
+        if (id == null || !"minecraft".equals(id.getNamespace()) || !(state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock block)) return null;
+        var type = net.minecraft.core.registries.BuiltInRegistries.BLOCK_ENTITY_TYPE.get(id);
+        if (type == null || type.isValid(state)) return null;
+        BlockEntity own = block.newBlockEntity(pos.immutable(), state);
+        if (own != null) own.load(tag);
+        return own;
     }
 
     /**
@@ -616,6 +895,12 @@ public final class Mirror120 {
      * made by its own code from its own NBT). Null where Horizon has none.
      */
     public static BlockEntity blockEntity(Level level, BlockPos pos) {
+        // (Only on Horizon's own thread: a mod's reads blocks elsewhere, and does without what they hold.)
+        if (!here.getAsBoolean()) return null;
+        if (clientHalf) {
+            BlockEntity copy = ClientBlockEntities120.at(level, pos);
+            if (copy != null) return copy;
+        }
         long key = pos.asLong();
         Map<Long, BlockEntity> made = ENTITIES.get(level);
         BlockEntity known = made == null ? null : made.get(key);
@@ -659,15 +944,57 @@ public final class Mirror120 {
             return null;
         }
         keep(level, key, entity, entity.saveWithFullMetadata().toString());
+        loaded(entity, false);
         return entity;
+    }
+
+    /** What Horizon had in a vanilla block entity when it was last read, by the object the mods know. */
+    private static final Map<BlockEntity, String> HAD = new java.util.WeakHashMap<>();
+    /** At most this many are read before each tick. */
+    private static final int MOST_VANILLA = 512;
+
+    /**
+     * Before the mods' machines tick: the vanilla block entities they have looked at, and may hold on to
+     * (a chest beside a funnel, by its item handler), hold what Horizon has in them now: a player took
+     * something out, a hopper put something in. The same object while its block stands, as a chunk
+     * keeps it; one whose block is gone hears it.
+     */
+    private static void vanillas(Level level) {
+        Map<Long, BlockEntity> made = ENTITIES.get(level);
+        if (made == null || call == null) return;
+        int read = 0;
+        for (var entry : new ArrayList<>(made.entrySet())) {
+            BlockEntity entity = entry.getValue();
+            var type = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(entity.getType());
+            if (type == null || !"minecraft".equals(type.getNamespace())) continue;
+            if (++read > MOST_VANILLA) break;
+            BlockPos pos = BlockPos.of(entry.getKey());
+            Object[] answer = call.apply("blockEntity", new Object[] {dimension(level), pos.getX(), pos.getY(), pos.getZ()});
+            String now = answer != null && answer.length > 0 && answer[0] instanceof String s ? s : null;
+            if (now == null || !entity.getType().isValid(blockState(level, pos))) {
+                removeBlockEntity(level, pos);
+                continue;
+            }
+            if (now.equals(HAD.put(entity, now))) continue;
+            try {
+                entity.load(net.minecraft.nbt.TagParser.parseTag(now));
+                ENTITY_NBT.put(entity, entity.saveWithFullMetadata().toString());
+                CHANGED.remove(entity);
+            } catch (Exception e) {
+                log("the block entity at " + pos.toShortString() + " was not read again: " + e);
+            }
+        }
     }
 
     /** Horizon's block entity NBT as a 1.20.1 block entity; null when it can't be read. */
     private static BlockEntity load(Level level, BlockPos pos, String snbt) {
+        openFirst();
         try {
             var tag = net.minecraft.nbt.TagParser.parseTag(snbt);
-            BlockEntity entity = BlockEntity.loadStatic(pos.immutable(), blockState(level, pos), tag);
-            if (entity != null) entity.setLevel(level);
+            BlockState state = blockState(level, pos);
+            BlockEntity entity = ownKind(state, pos, tag);
+            if (entity == null) entity = BlockEntity.loadStatic(pos.immutable(), state, tag);
+            if (entity != null) joins(entity, level);
             return entity;
         } catch (Exception e) {
             // A type 1.20.1 hasn't got, or NBT it won't read: no block entity there.
@@ -689,11 +1016,12 @@ public final class Mirror120 {
      * @return whether the entity was taken, which is what vanilla's caller reads.
      */
     public static boolean addEntity(Level level, net.minecraft.world.entity.Entity entity) {
+        if (clientHalf) return false;
         // A mod's own entity lives in the mirror, with its mod's code (Entities120).
-        if (Entities120.modded(entity)) return Entities120.add(level, entity);
-        // A vanilla mob the mods' code made (the cow a sheared moobloom turns into): Horizon's,
-        // as vanilla's mobs are, from the entity as 1.20.1 saves it.
-        if (entity instanceof net.minecraft.world.entity.Mob) {
+        if (gameTesting || Entities120.modded(entity)) return Entities120.add(level, entity);
+        // A vanilla entity the mods' code made (the cow a sheared moobloom turns into, an arrow, lit
+        // TNT, a minecart): Horizon's, as vanilla's are, from the entity as 1.20.1 saves it.
+        if (!(entity instanceof net.minecraft.world.entity.item.ItemEntity) && !(entity instanceof net.minecraft.world.entity.ExperienceOrb)) {
             var tag = new net.minecraft.nbt.CompoundTag();
             if (entity.save(tag)) {
                 event.accept("spawnEntity", new Object[] {dimension(level), tag.toString()});
@@ -716,6 +1044,7 @@ public final class Mirror120 {
         // machine spat out keeps its enchantments, a renamed one its name. Horizon runs it
         // through vanilla's own 1.20.1 -> 26.3 fixes on the other side.
         spawnedItems++;
+        HorizonEntities120.born(dropped);
         event.accept("spawnItem", new Object[] {
             dimension(level), dropped.getX(), dropped.getY(), dropped.getZ(),
             motion.x, motion.y, motion.z,
@@ -728,6 +1057,7 @@ public final class Mirror120 {
     private static void notEntities(net.minecraft.world.entity.Entity entity) {
         String kind = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE
                 .getKey(entity.getType()).toString();
+        Dropped120.note(Dropped120.Kind.LOST, "entity " + kind, "Horizon takes none of this kind from a mod");
         if (TURNED_AWAY.add(kind)) {
             log("a mod put a " + kind + " into the world; only dropped items arrive so far");
         }
@@ -738,18 +1068,191 @@ public final class Mirror120 {
     /** Items dropped into the world so far, for {@link #breakBlock} to see whether a break dropped any. */
     private static int spawnedItems;
 
+    /**
+     * A block entity joins its level, as LevelChunk.setBlockEntity has it: its level, then
+     * clearRemoved, where many mods sign their machine up (a multiblock's part, a network's node).
+     */
+    private static void joins(BlockEntity entity, Level level) {
+        entity.setLevel(level);
+        try {
+            entity.clearRemoved();
+        } catch (RuntimeException | LinkageError e) {
+            System.err.println("Mirror120: the block entity at " + entity.getBlockPos().toShortString() + " failed as it joined: " + e);
+        }
+    }
+
+    /** ... and leaves it with its block. */
+    private static void leaves(BlockEntity entity) {
+        try {
+            if (!entity.isRemoved()) entity.setRemoved();
+        } catch (RuntimeException | LinkageError e) {
+            System.err.println("Mirror120: the block entity at " + entity.getBlockPos().toShortString() + " failed as it left: " + e);
+        }
+    }
+
+    /** The mirror players' connections, by themselves. */
+    private static final Map<net.minecraft.network.Connection, ServerPlayer> CONNECTIONS =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    /** Whose connection it is; null: no player's. */
+    public static ServerPlayer playerOf(net.minecraft.network.Connection connection) {
+        return CONNECTIONS.get(connection);
+    }
+
+    /**
+     * The world's folder as the mods know it (MinecraftServer.getWorldPath): one of their own in the open
+     * world's, made for them, so what they write there stays with that world.
+     */
+    static void worldFolder(java.nio.file.Path folder) {
+        try {
+            java.nio.file.Files.createDirectories(folder);
+        } catch (java.io.IOException e) {
+            System.err.println("Mirror120: the mods' world folder can't be made: " + e);
+        }
+        var at = storage();
+        ((dev.horizonlab.platform120.mixin.LevelStorageAccessAccess) at).horizon$setLevelDirectory(
+                new net.minecraft.world.level.storage.LevelStorageSource.LevelDirectory(folder));
+        // The paths it worked out before were another world's.
+        for (var field : net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess.class.getDeclaredFields()) {
+            if (field.getType() != Map.class) continue;
+            if (Allocate.unsafe().getObject(at, Allocate.unsafe().objectFieldOffset(field)) instanceof Map<?, ?> known) known.clear();
+        }
+    }
+
+    /** A mod keeps a chunk loaded, or no longer. */
+    public static void forceChunk(Level level, net.minecraft.world.level.ChunkPos pos, boolean on) {
+        emit("forceChunk", new Object[] {dimension(level), pos.x, pos.z, on});
+    }
+
+    /** Vanilla's entities live here too, with no Horizon to have them. */
+    private static boolean gameTesting;
+
+    /** The mods' game tests, one call in a world of air (GameTests120). */
+    public static Object[] gameTests(String only) {
+        gameTesting = true;
+        begin();
+        try {
+            return new Object[] {String.join("\n", GameTests120.run(only))};
+        } finally {
+            finish();
+        }
+    }
+
+    /** A tick of the level a game test is in: its due blocks, its block entities, its entities. */
+    static void gameTestTick(ServerLevel level) {
+        long time = level.getGameTime() + 1;
+        worldData.setGameTime(time);
+        runDueTicks(level, time);
+        for (var entry : new HashMap<>(ENTITIES.getOrDefault(level, Map.of())).entrySet()) {
+            BlockPos pos = BlockPos.of(entry.getKey());
+            BlockState state = blockState(level, pos);
+            if (!(state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock block)) continue;
+            @SuppressWarnings({"rawtypes", "unchecked"})
+            net.minecraft.world.level.block.entity.BlockEntityTicker ticker = block.getTicker(level, state, entry.getValue().getType());
+            if (ticker != null) ticker.tick(level, pos, state, entry.getValue());
+        }
+        Entities120.tick(level);
+    }
+
+    /**
+     * Mojang's services, which the mods' side never calls: no names looked up, no keys checked. The players
+     * this side knows are found; any other has the id an offline name has.
+     */
+    private static void services(net.minecraft.server.MinecraftServer server) {
+        var nobody = (com.mojang.authlib.GameProfileRepository) java.lang.reflect.Proxy.newProxyInstance(
+                com.mojang.authlib.GameProfileRepository.class.getClassLoader(),
+                new Class<?>[] {com.mojang.authlib.GameProfileRepository.class},
+                (proxy, method, args) -> method.getReturnType() == java.util.Optional.class ? java.util.Optional.empty()
+                        : method.getName().equals("hashCode") ? (Object) 0 : method.getName().equals("equals") ? (Object) (proxy == args[0])
+                        : method.getName().equals("toString") ? "nobody" : null);
+        var services = new net.minecraft.server.Services(null, com.mojang.authlib.yggdrasil.ServicesKeySet.EMPTY, nobody,
+                new net.minecraft.server.players.GameProfileCache(nobody, new java.io.File("horizon-mirror", "usercache.json")));
+        for (var field : net.minecraft.server.MinecraftServer.class.getDeclaredFields()) {
+            if (field.getType() == net.minecraft.server.Services.class) Allocate.unsafe().putObject(server, Allocate.unsafe().objectFieldOffset(field), services);
+        }
+    }
+
+    /** Each player's permission level, as their game's state last had it. */
+    private static final Map<java.util.UUID, Integer> PERMISSIONS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static int permission(java.util.UUID player) {
+        return player == null ? 0 : PERMISSIONS.getOrDefault(player, 0);
+    }
+
+    static void permission(java.util.UUID player, int level) {
+        PERMISSIONS.put(player, level);
+    }
+
+    /** MinecraftServer.getLevel of a dimension nobody has been to yet: there is one, as a server has all of its. */
+    public static ServerLevel levelAsked(net.minecraft.resources.ResourceKey<Level> key) {
+        if (SERVER_LEVELS.containsKey(key)) return null;
+        String id = key.location().toString();
+        boolean known = id.equals("minecraft:overworld") || id.equals("minecraft:the_nether") || id.equals("minecraft:the_end")
+                || registries.registry(Registries.LEVEL_STEM).map(r -> r.containsKey(key.location())).orElse(false);
+        return known ? level(id) : null;
+    }
+
+    /** The client's own copy of a mod's entity (ClientEntities120), if one is kept. */
+    public static net.minecraft.world.entity.Entity clientEntity(Level level, int id) {
+        return ClientEntities120.byId(level, id);
+    }
+
     /** Level.setBlockEntity: a mod's own, for this call and for Horizon when it ends. */
     public static void addBlockEntity(Level level, BlockEntity entity) {
-        entity.setLevel(level);
+        if (clientHalf) return;
+        joins(entity, level);
         keep(level, entity.getBlockPos().asLong(), entity, "");
+        loaded(entity, true);
+    }
+
+    /** New ones placed in this call: told they are ready once it is over (a block's setPlacedBy gives them the rest). */
+    private static final List<BlockEntity> PLACED = new ArrayList<>();
+
+    /** A mod's block entity is in the level now, as its chunk would say (Fabric's event); `placed`: new. */
+    private static void loaded(BlockEntity entity, boolean placed) {
+        if (!(entity.getLevel() instanceof ServerLevel level)) return;
+        var type = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(entity.getType());
+        if (type == null || "minecraft".equals(type.getNamespace())) return;
+        try {
+            Loader120.get().blockEntityLoaded(entity, level);
+        } catch (RuntimeException | LinkageError e) {
+            log(kind(entity) + " at " + entity.getBlockPos().toShortString() + " failed to load: " + e);
+        }
+        if (placed) PLACED.add(entity);
+        else ready(entity);
+    }
+
+    private static void ready(BlockEntity entity) {
+        if (entity.isRemoved()) return;
+        try {
+            Loader120.get().blockEntityReady(entity);
+        } catch (RuntimeException | LinkageError e) {
+            log(kind(entity) + " at " + entity.getBlockPos().toShortString() + " failed as it came: " + e);
+        }
+    }
+
+    private static void placedReady() {
+        for (int i = 0; i < PLACED.size() && i < 4096; i++) ready(PLACED.get(i));
+        PLACED.clear();
     }
 
     /** Level.removeBlockEntity: gone for the rest of this call. */
     public static void removeBlockEntity(Level level, BlockPos pos) {
+        if (clientHalf) return;
         Map<Long, BlockEntity> made = ENTITIES.get(level);
         if (made != null) {
             BlockEntity gone = made.remove(pos.asLong());
-            if (gone != null) ENTITY_NBT.remove(gone);
+            if (gone != null) {
+                ENTITY_NBT.remove(gone);
+                // It hears it is taken from the level, as LevelChunk.removeBlockEntity tells it: a
+                // machine leaves its network here (Create's shafts stop, at once).
+                NO_ENTITY.computeIfAbsent(level, l -> new java.util.HashSet<>()).add(pos.asLong());
+                try {
+                    if (!gone.isRemoved()) gone.setRemoved();
+                } catch (RuntimeException | LinkageError e) {
+                    log("the block entity at " + pos.toShortString() + " failed as it went: " + e);
+                }
+            }
         }
         NO_ENTITY.computeIfAbsent(level, l -> new java.util.HashSet<>()).add(pos.asLong());
     }
@@ -764,6 +1267,7 @@ public final class Mirror120 {
 
     /** Level.getBlockState of a mirror level: this call's own write, else Horizon's block. */
     public static BlockState blockState(Level level, BlockPos pos) {
+        if (!here.getAsBoolean()) return OffThread120.blockState(level, pos);
         Map<Long, BlockState> writes = WRITES.get(level);
         if (writes != null) {
             BlockState written = writes.get(pos.asLong());
@@ -772,7 +1276,9 @@ public final class Mirror120 {
         if (level.isOutsideBuildHeight(pos)) return Blocks.VOID_AIR.defaultBlockState();
         Map<Long, BlockState> read = READS.computeIfAbsent(level, l -> new HashMap<>());
         BlockState known = read.get(pos.asLong());
+        if (known == null) known = inSection(level, pos);
         if (known != null) return known;
+        if (lookingFrom == null && !HorizonEntities120.mobsTicking() && section(level, pos)) return inSection(level, pos);
         // Not read yet: this position and the ones around it, in one call. Code that looks at a
         // block almost always looks at its neighbours too (what a pipe connects to, whether a
         // crop has soil under it), and one round trip for the lot beats one each.
@@ -855,6 +1361,112 @@ public final class Mirror120 {
      * overlapping 3x3x3s around each miss.
      */
     private static void fill(Level level, BlockPos pos, Map<Long, BlockState> read) {
+        long whole = BlockPos.asLong(pos.getX() & ~3, pos.getY() & ~3, pos.getZ() & ~3);
+        boolean away = away(pos);
+        if (away) {
+            if (aroundIn != level || AROUND.size() > 20000) {
+                AROUND.clear();
+                aroundIn = level;
+            }
+            var kept = AROUND.get(whole);
+            if (kept != null && looks - kept.at() < AROUND_LASTS) {
+                kept.states().forEach(read::putIfAbsent);
+                return;
+            }
+        }
+        ask(level, pos, read);
+        if (!away) return;
+        var states = new HashMap<Long, BlockState>();
+        for (int i = 0; i < 64; i++) {
+            long key = BlockPos.asLong((pos.getX() & ~3) + (i & 3), (pos.getY() & ~3) + (i >> 4), (pos.getZ() & ~3) + (i >> 2 & 3));
+            var state = read.get(key);
+            if (state != null) states.put(key, state);
+        }
+        // Not all at once again: each lasts a little longer or shorter.
+        AROUND.put(whole, new Around(looks - (int) (whole * 0x9E3779B97F4A7C15L >>> 59), states));
+    }
+
+    /**
+     * What the client's half saw away from the player, kept for a while: every tick mods look at hundreds of places around
+     * for a leaf to fall or a firefly to rise, and each was asked of Horizon again. What is near is always asked.
+     */
+    private record Around(int at, Map<Long, BlockState> states) {}
+
+    private static final Map<Long, Around> AROUND = new HashMap<>();
+    private static Level aroundIn;
+    /** The player looked around from, while the client's half ticks and draws ({@link #hud}); null else. */
+    private static BlockPos lookingFrom;
+    private static int looks;
+    private static final int AROUND_LASTS = 100, NEAR = 8;
+
+    private static boolean away(BlockPos pos) {
+        var from = lookingFrom;
+        return from != null && (Math.abs(pos.getX() - from.getX()) > NEAR || Math.abs(pos.getY() - from.getY()) > NEAR
+                || Math.abs(pos.getZ() - from.getZ()) > NEAR);
+    }
+
+    /**
+     * The 16x16x16 sections a call looks through: past {@link #CUBES} cubes of one the rest of it is asked for at once.
+     * What the call itself sets and what it read before come first.
+     */
+    private static final class Sections {
+        final Map<Long, Integer> cubes = new HashMap<>();
+        final Map<Long, BlockState[]> whole = new HashMap<>();
+        long last = Long.MIN_VALUE;
+        BlockState[] lastStates;
+    }
+
+    private static final Map<Level, Sections> SECTIONS = new java.util.IdentityHashMap<>();
+    private static final int CUBES = 3;
+
+    private static BlockState inSection(Level level, BlockPos pos) {
+        var sections = SECTIONS.get(level);
+        if (sections == null || sections.whole.isEmpty()) return null;
+        long key = BlockPos.asLong(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
+        if (key != sections.last) {
+            sections.last = key;
+            sections.lastStates = sections.whole.get(key);
+        }
+        var states = sections.lastStates;
+        return states == null ? null : states[(pos.getY() & 15) << 8 | (pos.getZ() & 15) << 4 | pos.getX() & 15];
+    }
+
+    /** A "section" answer's 4096 states (y, z, x), null where it is none. */
+    static BlockState[] sectionOf(Object[] answer) {
+        if (answer == null || answer.length < 2 || !(answer[0] instanceof String[] names) || !(answer[1] instanceof byte[] blocks)) return null;
+        var kinds = new BlockState[names.length];
+        for (int i = 0; i < names.length; i++) kinds[i] = names[i].isEmpty() ? Blocks.AIR.defaultBlockState() : state(names[i]);
+        var states = new BlockState[4096];
+        for (int i = 0; i < 4096; i++) states[i] = kinds[blocks[i * 2] & 255 | (blocks[i * 2 + 1] & 255) << 8];
+        return states;
+    }
+
+    /** Whether the section `pos` is in was read whole for it. */
+    private static boolean section(Level level, BlockPos pos) {
+        var sections = SECTIONS.computeIfAbsent(level, l -> new Sections());
+        int x = pos.getX() >> 4, y = pos.getY() >> 4, z = pos.getZ() >> 4;
+        long key = BlockPos.asLong(x, y, z);
+        if (sections.cubes.merge(key, 1, Integer::sum) <= CUBES) return false;
+        Object[] answer;
+        try {
+            answer = call.apply("section", new Object[] {dimension(level), x << 4, y << 4, z << 4});
+        } catch (RuntimeException e) {
+            return false;
+        }
+        if (answer == null || answer.length < 2 || !(answer[0] instanceof String[] names) || !(answer[1] instanceof byte[] blocks)) return false;
+        var kinds = new BlockState[names.length];
+        for (int i = 0; i < names.length; i++) kinds[i] = names[i].isEmpty() ? Blocks.AIR.defaultBlockState() : state(names[i]);
+        var states = new BlockState[4096];
+        for (int i = 0; i < 4096; i++) {
+            int kind = blocks[i * 2] & 255 | (blocks[i * 2 + 1] & 255) << 8;
+            states[i] = kinds[kind];
+        }
+        sections.whole.put(key, states);
+        sections.last = Long.MIN_VALUE;
+        return true;
+    }
+
+    private static void ask(Level level, BlockPos pos, Map<Long, BlockState> read) {
         int[] wanted = new int[3 * 64];
         long[] keys = new long[64];
         int n = 0;
@@ -895,6 +1507,23 @@ public final class Mirror120 {
     private static long removing = Long.MIN_VALUE;
 
     /** Level.setBlock of a mirror level: kept for this call and sent to Horizon. */
+    /** Players the mods' code has put to bed: up again here at the next tick, for sleeping is Horizon's from then on. */
+    private static final java.util.Set<net.minecraft.server.level.ServerPlayer> SLEPT = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+    public static void slept(net.minecraft.server.level.ServerPlayer player, net.minecraft.core.BlockPos pos) {
+        SLEPT.add(player);
+        event.accept("sleep", new Object[] {player.getUUID().toString(), dimension((ServerLevel) player.level()), (double) pos.getX(),
+            (double) pos.getY(), (double) pos.getZ(), 0.0, 0.0});
+    }
+
+    private static void up() {
+        for (var player : SLEPT) {
+            player.clearSleepingPos();
+            player.setPose(net.minecraft.world.entity.Pose.STANDING);
+        }
+        SLEPT.clear();
+    }
+
     /**
      * A mirror player teleported by the mods' code to x y z in `level` (`relative`: the axes
      * given as offsets): moved there in the mirror, and Horizon told to move its player
@@ -902,21 +1531,19 @@ public final class Mirror120 {
      */
     public static void teleported(ServerPlayer player, ServerLevel level, double x, double y, double z,
             float yRot, float xRot, java.util.Set<net.minecraft.world.entity.RelativeMovement> relative) {
-        var r = relative == null ? java.util.Set.<net.minecraft.world.entity.RelativeMovement>of() : relative;
-        if (r.contains(net.minecraft.world.entity.RelativeMovement.X)) x += player.getX();
-        if (r.contains(net.minecraft.world.entity.RelativeMovement.Y)) y += player.getY();
-        if (r.contains(net.minecraft.world.entity.RelativeMovement.Z)) z += player.getZ();
-        if (r.contains(net.minecraft.world.entity.RelativeMovement.Y_ROT)) yRot += player.getYRot();
-        if (r.contains(net.minecraft.world.entity.RelativeMovement.X_ROT)) xRot += player.getXRot();
+        // (Where to, whatever is `relative`: that says how the client is told, as in ServerGamePacketListenerImpl.teleport.)
         if (level == player.level()) player.absMoveTo(x, y, z, yRot, xRot);
         event.accept("teleport", new Object[] {player.getUUID().toString(), dimension(level), x, y, z, (double) yRot, (double) xRot});
     }
 
     public static boolean setBlock(Level level, BlockPos pos, BlockState state, int flags) {
-        if (level.isOutsideBuildHeight(pos)) return false;
+        if (clientHalf || level.isOutsideBuildHeight(pos)) return false;
         BlockState before = blockState(level, pos);
         if (before == state) return false;
         long key = pos.asLong();
+        // The same block in another state keeps its block entity: read before the write, or one not
+        // asked for yet in this call was made anew, empty.
+        if (before.getBlock() == state.getBlock() && before.hasBlockEntity()) blockEntity(level, pos);
         WRITES.computeIfAbsent(level, l -> new HashMap<>()).put(key, state);
         event.accept("setBlock", new Object[] {dimension(level), pos.getX(), pos.getY(), pos.getZ(), BlockStateParser.serialize(state), flags});
         // The old block hears it is going, as vanilla's LevelChunk.setBlockState tells it
@@ -924,7 +1551,7 @@ public final class Mirror120 {
         // it holds there (a cooking pot's ingredients) and its block entity goes. Only a mod's
         // block: Horizon runs a vanilla block's removal itself, and a chest told twice would
         // drop its contents twice.
-        if (!before.isAir() && !"minecraft".equals(BuiltInRegistries.BLOCK.getKey(before.getBlock()).getNamespace())) {
+        if (!"minecraft".equals(BuiltInRegistries.BLOCK.getKey(before.getBlock()).getNamespace())) {
             removing = key;
             try {
                 before.onRemove(level, pos, state, (flags & 64) != 0);
@@ -943,12 +1570,18 @@ public final class Mirror120 {
             // turns itself `has_record=true` while holding the record it was just given). A new
             // one here would be the empty one, and the change would be lost.
             BlockEntity had = ENTITIES.getOrDefault(level, Map.of()).get(key);
-            if (had != null && had.getType().isValid(state)) return true;
+            // One left from before Horizon cleared the block here is not this block's.
+            if (had != null && had.getType().isValid(state) && had.getType().isValid(before)) {
+                // As LevelChunk.setBlockState tells it: its own code reads its state from itself.
+                had.setBlockState(state);
+                return true;
+            }
             BlockEntity entity = block.newBlockEntity(pos.immutable(), state);
             if (entity != null) {
-                entity.setLevel(level);
+                joins(entity, level);
                 // "": never what it saves, so a new one always reaches Horizon.
                 keep(level, key, entity, "");
+                loaded(entity, true);
                 return true;
             }
         }
@@ -956,7 +1589,10 @@ public final class Mirror120 {
         Map<Long, BlockEntity> made = ENTITIES.get(level);
         if (made != null) {
             BlockEntity gone = made.remove(key);
-            if (gone != null) ENTITY_NBT.remove(gone);
+            if (gone != null) {
+                ENTITY_NBT.remove(gone);
+                leaves(gone);
+            }
         }
         return true;
     }
@@ -1017,12 +1653,14 @@ public final class Mirror120 {
         mode(player, creative);
         Loader120.get().around(level, new BlockPos(x, y, z));
         InteractionHand h = hand == 1 ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
-        ItemStack stack = stack(item, count, damage);
-        player.setItemInHand(h, stack);
+        ItemStack stack = item.startsWith("{") ? heldStack(item) : stack(item, count, damage);
+        ItemStack before = stack.copy();
+        stack = inHand(player, h, stack);
         BlockHitResult hit = new BlockHitResult(new Vec3(hx, hy, hz), Direction.from3DDataValue(face), new BlockPos(x, y, z), false);
         var menuBefore = player.containerMenu;
         Screens120.forgetTitle(player);
         InteractionResult result = player.gameMode.useItemOn(player, level, stack, h, hit);
+        if (result.consumesAction()) Create120.valueBox(player, level, h, hit);
         ItemStack after = player.getItemInHand(h);
         // The clicked block's entity goes back at once, also one that changed without saying so
         // (a tank filled through Fabric's Transfer API).
@@ -1039,8 +1677,26 @@ public final class Mirror120 {
             clicked = null;
         }
         String[] menu = opened(player, menuBefore, clicked);
-        return new Object[] {code, BuiltInRegistries.ITEM.getKey(after.getItem()).toString(), after.getCount(), after.getDamageValue(),
+        return new Object[] {code, heldAfter(before, after), after.getCount(), after.getDamageValue(),
                 menu == null ? "" : menu[0], menu == null ? "" : menu[1]};
+    }
+
+    /**
+     * The held stack after a use, for Horizon: its id alone where only its count or wear may have
+     * changed (Horizon keeps what it had on it), the whole stack as SNBT when its NBT did (a belt's
+     * first shaft) or it is another item with some.
+     */
+    private static String heldAfter(ItemStack before, ItemStack after) {
+        String id = BuiltInRegistries.ITEM.getKey(after.getItem()).toString();
+        if (after.isEmpty()) return id;
+        var had = before.is(after.getItem()) ? unworn(before) : new net.minecraft.nbt.CompoundTag();
+        return unworn(after).equals(had) ? id : after.save(new net.minecraft.nbt.CompoundTag()).toString();
+    }
+
+    private static net.minecraft.nbt.CompoundTag unworn(ItemStack stack) {
+        var tag = stack.getTag() == null ? new net.minecraft.nbt.CompoundTag() : stack.getTag().copy();
+        tag.remove("Damage");
+        return tag;
     }
 
     /**
@@ -1080,7 +1736,7 @@ public final class Mirror120 {
                 for (net.minecraft.core.Direction side : net.minecraft.core.Direction.values()) {
                     BlockPos at = source.relative(side);
                     BlockState state = level.getBlockState(at);
-                    if (state.isAir() || "minecraft".equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace())) continue;
+                    if ("minecraft".equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace())) continue;
                     try {
                         BlockState shaped = state.updateShape(side.getOpposite(), from, level, at, source);
                         if (shaped != state) {
@@ -1197,10 +1853,81 @@ public final class Mirror120 {
     }
 
     /**
-     * A tick of the mods' entities in `dimension` (Entities120.tick), and where they are after:
-     * {numbers, types} as Entities120.snapshot gives them.
+     * Horizon replaced a mod's block at a position by another (a command, a piston, a fluid that
+     * washed it away): its own going runs (onRemove: a container drops what it holds, a shaft leaves
+     * its network), with its block entity as Horizon last held it.
      */
-    public static Object[] tickEntities(String dimension, String[] uuids, String[] names, double[] at) {
+    public static Object[] removed(String dimension, int x, int y, int z, String oldState, String newState, String entity) {
+        begin();
+        try {
+            ServerLevel level = level(dimension);
+            BlockPos pos = new BlockPos(x, y, z);
+            BlockState old = state(oldState), now = state(newState);
+            long k = pos.asLong();
+            READS.computeIfAbsent(level, l -> new HashMap<>()).put(k, old);
+            BlockEntity kept = entity.isEmpty() ? null : load(level, pos, entity);
+            if (kept != null) keep(level, k, kept, entity);
+            READS.get(level).put(k, now);
+            removing = k;
+            try {
+                old.onRemove(level, pos, now, false);
+            } catch (RuntimeException | LinkageError e) {
+                log(old + " going failed: " + e);
+            } finally {
+                removing = Long.MIN_VALUE;
+            }
+            var made = ENTITIES.get(level);
+            if (made != null) made.remove(k);
+            return new Object[] {kept != null};
+        } finally {
+            finish();
+        }
+    }
+
+    /**
+     * The mods' blocks Horizon put down itself (a command's), which their code didn't hear of: each
+     * is told as LevelChunk.setBlockState tells one (a track joins its network). How many.
+     */
+    public static Object[] blocksPlaced(String dimension, int[] positions, String[] data) {
+        begin();
+        ServerLevel level = level(dimension);
+        int told = 0;
+        for (int i = 0; i + 2 < positions.length; i += 3) {
+            BlockPos pos = new BlockPos(positions[i], positions[i + 1], positions[i + 2]);
+            BlockState state = blockState(level, pos);
+            if ("minecraft".equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace())) continue;
+            try {
+                state.onPlace(level, pos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), false);
+                told++;
+                String given = data[i / 3];
+                var entity = given.isEmpty() ? null : blockEntity(level, pos);
+                if (entity != null) {
+                    // Over what it has, as BlockInput.place loads it.
+                    var tag = entity.saveWithoutMetadata();
+                    tag.merge(net.minecraft.nbt.TagParser.parseTag(given));
+                    entity.load(tag);
+                    entity.setChanged();
+                }
+            } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
+                log("the data for the block at " + pos.toShortString() + " didn't read: " + e.getMessage());
+            } catch (RuntimeException | LinkageError e) {
+                log("the block at " + pos.toShortString() + " (" + state + ") failed as it came: " + e);
+            }
+        }
+        finish();
+        return new Object[] {told};
+    }
+
+    /**
+     * A tick of the mods' entities in `dimension` (Entities120.tick), and where they are after:
+     * {numbers, types, categories} as Entities120.snapshot gives them, who rides what (Riders120) and what players
+     * bump into (Solids120). `keys`: what each player holds (their input packet's flags).
+     */
+    public static Object[] tickEntities(String dimension, String[] uuids, String[] names, double[] at, int[] keys, double[] others) {
+        return PlayerWatch120.withItems(PLAYERS.values(), () -> tickEntitiesNow(dimension, uuids, names, at, keys, others));
+    }
+
+    private static Object[] tickEntitiesNow(String dimension, String[] uuids, String[] names, double[] at, int[] keys, double[] others) {
         begin();
         try {
             ServerLevel level = level(dimension);
@@ -1209,7 +1936,8 @@ public final class Mirror120 {
             List<ServerPlayer> here = new ArrayList<>();
             for (int i = 0; i < uuids.length && i * 3 + 2 < at.length; i++) {
                 ServerPlayer player = player(uuids[i], names[i], level);
-                player.setPos(at[i * 3], at[i * 3 + 1], at[i * 3 + 2]);
+                // A rider is where its vehicle puts it.
+                if (!player.isPassenger()) player.setPos(at[i * 3], at[i * 3 + 1], at[i * 3 + 2]);
                 here.add(player);
             }
             synchronized (PRESENT) {
@@ -1220,17 +1948,25 @@ public final class Mirror120 {
             // (most of a tick's time with a hundred mobs). Kept MOB_READS_TICKS ticks, with
             // this side's own writes in: a block Horizon changed meanwhile is seen that late.
             Map<Long, BlockState> kept = MOB_READS.get(level);
-            if (kept != null && mobReadsAge++ < MOB_READS_TICKS) {
+            if (kept != null && MOB_READS_AGE.merge(level, 1, Integer::sum) <= MOB_READS_TICKS) {
                 READS.put(level, kept);
             } else {
-                mobReadsAge = 0;
+                MOB_READS_AGE.remove(level);
             }
-            Entities120.tick(level);
+            HorizonEntities120.cells(true);
+            try {
+                Entities120.tick(level);
+            } finally {
+                HorizonEntities120.cells(false);
+            }
             Map<Long, BlockState> read = READS.computeIfAbsent(level, l -> new HashMap<>());
             Map<Long, BlockState> wrote = WRITES.get(level);
             if (wrote != null) read.putAll(wrote);
             MOB_READS.put(level, read);
-            return Entities120.snapshot(level);
+            String riding = Riders120.tick(here, keys);
+            ClientEntities120.tick(level, here);
+            var all = Entities120.snapshot(level);
+            return new Object[] {all[0], all[1], all[2], riding, Solids120.near(Entities120.all(level), here, others)};
         } finally {
             finish();
         }
@@ -1294,7 +2030,7 @@ public final class Mirror120 {
         if (event == null) return;
         String id = sound.unwrapKey().map(k -> k.location().toString())
                 .orElseGet(() -> sound.value().getLocation().toString());
-        event.accept("sound", new Object[] {dimension(level), x, y, z, id, source.ordinal(), (double) volume, (double) pitch});
+        emit("sound", new Object[] {dimension(level), x, y, z, id, source.ordinal(), (double) volume, (double) pitch});
     }
 
     /**
@@ -1305,7 +2041,7 @@ public final class Mirror120 {
     public static void particles(Level level, net.minecraft.core.particles.ParticleOptions options,
             double x, double y, double z, int count, double dx, double dy, double dz, double speed) {
         if (event == null) return;
-        event.accept("particles", new Object[] {dimension(level), options.writeToString(), x, y, z, count, dx, dy, dz, speed});
+        emit("particles", new Object[] {dimension(level), options.writeToString(), x, y, z, count, dx, dy, dz, speed});
     }
 
     private static final net.minecraft.util.RandomSource ANIMATE = net.minecraft.util.RandomSource.create();
@@ -1395,10 +2131,36 @@ public final class Mirror120 {
             String dimension = com.google.gson.JsonParser.parseString(state).getAsJsonObject()
                     .get("dimension").getAsString();
             ServerPlayer player = player(uuid, name, level(dimension));
+            looks++;
+            lookingFrom = player.blockPosition();
             return new Object[] {Hud120.frame(player, state, width, height)};
+        } finally {
+            lookingFrom = null;
+            finish();
+        }
+    }
+
+    /** A player's click, wheel or key for the mods' client half (Input120): {taken, swing}. */
+    public static Object[] clientInput(String uuid, String name, String state, String input) {
+        begin();
+        try {
+            var s = com.google.gson.JsonParser.parseString(state).getAsJsonObject();
+            ServerPlayer player = player(uuid, name, level(s.get("dimension").getAsString()));
+            var said = Input120.run(player, s, com.google.gson.JsonParser.parseString(input).getAsJsonObject());
+            return new Object[] {said.taken(), said.swing()};
         } finally {
             finish();
         }
+    }
+
+    /** The players a mod's client half opened a screen for (a key's) since the last call. */
+    public static Object[] openedScreens() {
+        return new Object[] {Screens120.takeOpened()};
+    }
+
+    /** Whether the client half hears clicks, the wheel and buttons (Forge's events). */
+    public static Object[] hearsInput() {
+        return new Object[] {Loader120.get().hearsClicks()};
     }
 
     /**
@@ -1446,9 +2208,35 @@ public final class Mirror120 {
             after.addProperty("saturation", food.getSaturationLevel());
             after.addProperty("exhaustion", ((dev.horizonlab.platform120.mixin.FoodDataAccess) food).horizon$exhaustion());
             after.addProperty("air", player.getAirSupply());
+            // All of it is in the answer.
+            PlayerWatch120.given(player);
             return new Object[] {after.toString()};
         } finally {
             finish();
+        }
+    }
+
+    /**
+     * A tick of the player holding a key (GLFW's) over a stack in a screen, for the tooltip mods that count how long
+     * (Ponder): the stack's tooltip as {@link #tooltip}'s, made in their client with a screen open and the key down.
+     */
+    public static Object[] tooltipHeld(String uuid, String name, String dimension, String snbt, int flags, int key) {
+        begin();
+        try {
+            Screens120.clientPlayer(player(uuid, name, level(dimension)));
+        } finally {
+            finish();
+        }
+        Render120.client();
+        var client = net.minecraft.client.Minecraft.getInstance();
+        var before = client.screen;
+        try {
+            client.screen = new net.minecraft.client.gui.screens.Screen(net.minecraft.network.chat.Component.empty()) {};
+            Keys120.holding(key);
+            return tooltip(snbt, flags);
+        } finally {
+            client.screen = before;
+            Keys120.release();
         }
     }
 
@@ -1458,13 +2246,14 @@ public final class Mirror120 {
      * getTooltipLines puts under the name), `after` what the tooltip mods add to any stack
      * (Fabric's ItemTooltipCallback, fired at the end of getTooltipLines with the whole list:
      * the lines it appended). Horizon draws the rest of the tooltip itself. `snbt` is the
-     * stack as 1.20.1 saves it; `advanced` the F3+H tooltips.
+     * stack as 1.20.1 saves it; `advanced`: 1 the F3+H tooltips, 2 shift held, 4 control, 8 alt.
      */
     public static Object[] tooltip(String snbt, int advanced) {
         begin();
         try {
             ItemStack stack = ItemStack.of(net.minecraft.nbt.TagParser.parseTag(snbt));
-            var flag = advanced != 0 ? net.minecraft.world.item.TooltipFlag.ADVANCED
+            Screens120.held(advanced >> 1);
+            var flag = (advanced & 1) != 0 ? net.minecraft.world.item.TooltipFlag.ADVANCED
                     : net.minecraft.world.item.TooltipFlag.NORMAL;
             var hover = new java.util.ArrayList<net.minecraft.network.chat.Component>();
             ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
@@ -1495,6 +2284,7 @@ public final class Mirror120 {
         } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
             return new Object[] {"[]", "[]", ""};
         } finally {
+            Screens120.held(0);
             finish();
         }
     }
@@ -1884,6 +2674,16 @@ public final class Mirror120 {
      * and its errors. What it says goes to the player (ServerPlayerMixin), what it does to the
      * world to Horizon as any call's changes do. {1}.
      */
+    /** {@link #command} over the mods' own entities alone: Horizon's hear it from Horizon ({@code /kill @e}). */
+    public static Object[] commandEach(String uuid, String name, String dimension, int permission, String line) {
+        HorizonEntities120.hidden = true;
+        try {
+            return command(uuid, name, dimension, permission, line);
+        } finally {
+            HorizonEntities120.hidden = false;
+        }
+    }
+
     public static Object[] command(String uuid, String name, String dimension, int permission, String line) {
         begin();
         try {
@@ -1920,9 +2720,9 @@ public final class Mirror120 {
     /** The blocks the mob ticks read lately, by level (tickEntities). */
     private static final Map<Level, Map<Long, BlockState>> MOB_READS = new HashMap<>();
 
-    /** How many mob ticks the reads are kept for, and how many they've been kept. */
+    /** How many mob ticks the reads are kept for, and how many each level's have been. */
     private static final int MOB_READS_TICKS = 4;
-    private static int mobReadsAge;
+    private static final Map<Level, Integer> MOB_READS_AGE = new HashMap<>();
 
     /** Each level's players this tick (tickEntities), as ServerLevel.players gives them. */
     private static final Map<Level, List<ServerPlayer>> PRESENT = new HashMap<>();
@@ -1930,7 +2730,9 @@ public final class Mirror120 {
     /** ServerLevel.players of a mirror level (ServerLevelMixin). */
     public static List<ServerPlayer> present(Level level) {
         synchronized (PRESENT) {
-            return PRESENT.getOrDefault(level, List.of());
+            // (A list of its own for a level that isn't here: the game's is no fixed one, and Moonlight empties it.)
+            var here = PRESENT.get(level);
+            return here != null ? here : new ArrayList<>();
         }
     }
 
@@ -2009,7 +2811,7 @@ public final class Mirror120 {
             mode(player, creative);
             player.setShiftKeyDown(sneaking);
             InteractionHand which = hand == 1 ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
-            player.setItemInHand(which, heldStack(held));
+            inHand(player, which, heldStack(held));
             net.minecraft.world.entity.Entity target = Entities120.of(level).get(id);
             if (target == null || target.isRemoved()) return new Object[] {0, held, "", "", new String[0]};
             var menuBefore = player.containerMenu;
@@ -2090,8 +2892,8 @@ public final class Mirror120 {
      * {@link #tickEntities} and then, when there are any, {@link #renderEntitiesBin}'s looks, in one call: the
      * answers of the first and the looks last (docs/bridge-performance.md S3: a round trip less a tick).
      */
-    public static Object[] tickEntitiesAndLooks(String dimension, String[] uuids, String[] names, double[] at) {
-        Object[] ticked = tickEntities(dimension, uuids, names, at);
+    public static Object[] tickEntitiesAndLooks(String dimension, String[] uuids, String[] names, double[] at, int[] keys, double[] others) {
+        Object[] ticked = tickEntities(dimension, uuids, names, at, keys, others);
         Object[] out = java.util.Arrays.copyOf(ticked, ticked.length + 1);
         boolean none = ticked.length == 0 || !(ticked[0] instanceof double[] numbers) || numbers.length == 0;
         out[ticked.length] = none ? new byte[0] : renderEntitiesBin(dimension)[0];
@@ -2163,48 +2965,10 @@ public final class Mirror120 {
         return new Object[] {Render120.drawItems(java.nio.file.Path.of(dir))};
     }
 
-    /**
-     * The client resources the mods make in code rather than ship in their jars (a runtime
-     * resource pack: ARRP's, which Medieval Weapons makes its weapons' models in), written into
-     * `dir` as a jar holds them (`assets/ns/...`), mods' namespaces only: {json} `{ns: files}`.
-     * A pack that is vanilla's, Fabric's or a mod's own files is the jar's, and left out.
-     */
-    public static Object[] runtimePacks(String dir) throws java.io.IOException {
+    /** What the mods make in code rather than ship in their jars, into `dir` (Made120.write): {json}. */
+    public static Object[] runtimePacks(String dir) {
         setUp();
-        var out = new com.google.gson.JsonObject();
-        var root = java.nio.file.Path.of(dir);
-        var type = net.minecraft.server.packs.PackType.CLIENT_RESOURCES;
-        try (var resources = Loader120.get().clientResources()) {
-            for (var pack : resources.listPacks().toList()) {
-                String kind = pack.getClass().getName();
-                if (kind.startsWith("net.minecraft.") || kind.startsWith("net.fabricmc.")) continue;
-                for (String ns : pack.getNamespaces(type)) {
-                    if ("minecraft".equals(ns)) continue;
-                    int[] written = {0};
-                    for (String folder : new String[] {"models", "blockstates", "textures", "lang", "particles"}) {
-                        try {
-                            pack.listResources(type, ns, folder, (location, supplier) -> {
-                                var to = root.resolve("assets").resolve(location.getNamespace()).resolve(location.getPath());
-                                if (java.nio.file.Files.exists(to)) return;
-                                try (var in = supplier.get()) {
-                                    java.nio.file.Files.createDirectories(to.getParent());
-                                    java.nio.file.Files.write(to, in.readAllBytes());
-                                    written[0]++;
-                                } catch (java.io.IOException | RuntimeException e) {
-                                    log("a runtime pack's " + location + " can't be read: " + e);
-                                }
-                            });
-                        } catch (RuntimeException e) {
-                            log("the runtime pack " + pack.packId() + " can't list its " + folder + ": " + e);
-                        }
-                    }
-                    if (written[0] > 0) {
-                        out.addProperty(ns, (out.has(ns) ? out.get(ns).getAsInt() : 0) + written[0]);
-                    }
-                }
-            }
-        }
-        return new Object[] {out.toString()};
+        return new Object[] {Made120.write(dir)};
     }
 
     /** The mods' block tints (Tints120.export): {json}. */
@@ -2229,6 +2993,27 @@ public final class Mirror120 {
     public static Object[] modPlacementTypes() {
         setUp();
         return new Object[] {Worldgen120.modPlacementTypes()};
+    }
+
+    /**
+     * Whether a block of the mods' lasts on `ground` with nothing else around it (canSurvive), by state strings: what
+     * Horizon's generator asks before it places a plant. True where its code can't say.
+     */
+    public static synchronized Object[] lastsOn(String plant, String ground) {
+        setUp();
+        var level = level("minecraft:overworld");
+        var pos = new BlockPos(8, 200, 8);
+        var read = READS.computeIfAbsent(level, l -> new HashMap<>());
+        for (var at : BlockPos.betweenClosed(pos.offset(-2, -2, -2), pos.offset(2, 2, 2))) {
+            read.put(at.asLong(), at.getY() < pos.getY() ? state(ground) : Blocks.AIR.defaultBlockState());
+        }
+        try {
+            return new Object[] {String.valueOf(state(plant).canSurvive(level, pos))};
+        } catch (RuntimeException | LinkageError e) {
+            return new Object[] {"true"};
+        } finally {
+            READS.clear();
+        }
     }
 
     /** Whether a chunk is a start chunk of a mod's structure set (Worldgen120.placementChunk). */
@@ -2317,6 +3102,7 @@ public final class Mirror120 {
 
     /** The biome at a position of a mirror level: Horizon's, plains where it can't say. */
     public static net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> biome(Level level, BlockPos pos) {
+        if (!here.getAsBoolean()) return registries().registryOrThrow(Registries.BIOME).getHolderOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS);
         // Biomes come in 4x4x4 cells: one ask a cell, kept for the call.
         long cell = BlockPos.asLong(pos.getX() >> 2, pos.getY() >> 2, pos.getZ() >> 2);
         var known = BIOMES.get(cell);
@@ -2336,6 +3122,11 @@ public final class Mirror120 {
     }
 
     /** The mods' biome modifications as data (Worldgen120.biomeChanges). */
+    /** The mods' TerraBlender regions and surfaces, as JSON (Regions120). */
+    public static Object[] biomeRegions() {
+        return new Object[] {Regions120.all(registries())};
+    }
+
     public static Object[] biomeChanges() {
         return new Object[] {Worldgen120.biomeChanges()};
     }
@@ -2347,6 +3138,17 @@ public final class Mirror120 {
     /** The keys the mods' key bindings are set to, as GLFW's codes (Keys120). */
     public static Object[] modKeys() {
         return new Object[] {Keys120.modKeys()};
+    }
+
+    /** The mods' key bindings for the players' Controls (Keys120.list). */
+    public static Object[] keyMappings() {
+        return new Object[] {Keys120.list()};
+    }
+
+    /** The keys `uuid`'s Controls set them to: JSON, by the bindings' names. */
+    public static Object[] keysChosen(String uuid, String keys) {
+        Keys120.choose(java.util.UUID.fromString(uuid), keys);
+        return new Object[] {"true"};
     }
 
     /**
@@ -2382,6 +3184,8 @@ public final class Mirror120 {
         try {
             ServerPlayer player = player(uuid, name, level(dimension));
             Object[] args = {damageSource(player.serverLevel(), damageType), (float) amount};
+            // Horizon's own question: not one to hurt the player by.
+            PlayerWatch120.asking = true;
             for (String target : new String[] {
                 "net.minecraft.server.level.ServerPlayer.hurt",
                 "net.minecraft.world.entity.player.Player.hurt",
@@ -2391,6 +3195,7 @@ public final class Mirror120 {
             }
             return new Object[] {false};
         } finally {
+            PlayerWatch120.asking = false;
             finish();
         }
     }
@@ -2521,6 +3326,13 @@ public final class Mirror120 {
             Screens120.close(player);
             Keys120.forget(player.getUUID());
             Loader120.get().playerLeft(server, player);
+            // Kept for when they come back, and for the next save.
+            try {
+                var notes = PlayerNotes120.of(player);
+                if (notes != null) SAVED_PLAYERS.put(player.getUUID(), notes);
+            } catch (RuntimeException | LinkageError e) {
+                log(player.getScoreboardName() + "'s mod data wasn't kept: " + e);
+            }
             PLAYERS.remove(player.getUUID());
             playerList.getPlayers().remove(player);
             ((dev.horizonlab.platform120.mixin.PlayerListAccess) playerList).horizon$setPlayersByUUID(playersByUuid());
@@ -2548,7 +3360,7 @@ public final class Mirror120 {
             stand(player, px, py, pz, yaw, pitch, px, py + 1.62, pz);
             mode(player, creative);
             InteractionHand which = hand == 1 ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
-            player.setItemInHand(which, heldStack(held));
+            inHand(player, which, heldStack(held));
             var menuBefore = player.containerMenu;
             Screens120.forgetTitle(player);
             Screens120.clientPlayer(player);
@@ -2557,8 +3369,15 @@ public final class Mirror120 {
             // As useBlock's: 0 passed, 1 taken, 2 taken with a swing of the arm.
             int code = !result.consumesAction() ? 0 : result.shouldSwing() ? 2 : 1;
             if (player.isUsingItem()) {
-                player.stopUsingItem();
-                code = 0;
+                var how = player.getUseItem().getUseAnimation();
+                if (how == net.minecraft.world.item.UseAnim.EAT || how == net.minecraft.world.item.UseAnim.DRINK) {
+                    // Eaten, drunk: that takes time, which passes in Horizon's game.
+                    player.stopUsingItem();
+                    code = 0;
+                } else {
+                    // Drawn, charged: goes on here, tick by tick (useHeld).
+                    code = 1;
+                }
             }
             ItemStack after = player.getItemInHand(which);
             String[] menu = opened(player, menuBefore, null);
@@ -2591,7 +3410,22 @@ public final class Mirror120 {
         }
     }
 
+    /** When each player's item cooldowns were last run down (System.nanoTime). */
+    private static final Map<UUID, Long> COOLED = new HashMap<>();
+
+    /**
+     * A mod's cooldowns between two uses of an item run out by the player's tick, which is
+     * Horizon's: the ticks since the last use are run here, before the next.
+     */
+    private static void cool(ServerPlayer player) {
+        long now = System.nanoTime();
+        Long last = COOLED.put(player.getUUID(), now);
+        long ticks = last == null ? 0 : Math.min(72_000, (now - last) / 50_000_000L);
+        for (long i = 0; i < ticks; i++) player.getCooldowns().tick();
+    }
+
     private static void mode(ServerPlayer player, boolean creative) {
+        cool(player);
         GameType mode = creative ? GameType.CREATIVE : GameType.SURVIVAL;
         if (player.gameMode.getGameModeForPlayer() != mode) {
             ((dev.horizonlab.platform120.mixin.GameModeAccess) player.gameMode).horizon$setGameMode(mode, player.gameMode.getGameModeForPlayer());
@@ -2634,7 +3468,7 @@ public final class Mirror120 {
             ServerPlayer player = player(uuid, name, level);
             stand(player, px, py, pz, yaw, pitch, x + 0.5, y + 0.5, z + 0.5);
             mode(player, creative);
-            player.setItemInHand(InteractionHand.MAIN_HAND, heldStack(held));
+            inHand(player, InteractionHand.MAIN_HAND, heldStack(held));
             BlockPos pos = new BlockPos(x, y, z);
             Loader120.get().around(level, pos);
             boolean goes;
@@ -2744,6 +3578,254 @@ public final class Mirror120 {
         }
     }
 
+    /** Horizon's items, mobs and players in or on the mods' blocks (HorizonEntities120.touch); how many. */
+    public static Object[] entitiesTouch(String dimension, int[] ids, String[] kinds, double[] numbers, String[] stacks,
+            String[] uuids, String[] names, double[] at) {
+        begin();
+        try {
+            ServerLevel level = level(dimension);
+            var players = new java.util.ArrayList<ServerPlayer>();
+            for (int i = 0; i < uuids.length; i++) {
+                ServerPlayer player = player(uuids[i], names[i], level);
+                if (!player.isPassenger()) player.setPos(at[i * 4], at[i * 4 + 1], at[i * 4 + 2]);
+                player.setOnGround(at[i * 4 + 3] != 0);
+                players.add(player);
+            }
+            HorizonEntities120.touch(level, ids, kinds, numbers, stacks, players);
+            return new Object[] {ids.length};
+        } finally {
+            finish();
+        }
+    }
+
+    /** Where the open world keeps the mods' data; null until Horizon said. */
+    private static java.io.File dataFolder;
+
+    private static net.minecraft.world.level.storage.DimensionDataStorage storage(String dimension) {
+        java.io.File data = dataFolder != null ? new java.io.File(dataFolder, dimension.replace(':', '_'))
+                : new java.io.File("horizon-mirror/" + dimension.replace(':', '/') + "/data");
+        data.mkdirs();
+        return new net.minecraft.world.level.storage.DimensionDataStorage(data, net.minecraft.util.datafix.DataFixers.getDataFixer());
+    }
+
+    /** The world {@link #openWorldData} opened last. */
+    private static String opened = "";
+
+    /**
+     * A mod's block entity is about to load, and may ask what its mod keeps in the world (a waystone which it is, and
+     * makes itself a new one where it finds nothing): the world Horizon has open is opened first, if it isn't yet.
+     */
+    private static void openFirst() {
+        if (call == null) return;
+        Object[] answer;
+        try {
+            answer = call.apply("worldData", new Object[] {""});
+        } catch (RuntimeException e) {
+            return;
+        }
+        if (answer == null || answer.length == 0 || !(answer[0] instanceof String folder) || folder.isEmpty()) return;
+        if (!folder.equals(opened)) openWorldData(folder);
+    }
+
+    /** The world Horizon has open: what the mods keep in it (SavedData) is read from `folder` and saved there. */
+    public static synchronized Object[] openWorldData(String folder) {
+        if (folder.equals(opened)) return new Object[] {"true"};
+        opened = folder;
+        // The mods know one world a server: theirs stops with the one before (or with none), and starts for this one.
+        var levels = java.util.List.copyOf(SERVER_LEVELS.values());
+        boolean again = Loader120.get().serverStarted();
+        if (again) {
+            Loader120.get().serverStop(server, levels);
+            if (dataFolder != null) saveWorldData();
+        }
+        atEnd();
+        // Its seed, before the mods hear of it.
+        if (call != null) {
+            try {
+                Object[] seed = call.apply("worldSeed", new Object[] {""});
+                if (seed != null && seed.length > 0 && seed[0] instanceof Number n) {
+                    Noises120.seed(worldData, n.longValue());
+                    for (var level : java.util.List.copyOf(SERVER_LEVELS.values())) {
+                        Noises120.set(level, level.getChunkSource().chunkMap);
+                    }
+                }
+            } catch (RuntimeException e) {
+                System.err.println("Mirror120: the world's seed wasn't read: " + e);
+            }
+        }
+        dataFolder = new java.io.File(folder);
+        boolean fabric = Loader120.get().getClass().getSimpleName().startsWith("Fabric");
+        worldFolder(dataFolder.toPath().resolve(fabric ? "world-fabric" : "world-forge"));
+        // Their notes are the world's (ChunkNotes120).
+        STAND_IN_CHUNKS.clear();
+        for (ServerLevel level : java.util.List.copyOf(SERVER_LEVELS.values())) {
+            ((dev.horizonlab.platform120.mixin.ServerChunkCacheAccess) level.getChunkSource()).horizon$setDataStorage(storage(dimension(level)));
+            Loader120.get().readLevelData(level);
+        }
+        // What a mod read of the storage before belongs to no world: it reads its data as a level loads (Create's railways).
+        if (again) Loader120.get().serverStartAgain(server, levels);
+        // What was loaded before (a HUD looked at a block) asked for what wasn't there yet: loaded again when next asked for.
+        ENTITIES.clear();
+        ENTITY_NBT.clear();
+        NO_ENTITY.clear();
+        HAD.clear();
+        ClientBlockEntities120.forget();
+        SAVED_PLAYERS.clear();
+        UNREAD.clear();
+        playersRead = false;
+        try {
+            var file = playersFile();
+            if (file.isFile()) {
+                var all = net.minecraft.nbt.NbtIo.readCompressed(file);
+                for (String id : all.getAllKeys()) SAVED_PLAYERS.put(UUID.fromString(id), all.getCompound(id));
+            }
+            playersRead = true;
+        } catch (java.io.IOException | RuntimeException e) {
+            log("what the mods keep on the players wasn't read: " + e);
+        }
+        for (ServerPlayer player : List.copyOf(PLAYERS.values())) {
+            notes(player);
+            // As the world they join is this one.
+            join(player);
+        }
+        return new Object[] {"true"};
+    }
+
+    /** What the mods kept on the players of a past session, until each comes back. */
+    private static final Map<UUID, net.minecraft.nbt.CompoundTag> SAVED_PLAYERS = new HashMap<>();
+
+    private static java.io.File playersFile() {
+        // Both loaders' mods keep theirs in one folder.
+        boolean fabric = Loader120.get().getClass().getSimpleName().startsWith("Fabric");
+        return new java.io.File(dataFolder, fabric ? "players-fabric.dat" : "players-forge.dat");
+    }
+
+    /** Whether the open world's were read, and the players whose own didn't load. */
+    private static boolean playersRead;
+    private static final java.util.Set<UUID> UNREAD = new java.util.HashSet<>();
+
+    private static final java.util.Set<String> REPORTED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** A crash report was made: said once for each kind, while a developer traces. */
+    public static void reported(String title, Throwable why) {
+        if (System.getenv("HORIZON_SCREEN_DUMP") == null || why == null) return;
+        var at = why.getStackTrace();
+        if (REPORTED.size() < 200 && REPORTED.add(title + why.getClass() + (at.length > 0 ? at[0] : ""))) {
+            System.out.println("A crash report was made: " + title + ": " + why);
+            for (int i = 0; i < Math.min(8, at.length); i++) System.out.println("    at " + at[i]);
+        }
+    }
+
+    private static boolean holdersSaid;
+
+    /** For a test that tries every machine (HORIZON_SCREEN_DUMP): the mods' blocks that hold something, by name, in the game's folder. */
+    private static void sayHolders() {
+        if (holdersSaid || System.getenv("HORIZON_SCREEN_DUMP") == null) return;
+        holdersSaid = true;
+        var names = new StringBuilder();
+        for (var block : BuiltInRegistries.BLOCK) {
+            var id = BuiltInRegistries.BLOCK.getKey(block);
+            if (block instanceof net.minecraft.world.level.block.EntityBlock && !"minecraft".equals(id.getNamespace())) names.append(id).append('\n');
+        }
+        try {
+            java.nio.file.Files.writeString(java.nio.file.Path.of("horizon-holders.txt"), names);
+        } catch (java.io.IOException e) {
+            System.out.println("horizon-holders.txt wasn't written: " + e);
+        }
+    }
+
+    /** The mods hear that `player` joined. */
+    private static void join(ServerPlayer player) {
+        sayHolders();
+        PlayerWatch120.joining(player, playersRead && !UNREAD.contains(player.getUUID()),
+                () -> Loader120.get().playerJoined(server, player));
+        // What the server's packets bring a client as it joins, for mods that listen to those (EMI).
+        Screens120.clientPlayer(player);
+        in(true, player.level(), () -> {
+            var listener = net.minecraft.client.Minecraft.getInstance().getConnection();
+            if (listener == null) return;
+            try {
+                Constructed120.heard(listener, new net.minecraft.network.protocol.game.ClientboundUpdateRecipesPacket(
+                        server.getRecipeManager().getRecipes()));
+                // (That they came is what is listened to: the tags themselves are in the registries both halves share.)
+                Constructed120.heard(listener, new net.minecraft.network.protocol.game.ClientboundUpdateTagsPacket(java.util.Map.of()));
+            } catch (RuntimeException | LinkageError e) {
+                log("the recipes and tags of joining couldn't be told: " + e);
+            }
+        });
+    }
+
+    private static void notes(ServerPlayer player) {
+        var saved = SAVED_PLAYERS.remove(player.getUUID());
+        if (saved == null) return;
+        try {
+            PlayerNotes120.give(player, saved);
+        } catch (RuntimeException | LinkageError e) {
+            UNREAD.add(player.getUUID());
+            log(player.getScoreboardName() + "'s mod data didn't load: " + e);
+        }
+    }
+
+    private static void savePlayers() {
+        var all = new net.minecraft.nbt.CompoundTag();
+        SAVED_PLAYERS.forEach((id, notes) -> all.put(id.toString(), notes));
+        for (ServerPlayer player : List.copyOf(PLAYERS.values())) {
+            try {
+                var notes = PlayerNotes120.of(player);
+                if (notes != null) all.put(player.getUUID().toString(), notes);
+            } catch (RuntimeException | LinkageError e) {
+                log(player.getScoreboardName() + "'s mod data wasn't saved: " + e);
+            }
+        }
+        try {
+            var file = playersFile();
+            var part = new java.io.File(file.getPath() + ".part");
+            file.getParentFile().mkdirs();
+            net.minecraft.nbt.NbtIo.writeCompressed(all, part);
+            java.nio.file.Files.move(part.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (java.io.IOException e) {
+            log("what the mods keep on the players wasn't written: " + e);
+        }
+    }
+
+    /**
+     * The game ends (this process is told last): the mods write what they keep as their server stops, as
+     * they would at a world's end. No longer than a moment, whatever one of them waits for.
+     */
+    private static void atEnd() {
+        if (atEnd) return;
+        atEnd = true;
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            var last = new Thread(() -> {
+                Loader120.get().serverStop(server, java.util.List.copyOf(SERVER_LEVELS.values()));
+                saveWorldData();
+            }, "The mods' server stops");
+            last.setDaemon(true);
+            last.start();
+            try {
+                last.join(1500);
+            } catch (InterruptedException e) {
+                // Ending anyway.
+            }
+        }, "Skyline's end"));
+    }
+
+    private static boolean atEnd;
+
+    /** What the mods keep in the open world, written to its folder. */
+    public static synchronized Object[] saveWorldData() {
+        for (var chunk : java.util.List.copyOf(STAND_IN_CHUNKS.values())) ChunkNotes120.take(chunk);
+        for (ServerLevel level : java.util.List.copyOf(SERVER_LEVELS.values())) {
+            try {
+                SavedData120.save(level.getChunkSource().getDataStorage(), dimension(level));
+            } catch (RuntimeException | LinkageError e) {
+                log("the mods' data of " + dimension(level) + " wasn't all saved: " + e);
+            }
+        }
+        if (dataFolder != null) savePlayers();
+        return new Object[] {"true"};
+    }
+
     /**
      * One tick of the mods' block entities at `positions` (x, y, z each) of `dimension`: a
      * cooking pot cooks, a machine runs. Each is loaded from Horizon as a chunk would load it
@@ -2755,9 +3837,22 @@ public final class Mirror120 {
      * wrote. A mod that keeps something only in a field, never in its NBT, loses it between
      * ticks; keeping them live is the next step, and the one that makes this cheap.
      */
-    public static Object[] tickBlockEntities(String dimension, int[] positions) {
+    public static Object[] tickBlockEntities(String dimension, int[] positions, int[] missing) {
+        return PlayerWatch120.withItems(PLAYERS.values(), () -> tickBlockEntitiesNow(dimension, positions, missing));
+    }
+
+    private static Object[] tickBlockEntitiesNow(String dimension, int[] positions, int[] missing) {
         begin();
+        HorizonEntities120.ticking();
         ServerLevel level = level(dimension);
+        // Horizon has none at `missing` (a command put the block down): one this side still
+        // holds went with the block that was there before, so a new one is made.
+        Map<Long, BlockEntity> made = ENTITIES.get(level);
+        for (int i = 0; made != null && i + 2 < missing.length; i += 3) {
+            BlockEntity gone = made.remove(BlockPos.asLong(missing[i], missing[i + 1], missing[i + 2]));
+            if (gone != null) ENTITY_NBT.remove(gone);
+        }
+        vanillas(level);
         int ticked = 0;
         for (int i = 0; i + 2 < positions.length; i += 3) {
             BlockPos pos = new BlockPos(positions[i], positions[i + 1], positions[i + 2]);
@@ -2791,6 +3886,67 @@ public final class Mirror120 {
         }
     }
 
+    /** A stack with all it has on it (a crossbow's charge), "" for none. */
+    private static String whole(ItemStack stack) {
+        return stack.isEmpty() ? "" : stack.save(new net.minecraft.nbt.CompoundTag()).toString();
+    }
+
+    /**
+     * `player` goes on using what they hold (a bow drawn, a slingshot, a charge), as LivingEntity's tick does, or lets
+     * go of it: {whether they still use it, the slots that changed}.
+     */
+    public static Object[] useHeld(String uuid, String name, String dimension, String state, boolean release) {
+        begin();
+        ServerPlayer player = player(uuid, name, level(dimension));
+        Hud120.stats(player, com.google.gson.JsonParser.parseString(state).getAsJsonObject());
+        var items = player.getInventory().items;
+        String[] given = new String[items.size()];
+        for (int i = 0; i < given.length; i++) given[i] = whole(items.get(i));
+        String before = whole(player.getInventory().offhand.get(0));
+        try {
+            if (player.isUsingItem()) {
+                // The stack in the hand may be another object of the same by now.
+                ItemStack held = player.getItemInHand(player.getUsedItemHand());
+                var use = (dev.horizonlab.platform120.mixin.LivingEntityUseAccess) player;
+                if (ItemStack.isSameItem(held, player.getUseItem())) use.horizon$setUseItem(held);
+                if (release) player.releaseUsingItem();
+                else use.horizon$updatingUsingItem();
+            }
+        } finally {
+            finish();
+        }
+        var changed = new com.google.gson.JsonObject();
+        for (int i = 0; i < given.length; i++) {
+            ItemStack now = items.get(i);
+            String is = whole(now);
+            if (!is.equals(given[i])) changed.addProperty(Integer.toString(i), is);
+        }
+        ItemStack off = player.getInventory().offhand.get(0);
+        if (!whole(off).equals(before)) changed.addProperty("40", whole(off));
+        return new Object[] {String.valueOf(player.isUsingItem()), changed.toString()};
+    }
+
+    /** What the mods draw beside Horizon's own inventory ({@link Overlay120}), as {@link #screenFrame} has a screen. */
+    public static Object[] overlayFrame(String uuid, String inventory, double x, double y, double z, int width, int height, int mouseX, int mouseY, int left, int top, int wide, int high) {
+        Overlay120.panel(left, top, wide, high);
+        Overlay120.asked = true;
+        try {
+            return screenFrame(uuid, inventory, x, y, z, width, height, mouseX, mouseY);
+        } finally {
+            Overlay120.asked = false;
+        }
+    }
+
+    /** An input for them, as {@link #screenInput} has a screen's. */
+    public static Object[] overlayInput(String uuid, String inventory, String input) {
+        Overlay120.asked = true;
+        try {
+            return screenInput(uuid, inventory, input);
+        } finally {
+            Overlay120.asked = false;
+        }
+    }
+
     /**
      * One input of `uuid`'s player on their open screen (Screens120.input), with Horizon's
      * inventory as it is now ({@link #takeInventory}). Gives whether the screen is still open,
@@ -2804,6 +3960,7 @@ public final class Mirror120 {
         if (player == null) return new Object[] {false, "{}"};
         begin();
         String[] given = takeInventory(player, inventory);
+        String[] craft = takeCraft(player, input);
         boolean open;
         try {
             open = Screens120.input(player, input);
@@ -2818,17 +3975,59 @@ public final class Mirror120 {
                 changed.addProperty(Integer.toString(i), now.isEmpty() ? "" : now.save(new net.minecraft.nbt.CompoundTag()).toString());
             }
         }
+        craftChanged(player, craft, changed);
         return new Object[] {open, changed.toString()};
     }
 
     /**
+     * The player's own crafting grid with an input (a recipe viewer moves a recipe's items there): `craft` is Horizon's four
+     * slots, put into the menu's; null when the input has none. The keys as given, for {@link #craftChanged}.
+     */
+    private static String[] takeCraft(ServerPlayer player, String input) {
+        var o = com.google.gson.JsonParser.parseString(input).getAsJsonObject();
+        if (!o.has("craft") || player.containerMenu != player.inventoryMenu) return null;
+        var menu = player.inventoryMenu;
+        var grid = new ArrayList<ItemStack>();
+        for (int i = 0; i < 4; i++) grid.add(menu.getSlot(1 + i).getItem());
+        String[] given = takeSlots(grid, o.get("craft").toString());
+        for (int i = 0; i < 4; i++) if (menu.getSlot(1 + i).getItem() != grid.get(i)) menu.getSlot(1 + i).set(grid.get(i));
+        return given;
+    }
+
+    /** What changed there since, among the changed slots as 100 to 103. */
+    private static void craftChanged(ServerPlayer player, String[] given, com.google.gson.JsonObject changed) {
+        if (given == null) return;
+        for (int i = 0; i < given.length; i++) {
+            var now = player.inventoryMenu.getSlot(1 + i).getItem();
+            if (!key(now).equals(given[i])) {
+                changed.addProperty(Integer.toString(100 + i), now.isEmpty() ? "" : now.save(new net.minecraft.nbt.CompoundTag()).toString());
+            }
+        }
+    }
+
+    /**
      * Horizon's inventory onto the player here: `json` is its 36 main slots, hotbar first, each
-     * {@code [id, count, damage]} or null. A slot already holding that stack keeps the one it
-     * has, with whatever NBT it carries; the others take Horizon's. Gives each slot's key as
+     * {@code [id, count, damage]}, with a stack that has more to it whole as the 1.21.1 side and then as this one reads
+     * it, or null. A slot already holding that stack keeps the one it has; the others take Horizon's. Gives each slot's key as
      * given, for saying afterwards which ones changed.
      */
     private static String[] takeInventory(ServerPlayer player, String json) {
-        var items = player.getInventory().items;
+        return takeSlots(player.getInventory().items, json);
+    }
+
+    /**
+     * `stack` in the player's hand, or the one already there when it is the same: a mod may know it again by the object
+     * (Create's arm forgets the targets chosen when another arm is in the hand).
+     */
+    private static ItemStack inHand(ServerPlayer player, InteractionHand hand, ItemStack stack) {
+        ItemStack there = player.getItemInHand(hand);
+        if (!there.isEmpty() && key(there).equals(key(stack))) return there;
+        player.setItemInHand(hand, stack);
+        return stack;
+    }
+
+    /** Slots as Horizon has them, into `items`; one that holds the same stays the same stack. */
+    static String[] takeSlots(java.util.List<ItemStack> items, String json) {
         var slots = com.google.gson.JsonParser.parseString(json == null || json.isEmpty() ? "[]" : json).getAsJsonArray();
         String[] given = new String[Math.min(slots.size(), items.size())];
         for (int i = 0; i < given.length; i++) {
@@ -2837,6 +4036,15 @@ public final class Mirror120 {
             if (slot != null && slot.isJsonArray()) {
                 var a = slot.getAsJsonArray();
                 stack = stack(a.get(0).getAsString(), a.get(1).getAsInt(), a.get(2).getAsInt());
+                if (a.size() > 4 && !stack.isEmpty()) {
+                    try {
+                        // One with more to it (enchantments, a schedule's stops), whole.
+                        var whole = net.minecraft.nbt.TagParser.parseTag(a.get(4).getAsString());
+                        if (whole.contains("tag", net.minecraft.nbt.Tag.TAG_COMPOUND)) stack.setTag(whole.getCompound("tag"));
+                    } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
+                        log("a stack in a player's inventory didn't read: " + e.getMessage());
+                    }
+                }
             }
             given[i] = key(stack);
             if (!key(items.get(i)).equals(given[i])) items.set(i, stack);
@@ -2844,10 +4052,17 @@ public final class Mirror120 {
         return given;
     }
 
-    /** A stack as Horizon tells one apart: its item, count and damage. */
+    /** A stack as Horizon tells one apart: its item, count and damage, and what else its tag holds. */
     private static String key(ItemStack stack) {
         if (stack.isEmpty()) return "";
-        return BuiltInRegistries.ITEM.getKey(stack.getItem()) + "," + stack.getCount() + "," + stack.getDamageValue();
+        String key = BuiltInRegistries.ITEM.getKey(stack.getItem()) + "," + stack.getCount() + "," + stack.getDamageValue();
+        if (!stack.hasTag()) return key;
+        var tag = stack.getTag();
+        if (tag.contains("Damage")) {
+            tag = tag.copy();
+            tag.remove("Damage");
+        }
+        return tag.isEmpty() ? key : key + "," + tag;
     }
 
     /** What a screen's drawing records: {@link Screens120#probe}. */
@@ -3096,4 +4311,55 @@ public final class Mirror120 {
 
     /** Item ids Horizon sent that 1.20.1 hasn't got, said once each. */
     private static final java.util.Set<String> UNKNOWN_ITEMS = new java.util.HashSet<>();
+
+    /** Whether `player` stands for one of Horizon's (not a mod's fake one, nor a client's copy). */
+    static synchronized boolean isPlayer(net.minecraft.server.level.ServerPlayer player) {
+        return !gameTesting && PLAYERS.get(player.getUUID()) == player;
+    }
+
+    /**
+     * A player goes to another dimension: about to (`before`), or there. The mods see all they have (`state`: with the
+     * ender chest), and may put other things in its place: {{cancel, slots, mode}} as JSON.
+     */
+    public static Object[] playerTravels(String uuid, String name, String from, String to, boolean before, String state) {
+        begin();
+        var out = new com.google.gson.JsonObject();
+        try {
+            ServerLevel left = level(from), there = level(to);
+            ServerPlayer player = player(uuid, name, before ? left : there);
+            var s = com.google.gson.JsonParser.parseString(state).getAsJsonObject();
+            Hud120.stats(player, s);
+            var ender = new java.util.ArrayList<ItemStack>(java.util.Collections.nCopies(27, ItemStack.EMPTY));
+            takeSlots(ender, s.get("ender").getAsString());
+            for (int i = 0; i < 27; i++) player.getEnderChestInventory().setItem(i, ender.get(i));
+            var had = slotsOf(player);
+            var mode = player.gameMode.getGameModeForPlayer();
+            out.addProperty("cancel", Loader120.get().travels(server, player, left, there, before));
+            var changed = new com.google.gson.JsonObject();
+            for (var slot : slotsOf(player).entrySet()) {
+                if (!slot.getValue().equals(had.get(slot.getKey()))) changed.addProperty(slot.getKey(), slot.getValue());
+            }
+            if (changed.size() > 0) out.add("slots", changed);
+            if (player.gameMode.getGameModeForPlayer() != mode) out.addProperty("mode", player.gameMode.getGameModeForPlayer().getName());
+        } catch (RuntimeException | LinkageError e) {
+            log("a player's journey failed: " + e);
+        } finally {
+            finish();
+        }
+        return new Object[] {out.toString()};
+    }
+
+    /** 0 to 35, 36 to 39 the armour from the feet up, 40 the off hand, e0 to e26 the ender chest. */
+    private static Map<String, String> slotsOf(ServerPlayer player) {
+        var out = new java.util.TreeMap<String, String>();
+        for (int i = 0; i < 41; i++) out.put(Integer.toString(i), whole(player.getInventory().getItem(i)));
+        for (int i = 0; i < 27; i++) out.put("e" + i, whole(player.getEnderChestInventory().getItem(i)));
+        return out;
+    }
+
+    /** A player of Horizon's in `level`, or null. */
+    static synchronized net.minecraft.server.level.ServerPlayer somebodyIn(ServerLevel level) {
+        for (var player : PLAYERS.values()) if (player.level() == level) return player;
+        return null;
+    }
 }

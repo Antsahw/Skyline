@@ -919,6 +919,12 @@ pub fn mesh_pipeline_auto_pick() -> MeshPipelineAutoPick {
     }
 }
 
+/// The clouds' lowest and highest setting, in blocks from the dimension's own height, and a step of
+/// its slider.
+pub const CLOUD_LOWEST: i32 = -128;
+pub const CLOUD_HIGHEST: i32 = 256;
+pub const CLOUD_STEP: i32 = 8;
+
 impl Graphics {
     /// Whether the selected packs leave vanilla's block models in place.
     /// Horizon's occlusion assumptions (entity and leaf culling) hold only
@@ -1033,6 +1039,12 @@ pub struct Graphics {
     pub upscaling: Upscaling,
     /// How much the upscaled picture is sharpened, 0..=100 (percent of the most).
     pub upscaling_sharpness: u32,
+    /// How many blocks above the dimension's own height the clouds are drawn (below: negative),
+    /// [`CLOUD_LOWEST`] to [`CLOUD_HIGHEST`]; 0, the default, is vanilla's. Only the picture:
+    /// what lives in the clouds goes by the dimension's.
+    pub cloud_height: i32,
+    /// Item icons (inventory, hotbar, mods' lists) without shading: every side of a block as bright as its texture.
+    pub flat_item_icons: bool,
     /// F2 screenshots at this many times the game's resolution: 1, 2, 4 or 8.
     pub screenshot_quality: u32,
     /// Frame generation (Horizon setting), off by default.
@@ -1145,6 +1157,8 @@ impl Default for Graphics {
             msaa4x: false,
             upscaling: Upscaling::Native,
             upscaling_sharpness: 85,
+            cloud_height: 0,
+            flat_item_icons: false,
             screenshot_quality: 1,
             frame_generation: FrameGeneration::Off,
             hdr: HdrMode::Off,
@@ -1323,6 +1337,10 @@ impl Graphics {
                 "upscalingSharpness" => {
                     g.upscaling_sharpness = number(g.upscaling_sharpness).min(100)
                 }
+                "flatItemIcons" => g.flat_item_icons = flag(g.flat_item_icons),
+                "cloudHeight" => {
+                    g.cloud_height = value.parse().unwrap_or(g.cloud_height).clamp(CLOUD_LOWEST, CLOUD_HIGHEST)
+                }
                 "screenshotQuality" => {
                     g.screenshot_quality = Some(number(0))
                         .filter(|q| SCREENSHOT_QUALITIES.contains(q))
@@ -1460,6 +1478,8 @@ impl Graphics {
         if let Some(driver) = &self.watchdog_driver {
             text += &format!("watchdogDriver:{driver}\n");
         }
+        text += &format!("cloudHeight:{}\n", self.cloud_height);
+        text += &format!("flatItemIcons:{}\n", bool_text(self.flat_item_icons));
         text += &format!("msaa4x:{}\n", bool_text(self.msaa4x));
         text += &format!("terrainPipeline:{}\n", self.terrain_pipeline.name());
         text
@@ -1834,6 +1854,8 @@ mod tests {
             msaa4x: false,
             upscaling: Upscaling::Balanced,
             upscaling_sharpness: 40,
+            cloud_height: -48,
+            flat_item_icons: true,
             screenshot_quality: 4,
             frame_generation: FrameGeneration::Fsr31,
             hdr: HdrMode::On,

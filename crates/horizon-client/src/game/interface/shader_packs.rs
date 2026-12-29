@@ -1181,7 +1181,8 @@ impl Game<'_> {
             has_skylight: self.world.shape.sky_light,
             has_ceiling: self.world.shape.has_ceiling,
             elytra_flying: self.player.as_ref().is_some_and(|p| p.fall_flying),
-            cloud_height: horizon_client::gfx::pack_uniforms::cloud_height(sky),
+            cloud_height: horizon_client::gfx::pack_uniforms::cloud_height(sky)
+                + self.settings.horizon.cloud_height as f32,
             // Vanilla's drift in float, times its 0.030000001F blocks a tick.
             cloud_time: horizon_client::clouds::drift(
                 self.world.game_time,
@@ -1452,6 +1453,12 @@ impl Game<'_> {
     }
 
     /// Starts a span for entity geometry that blends (name tags, shadows).
+    /// Whether a shader pack, or a mod, reads what is drawn as entities by kind: what the graphics card poses for a mod's
+    /// machine has none.
+    pub(in crate::game) fn packs_read_entities(&self) -> bool {
+        self.pack_ids.is_some() || native_spans()
+    }
+
     pub(super) fn mark_translucent_entity(&self, start: usize, name: &str) {
         self.mark_entity_part(start, name, true);
     }

@@ -1,7 +1,7 @@
 # Unmodified Fabric 1.20.1 mods on Horizon 26.3
 
 Plan and status of the bridge's 1.20.1 runtime. Based on `iaxivers/horizon-java-bridge`, branch
-`java-bridge`, modeled on [java-bridge-112.md](java-bridge-112.md) (Forge 1.12 via Cleanroom).
+`java-bridge`.
 Read [java-bridge.md](java-bridge.md) first.
 
 ## The idea
@@ -13,7 +13,7 @@ state* is translated between 1.20.1 and Horizon's 26.3, never the mods' code.
 
 ## One JVM per runtime
 
-JNI allows one JVM per process, and the bridge's JVM already runs Fabric 26.3 (or Forge 1.12,
+JNI allows one JVM per process, and the bridge's JVM already runs Fabric 26.3 (
 or NeoForge). So **1.20.1 runs in a JVM of its own, in a child process**, and Horizon talks to it
 through a socket instead of JNI. That gives:
 
@@ -446,6 +446,9 @@ a method Horizon runs itself.
 
 ## Recipe viewer: Horizon's Just Enough Items (2026-11-14)
 
+**Since 2026-12-28 it is part of the game**, as Mod Menu is: `crates/horizon-client/src/game/jei/`, its 19 hooks written into the functions they
+were woven into (`justenoughitems_*::` calls). Every build has it; `tools/skyline_native.py` is for other native mods only. What follows is how it was.
+
 The 1.20.1 mods' items and recipes are Horizon content once converted, so a native recipe viewer
 lists them with nothing more: DeportedToHell's Just Enough Items 1.1.2 (MIT, a port of mezz's
 JEI) is in `native-mods/justenoughitems/`, and `python3 tools/skyline_native.py` builds the game
@@ -749,6 +752,34 @@ player shares the server player's mixin-added fields where its own are empty (Ca
 Components' container, which Trinkets reads in tooltips: `Screens120.mixinFieldsFrom`), and
 the client level's enabled features are its server level's. Checked in a game with the 34-mod
 pack and AppleSkin 2.5.2: bread shows its two and a half shanks and the saturation under them.
+
+## Brought over from 1.21.1 (2026-12-25)
+
+Items and mobs landing on the mods' blocks (`HorizonEntities120.touch`), seats and mounts
+(`Riders120`), standing on contraptions (`Solids120`; the game side is `java_mods_121/riding.rs`,
+which joins what every runtime tells), world data in `data/skyline/mods120/<loader>/`, the data
+`/setblock` gives (`blocksPlaced`), and a mod's block going when Horizon takes it (`removed`,
+`java_mods_120/replaced.rs`). Seen in the game on Forge: basin, mixer, rope pulley, piston, seat.
+Not brought over: a click's client part, a screen told as it closes, client copies of entities.
+
+## Create 1.20.1, and what it needed (2026-12-24)
+
+Seen working in game on Forge (6.0.8) and Fabric (6.0.8.1): water through pipes into tanks, both
+water wheels, the blaze burner, the motor's speed screen. All but the last (`Create120`) is for any mod:
+
+- **Block entities outlive a call on this side** (1.21.1's don't). Horizon clearing a block and
+  putting the same one back left the old one here, "already sent": the block had none in Horizon,
+  so it neither ticked nor drew. `tickBlockEntities` is told where Horizon has none (`missing`).
+- **A block entity made during a call with no place for it** (a shape, a HUD) waits in `LEFT`
+  (`mirror120.rs`) for the next server tick.
+- **Fabric's client is assembled, so what a mod asks it for must be there**: its resource manager
+  reads the client's packs (`.obj` models open through it), its texture manager gives stand-in
+  atlases, the mods' reload listeners run once after the bake, fluid sprites are looked up.
+- **Forge's client has a real atlas**: a quad's sprite is found from where its UVs lie
+  (`Sprites120.realOf`), since connected textures move them and keep the plain sprite's name.
+- Mods' scheduled block ticks run (`runDueTicks`).
+
+Not done: items drawn from the client's player (Create's linked controller, worldshaper).
 
 ## Phase 5m status: the mods' tools, weapons and armour (2026-11-14)
 
@@ -1764,10 +1795,9 @@ bridge's `java_open_menu` shows vanilla's menus only, and says so.
 
 | Part | Size | What it is |
 |---|---|---|
-| `crates/horizon-jvm/java/dev/horizonlab/bridge/` | ~900 lines | Boot core: `Boot`, `Natives` (46 JNI natives), `fabric/FabricBoot`, `fabric/HorizonGameProvider`, `c112/Boot112`, `neo/NeoBoot` |
+| `crates/horizon-jvm/java/dev/horizonlab/bridge/` | ~900 lines | Boot core: `Boot`, `Natives` (46 JNI natives), `fabric/FabricBoot`, `fabric/HorizonGameProvider`, `neo/NeoBoot` |
 | `crates/horizon-jvm/java/platform/` | ~30,600 lines, ~75 Mixins | The 26.3 platform mod: mirror server/levels/client, block entities, entities, screens, GPU, worldgen |
-| `crates/horizon-jvm/java/platform112/` | ~800 lines | Forge 1.12 platform (phase 1: boot + report) |
-| `crates/horizon-jvm/src/` | ~7,500 lines Rust | JNI, events, content, `boot112.rs`, `neoforge.rs` |
+| `crates/horizon-jvm/src/` | ~7,500 lines Rust | JNI, events, content, `neoforge.rs` |
 | `crates/horizon-world/src/datafix/` | | Every vanilla server datafix from 1.8 to 26.3, ported to Rust |
 
 ### Reusable as is
@@ -1795,7 +1825,7 @@ bridge's `java_open_menu` shows vanilla's menus only, and says so.
    from 26.3 components to 1.20.1 NBT, with the original components kept in a hidden key so a
    stack survives the round trip; vanilla block entities that mods touch, to 1.20.1 SNBT and back.
 6. **In-world rendering.** Capture at `VertexConsumer` / `MultiBufferSource`. Mods with custom GL
-   shaders need a GL recorder (like the 1.12 plan's phase 7), or stay unsupported.
+   shaders need a GL recorder , or stay unsupported.
 7. ~~Java version.~~ **Measured:** 1.20.1 and the 14 mods run on Java 25 with launcher options.
 
 ## Mods that need an older Fabric Loader (e.g. stuck on 0.16.4)
@@ -1826,7 +1856,7 @@ mod into reasons 1–4 before any fix is written, and found a real reason-3 case
 ## Upstream
 
 Nothing about 1.20.1 is in `docs/`, `roadmap/` or `ROADMAP.md`. Before the platform work, open
-an issue with the author. `horizon-jvm-remote` is useful beyond 1.20.1: it's how Forge 1.12 or
+an issue with the author. `horizon-jvm-remote` is useful beyond 1.20.1: it's how
 NeoForge could run beside Fabric 26.3 rather than in its place.
 
 ## Phases
@@ -1871,3 +1901,87 @@ NeoForge could run beside Fabric 26.3 rather than in its place.
    LibMultipart's dynamic part renderers, then a GL recorder if needed.
 8. **Tracker.** Started with phase 1b (boots: 149 of the top 150). It grows into "works in a
    world" as the phases land: works / partial / broken / needs Java 21 / needs an older loader.
+
+## The client half's clicks, screens and world drawing (2026-12-25)
+
+As 1.21.1's (docs/java-bridge-121.md): `Input120` tells the client half a click, a button, the wheel or a key before
+anything is done with it (Forge's events; on Fabric, Porting Lib's and Fabric API's by name, `FabricInput120`), then the
+client's part of using the mods' block or item. `World120` keeps what they draw in the world, `ScreenMesh120` what is no
+rectangle on a screen, `FontMixin` text drawn with the font itself. What cost time:
+
+- Forge's client keeps the list of loading warnings open as its screen; mods ignore input with any screen open. While
+  the client stands in for a player it has none (`Hud120.during`, `frame`).
+- `Minecraft.tell` is run at once, as `execute` is: every screen opened by Catnip's `ScreenOpener` was lost. From inside
+  another task it waits for the client's next tick (`Screens120.turn`), or a task that waits for something loops.
+- The client ticked twice a tick while a key was down (the HUD's and the keys'): timers ran double.
+- The bridge's own list of commands (`Boot120`, `Boot121`) is Fabric's only: a new one goes in it too.
+- Tests: `tests/forge120.rs`, both loaders (`HORIZON_FORGE120_MODS`, `HORIZON_FABRIC120_MODS`: a folder with Create).
+
+## Structures that are data alone, of both older versions (2026-12-25)
+
+A mod that only adds structures of vanilla's types under its own name (Camps Castles & Carriages) had them converted and
+then left out: only a mod that changes vanilla's world generation gets a pack (`content120::worldgen_pack`). Now each
+converted mod with a structure set is a pack of which the generator reads only the structures (`java_mods_120::structure_packs`,
+`DataPack::structures_only`), as the 26.3 bridge does with its jars. The 1.21.1 mods' changes to vanilla's (Terralith) get
+the same pack as the 1.20.1 ones'. What the generator can't build is left out in turn: the structures first, then the rest
+(`refuse_mod_worldgen_packs`).
+
+## Trains, and what they needed (2026-12-25)
+
+Create's trains on Forge 1.20.1: laid, named, assembled, drawn, there after a restart. Each fix is
+for any mod:
+
+- **Screens are told as they close or are replaced** (`Screens120.gone`): many save there.
+- **A single player's packet on Forge** goes to `player.connection.connection`, not the listener:
+  `ConnectionMixin` hands it to that player's client half, run as the client's side (Forge refuses it
+  silently on the server's). The connection says it is a memory one, as single player's.
+- **Packets sent while a menu opens** wait until it is open (`Screens120.opening`).
+- **The client's own copies of entities** (`ClientEntities120`), as on 1.21.1.
+- **Opening a world tells the mods its levels loaded**: what they read of the storage before belonged
+  to no world, and was saved nowhere.
+- **`isPositionEntityTicking` and the like** answer for a mirror level.
+- **States without a block entity keep their files' model** (straight tracks were invisible).
+- **Whole stacks in the inventory** a screen or click is given (index 4 of a slot): enchantments and a
+  mod's own data were left behind, and lost when such a stack was moved into a mod's container.
+
+## The night of 2026-12-25 to 26: 33 popular Forge mods, and what 1.21.1 had already
+
+Every kind of block that holds something, placed and clicked (`trymod.py` in the scratch tools), showed:
+
+- **OpenGL before the world** (`Gl120.here()` in `ForgeRuntime120.call`): a mod's item drawn for its picture called it with no
+  context, which ends the JVM, and with it every mod's blocks (Ars Nouveau's spell book).
+- **Only `MODEL` states show their model** (`Content120`, as 1.21.1): a relay whose files hold a placeholder was a missing cube.
+- **`ClientBlockEntities120.at`** gives a copy only while its block stands: AE2's screens went on finding the sky chest that
+  had stood there.
+- **The client's half says so** while a player's input runs (`Mirror120.in(true, ..)` in `Hud120.during`), and the client has
+  a model manager, a camera on Forge's own dispatchers and the advancements there are.
+- **What each mod keeps in a world is written by itself** (`SavedData120`): one that throws took every later one's with it.
+- **`ServerLevel`'s other two neighbour updates** (`ServerLevelMixin`): Create's redstone parts and cart assembler use them.
+- Nothing shared by the loaders may name a class of Fabric's (`Packets120` is Fabric's alone): on Forge it isn't there, and
+  whoever names it fails as it loads.
+
+From 1.21.1, the same night: whole sections, reads kept while the client's half looks around, one cell of entities asked for
+all the mobs in it, biomes and structures of the live level, heights and blocks for the mods' own threads, block entities of
+their own kind, cheap copies of the noise tree. See `java-bridge-121.md`, "What a pack of 280 mods showed".
+
+Also: the block model shaper is made over the client's model manager (a renderer keeps the one it finds as it is made: AE2's crank);
+the client's level gets its capabilities (`ForgeLoader120.clientLevelMade`: Immersive Engineering's wires); `ClientMenus120`,
+`Tickets120` and `LevelRendererMixin` as on 1.21.1.
+
+From the same night, as on 1.21.1 (`java-bridge-121.md`, "Found by placing and clicking"): `Inputs120`, `Overlay120`, `VertexBuffers120`,
+`Constructed120.heard` and `around`, screens drawn and given input through `Loader120`. Only here: a tint set with `setShaderColor` is
+drawn (`Graphics120.tint`: tanks' fluids, faded icons), `isOnRenderThread` is true where OpenGL answers (Immersive Engineering's tools as
+items), the other side of a connection has every mod and channel (`ForgeLoader120.ownConnectionData`: JEI's "the server must have JEI"),
+the client's world has game rules, and a colour with an alpha is written without it (Patchouli's text was white).
+
+Of the last hours of that night, on 1.20.1 alone: the client's packs were opened again for every picture asked for (`Models120.clientResources`,
+now once); the item renderer has vanilla's skull models and the dispatchers the mods' block entity renderers (Modern Industrialization's tanks);
+sprites have their pixels (Supplementaries' blackboard); a screen whose code wants the client's own menu gets it also when the failure comes as
+an `IllegalArgumentException` (every machine of Modern Industrialization). The rest is as in `java-bridge-121.md`, "Found by looking at a
+picture of each": `Made120`, `AddedPacks120`, `AttachedView120`, `old_block_files`.
+Tech Reborn's screens needed three things: the method that makes a screen is found by what it takes (Reborn Core's factory has another of
+three arguments and implements the game's own as a default method), what a mod does in the client's constructor is called also when it takes the
+start's options (`Constructed120.clientBegins`), and a sprite of a mod's atlas is found by the atlas's own folders (`Sprites120.drawnAt`).
+The client's resources are first loaded on the thread that asks (`Models120.clientResources`): with a mod's listener on another thread, both
+waited for the sprites' lock and the game never came up.
+

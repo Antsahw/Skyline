@@ -74,12 +74,16 @@ fn taa_light_key(
 }
 
 pub(in crate::gfx) fn terrain_shader() -> String {
+    world_warp::with_warp(&(wgsl_prefix::HDR_LIGHT.to_owned() + &bound_terrain()))
+}
+
+/// terrain.wgsl reading as many sprite arrays as are bound: what every shader made of it starts from.
+fn bound_terrain() -> String {
     let terrain = include_str!("terrain.wgsl");
-    let terrain = match bound_sprite_arrays() > SPRITE_ARRAYS {
+    match bound_sprite_arrays() > SPRITE_ARRAYS {
         true => more_sprite_arrays(terrain),
         false => terrain.to_owned(),
-    };
-    world_warp::with_warp(&(wgsl_prefix::HDR_LIGHT.to_owned() + &terrain))
+    }
 }
 
 /// terrain.wgsl with [`MORE_SPRITE_ARRAYS`] arrays: `sprites_8`... at bindings 13 and up,
@@ -769,6 +773,7 @@ pub mod safe_start;
 pub use hdr::{Calibration as HdrCalibration, Output as HdrOutput};
 pub use output::{DisplayReading, EffectiveOutput, FrameConfiguration, FrameRequest};
 
+pub mod block_grid;
 pub mod block_light;
 mod custom_sky;
 mod displace;
@@ -840,6 +845,7 @@ mod sunrise_fan;
 mod timing;
 pub mod translucency;
 pub(crate) mod upload;
+mod upload_cache;
 mod upload_retry;
 use upload_retry::UploadRetries;
 pub mod cube_capture;
@@ -2624,7 +2630,8 @@ pub(crate) const SPRITE_ARRAYS: u32 = 8;
 /// The arrays it binds instead when a pack's block textures need more than
 /// [`SPRITE_ARRAYS`] and the GPU samples enough textures per stage
 /// ([`MORE_ARRAYS_TEXTURES`]): `sprites_8`... at bindings from [`MORE_ARRAYS_BINDING`].
-/// Shader packs and native mods' draws still see the first [`SPRITE_ARRAYS`].
+/// Native packs' terrain reads them all; their ray tracing and native mods' draws still see the
+/// first [`SPRITE_ARRAYS`].
 pub(crate) const MORE_SPRITE_ARRAYS: u32 = 16;
 /// The binding of `sprites_8`, past group 0's others.
 const MORE_ARRAYS_BINDING: u32 = 13;
@@ -2634,6 +2641,12 @@ const MORE_ARRAYS_TEXTURES: u32 = 32;
 /// [`MORE_SPRITE_ARRAYS`] once [`device::check_layers`] found a pack that needs them.
 static BOUND_SPRITE_ARRAYS: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(SPRITE_ARRAYS);
+/// The most block texture layers there may be: as the renderer binds them, or as it will where it is asked for more (the
+/// textures are read before it is made).
+pub(crate) fn most_sprite_layers() -> usize {
+    let asked = std::env::var_os("HORIZON_MORE_SPRITE_ARRAYS").is_some();
+    bound_sprite_arrays().max(if asked { MORE_SPRITE_ARRAYS } else { 1 }) as usize * 2048
+}
 pub(crate) fn bound_sprite_arrays() -> u32 {
     BOUND_SPRITE_ARRAYS.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -2697,6 +2710,11 @@ pub(crate) fn await_adapter() {
     let wait = ADAPTER_WAIT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !wait.expected && !wait.noted && std::env::var_os("HORIZON_MORE_SPRITE_ARRAYS").is_some() {
+        // Dev only: a run that loads its resources before any renderer (`--control`) plans for
+        // the arrays an ordinary launch finds on this GPU.
+        ADAPTER_SPRITE_ARRAYS.store(MORE_SPRITE_ARRAYS, std::sync::atomic::Ordering::Relaxed);
+    }
     if !wait.expected || wait.noted {
         return;
     }
@@ -6447,6 +6465,29 @@ impl Renderer {
         }
         self.flat_on = on;
         Ok(())
+    }
+    /// Whether the running pack's passes read the blocks around the camera (`blocks = true`).
+    pub fn reads_blocks(&self) -> bool {
+        self.external.as_ref().is_some_and(|p| p.reads_blocks())
+    }
+    /// Each block state's texel of the blocks around the camera the running pack reads
+    /// (`block_grid::word`).
+    pub fn set_block_words(&mut self, words: block_grid::Words) {
+        if let Some(pipeline) = &mut self.external {
+            pipeline.set_block_words(words);
+        }
+    }
+    /// The world's blocks around the player's `camera` this frame, for a pack that reads them,
+    /// with their revision (blocks, loaded chunks).
+    pub fn feed_blocks(
+        &mut self,
+        camera: DVec3,
+        chunks: &crate::chunk_map::ChunkMap,
+        revision: (u64, u64),
+    ) {
+        if let Some(pipeline) = self.external.as_mut().filter(|p| p.reads_blocks()) {
+            pipeline.feed_blocks(&self.queue, camera, chunks, revision);
+        }
     }
     /// Whether one of Horizon's own packs reads the water mirror, which needs the frame's
     /// `water_plane`.

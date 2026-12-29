@@ -20,6 +20,12 @@ pub(crate) mod registries;
 mod settings;
 
 use density::Context;
+pub use settings::material_rule;
+
+/// A noise of before 26.3 as 26.3 has it.
+pub fn noise_parameters(noise: &Value) -> Value {
+    self::noise::noise(noise, &mut Report::default())
+}
 use noise::noise;
 pub use noise::parity_base_amplitude;
 use registries::{biome, carver, dimension_type, structure};
@@ -732,11 +738,11 @@ mod tests {
             |s: i64| json!({"type": "minecraft:trapezoid", "min": -s, "max": s, "plateau": 0});
         assert_eq!(
             v,
-            json!({"type": "minecraft:random_selector", "features": [], "default": {
+            json!({"type": "minecraft:simple_random_selector", "features": [{
                 "feature": {"type": "minecraft:simple_block", "to_place": {"id": "minecraft:short_grass"}},
                 "placement": [{"type": "minecraft:count", "count": 32},
                     {"type": "minecraft:offset", "x": spread(7), "y": spread(3), "z": spread(7)},
-                    filter]}})
+                    filter]}]})
         );
         // A placed feature by id keeps its own placement, a selector further in; the
         // defaults are 1.20's (128 tries, 7 and 3).
@@ -745,9 +751,9 @@ mod tests {
             json!({"type": "random_patch", "config": {"feature": "x:flower"}}),
         );
         assert_eq!(
-            v["default"],
-            json!({"feature": {"type": "minecraft:random_selector", "features": [],
-                "default": "x:flower"}, "placement": [{"type": "minecraft:count", "count": 128},
+            v["features"][0],
+            json!({"feature": {"type": "minecraft:simple_random_selector",
+                "features": ["x:flower"]}, "placement": [{"type": "minecraft:count", "count": 128},
                 {"type": "minecraft:offset", "x": spread(7), "y": spread(3), "z": spread(7)}]})
         );
     }
@@ -810,10 +816,8 @@ mod tests {
         assert_eq!(v.get("force_dirt"), None);
         assert_eq!(
             v["below_trunk_provider"],
-            json!({"type": "minecraft:rule_based", "rules": [{"if_true": {
-                "type": "minecraft:not", "predicate": {"type": "minecraft:matching_block_tag",
-                "tag": "minecraft:cannot_replace_below_tree_trunk"}},
-                "then": {"id": "minecraft:dirt"}}]})
+            // 26.3's name for dirt over all but the blocks a trunk can't replace.
+            json!("minecraft:soil_beneath_tree")
         );
         let (v, _) = up(
             "data/x/worldgen/configured_feature/t.json",
@@ -853,7 +857,7 @@ mod tests {
         let spread =
             |s: i64| json!({"type": "minecraft:trapezoid", "min": -s, "max": s, "plateau": 0});
         assert_eq!(
-            v["default"],
+            v["features"][0],
             json!({"feature": {"type": "minecraft:simple_block", "to_place": {"type":
                 "minecraft:weighted", "entries": [{"data": {"id": "minecraft:warped_roots"}, "weight": 85}]}},
                 "placement": [
@@ -1050,7 +1054,7 @@ mod tests {
             json!({"type": "minecraft:simple_random_selector", "features": [{
                 "feature": {"type": "minecraft:simple_block", "to_place": {
                     "type": "minecraft:weighted", "entries": [
-                        {"data": "minecraft:crimson_roots", "weight": 87}]}},
+                        {"data": {"id": "minecraft:crimson_roots"}, "weight": 87}]}},
                 "placement": [tag(Some([0, -1, 0]), "minecraft:nylium"),
                     {"type": "minecraft:count", "count": 64},
                     {"type": "minecraft:offset", "x": trap(7), "y": trap(3), "z": trap(7)},

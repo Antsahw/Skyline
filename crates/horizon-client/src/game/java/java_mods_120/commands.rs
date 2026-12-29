@@ -143,18 +143,41 @@ impl super::super::Game<'_> {
         send_told(host);
     }
 
-    /// `line` (no slash) from `conn`'s player, when a 1.20.1 mod owns the command: run in
-    /// the runtime as them. False when none does.
+    /// `line` (no slash) from `conn`'s player, when a 1.20.1 mod owns the command, or its selector names one of their
+    /// entity types (`/kill @e[type=...]`), which live in the runtime with vanilla's commands: run there as them. False
+    /// when it is Horizon's (`/kill @e` is both's: the mods' entities go first).
     pub(in crate::game) fn guest_java120_command(
         &mut self,
         conn: u32,
         line: &str,
     ) -> bool {
         let name = line.split_whitespace().next().unwrap_or_default();
-        let Some(loader) = commands().and_then(|c| c.owners.get(name).copied()) else {
+        let owner = commands().and_then(|c| c.owners.get(name).copied());
+        // (The commands know the 1.21.1 mods' types from the same list: those are asked of their runtime.)
+        #[cfg(feature = "java-mods-121")]
+        let of_121 = super::super::java_mods_121::mobs::theirs;
+        #[cfg(not(feature = "java-mods-121"))]
+        let of_121 = |_: &str| false;
+        let kind = selected_types(line).find(|kind| super::mobs::theirs(kind) && !of_121(kind));
+        if owner.is_none() && kind.is_none() {
+            if kills_all(line) {
+                for loader in [super::Loader::Fabric, super::Loader::Forge] {
+                    let _route = super::route(loader);
+                    self.run_java120_command(conn, line, true);
+                }
+            }
             return false;
+        }
+        let _route = match (owner, kind) {
+            (Some(loader), _) => super::route(loader),
+            (None, Some(kind)) => super::route_id(kind),
+            (None, None) => return false,
         };
-        let _route = super::route(loader);
+        self.run_java120_command(conn, line, false)
+    }
+
+    /// `line` run in the runtime the thread is on, over the mods' own entities alone when `each`.
+    fn run_java120_command(&mut self, conn: u32, line: &str, each: bool) -> bool {
         let Some(guest) = self.hub_host().hub.guest(conn).filter(|g| g.placed) else {
             return false;
         };
@@ -175,6 +198,7 @@ impl super::super::Game<'_> {
                     &dimension,
                     i32::from(permission),
                     line,
+                    each,
                 )
             };
             match ran {
@@ -187,6 +211,37 @@ impl super::super::Game<'_> {
         });
         send_told(self.hub_host());
         true
+    }
+}
+
+/// The entity types the selectors of a command line name (`type=naturalist:bear`).
+pub(in crate::game) fn selected_types(line: &str) -> impl Iterator<Item = &str> {
+    line.split("type=")
+        .skip(1)
+        .filter_map(|rest| rest.split([',', ']', ' ']).next())
+        .filter(|kind| kind.contains(':'))
+}
+
+/// Whether the line kills entities of every type, the mods' among them.
+pub(in crate::game) fn kills_all(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    words.next() == Some("kill")
+        && words.next().is_some_and(|target| target.starts_with("@e"))
+        && line.split("type=").skip(1).all(|rest| rest.starts_with('!'))
+}
+
+#[cfg(test)]
+mod selector_tests {
+    use super::*;
+
+    #[test]
+    fn a_selectors_types_are_read_and_a_kill_of_everything_known() {
+        let kinds = |line| selected_types(line).collect::<Vec<_>>();
+        assert_eq!(kinds("kill @e[type=naturalist:bear,limit=1]"), ["naturalist:bear"]);
+        assert_eq!(kinds("execute as @e[distance=..5,type=a:b] run data get entity @s"), ["a:b"]);
+        assert!(kinds("kill @e[type=pig]").is_empty() && kinds("time set day").is_empty());
+        assert!(kills_all("kill @e") && kills_all("kill @e[type=!minecraft:player]"));
+        assert!(!kills_all("kill @e[type=pig]") && !kills_all("kill @p") && !kills_all("tp @e 0 0 0"));
     }
 }
 

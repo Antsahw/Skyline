@@ -444,6 +444,10 @@ fn overlay_applies(entry: &serde_json::Value) -> bool {
 /// in the order the pack lists them. An error is a section the codec refuses,
 /// which makes `Pack.readPackMetadata` drop the whole pack.
 pub fn overlays_for(meta: &serde_json::Value, current: Format) -> Result<Vec<String>, String> {
+    overlays_at(meta, current, last_pre_minor(current))
+}
+/// [`overlays_for`] a format that isn't this game's own (an older data pack's).
+pub(crate) fn overlays_at(meta: &serde_json::Value, current: Format, last_pre_minor: i64) -> Result<Vec<String>, String> {
     let section = &meta["overlays"];
     if section.is_null() {
         return Ok(Vec::new());
@@ -451,7 +455,6 @@ pub fn overlays_for(meta: &serde_json::Value, current: Format) -> Result<Vec<Str
     let Some(entries) = section["entries"].as_array() else {
         return Err("Overlay section field entries does not parse".into());
     };
-    let last_pre_minor = last_pre_minor(current);
     // `IntermediateEntry.CODEC`: `PackFormat.IntermediaryFormat.OVERLAY_CODEC`
     // and a `directory` that `DIR_VALIDATOR` accepts.
     let mut parsed = Vec::with_capacity(entries.len());
@@ -802,6 +805,21 @@ pub fn discover(resources: &Path, packs_dir: &Path) -> Vec<Pack> {
         }
     }
     out.extend(folder(packs_dir, RESOURCE_FORMAT));
+    out
+}
+/// `--dark-guis`: the Dark GUIs pack is on for this run, whatever the saved list says.
+pub static DARK_GUIS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// [`discover`], and the packs of Skyline's own after vanilla's built-in ones: Dark GUIs (`gui_recolor`).
+pub fn discover_ours(resources: &Path, packs_dir: &Path) -> Vec<Pack> {
+    let mut out = discover(resources, packs_dir);
+    let dark = pack(
+        crate::gui_recolor::PACK.into(),
+        Text::translate("horizon.resourcepack.dark_guis", &[]),
+        Source::Opened(crate::gui_recolor::pack(RESOURCE_FORMAT)),
+    );
+    let at = out.iter().take_while(|p| !p.id.starts_with("file/")).count();
+    out.splice(at..at, dark);
     out
 }
 /// The packs (folders and zips) in `dir`, by name, as `FolderRepositorySource`

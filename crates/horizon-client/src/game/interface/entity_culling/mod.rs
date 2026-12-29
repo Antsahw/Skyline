@@ -22,7 +22,7 @@ pub(super) fn orb_in_view(view: &horizon_client::gfx::JoinedFrusta, origin: glam
 /// Who sees an entity this frame: the camera, and the ray scene's entity layer, while it is on
 /// and the entity is within its reach (`Renderer::ray_entity_reach`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Sight {
+pub(in crate::game) struct Sight {
     pub camera: bool,
     pub rays: bool,
 }
@@ -158,7 +158,7 @@ impl Game<'_> {
         self.culled_for_rays(|| self.finish_entity_occlusion(decision, entity, vertices, start));
     }
 
-    pub(super) fn cull_entity_camera_bounds(&self, lo: glam::Vec3, hi: glam::Vec3) -> bool {
+    pub(in crate::game) fn cull_entity_camera_bounds(&self, lo: glam::Vec3, hi: glam::Vec3) -> bool {
         if self.occlusion_hidden_camera_bounds(lo, hi) {
             self.occlusion
                 .record_vertices_culled(self.entity_culling_mode(), 2);
@@ -311,7 +311,7 @@ impl Game<'_> {
 
     /// Who sees the camera-relative box `lo..hi`: the view's frustum, and the entity layer's
     /// reach while it is on. `None` when neither does.
-    pub(super) fn sight(&self, lo: glam::Vec3, hi: glam::Vec3) -> Option<Sight> {
+    pub(in crate::game) fn sight(&self, lo: glam::Vec3, hi: glam::Vec3) -> Option<Sight> {
         let camera = self
             .view_frustum
             .as_ref()

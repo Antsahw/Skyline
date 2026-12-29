@@ -232,8 +232,9 @@ fn bake_resolved(
         .transpose()?;
     let faces: Vec<BakedFace> = bake_block_model(model, BlockModelTransform::new(turns, lock))?
         .into_iter()
-        .map(|quad| {
+        .map(|mut quad| {
             let layer = sprites.insert(&quad.material.sprite)?;
+            let layer = sprites.piece(&quad.material.sprite, &mut quad.uv).unwrap_or(layer);
             let (translucent, opaque) = face_transparency(sprites, &quad, layer);
             Ok(BakedFace::new(quad, layer, opaque, translucent, None))
         })

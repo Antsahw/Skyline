@@ -568,7 +568,11 @@ impl Game<'_> {
             .bed_stand_up(StandUpType::PLAYER, pos, forward, yaw)
     }
     pub(super) fn is_bed(&self, state: BlockStateId) -> bool {
+        // (A mod's bed by another name, a sleeping bag or a hammock, has a bed's properties.)
         self.res.facts().get(state).name.ends_with("_bed")
+            || self.pack.assets.registry.state(state).is_some_and(|s| {
+                ["part", "occupied", "facing"].iter().all(|p| s.properties.contains_key(*p))
+            })
     }
     /// `LivingEntity.stopSleeping`: when the block at `head` is still a bed,
     /// stand at `AbstractBedBlock.findStandUpPosition` (else 0.1 above the

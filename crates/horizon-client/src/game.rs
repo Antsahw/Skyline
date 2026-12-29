@@ -5381,14 +5381,20 @@ impl Game<'_> {
         span("tick_java_server", || self.tick_java_server());
         #[cfg(feature = "java-mods-120")]
         span("tick_java120_neighbours", || self.tick_java120_neighbours());
+        #[cfg(feature = "java-mods-121")]
+        span("tick_java121_holding", || self.tick_java121_holding());
         #[cfg(feature = "java-mods-120")]
         span("tick_java120_teleports", || self.tick_java120_teleports());
+        #[cfg(feature = "java-mods-120")]
+        span("tick_java12x_sleepers", || self.tick_java12x_sleepers());
         #[cfg(feature = "java-mods-120")]
         span("tick_java120_block_entities", || self.tick_java120_block_entities());
         #[cfg(feature = "java-mods-120")]
         span("tick_java120_fluids", || self.tick_java120_fluids());
         #[cfg(feature = "java-mods-120")]
         span("tick_java120_screens", || self.tick_java120_screens());
+        #[cfg(feature = "java-mods-120")]
+        span("tick_java12x_overlays", || self.tick_java12x_overlays());
         #[cfg(feature = "java-mods-120")]
         span("tick_java120_hud", || self.tick_java120_hud());
         #[cfg(feature = "java-mods-120")]
@@ -6528,17 +6534,13 @@ impl Game<'_> {
         &self,
         chunks: impl IntoIterator<Item = &'a Arc<horizon_client::chunk::Chunk>>,
     ) -> Vec<Arc<horizon_client::chunk::Chunk>> {
-        horizon_client::save::chunks_with_revised_block_entities(
+        let mut chunks = horizon_client::save::chunks_with_revised_block_entities(
             chunks,
             &self.world.block_entities,
             &self.world.block_names,
-        )
-        .into_iter()
-        .map(|mut c| {
-            self.attach_save_data(&mut c);
-            Arc::new(c)
-        })
-        .collect()
+        );
+        self.attach_save_data_batch(&mut chunks);
+        chunks.into_iter().map(Arc::new).collect()
     }
     fn tick_mobs(&mut self) -> Result<()> {
         self.sync_mob_death_protection();
@@ -8749,6 +8751,7 @@ impl Game<'_> {
             self.gui.atlas.font.reseed(self.visual_ticks() as i64);
         }
         self.glint_frame = self.capture_glint_frame();
+        horizon_client::item_render::gui::set_flat(self.settings.horizon.flat_item_icons);
         if self.renderer.as_mut().is_some_and(|r| r.display_changed()) {
             self.apply_ui_settings();
         }
@@ -9785,7 +9788,7 @@ impl Game<'_> {
                 texture: &self.pack.clouds,
                 uv: [(white.u0 + white.u1) / 2.0, (white.v0 + white.v1) / 2.0],
                 camera,
-                height: sky.cloud_height,
+                height: sky.cloud_height + self.settings.horizon.cloud_height as f32,
                 time: self.world.game_time,
                 partial_tick: alpha,
                 range: self.settings.cloud_range,
@@ -9880,6 +9883,14 @@ impl Game<'_> {
                     self.gpu_pass_detail,
                 );
                 self.native_shaders.hand_over(renderer);
+                // A pack whose passes read the blocks around the camera (`blocks = true`).
+                if !frame.title && renderer.reads_blocks() {
+                    renderer.feed_blocks(
+                        frame.camera,
+                        &self.world.chunks,
+                        frame.shadow_scene_revision,
+                    );
+                }
                 renderer.stage_prepared_draws(&prepared_draws);
                 renderer.stage_particle_quads(&mut self.particle_quads);
                 consume(renderer, &frame)
@@ -11087,13 +11098,18 @@ impl Game<'_> {
                             self.chat_release()
                         }
                         Screen::Creative if pressed => {
-                            self.click_creative(button == MouseButton::Right);
+                            // What the mods drew beside it takes the click.
+                            if !self.java_screen_mouse("press", button == MouseButton::Right) {
+                                self.click_creative(button == MouseButton::Right);
+                            }
                         }
                         Screen::Creative => {
-                            if button == MouseButton::Left {
-                                self.creative_screen.release();
+                            if !self.java_screen_mouse("release", button == MouseButton::Right) {
+                                if button == MouseButton::Left {
+                                    self.creative_screen.release();
+                                }
+                                self.inventory_mouse_release(button == MouseButton::Right);
                             }
-                            self.inventory_mouse_release(button == MouseButton::Right);
                         }
                         Screen::Paused
                             if pressed && button == MouseButton::Left && self.pause_menu =>
@@ -11241,6 +11257,7 @@ impl Game<'_> {
                     if self.screen == Screen::Creative
                         && self.creative_screen.tab().search
                         && !self.mod_browser_typing()
+                        && !self.java_overlay_typing()
                         && event.state == ElementState::Pressed
                         && !matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) =>
                 {
@@ -11914,7 +11931,10 @@ impl<'a> Game<'a> {
         );
         let resource_source = pack.source.clone();
         let mut game = Game {
-            exploits: Default::default(),
+            exploits: horizon_server_files::exploits::Exploits {
+                restore_tripwire_duplication: launch_options::OLD_EXPLOITS.load(std::sync::atomic::Ordering::Relaxed),
+                ..Default::default()
+            },
             structure_spawns: horizon_client::mobs::spawn_selection::StructureSpawns::load(
                 &options.resources,
             ),
@@ -13520,6 +13540,19 @@ fn block_entity_reach(resources: &Resources) -> Arc<[u8]> {
 /// [`horizon_client::mem_log::mark`].
 pub(crate) fn mem_mark(stage: &str) {
     horizon_client::mem_log::mark(stage);
+}
+
+/// Whether `kind` is a mob type of the 1.7.10 mods' own (`lotr:hobbit`).
+pub(crate) fn is_java1710_kind(kind: &str) -> bool {
+    #[cfg(feature = "java-mods-1710")]
+    {
+        !kind.starts_with("minecraft:") && crate::game::java_mods_1710::is_kind(kind)
+    }
+    #[cfg(not(feature = "java-mods-1710"))]
+    {
+        let _ = kind;
+        false
+    }
 }
 
 /// Whether Horizon's mob `id` stands in for one of the 1.7.10 mods' (not a monster of Horizon's: its ways are the

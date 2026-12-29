@@ -29,6 +29,7 @@ pub mod processors;
 pub mod report;
 pub mod resourcepacks;
 pub mod upgrade;
+pub mod world_packs;
 pub mod worldgen;
 mod yung;
 pub mod zip_intake;

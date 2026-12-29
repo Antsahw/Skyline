@@ -26,6 +26,17 @@ public final class Screens120 {
     public static void opened(net.minecraft.server.level.ServerPlayer player,
             net.minecraft.network.chat.Component title) {
         TITLES.put(player.getUUID(), title);
+        titled(player, title);
+    }
+
+    /**
+     * The title of the menu `player` has open is known only now: a screen made before it, for a packet
+     * sent as the menu opened ({@link #shown}), is made again with it.
+     */
+    private static void titled(net.minecraft.server.level.ServerPlayer player, net.minecraft.network.chat.Component title) {
+        var id = player.getUUID();
+        var made = SCREENS.get(id);
+        if (made != null && MADE_FOR.get(id) == player.containerMenu && !made.getTitle().equals(title)) MADE_FOR.remove(id);
     }
 
     /**
@@ -52,6 +63,7 @@ public final class Screens120 {
                 && !TITLES.containsKey(player.getUUID()) && clicked instanceof net.minecraft.world.MenuProvider provider) {
             try {
                 TITLES.put(player.getUUID(), provider.getDisplayName());
+                titled(player, provider.getDisplayName());
             } catch (RuntimeException e) {
                 // No title, then: the screen draws without one.
             }
@@ -83,7 +95,35 @@ public final class Screens120 {
         var access = (dev.horizonlab.platform120.mixin.GuiGraphicsAccess) graphics;
         access.horizon$setPose(new com.mojang.blaze3d.vertex.PoseStack());
         access.horizon$setMinecraft(net.minecraft.client.Minecraft.getInstance());
+        // For what draws through it rather than the graphics (a block on a menu): RenderTypeMixin records it.
+        access.horizon$setBufferSource(buffers());
         return graphics;
+    }
+
+    private static final java.util.concurrent.ConcurrentLinkedQueue<Runnable> NEXT = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    /** Work the client's tasks left for its next turn. */
+    public static void nextTurn(Runnable task) {
+        if (NEXT.size() < 4096) NEXT.add(task);
+    }
+
+    /** The client's next turn: what was left for it, not what that leaves. */
+    static void turn() {
+        for (int left = NEXT.size(); left > 0; left--) {
+            var task = NEXT.poll();
+            if (task != null) net.minecraft.client.Minecraft.getInstance().execute(task);
+        }
+    }
+
+    /** One for them all: its memory isn't the garbage collector's. */
+    private static net.minecraft.client.renderer.MultiBufferSource.BufferSource buffers;
+
+    static net.minecraft.client.renderer.MultiBufferSource.BufferSource buffers() {
+        if (buffers == null) {
+            buffers = net.minecraft.client.renderer.MultiBufferSource.immediate(new com.mojang.blaze3d.vertex.BufferBuilder(1536));
+            Graphics120.batched = buffers;
+        }
+        return buffers;
     }
 
     /** Each player's open screen, and the menu it was made for. */
@@ -162,9 +202,17 @@ public final class Screens120 {
      */
     public static boolean open(net.minecraft.server.level.ServerPlayer player, int width, int height) {
         var menu = player.containerMenu;
-        if (menu == null || menu == player.inventoryMenu) {
-            MADE_FOR.remove(player.getUUID());
-            var client = CLIENT.get(player.getUUID());
+        boolean none = menu == null || menu == player.inventoryMenu;
+        var client = CLIENT.get(player.getUUID());
+        // One of the mods' own over the menu that is still the one it opened over (JEI's recipes) is what shows; a menu
+        // opened since then takes its place.
+        if (client != null && !none && CLIENT_OVER.get(player.getUUID()) != menu) {
+            CLIENT.remove(player.getUUID());
+            gone(client);
+            client = null;
+        }
+        if (none || client != null) {
+            if (none) MADE_FOR.remove(player.getUUID());
             if (client == null) {
                 SCREENS.remove(player.getUUID());
                 return false;
@@ -175,9 +223,9 @@ public final class Screens120 {
             clientPlayer(player);
             var minecraft = net.minecraft.client.Minecraft.getInstance();
             if (CLIENT_LAID_OUT.add(player.getUUID())) {
-                client.init(minecraft, width, height);
+                laid(client, minecraft, width, height, true);
             } else if (client.width != width || client.height != height) {
-                client.resize(minecraft, width, height);
+                laid(client, minecraft, width, height, false);
             }
             SCREENS.put(player.getUUID(), client);
             return true;
@@ -185,7 +233,7 @@ public final class Screens120 {
         if (MADE_FOR.get(player.getUUID()) == menu) {
             var screen = SCREENS.get(player.getUUID());
             if (screen != null && (screen.width != width || screen.height != height)) {
-                screen.resize(net.minecraft.client.Minecraft.getInstance(), width, height);
+                laid(screen, net.minecraft.client.Minecraft.getInstance(), width, height, false);
             }
             return screen != null;
         }
@@ -195,13 +243,20 @@ public final class Screens120 {
         }
         var title = TITLES.getOrDefault(player.getUUID(), net.minecraft.network.chat.Component.empty());
         try {
-            var screen = (net.minecraft.client.gui.screens.Screen) constructorOf(constructor)
-                    .invoke(constructor, menu, player.getInventory(), title);
+            net.minecraft.client.gui.screens.Screen screen;
+            try {
+                screen = made(constructor, menu, player, title);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                // Its code won't have the server's menu: the client's own, then.
+                var mine = ClientMenus120.make(player, menu);
+                if (mine == null) throw e;
+                screen = made(constructor, mine, player, title);
+            }
             font();
             options();
             clientPlayer(player);
             try {
-                screen.init(net.minecraft.client.Minecraft.getInstance(), width, height);
+                laid(screen, net.minecraft.client.Minecraft.getInstance(), width, height, true);
             } catch (RuntimeException | LinkageError e) {
                 System.out.println("Screens120: laying out " + screen.getClass().getName() + " failed:");
                 e.printStackTrace(System.out);
@@ -218,17 +273,25 @@ public final class Screens120 {
         }
     }
 
+    private static net.minecraft.client.gui.screens.Screen made(Object constructor, net.minecraft.world.inventory.AbstractContainerMenu menu,
+            net.minecraft.server.level.ServerPlayer player, net.minecraft.network.chat.Component title) throws ReflectiveOperationException {
+        var made = (net.minecraft.client.gui.screens.Screen) constructorOf(constructor).invoke(constructor, menu, player.getInventory(), title);
+        return Loader120.get().screenOpening(SCREENS.get(player.getUUID()), made);
+    }
+
     /**
      * The method that makes a screen from a menu, on a mod's registered constructor. Found by
-     * shape -- the one abstract method of its interface, taking three arguments -- because its
+     * what it takes -- the menu, the inventory and the title -- because its
      * interface is package-private and every name in this runtime is intermediary.
      */
     private static java.lang.reflect.Method constructorOf(Object constructor) {
         for (Class<?> type = constructor.getClass(); type != null; type = type.getSuperclass()) {
             for (Class<?> each : type.getInterfaces()) {
                 for (var method : each.getMethods()) {
-                    if (java.lang.reflect.Modifier.isAbstract(method.getModifiers())
-                            && method.getParameterCount() == 3) {
+                    // (By what it takes alone: a mod's factory may have others of three, and this one made already: Reborn Core's.)
+                    if (java.util.Arrays.equals(method.getParameterTypes(), new Class<?>[] {
+                            net.minecraft.world.inventory.AbstractContainerMenu.class, net.minecraft.world.entity.player.Inventory.class,
+                            net.minecraft.network.chat.Component.class})) {
                         method.setAccessible(true);
                         return method;
                     }
@@ -245,6 +308,7 @@ public final class Screens120 {
      */
     public static String frame(net.minecraft.server.level.ServerPlayer player, int width, int height,
             int mouseX, int mouseY) {
+        if (Overlay120.asked) return overlay(player, width, height, mouseX, mouseY);
         // A server closes a menu its player can no longer use (ServerPlayer.tick): walked
         // away from it, or the block broken under it.
         var menu = player.containerMenu;
@@ -256,11 +320,13 @@ public final class Screens120 {
             return null;
         }
         var screen = SCREENS.get(player.getUUID());
+        if (menu != null) ClientMenus120.sync(menu);
         clientPlayer(player);
         pointer(width, height, mouseX, mouseY);
         Graphics120 recording = Graphics120.begin();
         try {
-            screen.render(recorder(), mouseX, mouseY, 0f);
+            tickScreen(screen);
+            over(screen, () -> Loader120.get().drawScreen(screen, recorder(), mouseX, mouseY, 0f));
             if (screen.isPauseScreen()) recording.pausing();
             return recording.finish().toString();
         } catch (RuntimeException | LinkageError e) {
@@ -278,6 +344,54 @@ public final class Screens120 {
         }
     }
 
+    /** When each open screen last ticked (a time of System.nanoTime's), and those whose tick failed. */
+    private static final java.util.Map<net.minecraft.client.gui.screens.Screen, Long> SCREEN_TICKS = new java.util.WeakHashMap<>();
+
+    /**
+     * An open screen's own ticks since its last frame, as the client ticks it 20 times a second (a
+     * panel that opens, a cursor that blinks, a list that fills). Not counted by frames: more are
+     * drawn than ticks pass while the mouse moves.
+     */
+    private static void tickScreen(net.minecraft.client.gui.screens.Screen screen) {
+        long now = System.nanoTime(), tick = 50_000_000L;
+        Long last = SCREEN_TICKS.putIfAbsent(screen, now);
+        if (last == null || last == Long.MAX_VALUE) return;
+        long due = (now - last) / tick;
+        if (due <= 0) return;
+        SCREEN_TICKS.put(screen, due > 10 ? now : last + due * tick);
+        try {
+            for (long i = 0; i < Math.min(due, 10); i++) {
+                Loader120.get().screenTick(screen, () -> {
+                    if (screen instanceof dev.horizonlab.platform120.mixin.ContainerScreenAccess container) container.horizon$containerTick();
+                    else screen.tick();
+                });
+            }
+        } catch (RuntimeException | LinkageError e) {
+            SCREEN_TICKS.put(screen, Long.MAX_VALUE);
+            System.out.println("Screens120: " + screen.getClass().getName() + " failed in its tick, and ticks no more: " + e);
+        }
+    }
+
+    /** Players whose screen opened under a button still held, which they haven't pressed or let go of since. */
+    private static final java.util.Set<java.util.UUID> HELD_OPEN = new java.util.HashSet<>();
+
+    /** The screen just opened for `player` came of a click whose button is still down. */
+    static void openedHeld(net.minecraft.server.level.ServerPlayer player) {
+        HELD_OPEN.add(player.getUUID());
+    }
+
+    /**
+     * Whether this is only that click's end: the button let go with the mouse where the screen
+     * put it, its middle. Java moves the mouse onto the value set now, so there it changes
+     * nothing; here it would pick whatever is in the middle.
+     */
+    private static boolean endsOpeningClick(net.minecraft.server.level.ServerPlayer player, net.minecraft.client.gui.screens.Screen screen,
+            String kind, double x, double y) {
+        if (!kind.equals("press") && !kind.equals("release")) return false;
+        return HELD_OPEN.remove(player.getUUID()) && kind.equals("release")
+                && Math.abs(x - screen.width / 2.0) <= 2 && Math.abs(y - screen.height / 2.0) <= 2;
+    }
+
     /** The player whose input a screen is taking now: a slot click lands on their menu. */
     private static net.minecraft.server.level.ServerPlayer acting;
     /** The modifier keys held with that input, as GLFW's bits: 1 shift, 2 control, 4 alt. */
@@ -292,12 +406,18 @@ public final class Screens120 {
         return acting;
     }
 
+    /** The modifiers held while something outside a screen's input asks (GLFW's bits). */
+    static void held(int mods) {
+        heldMods = mods;
+    }
+
     /**
      * Whether a key is held, for the screen asking (InputConstants.isKeyDown): only the
      * modifiers the input came with. A shift-click moves a stack across, which is the screen
      * asking whether shift is down, not the event saying it.
      */
     public static boolean keyDown(int key) {
+        if (Keys120.down(key)) return true;
         return switch (key) {
             case 340, 344 -> (heldMods & 1) != 0;
             case 341, 345 -> (heldMods & 2) != 0;
@@ -345,18 +465,22 @@ public final class Screens120 {
      */
     public static void clientOpened(net.minecraft.client.gui.screens.Screen screen) {
         var player = standingIn;
-        if (screen == null) {
+        // (Back to what lies beside Horizon's inventory: the inventory comes back, and it with that.)
+        if (screen == null || screen instanceof Overlay120) {
             // setScreen(null): the client closes its screen (a screen's own onClose).
-            if (player != null && CLIENT.remove(player.getUUID()) != null) {
+            var closed = player == null ? null : CLIENT.remove(player.getUUID());
+            if (closed != null) {
                 SCREENS.remove(player.getUUID());
                 closeAsked = true;
+                gone(closed);
             } else if (acting != null) {
                 // A menu's screen closing itself as it takes an input (Waystones' Done).
                 closeAsked = true;
             }
             return;
         }
-        if (screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>) {
+        if (screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> container) {
+            if (player != null && player.containerMenu != null && player.containerMenu != player.inventoryMenu) back(player, container);
             return;
         }
         if (player == null) {
@@ -368,13 +492,119 @@ public final class Screens120 {
         }
         // A screen of the mod's own (a guide book, a config page, a sign editor): this player's
         // screen from now on, laid out on the next frame at their size.
-        CLIENT.put(player.getUUID(), screen);
+        var before = CLIENT.put(player.getUUID(), screen);
+        if (before != screen) gone(before);
         CLIENT_LAID_OUT.remove(player.getUUID());
+        if (player.containerMenu != null) CLIENT_OVER.put(player.getUUID(), player.containerMenu);
         CLIENT_NEW.add(player.getUUID());
+    }
+
+    /** The open menu's screen comes back from under a mod's own (JEI's recipes, closed): shown again, laid out as a client lays one out. */
+    private static void back(net.minecraft.server.level.ServerPlayer player, net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> screen) {
+        var id = player.getUUID();
+        var over = CLIENT.remove(id);
+        if (over == null) return;
+        gone(over);
+        if (ClientMenus120.shown(player.containerMenu) != screen.getMenu()) {
+            // Another menu's: the one that is open has its screen made.
+            SCREENS.remove(id);
+            MADE_FOR.remove(id);
+            return;
+        }
+        SCREENS.put(id, screen);
+        MADE_FOR.put(id, player.containerMenu);
+        if (screen.width > 0 && screen.height > 0) laid(screen, net.minecraft.client.Minecraft.getInstance(), screen.width, screen.height, true);
+    }
+
+    private static boolean making;
+
+    /**
+     * The screen `player`'s client shows now, which is `Minecraft.screen` to a packet's receiver (a
+     * menu's numbers a mod sends itself are for the screen that is open): the menu's, made if no
+     * frame of it was drawn yet, or one the client half opened. Null while playing.
+     */
+    static net.minecraft.client.gui.screens.Screen shown(net.minecraft.server.level.ServerPlayer player) {
+        if (player == null) return null;
+        var id = player.getUUID();
+        var free = CLIENT.get(id);
+        if (free != null) return free;
+        var menu = player.containerMenu;
+        if (menu == null || menu == player.inventoryMenu) return null;
+        if (MADE_FOR.get(id) != menu) {
+            if (making) return null;
+            making = true;
+            try {
+                if (!open(player, 427, 240)) return null;
+            } catch (RuntimeException | LinkageError e) {
+                return null;
+            } finally {
+                making = false;
+            }
+        }
+        return SCREENS.get(id);
+    }
+
+    private static final java.util.UUID NOBODY = new java.util.UUID(0, 0);
+
+    /** What the server half sent a player while it was opening their menu: a client has the menu's screen before any of it. */
+    private static java.util.List<Runnable> opening;
+
+    /** A menu is being opened (ServerPlayer.openMenu's start), until {@link #openingOver}. */
+    public static void opening() {
+        if (opening == null) opening = new java.util.ArrayList<>();
+    }
+
+    public static void openingOver() {
+        var held = opening;
+        opening = null;
+        if (held != null) held.forEach(Runnable::run);
+    }
+
+    /** A packet of the server half's to `player`'s client half, which shows the screen it shows. */
+    public static void toClient(net.minecraft.server.level.ServerPlayer player, net.minecraft.network.protocol.Packet<?> packet) {
+        // The one who acts where no player does has no game to tell.
+        if (player != null && player.getUUID().equals(NOBODY) && player.server.getPlayerList().getPlayers().size() > 1) return;
+        if (player == null) {
+            Dropped120.note(Dropped120.Kind.LOST, "packet to the client " + packet.getClass().getSimpleName(), "for no player");
+            return;
+        }
+        if (opening != null) {
+            opening.add(() -> toClient(player, packet));
+            return;
+        }
+        var minecraft = net.minecraft.client.Minecraft.getInstance();
+        if (minecraft == null) {
+            Loader120.get().toClient(player, packet);
+            return;
+        }
+        var before = minecraft.screen;
+        minecraft.screen = shown(player);
+        try {
+            Loader120.get().toClient(player, packet);
+        } finally {
+            minecraft.screen = before;
+        }
+    }
+
+    /**
+     * A mod's own screen goes, closed or for another: told so as Minecraft.setScreen tells one,
+     * which is where many save what was set in them (a station's name, a schedule).
+     */
+    private static void gone(net.minecraft.client.gui.screens.Screen screen) {
+        if (screen == null) return;
+        try {
+            Loader120.get().screenClosing(screen);
+            screen.removed();
+        } catch (RuntimeException | LinkageError e) {
+            System.out.println("Screens120: " + screen.getClass().getName() + " failed as it closed: " + e);
+        }
     }
 
     /** The client half's own screens, by player: not a container's, so no menu behind them. */
     private static final java.util.Map<java.util.UUID, net.minecraft.client.gui.screens.Screen> CLIENT =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    /** What each was opened over: the player's menu then. */
+    private static final java.util.Map<java.util.UUID, net.minecraft.world.inventory.AbstractContainerMenu> CLIENT_OVER =
             new java.util.concurrent.ConcurrentHashMap<>();
     /** Client screens laid out (init) already. */
     private static final java.util.Set<java.util.UUID> CLIENT_LAID_OUT = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -385,6 +615,13 @@ public final class Screens120 {
      * The class of the client screen opened for `player` since the last asking, or null: for a
      * click or a use to tell Horizon a screen opened, as it tells it a menu did.
      */
+    /** The players a client screen opened for since the last asking, outside a click's own answer (a key's). */
+    static String takeOpened() {
+        var opened = new java.util.ArrayList<String>();
+        for (var id : java.util.List.copyOf(CLIENT_NEW)) if (CLIENT_NEW.remove(id)) opened.add(id.toString());
+        return String.join(",", opened);
+    }
+
     public static String clientOpenedSince(net.minecraft.server.level.ServerPlayer player) {
         if (!CLIENT_NEW.remove(player.getUUID())) return null;
         var screen = CLIENT.get(player.getUUID());
@@ -392,6 +629,11 @@ public final class Screens120 {
     }
 
     /** Who the client half is, for what it sends (Packets120.fromClient). */
+    /** {@link #standingIn}, for what the client says. */
+    public static net.minecraft.server.level.ServerPlayer speaking() {
+        return standingIn;
+    }
+
     static net.minecraft.server.level.ServerPlayer standingIn() {
         return standingIn;
     }
@@ -432,31 +674,74 @@ public final class Screens120 {
         return clientConnection;
     }
 
+    /** Those the client's tab list has (ClientPacketListener.getOnlinePlayers). */
+    private static final java.util.Map<java.util.UUID, net.minecraft.client.multiplayer.PlayerInfo> PLAYERS_LISTED =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     public static synchronized void clientPlayer(net.minecraft.server.level.ServerPlayer player) {
         var minecraft = net.minecraft.client.Minecraft.getInstance();
         if (local == null) {
             local = Allocate.make(net.minecraft.client.player.LocalPlayer.class);
             ((dev.horizonlab.platform120.mixin.LocalPlayerAccess) local)
                     .horizon$setRecipeBook(new net.minecraft.client.ClientRecipeBook());
+            // The client it is in (LocalPlayer.minecraft): what it says goes to its chat (Mekanism's greeting on a holiday).
+            ((dev.horizonlab.platform120.mixin.LocalPlayerAccess) local).horizon$setMinecraft(minecraft);
             // Its connection (Minecraft.getConnection): what the client half sends through,
             // handed to the server half (ClientPacketListenerMixin, Packets120).
-            ((dev.horizonlab.platform120.mixin.LocalPlayerAccess) local).horizon$setConnection(
-                    Allocate.make(net.minecraft.client.multiplayer.ClientPacketListener.class));
+            var connection = Allocate.make(net.minecraft.client.multiplayer.ClientPacketListener.class);
+            Allocate.put(connection, net.minecraft.client.multiplayer.ClientPacketListener.class,
+                    net.minecraft.client.multiplayer.ClientAdvancements.class, advancements(minecraft));
+            // The game's parts that are on: with none, no creative tab has an item (JEI's list).
+            Allocate.put(connection, net.minecraft.client.multiplayer.ClientPacketListener.class,
+                    net.minecraft.world.flag.FeatureFlagSet.class, player.level().enabledFeatures());
+            // What a joined client's connection always has: JEI asks its id, others its recipes.
+            var type = net.minecraft.client.multiplayer.ClientPacketListener.class;
+            Allocate.put(connection, type, java.util.UUID.class, java.util.UUID.randomUUID());
+            Allocate.put(connection, type, net.minecraft.util.RandomSource.class, net.minecraft.util.RandomSource.create());
+            if (player.getServer() != null) {
+                Allocate.put(connection, type, net.minecraft.world.item.crafting.RecipeManager.class, player.getServer().getRecipeManager());
+            }
+            Allocate.put(connection, type, java.util.Map.class, PLAYERS_LISTED);
+            try {
+                Allocate.put(connection, type, net.minecraft.core.LayeredRegistryAccess.class,
+                        net.minecraft.client.multiplayer.ClientRegistryLayer.createRegistryAccess().replaceFrom(
+                                net.minecraft.client.multiplayer.ClientRegistryLayer.REMOTE, new Remote120(player.level().registryAccess())));
+            } catch (RuntimeException | LinkageError e) {
+                Mirror120.log("the client's connection has no registries: " + e);
+            }
+            ((dev.horizonlab.platform120.mixin.LocalPlayerAccess) local).horizon$setConnection(connection);
+        }
+        for (var each : Mirror120.present(player.level())) {
+            PLAYERS_LISTED.computeIfAbsent(each.getUUID(), id -> new net.minecraft.client.multiplayer.PlayerInfo(each.getGameProfile(), false));
         }
         standingIn = player;
+        if (!player.getUUID().equals(local.getUUID())) local.setUUID(player.getUUID());
         if (local.getGameProfile() != player.getGameProfile()) {
             ((dev.horizonlab.platform120.mixin.PlayerAccess) local).horizon$setGameProfile(player.getGameProfile());
         }
         mixinFieldsFrom(player, local);
         ((dev.horizonlab.platform120.mixin.PlayerAccess) local).horizon$setInventory(player.getInventory());
         ((dev.horizonlab.platform120.mixin.PlayerAccess) local).horizon$setInventoryMenu(player.inventoryMenu);
-        local.containerMenu = player.containerMenu;
+        local.containerMenu = ClientMenus120.shown(player.containerMenu);
+        // Who the client says it is signed in as (Minecraft.getUser): the player; no token is with it.
+        var had = minecraft.getUser();
+        var profile = player.getGameProfile();
+        if (profile.getId() != null && (had == null || !profile.getName().equals(had.getName()))) {
+            Allocate.put(minecraft, net.minecraft.client.Minecraft.class, net.minecraft.client.User.class,
+                    new net.minecraft.client.User(profile.getName(), profile.getId().toString().replace("-", ""), "",
+                            java.util.Optional.empty(), java.util.Optional.empty(), net.minecraft.client.User.Type.LEGACY));
+        }
         minecraft.player = local;
         // The client's world is the player's dimension (Hud120.clientLevel), with the client
         // player in it: what client code reaches through Minecraft.level or player.level()
         // (Trinkets' and Cardinal Components' sync packets at join).
         var level = Hud120.clientLevel(player.serverLevel());
         minecraft.level = level;
+        // Where else a client keeps its connection (REI asks its level).
+        if (minecraft.level != null) {
+            Allocate.put(minecraft.level, net.minecraft.client.multiplayer.ClientLevel.class,
+                    net.minecraft.client.multiplayer.ClientPacketListener.class, local.connection);
+        }
         ((dev.horizonlab.platform120.mixin.EntityAccess) (Object) local).horizon$setLevel(level);
         ((dev.horizonlab.platform120.mixin.AbstractClientPlayerAccess) local).horizon$setClientLevel(level);
         var players = level.players();
@@ -470,7 +755,7 @@ public final class Screens120 {
      * What mods' mixins add to entities and players (Cardinal Components' container, which
      * Trinkets reads in a tooltip), which the client player, made without a constructor, has
      * none of: the server player's, shared, where the client player's is empty. Only fields
-     * a mixin added, of the classes both are.
+     * a mixin added or a constructor sets for good, of the classes both are.
      */
     private static void mixinFieldsFrom(net.minecraft.server.level.ServerPlayer from, net.minecraft.client.player.LocalPlayer to) {
         for (Class<?> c = net.minecraft.world.entity.player.Player.class; c != null && c != Object.class; c = c.getSuperclass()) {
@@ -480,7 +765,12 @@ public final class Screens120 {
                 // `components`).
                 boolean added = field.getName().indexOf('$') >= 0
                         || (c.getName().startsWith("net.minecraft.") && !field.getName().startsWith("field_"));
-                if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive() || !added) {
+                // What every entity's constructor makes once (its random, its synched data, its
+                // attributes): a crossbow's use reads the random. Not the cooldowns: one the
+                // client half starts would refuse the server half's use of the same click.
+                boolean made = java.lang.reflect.Modifier.isFinal(field.getModifiers())
+                        && field.getType() != net.minecraft.world.item.ItemCooldowns.class;
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive() || !(added || made)) {
                     continue;
                 }
                 try {
@@ -544,8 +834,126 @@ public final class Screens120 {
     public static synchronized com.mojang.blaze3d.platform.Window window() {
         if (window == null) {
             window = Allocate.make(com.mojang.blaze3d.platform.Window.class);
+            Glfw120.answer(window);
         }
         return window;
+    }
+
+    /** Every input a mod's screen is given, in the log (HORIZON_SCREEN_DUMP). */
+    private static final boolean TRACE_INPUT = System.getenv("HORIZON_SCREEN_DUMP") != null;
+
+    /** An input given to the screen itself: whether it did something with it. */
+    private static boolean taken(net.minecraft.client.gui.screens.Screen screen, Loader120.ScreenInput in) {
+        return switch (in.kind()) {
+            case "press" -> screen.mouseClicked(in.x(), in.y(), in.button());
+            case "release" -> screen.mouseReleased(in.x(), in.y(), in.button());
+            case "drag" -> screen.mouseDragged(in.x(), in.y(), in.button(), in.dx(), in.dy());
+            case "move" -> {
+                screen.mouseMoved(in.x(), in.y());
+                yield false;
+            }
+            case "scroll" -> screen.mouseScrolled(in.x(), in.y(), in.scroll());
+            case "key" -> screen.keyPressed(in.key(), in.scancode(), in.mods());
+            case "char" -> screen.charTyped(in.typed(), in.mods());
+            default -> false;
+        };
+    }
+
+    /** One frame of what the mods draw beside Horizon's inventory; "" while a screen of theirs is open instead. */
+    private static String overlay(net.minecraft.server.level.ServerPlayer player, int width, int height, int mouseX, int mouseY) {
+        if (player.containerMenu != player.inventoryMenu || SCREENS.containsKey(player.getUUID())) return "";
+        var screen = Overlay120.of(player);
+        font();
+        options();
+        clientPlayer(player);
+        pointer(width, height, mouseX, mouseY);
+        var client = net.minecraft.client.Minecraft.getInstance();
+        if (Overlay120.moved() | (screen.width != width || screen.height != height)) {
+            over(screen, () -> {
+                if (screen.width == 0) {
+                    Loader120.get().screenOpening(null, screen);
+                    screen.init(client, width, height);
+                } else {
+                    screen.resize(client, width, height);
+                }
+            });
+        }
+        screen.over(-1);
+        Graphics120 recording = Graphics120.begin();
+        try {
+            tickScreen(screen);
+            var drawing = recorder();
+            over(screen, () -> Loader120.get().drawScreen(screen, drawing, mouseX, mouseY, 0f));
+            if (Overlay120.typing()) recording.typing();
+            return recording.finish().toString();
+        } finally {
+            if (Graphics120.current() == recording) recording.finish();
+            
+        }
+    }
+
+    /** One input for them: `horizon` says Horizon's own inventory took it, and they only hear of it. */
+    private static boolean overlayInput(net.minecraft.server.level.ServerPlayer player, com.google.gson.JsonObject o) {
+        String kind = o.has("kind") ? o.get("kind").getAsString() : "";
+        if (kind.equals("close")) {
+            var gone = Overlay120.close(player);
+            if (gone != null) over(gone, () -> Loader120.get().screenClosing(gone));
+            return false;
+        }
+        var screen = Overlay120.of(player);
+        if (screen.width == 0) return true;
+        int button = (int) num(o, "button");
+        if (button >= 0 && button < 31) {
+            if (kind.equals("press")) Glfw120.buttons |= 1 << button;
+            else if (kind.equals("release")) Glfw120.buttons &= ~(1 << button);
+        }
+        clientPlayer(player);
+        options();
+        heldMods = (int) num(o, "mods");
+        closeAsked = false;
+        screen.over(o.has("slot") ? (int) num(o, "slot") : -1);
+        if (kind.equals("press")) Overlay120.typed = false;
+        boolean only = o.has("horizon") && o.get("horizon").getAsBoolean();
+        var in = new Loader120.ScreenInput(kind, num(o, "x"), num(o, "y"), button, num(o, "dx"), num(o, "dy"), num(o, "v"), (int) num(o, "key"),
+                (int) num(o, "scancode"), heldMods, (char) num(o, "char"));
+        if (TRACE_INPUT) System.out.println("Screens120: input " + in + " beside the inventory");
+        Overlay120.only = only;
+        Overlay120.reached = false;
+        try {
+            over(screen, () -> Inputs120.give(screen, in, () -> taken(screen, in)));
+            if (kind.equals("char")) Overlay120.typed = !Overlay120.reached;
+        } catch (RuntimeException | LinkageError e) {
+            if (INPUT_FAILED.add("beside " + kind)) {
+                System.out.println("Screens120: a mod beside the inventory couldn't take a " + kind + ":");
+                e.printStackTrace(System.out);
+            }
+        } finally {
+            Overlay120.only = false;
+            
+            heldMods = 0;
+            closeAsked = false;
+        }
+        return true;
+    }
+
+    /** Laid out, for the first time or for another size, as the client's open screen, which is what mods ask for meanwhile. */
+    private static void laid(net.minecraft.client.gui.screens.Screen screen, net.minecraft.client.Minecraft client, int width, int height, boolean first) {
+        over(screen, () -> {
+            if (first) screen.init(client, width, height);
+            else screen.resize(client, width, height);
+        });
+    }
+
+    /** `code` with `screen` the one the client has open (Minecraft.screen), as mods ask in its events. */
+    private static void over(net.minecraft.client.gui.screens.Screen screen, Runnable code) {
+        var client = net.minecraft.client.Minecraft.getInstance();
+        var before = client.screen;
+        client.screen = screen;
+        try {
+            code.run();
+        } finally {
+            if (client.screen == screen) client.screen = before;
+        }
     }
 
     /**
@@ -559,6 +967,7 @@ public final class Screens120 {
      */
     public static boolean input(net.minecraft.server.level.ServerPlayer player, String json) {
         var o = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+        if (Overlay120.asked) return overlayInput(player, o);
         String kind = o.has("kind") ? o.get("kind").getAsString() : "";
         if (kind.equals("close")) {
             close(player);
@@ -570,24 +979,23 @@ public final class Screens120 {
             // No frame drawn for this menu yet: nothing on the player's screen to take it.
             return player.containerMenu != null && player.containerMenu != player.inventoryMenu;
         }
-        double x = num(o, "x"), y = num(o, "y");
         int button = (int) num(o, "button");
+        if (button >= 0 && button < 31) {
+            if (kind.equals("press")) Glfw120.buttons |= 1 << button;
+            else if (kind.equals("release")) Glfw120.buttons &= ~(1 << button);
+        }
+        double x = num(o, "x"), y = num(o, "y");
+        if (endsOpeningClick(player, screen, kind, x, y)) return true;
         acting = player;
         clientPlayer(player);
         heldMods = (int) num(o, "mods");
         closeAsked = false;
         options();
         try {
-            switch (kind) {
-                case "press" -> screen.mouseClicked(x, y, button);
-                case "release" -> screen.mouseReleased(x, y, button);
-                case "drag" -> screen.mouseDragged(x, y, button, num(o, "dx"), num(o, "dy"));
-                case "move" -> screen.mouseMoved(x, y);
-                case "scroll" -> screen.mouseScrolled(x, y, num(o, "v"));
-                case "key" -> screen.keyPressed((int) num(o, "key"), (int) num(o, "scancode"), heldMods);
-                case "char" -> screen.charTyped((char) num(o, "char"), heldMods);
-                default -> { }
-            }
+            var in = new Loader120.ScreenInput(kind, x, y, button, num(o, "dx"), num(o, "dy"), num(o, "v"), (int) num(o, "key"),
+                    (int) num(o, "scancode"), heldMods, (char) num(o, "char"));
+            if (TRACE_INPUT) System.out.println("Screens120: input " + in + " on " + screen.getClass().getSimpleName());
+            over(screen, () -> Inputs120.give(screen, in, () -> taken(screen, in)));
         } catch (RuntimeException | LinkageError e) {
             // Said once per kind: a screen that can't take a key can't take any key.
             if (INPUT_FAILED.add(screen.getClass().getName() + " " + kind)) {
@@ -598,6 +1006,9 @@ public final class Screens120 {
             acting = null;
             heldMods = 0;
         }
+        // It opened another (AE2 asks how many to craft): that one's screen is made for the next frame.
+        if (!client && player.containerMenu != null && player.containerMenu != player.inventoryMenu
+                && MADE_FOR.get(player.getUUID()) != player.containerMenu) return true;
         // Closed by the screen, or by the server as it took what the screen sent (the menu the
         // screen was made for is no longer the player's).
         if (closeAsked || (!client && MADE_FOR.get(player.getUUID()) != player.containerMenu)) {
@@ -617,16 +1028,21 @@ public final class Screens120 {
      * inventory and the block behind it hears it was closed.
      */
     public static void close(net.minecraft.server.level.ServerPlayer player) {
-        SCREENS.remove(player.getUUID());
+        HELD_OPEN.remove(player.getUUID());
+        var open = SCREENS.remove(player.getUUID());
+        if (open instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>) {
+            try {
+                Loader120.get().screenClosing(open);
+            } catch (RuntimeException | LinkageError e) {
+                System.out.println("Screens120: a mod failed as " + open.getClass().getName() + " closed: " + e);
+            }
+        }
         MADE_FOR.remove(player.getUUID());
         var client = CLIENT.remove(player.getUUID());
         CLIENT_LAID_OUT.remove(player.getUUID());
         if (client != null) {
-            try {
-                client.removed();
-            } catch (RuntimeException | LinkageError e) {
-                // Gone either way.
-            }
+            clientPlayer(player);
+            gone(client);
         }
         if (player.containerMenu != null && player.containerMenu != player.inventoryMenu) {
             player.doCloseContainer();
@@ -652,5 +1068,40 @@ public final class Screens120 {
         graphics.drawString(null, "Cooking Pot", 14, 24, 0xFF404040, false);
         graphics.disableScissor();
         return new Object[] {recording.finish().toString()};
+    }
+
+    /**
+     * While the client's half takes a packet of its server's. Both halves are one program here, as in singleplayer:
+     * a config sent across isn't put over the server's own (Minecraft.isLocalServer, which mods ask then).
+     */
+    public static volatile boolean receiving;
+
+    static void receiving(Runnable take) {
+        receiving = true;
+        try {
+            take.run();
+        } finally {
+            receiving = false;
+        }
+    }
+
+    /** The advancements there are, none of them made yet (Patchouli's locked pages). */
+    private static net.minecraft.client.multiplayer.ClientAdvancements advancements(net.minecraft.client.Minecraft minecraft) {
+        var type = net.minecraft.client.multiplayer.ClientAdvancements.class;
+        var known = Allocate.make(type);
+        Allocate.put(known, type, net.minecraft.client.Minecraft.class, minecraft);
+        Allocate.put(known, type, java.util.Map.class, new java.util.HashMap<>());
+        var list = new net.minecraft.advancements.AdvancementList();
+        try {
+            for (var field : net.minecraft.server.ServerAdvancementManager.class.getDeclaredFields()) {
+                if (field.getType() != net.minecraft.advancements.AdvancementList.class) continue;
+                field.setAccessible(true);
+                list = (net.minecraft.advancements.AdvancementList) field.get(Mirror120.data().getAdvancements());
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // None known, then.
+        }
+        Allocate.put(known, type, net.minecraft.advancements.AdvancementList.class, list);
+        return known;
     }
 }

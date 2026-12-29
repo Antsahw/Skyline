@@ -132,6 +132,16 @@ pub(super) struct JavaEntities {
     images: Vec<(String, Value)>,
     /// Other players riding mods' mobs: player entity id → the mob's id.
     riders: HashMap<u32, u32>,
+    /// The same of the 1.21.1 mods' entities, which come apart (`java_mods_121/riding.rs`).
+    pub(super) ride_121: Option<Ride>,
+    pub(super) riders_121: HashMap<u32, u32>,
+}
+
+impl JavaEntities {
+    /// What this game's player rides, whichever mods' it is.
+    pub(super) fn ridden(&self) -> Option<Ride> {
+        self.ride.or(self.ride_121)
+    }
 }
 
 /// The atlas key of an entity texture: `ns:textures/entity/x.png` is `ns:entity/x`
@@ -562,9 +572,14 @@ impl Game<'_> {
         self.java_mod_drawn_parts();
         // Other players on mods' mobs sit there (HumanoidModel's riding pose), as a
         // passengers packet would put them on a vehicle of Horizon's.
-        let riders = &self.java.entities.riders;
+        self.java_seat_other_riders();
+    }
+
+    /// The other players on mods' entities, in the riding pose.
+    pub(super) fn java_seat_other_riders(&mut self) {
+        let (riders, riders_121) = (&self.java.entities.riders, &self.java.entities.riders_121);
         for m in &mut self.mobs {
-            if let Some(&mob) = riders.get(&m.id) {
+            if let Some(&mob) = riders.get(&m.id).or_else(|| riders_121.get(&m.id)) {
                 m.extra.mount = Some(mob);
                 m.extra.passenger = true;
             } else if m.extra.mount.is_some_and(|v| v >= FIRST_ID as u32) {

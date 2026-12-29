@@ -40,6 +40,9 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             if ("net.minecraft.client.audio.SoundManager".equals(transformedName)) return silent(bytes);
             if ("net.minecraft.world.WorldServer".equals(transformedName)) return worldServer(bytes);
             if ("net.minecraft.entity.player.EntityPlayerMP".equals(transformedName)) return playerChat(bytes);
+            if ("net.minecraft.world.World".equals(transformedName)) return playersByUuid(bytes);
+            if ("net.minecraft.client.gui.GuiNewChat".equals(transformedName)) return clientChat(bytes);
+            if ("net.minecraft.client.particle.EntityFX".equals(transformedName)) return particles(bytes);
             if ("net.minecraft.inventory.Container".equals(transformedName)) return container(bytes);
             if ("cpw.mods.fml.common.network.simpleimpl.SimpleNetworkWrapper".equals(transformedName)) return modPackets(bytes);
             if ("net.minecraft.network.NetHandlerPlayServer".equals(transformedName)) return quietMoves(bytes);
@@ -48,6 +51,11 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
                     || "net.minecraftforge.client.GuiIngameForge".equals(transformedName)) return skipUnlessHud(bytes, "func_73830_a", "(FZII)V", "overlay");
             if (transformedName != null && !transformedName.startsWith("org.lwjgl") && !transformedName.startsWith("dev.horizonlab")
                     && new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1).contains("isButtonDown")) {
+                return mouseButtons(bytes);
+            }
+            if (transformedName != null && !transformedName.startsWith("org.lwjgl") && !transformedName.startsWith("dev.horizonlab")
+                    && !"net.minecraft.client.gui.FontRenderer".equals(transformedName) && !"net.minecraft.client.renderer.entity.RenderItem".equals(transformedName)
+                    && new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1).contains("isKeyDown")) {
                 return mouseButtons(bytes);
             }
             if ("net.minecraft.client.renderer.texture.TextureManager".equals(transformedName)) return textureManager(bytes);
@@ -189,6 +197,13 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
                     call.name = "mouseDown";
                     changed = true;
                 }
+                // Shift, control and alt as Horizon's player holds them: the hidden window hears no keys.
+                if (insn instanceof MethodInsnNode call && call.getOpcode() == Opcodes.INVOKESTATIC && call.name.equals("isKeyDown")
+                        && call.desc.equals("(I)Z") && call.owner.endsWith("/input/Keyboard")) {
+                    call.owner = HOOKS;
+                    call.name = "keyDown";
+                    changed = true;
+                }
             }
         }
         return changed ? write(node) : bytes;
@@ -258,6 +273,60 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
         return write(node);
     }
 
+    /** `World.getPlayerEntityByUUID`: Horizon's player is two there, the one acting is the one meant ({@link Hooks1710#byUuid}). */
+    private static byte[] playersByUuid(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (!m.name.equals("func_152378_a") || !m.desc.equals("(Ljava/util/UUID;)Lnet/minecraft/entity/player/EntityPlayer;")) continue;
+            InsnList head = new InsnList();
+            LabelNode go = new LabelNode();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "byUuid", "(Ljava/lang/Object;Ljava/util/UUID;)Ljava/lang/Object;", false));
+            head.add(new InsnNode(Opcodes.DUP));
+            head.add(new JumpInsnNode(Opcodes.IFNULL, go));
+            head.add(new org.objectweb.asm.tree.TypeInsnNode(Opcodes.CHECKCAST, "net/minecraft/entity/player/EntityPlayer"));
+            head.add(new InsnNode(Opcodes.ARETURN));
+            head.add(go);
+            head.add(new InsnNode(Opcodes.POP));
+            m.instructions.insert(head);
+        }
+        return write(node);
+    }
+
+    /** `GuiNewChat.printChatMessage`: what the client's own code writes in its chat ({@link Hooks1710#clientSaid}). */
+    private static byte[] clientChat(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            if (!m.name.equals("func_146227_a") || !m.desc.equals("(Lnet/minecraft/util/IChatComponent;)V")) continue;
+            InsnList head = new InsnList();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "clientSaid", "(Ljava/lang/Object;)V", false));
+            m.instructions.insert(head);
+        }
+        return write(node);
+    }
+
+    /** `new EntityFX(...)`: each particle made, of any mod's class, is known to {@link Particles1710}. */
+    private static byte[] particles(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        for (MethodNode m : node.methods) {
+            // The one with the place alone: the other calls it.
+            if (!m.name.equals("<init>") || !m.desc.equals("(Lnet/minecraft/world/World;DDD)V")) continue;
+            for (org.objectweb.asm.tree.AbstractInsnNode insn : m.instructions.toArray()) {
+                if (insn.getOpcode() != Opcodes.RETURN) continue;
+                InsnList tail = new InsnList();
+                tail.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                tail.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "dev/horizonlab/platform1710/Particles1710", "made", "(Ljava/lang/Object;)V", false));
+                m.instructions.insertBefore(insn, tail);
+            }
+        }
+        return write(node);
+    }
+
     /** `EntityPlayerMP.addChatMessage`: what the mods' code tells the player ({@link Hooks1710#said}), whatever becomes of
      *  the packet on its way (the player's connection goes nowhere). */
     private static byte[] playerChat(byte[] bytes) {
@@ -269,6 +338,15 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
             head.add(new VarInsnNode(Opcodes.ALOAD, 0));
             head.add(new VarInsnNode(Opcodes.ALOAD, 1));
             head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "said", "(Ljava/lang/Object;Ljava/lang/Object;)V", false));
+            m.instructions.insert(head);
+        }
+        // And where it puts them ({@link World1710#sentTo}).
+        for (MethodNode m : node.methods) {
+            if (!m.name.equals("func_70634_a") || !m.desc.equals("(DDD)V")) continue;
+            InsnList head = new InsnList();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            for (int at = 1; at < 7; at += 2) head.add(new VarInsnNode(Opcodes.DLOAD, at));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "sentTo", "(Ljava/lang/Object;DDD)V", false));
             m.instructions.insert(head);
         }
         return write(node);

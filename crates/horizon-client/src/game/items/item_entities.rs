@@ -1274,6 +1274,7 @@ impl Game<'_> {
         if let Some(stack) = &stop_stack {
             self.stop_using_item(stack);
         }
+        log::info!("drop key: {} x{} thrown (the whole stack: {all})", thrown.item, thrown.count);
         self.player_drop(thrown);
         // `ServerPlayer.drop` ends `resetAttackStrengthTicker`.
         self.reset_attack_strength();

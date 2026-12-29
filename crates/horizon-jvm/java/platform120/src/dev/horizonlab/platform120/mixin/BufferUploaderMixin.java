@@ -21,9 +21,19 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class BufferUploaderMixin {
     @Inject(method = "drawWithShader", at = @At("HEAD"), cancellable = true)
     private static void horizon$drawWithShader(BufferBuilder.RenderedBuffer buffer, CallbackInfo ci) {
+        if (dev.horizonlab.platform120.World120.capturing()) {
+            try {
+                dev.horizonlab.platform120.World120.drawn(buffer);
+            } finally {
+                buffer.release();
+                ci.cancel();
+            }
+            return;
+        }
         Graphics120 to = Graphics120.current();
         if (to == null) return;
         try {
+            if (dev.horizonlab.platform120.ScreenMesh120.drawn(to, buffer)) return;
             var state = buffer.drawState();
             if (state.mode() == VertexFormat.Mode.QUADS && !state.indexOnly()
                     && state.format().getElements().contains(DefaultVertexFormat.ELEMENT_UV0)) {
@@ -77,10 +87,11 @@ public abstract class BufferUploaderMixin {
     private static void textured(Graphics120 to, java.nio.ByteBuffer bytes, VertexFormat format, int count) {
         var texture = Graphics120.shaderTexture;
         if (texture == null) return;
-        int stride = format.getVertexSize(), position = -1, uv = -1, offset = 0;
+        int stride = format.getVertexSize(), position = -1, uv = -1, color = -1, offset = 0;
         for (var element : format.getElements()) {
             if (element == DefaultVertexFormat.ELEMENT_POSITION) position = offset;
             if (element == DefaultVertexFormat.ELEMENT_UV0) uv = offset;
+            if (element == DefaultVertexFormat.ELEMENT_COLOR) color = offset;
             offset += element.getByteSize();
         }
         if (position < 0 || uv < 0) return;
@@ -109,7 +120,12 @@ public abstract class BufferUploaderMixin {
             }
             int x0 = Math.round(minX), y0 = Math.round(minY), x1 = Math.round(maxX), y1 = Math.round(maxY);
             if (x1 <= x0 || y1 <= y0) continue;
-            to.blitUv(texture, x0, y0, x1 - x0, y1 - y0, u0, v0, u1, v1);
+            int tint = -1;
+            if (color >= 0) {
+                int at = base + q * stride + color;
+                tint = (bytes.get(at + 3) & 0xFF) << 24 | (bytes.get(at) & 0xFF) << 16 | (bytes.get(at + 1) & 0xFF) << 8 | bytes.get(at + 2) & 0xFF;
+            }
+            to.blitUv(texture, x0, y0, x1 - x0, y1 - y0, u0, v0, u1, v1, tint);
         }
     }
 }

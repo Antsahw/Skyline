@@ -556,8 +556,16 @@ fn is_vanilla_shelf(name: &str) -> bool {
         )
     )
 }
+/// Vanilla's own: a mod's block of such a name (`supplementaries:spider_head`) has a block entity
+/// of its own, unless it is declared as one of these (`factory_block`).
 fn is_skull(name: &str) -> bool {
-    name.ends_with("_skull") || (name.ends_with("_head") && name != "minecraft:piston_head")
+    name.starts_with("minecraft:")
+        && (name.ends_with("_skull")
+            || (name.ends_with("_head") && name != "minecraft:piston_head"))
+}
+/// Vanilla's own, as [`is_skull`].
+fn is_banner(name: &str) -> bool {
+    name.starts_with("minecraft:") && name.ends_with("_banner")
 }
 /// The stock item-bearing factories. Construction and type-only capability coverage
 /// share this owner; neither needs to construct a block entity to discover its slots.
@@ -788,7 +796,7 @@ impl BlockEntity {
         if let Some(sculk) = crate::sculk::SculkEntity::for_block(name) {
             return Some(Self::Sculk(Box::new(sculk)));
         }
-        if name.ends_with("_banner") {
+        if is_banner(name) {
             return Some(Self::Banner(Banner::default()));
         }
         if is_skull(name) {
@@ -879,7 +887,7 @@ impl BlockEntity {
             }
             Self::CommandBlock(_) => crate::command_block::Mode::of_block(name).is_some(),
             Self::Skull(_) => is_skull(name),
-            Self::Banner(_) => name.ends_with("_banner"),
+            Self::Banner(_) => is_banner(name),
             Self::CopperGolemStatue(_) => name.ends_with("copper_golem_statue"),
             Self::Shelf(_) => is_vanilla_shelf(name),
             Self::Mod(m) => crate::block_entity_types::type_for(name) == Some(m.id()),

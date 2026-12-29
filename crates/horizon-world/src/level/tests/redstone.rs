@@ -1775,3 +1775,33 @@ fn a_client_neither_bends_nor_drops_a_rail_on_its_own() {
         "the server drops an unsupported rail"
     );
 }
+
+/// Up to 1.21.1 `calculateState` wrote the line it had read back whatever stood there by then: string that water had
+/// washed away, and a hook that had popped off as its neighbours heard of it, came back though both had dropped.
+#[test]
+fn tripwire_comes_back_only_with_the_old_duplication() {
+    for old in [false, true] {
+        let mut w = world!();
+        w.level.restore_tripwire_duplication = old;
+        let hook = |w: &World, facing| w.id("tripwire_hook", &[("facing", facing), ("attached", "true")]);
+        let (a, middle, b) = (BlockPos::new(0, 5, 0), BlockPos::new(2, 5, 0), BlockPos::new(4, 5, 0));
+        let (east, west) = (hook(&w, "east"), hook(&w, "west"));
+        let string = w.id("tripwire", &[("attached", "true")]);
+        let water = w.id("water", &[]);
+        w.level.blocks.insert(a, east);
+        w.level.blocks.insert(b, west);
+        for x in 1..4 {
+            w.level.blocks.insert(BlockPos::new(x, 5, 0), string);
+        }
+        // Water took the middle one, whose removal the line hears of.
+        w.level.blocks.insert(middle, water);
+        let cut = w.id("tripwire", &[("attached", "true"), ("disarmed", "true")]);
+        w.f.behaviours.sim(&mut w.level, &mut w.ticks).tripwire_hook_calculate(a, east, false, true, 2, Some(cut));
+        assert_eq!(w.level.blocks[&middle] == water, !old, "string, old: {old}");
+        // The first hook is gone as the line is looked at.
+        w.level.blocks.insert(b, west);
+        w.level.blocks.remove(&a);
+        w.f.behaviours.sim(&mut w.level, &mut w.ticks).tripwire_hook_calculate(a, east, false, true, -1, None);
+        assert_eq!(w.level.blocks.get(&a).is_none_or(|s| *s == w.level.air), !old, "hook, old: {old}");
+    }
+}

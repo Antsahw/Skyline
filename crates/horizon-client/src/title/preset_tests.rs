@@ -101,7 +101,7 @@ fn recreate_builtin_preset_for_edit(f: &mut Fixture, preset: crate::save::WorldP
         preset,
         ..Default::default()
     };
-    let settings = crate::save::new_world_gen_settings(123456, generation, None, None);
+    let settings = crate::save::new_world_gen_settings(123456, generation.clone(), None, None);
     let mut dimensions = settings.get("dimensions").unwrap().clone();
     let moon = dimensions.get("minecraft:the_end").unwrap().clone();
     let Tag::Compound(stems) = &mut dimensions else {
@@ -305,10 +305,11 @@ fn recreating_preserves_saved_stems_without_a_valid_preset_id() {
             preset: crate::save::WorldPreset::LargeBiomes,
             ..Default::default()
         };
-        let mut dimensions = crate::save::new_world_gen_settings(123456, generation, None, None)
-            .get("dimensions")
-            .unwrap()
-            .clone();
+        let mut dimensions =
+            crate::save::new_world_gen_settings(123456, generation.clone(), None, None)
+                .get("dimensions")
+                .unwrap()
+                .clone();
         let moon = dimensions.get("minecraft:the_end").unwrap().clone();
         let Tag::Compound(stems) = &mut dimensions else {
             unreachable!()

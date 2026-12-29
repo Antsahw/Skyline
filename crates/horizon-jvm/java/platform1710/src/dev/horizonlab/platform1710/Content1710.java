@@ -43,6 +43,18 @@ final class Content1710 {
         return known;
     }
 
+    /**
+     * An item's name (getItemStackDisplayName) as a player would read it. One no language file has comes back as
+     * its key: words of the mod's own in it are still better than a number ("Low_Voltage_Cable.name").
+     */
+    private static String shown(Object name) {
+        if (!(name instanceof String said)) return null;
+        String text = said.trim();
+        if (!text.endsWith(".name")) return text;
+        text = text.substring(0, text.length() - 5);
+        return text.startsWith("item.") || text.startsWith("tile.") || text.indexOf('.') >= 0 ? null : text.replace('_', ' ');
+    }
+
     static Method named(Class<?> c, String name, Class<?>... params) {
         if (c == null) return null;
         return (Method) member(c, "m:" + name + java.util.Arrays.toString(params), () -> namedNow(c, name, params)).orElse(null);
@@ -436,7 +448,7 @@ final class Content1710 {
         Method opaque = named(block, "func_149662_c");
         Method renderType = named(block, "func_149645_b");
         Method fullCube = named(block, "func_149686_d");
-        Method displayName = bySignature(item, String.class, stack);
+        Method displayName = named(item, "func_77653_i", stack);
         Constructor<?> newStack = stack.getConstructor(item, int.class, int.class);
         java.util.Set<String> blockMetas = new java.util.HashSet<>();
         Method itemOf = named(item, "func_150898_a", block);
@@ -527,7 +539,7 @@ final class Content1710 {
                 String name = null;
                 if (asItem != null) {
                     Object s = newStack.newInstance(asItem, 1, meta);
-                    Object n = call(displayName, asItem, s);
+                    Object n = shown(call(displayName, asItem, s));
                     name = n == null ? null : String.valueOf(n);
                 }
                 String key = look.getKey();
@@ -601,7 +613,7 @@ final class Content1710 {
                         boolean spawner = it.getClass().getSimpleName().contains("MobSpawner");
                         if (!spawner && blockMetas.contains(id + "|" + meta)) continue;
                         Object icon0 = call(itemIcon, it, meta);
-                        Object name = call(displayName, it, sub);
+                        Object name = shown(call(displayName, it, sub));
                         String tab = on == null ? tabOf(it) : on.get(meta);
                         if (spawner) {
                             // Drawn as the block ("block"); a content maker that does not know that shows bars.
@@ -686,7 +698,7 @@ final class Content1710 {
                 int oneAt = one.length();
                 if (oneAt > 0) one.append(',');
                 Object s = newStack.newInstance(it, 1, meta);
-                Object name = call(displayName, it, s);
+                Object name = shown(call(displayName, it, s));
                 // The creature a spawn egg makes: picking one of them gives this egg.
                 String spawns = null;
                 if (n == null && it.getClass().getSimpleName().contains("Spawn")) {

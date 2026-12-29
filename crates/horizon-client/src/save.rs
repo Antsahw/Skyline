@@ -1229,6 +1229,7 @@ pub fn strip_provenance(tag: &mut Tag) {
 
 mod mod_container_loot;
 pub use mod_container_loot::{
+    java_mods_own,
     decode_block_entity_for_block, mod_container_slots, randomizable_container,
 };
 
@@ -7963,8 +7964,14 @@ impl<G: ChunkGenerator> ChunkGenerator for Persistent<G> {
     fn waits_outside(&self) -> bool {
         self.inner.waits_outside()
     }
+    fn decoration_waits_outside(&self) -> bool {
+        self.inner.decoration_waits_outside()
+    }
     fn saved(&self, x: i32, z: i32) -> bool {
-        self.save.raw_chunk(x, z).is_some()
+        // Finished: one saved half made is made on from there, which waits as a new one does.
+        self.save.raw_chunk(x, z).is_some_and(|root| {
+            text(root.tag.get("Status")).is_none_or(|s| s == "minecraft:full" || s == "full")
+        })
     }
     fn worker(&self) -> G::Worker {
         let save = self.save.clone();

@@ -30,6 +30,9 @@
 /horizon-player.txt
 /servers.dat
 /mods-java/
+/mods-java-*/
+/mods-unsorted/
+/mods/*.jar
 /screenshots/
 /.horizon-cache/
 # The same cache real-Game tests write, from the crate's own directory.

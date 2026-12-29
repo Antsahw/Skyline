@@ -277,8 +277,10 @@ pub(super) fn tesselate(
     );
     let tint = match model.and_then(|model| model.tint) {
         Some(tint) => tint,
+        // (Before water's: one carried with water as its template is no water to colour.)
+        None if mod_look.is_some() => mod_look.map_or(0xFF_FFFF, |look| look.tint & 0xFF_FFFF),
         None if water => water_color() & 0xFF_FFFF,
-        None => mod_look.map_or(0xFF_FFFF, |look| look.tint & 0xFF_FFFF),
+        None => 0xFF_FFFF,
     };
     // A mod's fluid (its template's family: lava's) doesn't glow as lava does.
     let emission = if water || mod_look.is_some() {

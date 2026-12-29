@@ -29,7 +29,7 @@ import dev.horizonlab.bridge.remote.RemoteRuntime;
  * a mod that fails is recorded (the report's {@code entrypoints}) instead of stopping the rest.
  *
  * <p>Fabric is reached by reflection, so this class compiles and loads with JDK types only
- * (like Boot112), and touches only loader entry points that have been stable for years
+ * and touches only loader entry points that have been stable for years
  * (Knot's constructor and {@code init}, {@code prepareModInit}, the public FabricLoader API):
  * a pack that needs an older loader can still run (the plan's "older Fabric Loader" section).
  *
@@ -114,6 +114,11 @@ public final class Boot120 implements RemoteRuntime {
                 // Blocks whose look is the mods' code, drawn as their models draw them (Models120).
                 if (game == null) throw new IllegalStateException("not started");
                 return mirror(method, args);
+            case "entitiesTouch":
+            case "blocksPlaced":
+            case "removed":
+            case "openWorldData":
+            case "saveWorldData":
             case "summon":
             case "tickEntities":
             case "renderEntities":
@@ -168,6 +173,12 @@ public final class Boot120 implements RemoteRuntime {
             case "keyProbe":
             case "modKeys":
             case "keyPress":
+            case "keyMappings":
+            case "keysChosen":
+            case "clientInput":
+            case "useHeld":
+            case "hearsInput":
+            case "openedScreens":
                 // The mods' key bindings, and a player's keys for them (Mirror120, Keys120).
                 return mirror(method, args);
             case "playerHurt":
@@ -177,6 +188,8 @@ public final class Boot120 implements RemoteRuntime {
                 // What mods inject into a player's hurt and die (Mirror120, Mixins120).
                 if (game == null) throw new IllegalStateException("not started");
                 return mirror(method, args);
+            case "gameTests":
+                return mirror("gameTests", args);
             case "playerLeft":
                 // A player of Horizon's left the game (Mirror120.playerLeft).
                 return mirror("playerLeft", args);
@@ -216,7 +229,9 @@ public final class Boot120 implements RemoteRuntime {
             case "ping":
                 return new Object[] {"pong"};
             default:
-                throw new UnsupportedOperationException(method);
+                // Any other is the mirror's, which says so when it has none of that name.
+                if (game == null) throw new IllegalStateException("not started");
+                return mirror(method, args);
         }
     }
 
@@ -256,6 +271,10 @@ public final class Boot120 implements RemoteRuntime {
                 java.util.function.BiFunction<String, Object[], Object[]> call = Host::call;
                 java.util.function.BiConsumer<String, Object[]> event = Host::event;
                 mirror.getField("call").set(null, call);
+                java.util.function.BiFunction<String, Object[], Object[]> aside = Host::aside;
+                mirror.getField("aside").set(null, aside);
+                java.util.function.BooleanSupplier here = Host::here;
+                mirror.getField("here").set(null, here);
                 mirror.getField("event").set(null, event);
                 mirrorHooked = true;
             }

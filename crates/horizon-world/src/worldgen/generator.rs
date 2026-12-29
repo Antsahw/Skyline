@@ -753,13 +753,7 @@ where
         } else {
             source
         };
-        // Regions add biomes, so their decoration is cached apart from the bare preset's.
-        if let ResolvedBiomeSource::Regions(layered) = &source {
-            for biome in layered.biomes() {
-                source_json.push(' ');
-                source_json.push_str(biome);
-            }
-        }
+        name_region_biomes(&source, &mut source_json);
         let climate = router.climate_sampler();
         let mut noises = BTreeMap::new();
         for (name, json) in &data.noises {
@@ -1566,13 +1560,23 @@ where
     /// with a negative minimum Y the layers above `min_y + max_y` are never read (Y 256 at
     /// most in the Overworld). `getBaseColumn` reads them all.
     fn base_height(&self, worker: &mut WorkerState, x: i32, z: i32, kind: HeightmapType) -> i32 {
+        self.base_height_with(&mut worker.column_context, &mut worker.column_density, x, z, kind)
+    }
+    fn base_height_with(
+        &self,
+        context: &mut SamplerContext,
+        density: &mut Vec<f32>,
+        x: i32,
+        z: i32,
+        kind: HeightmapType,
+    ) -> i32 {
         let (min, height) = self.column_range();
         let top = match &self.flat {
             Some(_) => min.saturating_add(min.saturating_add(height - 1)),
             None => i32::MAX,
         };
         let mut found = self.settings.level_min_y;
-        self.noise_column(worker, x, z, &mut |y, state| {
+        self.noise_column_with(context, density, x, z, &mut |y, state| {
             if y <= top && kind.is_opaque(self.data.states.get(state)) {
                 found = y + 1;
                 return true;
@@ -1652,6 +1656,16 @@ where
         z: i32,
         visit: &mut dyn FnMut(i32, BlockStateId) -> bool,
     ) {
+        self.noise_column_with(&mut worker.column_context, &mut worker.column_density, x, z, visit);
+    }
+    fn noise_column_with(
+        &self,
+        context: &mut SamplerContext,
+        density: &mut Vec<f32>,
+        x: i32,
+        z: i32,
+        visit: &mut dyn FnMut(i32, BlockStateId) -> bool,
+    ) {
         // `FlatLevelSource.getBaseHeight` and `getBaseColumn`: the layers, and air above them.
         if let Some(flat) = &self.flat {
             let air = self.data.registry.default_state("minecraft:air");
@@ -1675,7 +1689,6 @@ where
         let Ok(volume) = DensityVolume::new([1, height, 1], [x, min, z], [1; 3]) else {
             return;
         };
-        let context = &mut worker.column_context;
         context.reset();
         let mut aquifer: Box<dyn TerrainAquifer> = match &self.aquifer {
             Some(samplers) => match RegistryAquiferBlockStates::new(self.data.registry)
@@ -1704,7 +1717,6 @@ where
                 self.data.registry.default_state("minecraft:air").unwrap(),
             )),
         };
-        let density = &mut worker.column_density;
         density.clear();
         density.resize(height as usize, 0.0);
         if self
@@ -2452,7 +2464,24 @@ where
         match decoration {
             Some(decoration) => {
                 let mut random = self.region_random_at(region[4].position());
-                decoration.decorate(
+                // The terrain's height anywhere, for a mod's feature that asks (a river's course).
+                let mut context = std::mem::replace(&mut worker.column_context, SamplerContext::cached());
+                let mut density = std::mem::take(&mut worker.column_density);
+                let mut heights = std::mem::take(&mut worker.heights);
+                let mut land = |x: i32, z: i32, kind: HeightmapType| {
+                    if self.mod_terrain.is_some() {
+                        return None;
+                    }
+                    if heights.len() > 65536 {
+                        heights.clear();
+                    }
+                    Some(
+                        *heights
+                            .entry((x, z, kind as u8))
+                            .or_insert_with(|| self.base_height_with(&mut context, &mut density, x, z, kind)),
+                    )
+                };
+                let decorated = decoration.decorate(
                     &self.data,
                     self.seed,
                     self.feature_seed_salt
@@ -2463,7 +2492,12 @@ where
                     region,
                     &mut random,
                     self.structures.as_ref(),
-                )
+                    &mut land,
+                );
+                worker.column_context = context;
+                worker.column_density = density;
+                worker.heights = heights;
+                decorated
             }
             // A mod's level that asks for neither structures nor features has nothing to place.
             None if self.mod_terrain.is_some() => {
@@ -3995,6 +4029,16 @@ impl GeneratorWorker {
         super::terrain::release_scratch();
         super::material_condition::release_density_scratch();
         super::material_stage::release_scratch();
+    }
+}
+
+/// Regions add biomes, so their decoration is cached apart from the bare preset's: they join its key.
+fn name_region_biomes(source: &ResolvedBiomeSource, key: &mut String) {
+    if let ResolvedBiomeSource::Regions(layered) = source {
+        for biome in layered.biomes() {
+            key.push(' ');
+            key.push_str(biome);
+        }
     }
 }
 

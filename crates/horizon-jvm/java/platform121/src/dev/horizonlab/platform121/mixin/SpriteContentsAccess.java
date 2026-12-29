@@ -24,4 +24,8 @@ public interface SpriteContentsAccess {
     @Mutable
     @Accessor("originalImage")
     void horizon$setOriginalImage(com.mojang.blaze3d.platform.NativeImage image);
+
+    @Mutable
+    @Accessor("metadata")
+    void horizon$setMetadata(net.minecraft.server.packs.resources.ResourceMetadata metadata);
 }

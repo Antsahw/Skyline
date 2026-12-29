@@ -59,6 +59,8 @@ pub struct SkinModels {
     /// Item models, the same way (`item_render::ItemRenderState::submit_skinned`),
     /// paired with a cached translucency bit once checked.
     items: FxHashMap<usize, (Arc<BakedItemModel>, Option<(StoredItem, Option<bool>)>)>,
+    /// Mods' own meshes, by what is in them (as many wheels as there are, one of each).
+    meshes: FxHashMap<u64, (u32, u32)>,
     vertices: u32,
     /// Whether the layers improved transparency would draw in its stages are
     /// posed here too (`gfx::Renderer::skins_tagged`; set each frame): the eyes
@@ -164,6 +166,7 @@ impl SkinModels {
     pub fn restart(&mut self, frame: &mut SkinFrame) {
         self.stored.clear();
         self.items.clear();
+        self.meshes.clear();
         self.vertices = 0;
         frame.new_model.clear();
         frame.base = 0;
@@ -181,6 +184,17 @@ impl SkinModels {
         let (_, stored) = self.stored.get(&key)?;
         let stored = stored.as_ref()?;
         Some((stored.table_id, &stored.default_keys, &stored.default_poses))
+    }
+
+    /// A mod's own mesh (`SkinJob::MESH`), stored on first sight: `key` tells it by its vertices. Its first vertex in the
+    /// store, and how many.
+    pub fn mesh(&mut self, key: u64, mesh: &[SkinVertex], frame: &mut SkinFrame) -> (u32, u32) {
+        *self.meshes.entry(key).or_insert_with(|| {
+            let first = self.vertices;
+            frame.new_model.extend_from_slice(mesh);
+            self.vertices += mesh.len() as u32;
+            (first, mesh.len() as u32)
+        })
     }
 
     fn entry(

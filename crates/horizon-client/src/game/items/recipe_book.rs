@@ -1297,6 +1297,17 @@ impl Game<'_> {
         });
         Some((true, hovered))
     }
+    /// Whether the mouse is on one of the open book's tabs, which stick out of its side.
+    pub(in crate::game) fn recipe_book_tab_hovered(&self, batch: &HudBatch) -> bool {
+        if self.native_screen_shown() || !self.active_book().is_some_and(|book| self.book_open(book)) {
+            return false;
+        }
+        let (xo, yo) = self.book_origin(batch);
+        (0..self.recipe_ui.view.tabs.len()).any(|n| {
+            let (x, y) = self.tab_pos(xo, yo, n);
+            inside(self.cursor.input(), x, y, 35.0, 27.0)
+        })
+    }
     /// The grid, result and furnace slots clicks on which end a ghost recipe.
     fn is_book_slot(&self, book: BookType, slot: usize) -> bool {
         match book {

@@ -48,6 +48,14 @@ public abstract class ServerLevelMixin {
         }
     }
 
+    @Inject(method = "blockEvent", at = @At("HEAD"), cancellable = true)
+    private void horizon$blockEvent(BlockPos pos, net.minecraft.world.level.block.Block block, int a, int b, CallbackInfo ci) {
+        var level = (ServerLevel) (Object) this;
+        if (!dev.horizonlab.platform121.Mirror121.isMirror(level)) return;
+        ci.cancel();
+        dev.horizonlab.platform121.BlockEvents121.ask(level, pos, block, a, b);
+    }
+
     @Inject(method = "levelEvent", at = @At("HEAD"), cancellable = true)
     private void horizon$levelEvent(net.minecraft.world.entity.player.Player except, int type, BlockPos pos, int data, CallbackInfo ci) {
         if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) ci.cancel();
@@ -57,7 +65,23 @@ public abstract class ServerLevelMixin {
             at = @At("HEAD"), cancellable = true)
     private void horizon$gameEvent(net.minecraft.core.Holder<net.minecraft.world.level.gameevent.GameEvent> event,
             net.minecraft.world.phys.Vec3 pos, net.minecraft.world.level.gameevent.GameEvent.Context context, CallbackInfo ci) {
-        if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) ci.cancel();
+        var level = (ServerLevel) (Object) this;
+        if (!dev.horizonlab.platform121.Mirror121.isMirror(level)) return;
+        ci.cancel();
+        try {
+            dev.horizonlab.platform121.Loader121.get().gameEvent(level, event, pos, context);
+        } catch (RuntimeException | LinkageError e) {
+            dev.horizonlab.platform121.Dropped121.note(dev.horizonlab.platform121.Dropped121.Kind.FAILED, "a listener of game events", String.valueOf(e));
+        }
+    }
+
+    /** The cracks of a block a machine breaks (a drill): Horizon tells its players. */
+    @Inject(method = "destroyBlockProgress", at = @At("HEAD"), cancellable = true)
+    private void horizon$cracks(int by, BlockPos pos, int progress, CallbackInfo ci) {
+        var level = (ServerLevel) (Object) this;
+        if (!dev.horizonlab.platform121.Mirror121.isMirror(level)) return;
+        ci.cancel();
+        dev.horizonlab.platform121.Mirror121.cracks(level, by, pos, progress);
     }
 
     /** Neighbour updates are Horizon's to run: ServerLevel's own versions go through an updater a mirror level has not got. */
@@ -78,6 +102,17 @@ public abstract class ServerLevelMixin {
         if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) ci.cancel();
     }
 
+    /** A mod telling one of its blocks at once (Create's cart assembler looks for redstone as it is placed). */
+    @Inject(method = "neighborChanged(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/Block;Lnet/minecraft/core/BlockPos;Z)V",
+            at = @At("HEAD"), cancellable = true)
+    private void horizon$stateChanged(net.minecraft.world.level.block.state.BlockState state, BlockPos pos,
+            net.minecraft.world.level.block.Block block, BlockPos from, boolean moving, CallbackInfo ci) {
+        var level = (ServerLevel) (Object) this;
+        if (!dev.horizonlab.platform121.Mirror121.isMirror(level)) return;
+        ci.cancel();
+        if (dev.horizonlab.platform121.Mirror121.modded(state)) state.handleNeighborChanged(level, pos, block, from, moving);
+    }
+
     /** A mirror level has no entity manager: nobody is in it (Horizon owns the entities). */
     @Inject(method = "getEntities()Lnet/minecraft/world/level/entity/LevelEntityGetter;", at = @At("HEAD"), cancellable = true)
     private void horizon$entities(org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<net.minecraft.world.level.entity.LevelEntityGetter<net.minecraft.world.entity.Entity>> cir) {
@@ -96,6 +131,14 @@ public abstract class ServerLevelMixin {
     }
 
     /** A mirror level has no raids: Horizon has none to hand the mods yet. */
+    /** A mirror level's points of interest (Mirror121.poi): its chunk map has none. */
+    @Inject(method = "getPoiManager", at = @At("HEAD"), cancellable = true)
+    private void horizon$poi(CallbackInfoReturnable<net.minecraft.world.entity.ai.village.poi.PoiManager> cir) {
+        var level = (ServerLevel) (Object) this;
+        var poi = dev.horizonlab.platform121.Mirror121.isMirror(level) ? dev.horizonlab.platform121.Mirror121.poi(level) : null;
+        if (poi != null) cir.setReturnValue(poi);
+    }
+
     @Inject(method = "getRaidAt", at = @At("HEAD"), cancellable = true)
     private void horizon$raidAt(BlockPos pos, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<net.minecraft.world.entity.raid.Raid> cir) {
         if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) cir.setReturnValue(null);
@@ -128,6 +171,57 @@ public abstract class ServerLevelMixin {
     private void horizon$sendBlockUpdated(net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.state.BlockState old,
             net.minecraft.world.level.block.state.BlockState now, int flags,
             org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        if (!dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) return;
+        dev.horizonlab.platform121.Mirror121.updated((ServerLevel) (Object) this, pos);
+        ci.cancel();
+    }
+
+    /** Every place of a mirror level ticks: it has no chunks of its own to wait for (a train's carriage asks before it appears). */
+    @Inject(method = "isPositionEntityTicking", at = @At("HEAD"), cancellable = true)
+    private void horizon$ticks(net.minecraft.core.BlockPos pos,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) cir.setReturnValue(((ServerLevel) (Object) this).isLoaded(pos));
+    }
+
+    @Inject(method = "shouldTickBlocksAt", at = @At("HEAD"), cancellable = true)
+    private void horizon$blocksTick(long chunk, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) cir.setReturnValue(((ServerLevel) (Object) this).getChunkSource().isPositionTicking(chunk));
+    }
+
+    @Inject(method = {"areEntitiesLoaded", "isPositionTickingWithEntitiesLoaded"}, at = @At("HEAD"), cancellable = true)
+    private void horizon$entitiesLoaded(long chunk,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) cir.setReturnValue(true);
+    }
+
+    /** The other ways an entity is added (kept UUID, with passengers): as addFreshEntity's. */
+    @Inject(method = "addEntity", at = @At("HEAD"), cancellable = true)
+    private void horizon$added(net.minecraft.world.entity.Entity entity,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        var level = (ServerLevel) (Object) this;
+        if (dev.horizonlab.platform121.Mirror121.isMirror(level)) cir.setReturnValue(level.addFreshEntity(entity));
+    }
+
+    @Inject(method = "tryAddFreshEntityWithPassengers", at = @At("HEAD"), cancellable = true)
+    private void horizon$addedWithPassengers(net.minecraft.world.entity.Entity entity,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        var level = (ServerLevel) (Object) this;
+        if (!dev.horizonlab.platform121.Mirror121.isMirror(level)) return;
+        entity.getSelfAndPassengers().forEach(level::addFreshEntity);
+        cir.setReturnValue(true);
+    }
+
+    @Inject(method = "addPlayer", at = @At("HEAD"), cancellable = true)
+    private void horizon$player(net.minecraft.server.level.ServerPlayer player, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        if (!dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) return;
+        dev.horizonlab.platform121.Mirror121.playerAdded((ServerLevel) (Object) this, player);
+        ci.cancel();
+    }
+
+    /** Points of interest (a bed, a bell, a bee nest set down by a mod) are kept by Horizon, as its blocks change. */
+    @Inject(method = "onBlockStateChange", at = @At("HEAD"), cancellable = true)
+    private void horizon$noPoints(net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.state.BlockState before,
+            net.minecraft.world.level.block.state.BlockState after, CallbackInfo ci) {
         if (dev.horizonlab.platform121.Mirror121.isMirror((ServerLevel) (Object) this)) ci.cancel();
     }
 }

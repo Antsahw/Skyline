@@ -8,7 +8,7 @@ use super::{BUSY_WAIT, Level121, lock_runtime_for, stack_from_121};
 use horizon_client::items::ItemStack;
 
 fn snbt(stack: &ItemStack) -> String {
-    super::super::java_mods_120::screens::stack_snbt(stack)
+    super::super::java_mods_120::screens::stack_snbt_121(stack)
 }
 
 impl super::super::Game<'_> {
@@ -148,13 +148,17 @@ impl super::super::Game<'_> {
 const EVENTS: &[&str] = &[
     "incomingDamage", "damagePre", "damagePost", "attackEntity", "entityInteract", "rightClickBlock",
     "leftClickBlock", "rightClickItem", "blockPlaced", "cropGrowPre", "cropGrowPost", "bonemeal",
-    "explosionStart", "explosionDetonate", "xpChange", "xpDrop", "chat", "loggedOut", "respawn",
-    "changedDimension", "playerTick", "entityJoin", "finalizeSpawn", "breakSpeed", "harvestCheck",
+    "explosionStart", "explosionDetonate", "xpChange", "xpDrop", "chat", "loggedOut", "respawn", "wakeUp",
+    "changedDimension", "travel", "playerTick", "entityJoin", "finalizeSpawn", "breakSpeed", "harvestCheck",
     "itemToss", "heal", "fall", "jump", "trample", "entityTicks", "chunks",
+    "clientClick", "clientButton", "clientScroll", "clientKey",
 ];
 
 /// Which of [`EVENTS`] some mod listens to, once the runtime said; `None` until then.
 static LISTENED: std::sync::RwLock<Option<std::collections::HashSet<&'static str>>> = std::sync::RwLock::new(None);
+
+/// The players whose departure to another dimension a version's mods heard, until they arrive.
+static LEFT: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
 /// What the mods did in events told with no game at hand (a hit in the middle of a mob's
 /// tick): applied at the next tick of their level.
@@ -198,9 +202,9 @@ pub(crate) fn listens(name: &str) -> bool {
 }
 
 /// Asks the runtime which events have listeners, once.
-pub(in crate::game) fn remember_listened(runtime: &mut horizon_jvm_remote::boot121::Runtime121) {
+pub(in crate::game) fn remember_listened(runtime: &mut horizon_jvm_remote::boot121::Runtime121) -> bool {
     if LISTENED.read().unwrap_or_else(|e| e.into_inner()).is_some() {
-        return;
+        return false;
     }
     match runtime.listened_events(EVENTS) {
         Ok(names) => {
@@ -216,6 +220,7 @@ pub(in crate::game) fn remember_listened(runtime: &mut horizon_jvm_remote::boot1
             *LISTENED.write().unwrap_or_else(|e| e.into_inner()) = Some(Default::default());
         }
     }
+    true
 }
 
 /// Player entity `id` as the mods know them: UUID, name and dimension.
@@ -278,10 +283,15 @@ impl super::super::Game<'_> {
     /// (`Event121`'s keys). What their code did lands here; the answer is what they changed.
     /// `None` when no mod listens, on a client, or with the runtime busy past a moment.
     pub(in crate::game) fn java121_event(&mut self, name: &str, json: serde_json::Value) -> Option<Answer> {
+        let dimension = self.dim.id().to_owned();
+        self.java121_event_in(dimension, name, json)
+    }
+
+    /// [`Self::java121_event`] in another level than the one in place (a command runs in the one it names).
+    fn java121_event_in(&mut self, dimension: String, name: &str, json: serde_json::Value) -> Option<Answer> {
         if !self.java121_up() || !listens(name) {
             return None;
         }
-        let dimension = self.dim.id().to_owned();
         let answer = {
             let mut guard = lock_runtime_for(BUSY_WAIT)?;
             let runtime = guard.as_mut()?;
@@ -348,6 +358,11 @@ impl super::super::Game<'_> {
                 .map(|m| (m.id, (m.kind.id.clone(), [m.position.x, m.position.y, m.position.z], m.health)))
                 .collect();
             *MOBS.lock().unwrap_or_else(|e| e.into_inner()) = Some(map);
+        }
+        // Behind a feature that takes long all of this waits for the next tick, rather than the game for it: what is
+        // queued stays queued.
+        if lock_runtime_for(super::TICK_WAIT).is_none() {
+            return;
         }
         // The chunks loaded and unloaded here since the last tick, in one call.
         let chunks: Vec<serde_json::Value> = {
@@ -496,8 +511,10 @@ impl super::super::Game<'_> {
         off: bool,
         stack: Option<&ItemStack>,
     ) -> Option<Answer> {
-        // A 1.21.1 mod's own block: its click runs in their runtime, events and all.
-        if !listens(name) || self.java121_owns(self.world.block(pos[0], pos[1], pos[2])) {
+        // A use of a 1.21.1 mod's own block runs in their runtime, events and all; a hit is only this.
+        if !listens(name)
+            || name == "rightClickBlock" && self.java121_owns(self.world.block(pos[0], pos[1], pos[2]))
+        {
             return None;
         }
         let mut json = serde_json::json!({
@@ -569,6 +586,145 @@ impl super::super::Game<'_> {
         extra["player"] = super::super::java_mods_120::uuid_string(player).into();
         extra["name"] = player_name.into();
         self.java121_event(name, extra)
+    }
+
+    /// [`Self::java121_player_event`] of the acting player whose mods may give them another inventory (one for each
+    /// dimension): they see all that the player has, and it is then as they left it.
+    /// `dimension` is the one the player is in.
+    pub(in crate::game) fn java121_whole_player_event(&mut self, dimension: &str, name: &str, mut extra: serde_json::Value) -> Option<Answer> {
+        if !listens(name) {
+            return None;
+        }
+        let mut state = self.java121_state_now()?;
+        state["dimension"] = dimension.into();
+        state["ender"] = super::super::java_mods_120::screens::inventory_json(&self.ender_items).into();
+        extra["whole"] = state;
+        self.java121_actor_json(&mut extra);
+        let answer = self.java121_event_in(dimension.to_owned(), name, extra)?;
+        self.java_whole_player_after(&answer, super::stack_from_121);
+        Some(answer)
+    }
+
+    /// The acting player goes from one dimension to another (`before`: is about to): the mods of every older version
+    /// hear it, and may give them another inventory. Whether one refuses.
+    pub(in crate::game) fn java_player_travels(&mut self, from: &str, to: &str, before: bool) -> bool {
+        use super::super::java_mods_120;
+        let (at, name) = if before { (from, "travel") } else { (to, "changedDimension") };
+        let uuid = self.java120_actor();
+        if before {
+            LEFT.lock().unwrap_or_else(|e| e.into_inner()).retain(|(who, _)| *who != uuid);
+        }
+        // They hear of an arrival only when they heard of the departure: a mod that keeps an inventory at the one and
+        // gives another at the other would else take one it never kept (their code was busy, or not up yet). A respawn
+        // elsewhere is no journey, in vanilla neither.
+        let heard = |of: &str| {
+            let mut left = LEFT.lock().unwrap_or_else(|e| e.into_inner());
+            let known = left.len();
+            left.retain(|(who, whose)| *who != uuid || whose != of);
+            left.len() < known
+        };
+        if before && !listens("travel") {
+            // Nobody asks about departures: none is missed.
+            LEFT.lock().unwrap_or_else(|e| e.into_inner()).push((uuid.clone(), "1.21.1".to_owned()));
+        }
+        if before || heard("1.21.1") {
+            let answer = self.java121_whole_player_event(at, name, serde_json::json!({"from": from, "to": to}));
+            if let Some(answer) = answer {
+                if canceled(&answer) {
+                    return true;
+                }
+                if before {
+                    LEFT.lock().unwrap_or_else(|e| e.into_inner()).push((uuid.clone(), "1.21.1".to_owned()));
+                }
+            }
+        }
+        for loader in java_mods_120::loaders() {
+            let whose = format!("1.20.1 {loader:?}");
+            if !before && !heard(&whose) {
+                continue;
+            }
+            let _route = java_mods_120::route(loader);
+            let Some(mut state) = self.java121_state_now() else {
+                return false;
+            };
+            state["dimension"] = at.into();
+            state["ender"] = java_mods_120::screens::inventory_json(&self.ender_items).into();
+            let who = self.acting_player_name().to_owned();
+            let done = {
+                let Some(mut guard) = java_mods_120::wait_for_runtime() else {
+                    continue;
+                };
+                let Some(runtime) = guard.as_mut() else {
+                    continue;
+                };
+                runtime.player_travels(&java_mods_120::Level(self), (&uuid, &who), (from, to), before, &state.to_string())
+            };
+            match done {
+                Ok((json, done)) => {
+                    self.apply_java120(at, &done.set, &done.block_entities, &done.spawned);
+                    let answer = parse(&json);
+                    self.java_whole_player_after(&answer, java_mods_120::stack_from_120);
+                    if canceled(&answer) {
+                        return true;
+                    }
+                    if before {
+                        LEFT.lock().unwrap_or_else(|e| e.into_inner()).push((uuid.clone(), whose));
+                    }
+                }
+                Err(e) => log::warn!("1.20.1 mods: a player's journey: {e}"),
+            }
+        }
+        false
+    }
+
+    /// The acting player's slots and mode as mods left them (`slots`: 0 to 35, 36 to 39 the armour from the feet up,
+    /// 40 the off hand, e0 to e26 the ender chest).
+    fn java_whole_player_after(&mut self, answer: &Answer, read: fn(&str) -> Option<horizon_client::items::ItemStack>) {
+        for (at, stack) in answer.get("slots").and_then(serde_json::Value::as_object).into_iter().flatten() {
+            let Some(snbt) = stack.as_str() else {
+                continue;
+            };
+            let place = if let Some(at) = at.strip_prefix('e') {
+                at.parse::<usize>().ok().and_then(|i| self.ender_items.get_mut(i))
+            } else {
+                match at.parse::<usize>() {
+                    Ok(i @ 0..=35) => self.inventory.get_mut(i),
+                    // Horizon keeps the armour from the head down.
+                    Ok(i @ 36..=39) => self.armor.get_mut(39 - i),
+                    Ok(40) => Some(&mut self.offhand),
+                    _ => None,
+                }
+            };
+            let Some(place) = place else {
+                continue;
+            };
+            if snbt.is_empty() {
+                *place = None;
+            } else if let Some(stack) = read(snbt) {
+                *place = Some(stack);
+            } else {
+                log::warn!("a stack the mods gave a player wasn't read: {snbt}");
+            }
+        }
+        if let Some(mode) = answer.get("mode").and_then(serde_json::Value::as_str) {
+            use horizon_client::command::args::GameMode;
+            let mode = match mode {
+                "creative" => GameMode::Creative,
+                "adventure" => GameMode::Adventure,
+                "spectator" => GameMode::Spectator,
+                _ => GameMode::Survival,
+            };
+            self.set_game_mode_because(mode, "plugin");
+        }
+    }
+
+    /// Whether the mods let the player with entity id `id` travel to the level `to`; anything else may.
+    pub(in crate::game) fn java121_may_travel(&mut self, id: u32, to: &str) -> bool {
+        let conn = self.lan.as_ref().and_then(|host| host.hub.guests.iter().find(|g| g.entity_id as u32 == id).map(|g| (g.conn, g.dimension)));
+        let Some((conn, from)) = conn else {
+            return true;
+        };
+        !self.as_guest_here(conn, |g| g.java_player_travels(&from, to, true)).unwrap_or(false)
     }
 
     /// Where mob `id` stands, if Horizon runs it.

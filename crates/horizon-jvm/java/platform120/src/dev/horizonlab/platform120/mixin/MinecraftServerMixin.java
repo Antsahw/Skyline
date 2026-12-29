@@ -52,4 +52,17 @@ public abstract class MinecraftServerMixin {
     private void horizon$registries(CallbackInfoReturnable<RegistryAccess.Frozen> cir) {
         cir.setReturnValue(Mirror120.registries());
     }
+
+    @Inject(method = "getLevel", at = @At("HEAD"), cancellable = true)
+    private void horizon$level(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> key,
+            CallbackInfoReturnable<net.minecraft.server.level.ServerLevel> cir) {
+        var made = dev.horizonlab.platform120.Mirror120.levelAsked(key);
+        if (made != null) cir.setReturnValue(made);
+    }
+
+    /** The level Horizon gives the player (an operator's, or with cheats on). */
+    @Inject(method = "getProfilePermissions", at = @At("HEAD"), cancellable = true)
+    private void horizon$permissions(com.mojang.authlib.GameProfile profile, CallbackInfoReturnable<Integer> cir) {
+        cir.setReturnValue(dev.horizonlab.platform120.Mirror120.permission(profile.getId()));
+    }
 }

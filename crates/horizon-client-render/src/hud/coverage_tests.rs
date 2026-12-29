@@ -538,6 +538,15 @@ fn a_pack_text_shader_without_a_colour_output_is_dropped_not_wrapped() {
     assert!(gpu.hud.pack_text.is_none());
 }
 
+/// A texel as expected, or one step beside it: a value between two of the format's steps goes to either (the GPU's
+/// choice, by Vulkan's rules for storing to UNORM).
+fn assert_texel(got: &[u8], want: [u8; 4], what: &str) {
+    assert!(
+        got.len() == 4 && got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 1),
+        "{what}: {got:?}, expected {want:?}"
+    );
+}
+
 #[test]
 fn text_modifiers_apply_without_a_post_chain_and_clear_on_menu_frames() {
     let _gpu = crate::gfx::test_gpu::lock();
@@ -617,7 +626,7 @@ void main() {
             &color[..4],
             mask[0]
         );
-        assert_eq!(&color[..4], &expected);
+        assert_texel(&color[..4], expected, "core/text");
         assert_eq!(mask[0], 255);
     }
 }
@@ -937,7 +946,7 @@ void main() {
     let mut stock = HudBatch::scratch([4, 2]);
     stock.quad(points, [[0.875, 0.5]; 4], tint);
     let (control, _) = gpu.draw(&stock, 0.0, 0.0, true);
-    assert_eq!(&control[0..4], &[8, 94, 20, 255]);
+    assert_texel(&control[0..4], [8, 94, 20, 255], "stock item");
     assert_eq!(&control[8..12], &[0; 4]);
 
     let (gui, installed) = Gui::new(

@@ -1744,7 +1744,10 @@ pub fn config_mods() -> Result<Vec<(String, String)>, String> {
 }
 
 pub fn screen_input(uuid: &str, input: &str) -> Result<(), String> {
-    let class = client_class().ok_or("no headless client")?;
+    // No mods of this version, or none with a client half: nobody listens.
+    let Some(class) = client_class() else {
+        return Ok(());
+    };
     let bridge = crate::get().ok_or("Java isn't running")?;
     let mut env = bridge
         .vm()

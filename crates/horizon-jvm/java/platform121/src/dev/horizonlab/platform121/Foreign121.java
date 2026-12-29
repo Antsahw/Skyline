@@ -80,7 +80,7 @@ final class Foreign121 {
         if (in) {
             if (!c.contains("id", Tag.TAG_STRING) || !(c.contains("count") || c.contains("Count"))) return null;
             ResourceLocation id = ResourceLocation.tryParse(c.getString("id"));
-            if (id == null || BuiltInRegistries.ITEM.containsKey(id)) return null;
+            if (id == null || BuiltInRegistries.ITEM.containsKey(id) || ours(id.getNamespace())) return null;
             return wrap(c);
         }
         CompoundTag components = c.getCompound("components");
@@ -91,6 +91,24 @@ final class Foreign121 {
         if (original.contains("Count")) original.putByte("Count", (byte) count);
         else original.putInt("count", count);
         return original;
+    }
+
+    private static java.util.Set<String> namespaces;
+
+    /**
+     * Whether a mod here has things of this namespace: what it writes with a count and an id that is no item is
+     * something else of its own (Moonlight's soft fluids, in a jar), not another runtime's stack.
+     */
+    private static synchronized boolean ours(String namespace) {
+        if (namespace.equals("minecraft")) return false;
+        if (namespaces == null) {
+            var all = new java.util.HashSet<String>();
+            for (var registry : BuiltInRegistries.REGISTRY) {
+                for (var key : registry.keySet()) all.add(key.getNamespace());
+            }
+            namespaces = all;
+        }
+        return namespaces.contains(namespace);
     }
 
     private static CompoundTag wrap(CompoundTag c) {

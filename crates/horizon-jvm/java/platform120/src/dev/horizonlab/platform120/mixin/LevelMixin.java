@@ -20,7 +20,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(Level.class)
 public abstract class LevelMixin {
     private boolean horizon$mirror() {
-        return !((Level) (Object) this).isClientSide;
+        // (A mirror says it is a client's while the mods' client code runs over it: ClientBlockEntities120.)
+        return !((Level) (Object) this).isClientSide || (Object) this instanceof net.minecraft.server.level.ServerLevel;
     }
 
     /** The server level a stand-in client level reads (Hud120.clientLevel), or null. */
@@ -150,6 +151,15 @@ public abstract class LevelMixin {
         else if (horizon$mirror()) cir.setReturnValue((Level) (Object) this);
     }
 
+    /** A chunk of a client level, which has no chunk source of its own: its mirror level's stand-in. */
+    @Inject(method = "getChunk(IILnet/minecraft/world/level/chunk/ChunkStatus;Z)Lnet/minecraft/world/level/chunk/ChunkAccess;",
+            at = @At("HEAD"), cancellable = true)
+    private void horizon$chunk(int x, int z, net.minecraft.world.level.chunk.ChunkStatus status, boolean load,
+            CallbackInfoReturnable<net.minecraft.world.level.chunk.ChunkAccess> cir) {
+        Level server = horizon$server();
+        if (server != null) cir.setReturnValue(server.getChunk(x, z, status, load));
+    }
+
     /** Heightmaps are Horizon's (a mod's feature placed on the surface asks them). */
     @Inject(method = "getHeight(Lnet/minecraft/world/level/levelgen/Heightmap$Types;II)I", at = @At("HEAD"), cancellable = true)
     private void horizon$height(net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z,
@@ -169,7 +179,7 @@ public abstract class LevelMixin {
 
     @Inject(method = "isLoaded", at = @At("HEAD"), cancellable = true)
     private void horizon$isLoaded(BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
-        if (horizon$mirror()) cir.setReturnValue(!((Level) (Object) this).isOutsideBuildHeight(pos));
+        if (horizon$mirror() || horizon$server() != null) cir.setReturnValue(!((Level) (Object) this).isOutsideBuildHeight(pos));
     }
 
     /** A mirror level has no level data: spawn is the origin. */

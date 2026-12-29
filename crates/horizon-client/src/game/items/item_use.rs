@@ -103,6 +103,12 @@ impl Game<'_> {
                 UseAnimation::None
             }
         });
+        #[cfg(feature = "java-mods-121")]
+        if animation == UseAnimation::None
+            && let Some((shown, _)) = crate::game::java_mods_121::holding::use_of(&stack.item)
+        {
+            animation = shown;
+        }
         if guard.is_some() {
             self.native_use_animation(stack, &mut animation);
         }

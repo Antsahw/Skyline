@@ -15,6 +15,10 @@ public interface GuiGraphicsAccess {
     void horizon$setPose(PoseStack pose);
 
     @Mutable
+    @Accessor("bufferSource")
+    void horizon$setBufferSource(net.minecraft.client.renderer.MultiBufferSource.BufferSource buffers);
+
+    @Mutable
     @Accessor("minecraft")
     void horizon$setMinecraft(Minecraft minecraft);
 }

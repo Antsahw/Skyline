@@ -28,6 +28,9 @@ import net.minecraft.world.level.levelgen.blending.Blender;
  * Horizon through the level.
  */
 final class Generator121 extends ChunkGenerator {
+    /** The thread Horizon's calls run on. */
+    private static final String HORIZONS = "Horizon conversation";
+
     Generator121(Holder<Biome> anyBiome) {
         super(new FixedBiomeSource(anyBiome));
     }
@@ -70,12 +73,23 @@ final class Generator121 extends ChunkGenerator {
 
     @Override
     public int getBaseHeight(int x, int z, Heightmap.Types type, LevelHeightAccessor level, RandomState random) {
-        return level instanceof net.minecraft.world.level.Level l ? Mirror121.height(l, type, x, z) : getSeaLevel();
+        if (!(level instanceof net.minecraft.world.level.Level l)) return getSeaLevel();
+        // Mods sample land on threads of their own, as vanilla's generator lets them (a river's course): Horizon is only
+        // asked on its own, so there it is worked out here, from the same seed and noises.
+        if (!Thread.currentThread().getName().equals(HORIZONS)) {
+            // Horizon's generator does it faster, when it can be asked just now.
+            var told = Mirror121.aside.apply("baseHeight", new Object[] {Mirror121.dimension(l), type.getSerializationKey(), x, z});
+            if (told != null && told.length > 0 && told[0] instanceof Integer height) return height;
+            var terrain = Noises121.terrain(l);
+            return terrain == null ? getSeaLevel() : Density121.sharing(() -> terrain.getBaseHeight(x, z, type, level, random));
+        }
+        return Mirror121.height(l, type, x, z);
     }
 
     @Override
     public NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor level, RandomState random) {
-        return new NoiseColumn(getMinY(), new BlockState[0]);
+        var terrain = level instanceof net.minecraft.world.level.Level l ? Noises121.terrain(l) : null;
+        return terrain == null ? new NoiseColumn(getMinY(), new BlockState[0]) : Density121.sharing(() -> terrain.getBaseColumn(x, z, level, random));
     }
 
     @Override

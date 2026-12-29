@@ -210,6 +210,8 @@ public final class Content120 {
             json.name("creative_tabs");
             json.beginArray();
             try {
+                // A mod's tab may ask the client how its items look (Create sorts blocks from items).
+                Render120.client();
                 net.minecraft.world.item.CreativeModeTabs.tryRebuildTabContents(
                         net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS, false, Mirror120.registries());
             } catch (RuntimeException | LinkageError e) {
@@ -286,14 +288,17 @@ public final class Content120 {
                     json.name("requires_tool").value(state.requiresCorrectToolForDrops());
                     json.name("random_ticks").value(state.isRandomlyTicking());
                     json.name("can_occlude").value(state.canOcclude());
-                    if (state.getRenderShape() == RenderShape.INVISIBLE) json.name("invisible").value(true);
+                    // Only MODEL states show their model: the others are their renderer's to draw (Ars Nouveau's relays, whose
+                    // files hold a placeholder), or nobody's.
+                    if (state.getRenderShape() != RenderShape.MODEL) json.name("invisible").value(true);
                     json.name("replaceable").value(state.canBeReplaced());
                     var color = state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
                     json.name("map_color").value(color.col);
                     json.name("map_color_id").value(color.id);
                     sound(state.getSoundType());
                     json.name("outline");
-                    boxes(state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
+                    // (One that says it is air gets no outline and isn't broken: Create's between two crushing wheels.)
+                    boxes(state.isAir() ? net.minecraft.world.phys.shapes.Shapes.empty() : state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
                     json.name("collision");
                     boxes(state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
                     // The faces it hides beside it (Block.shouldRenderFace): none when it can't occlude.
@@ -386,6 +391,20 @@ public final class Content120 {
                 modifiers(item);
                 json.name("max_stack_size").value(stack.getMaxStackSize());
                 json.name("rarity").value(stack.getRarity().name().toLowerCase(java.util.Locale.ROOT));
+                // Held for a while (a slingshot, a charge): how it is held up, and for how long at most.
+                try {
+                    int ticks = stack.getUseDuration();
+                    String shown = stack.getUseAnimation().name().toLowerCase(java.util.Locale.ROOT);
+                    if (ticks > 0) {
+                        json.name("use");
+                        json.beginObject();
+                        json.name("animation").value(shown);
+                        json.name("ticks").value(ticks);
+                        json.endObject();
+                    }
+                } catch (RuntimeException | LinkageError e) {
+                    // One that asks who holds it: as an item used at once.
+                }
                 if (item instanceof BlockItem bi) {
                     json.name("block").value(BuiltInRegistries.BLOCK.getKey(bi.getBlock()).toString());
                 }

@@ -15,6 +15,8 @@ import net.minecraft.core.registries.BuiltInRegistries;
 final class NeoRuntime121 implements RemoteRuntime {
     @Override
     public Object[] call(Peer peer, String method, Object[] args) throws Exception {
+        // Before anything of the mods' runs: one that calls OpenGL with none here would end the runtime.
+        Gl121.here();
         switch (method) {
             case "ping":
                 return new Object[] {"pong"};
@@ -34,11 +36,23 @@ final class NeoRuntime121 implements RemoteRuntime {
     }
 
     private boolean hooked;
+    /** How many calls are being run, one within the other. */
+    private int depth;
 
     /** Mirror121's method of that name, as Boot121 calls it: the arguments as it takes them. */
     private Object[] mirror(String method, Object[] args) throws Exception {
         if (!hooked) {
-            Mirror121.call = dev.horizonlab.bridge.remote.Host::call;
+            Mirror121.call = (question, asked) -> {
+                if (!Lag121.on) return dev.horizonlab.bridge.remote.Host.call(question, asked);
+                long began = System.nanoTime();
+                try {
+                    return dev.horizonlab.bridge.remote.Host.call(question, asked);
+                } finally {
+                    Lag121.spent("ask", question, began);
+                }
+            };
+            Mirror121.aside = dev.horizonlab.bridge.remote.Host::aside;
+            Mirror121.here = dev.horizonlab.bridge.remote.Host::here;
             Mirror121.event = dev.horizonlab.bridge.remote.Host::event;
             hooked = true;
         }
@@ -48,6 +62,8 @@ final class NeoRuntime121 implements RemoteRuntime {
                 Object[] converted = new Object[args.length];
                 Class<?>[] types = m.getParameterTypes();
                 for (int i = 0; i < args.length; i++) converted[i] = convert(args[i], types[i]);
+                long began = Lag121.on && depth == 0 ? System.nanoTime() : 0;
+                depth++;
                 try {
                     return (Object[]) m.invoke(null, converted);
                 } catch (java.lang.reflect.InvocationTargetException e) {
@@ -55,6 +71,9 @@ final class NeoRuntime121 implements RemoteRuntime {
                     e.getCause().printStackTrace(new java.io.PrintWriter(trace));
                     trace.toString().lines().limit(25).forEach(l -> dev.horizonlab.bridge.remote.Host.log("Mirror121." + method + ": " + l));
                     throw e.getCause() instanceof Exception x ? x : e;
+                } finally {
+                    depth--;
+                    if (began != 0) Lag121.spent("call", method, began);
                 }
             }
         }

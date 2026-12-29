@@ -497,9 +497,17 @@ pub fn renamed_ids(v: &mut Value) -> bool {
             None => false,
         },
         Value::Array(a) => a.iter_mut().fold(false, |c, x| renamed_ids(x) | c),
-        Value::Object(o) => o.values_mut().fold(false, |c, x| renamed_ids(x) | c),
+        // (A feature's name is no block's: `minecraft:grass` is one of 26.3's features.)
+        Value::Object(o) => o
+            .iter_mut()
+            .filter(|(k, x)| !(matches!(k.as_str(), "feature" | "features") && (x.is_string() || strings(x))))
+            .fold(false, |c, (_, x)| renamed_ids(x) | c),
         _ => false,
     }
+}
+
+fn strings(v: &Value) -> bool {
+    v.as_array().is_some_and(|a| a.iter().all(Value::is_string))
 }
 
 /// Every string of a model or block state file that is a renamed id's block or
@@ -732,6 +740,13 @@ pub fn upgrade_loot(v: &mut Value) {
                 o.remove("value");
                 o.insert("type".to_owned(), json!("minecraft:empty"));
             }
+            // An item tag's entry names it as an item set.
+            if o.get("type").and_then(Value::as_str) == Some("minecraft:tag")
+                && !o.contains_key("items")
+                && let Some(Value::String(name)) = o.remove("name")
+            {
+                o.insert("items".to_owned(), json!(format!("#{name}")));
+            }
             if let Some(Value::Array(pools)) = o.get_mut("pools") {
                 for pool in pools {
                     for key in ["rolls", "bonus_rolls"] {
@@ -760,6 +775,14 @@ pub fn upgrade_loot(v: &mut Value) {
             }
         }
         _ => {}
+    }
+}
+
+/// A 1.21.1 item modifier file (one function, or a list of them) in 26.3's shape.
+pub fn upgrade_modifier(v: &mut Value) {
+    match v {
+        Value::Array(list) => list.iter_mut().for_each(upgrade_function),
+        _ => upgrade_function(v),
     }
 }
 
@@ -916,6 +939,18 @@ fn upgrade_condition(c: &mut Value) {
     {
         *c = name.clone();
         return;
+    }
+    // 1.21.1's value check rounded what it compared: 26.3's for whole numbers.
+    if c["type"] == "minecraft:value_check"
+        && let Some(o) = c.as_object_mut()
+    {
+        o.insert("type".to_owned(), json!("minecraft:int_value_check"));
+        if let Some(range) = o.remove("range") {
+            o.insert("test".to_owned(), range);
+        }
+        if let Some(value) = o.get_mut("value") {
+            type_number(value);
+        }
     }
     // 26.3 folded LootItemBlockStatePropertyCondition into `match_block`, a block predicate.
     if c["type"] == "minecraft:block_state_property"
@@ -1239,6 +1274,14 @@ fn unreadable(name: &str, bytes: &mut Vec<u8>) -> Option<String> {
             Err(_) => return Some(format!("does not parse as JSON: {e}")),
         },
     };
+    // `-1` is "not said" to 1.21.1 and before; 26.3 refuses the picture for it (Supplementaries' redstone lantern).
+    if name.ends_with(".png.mcmeta")
+        && let Some(animation) = value.get_mut("animation").and_then(Value::as_object_mut)
+        && ["width", "height"].iter().any(|k| animation.get(*k).and_then(Value::as_i64) == Some(-1))
+    {
+        animation.retain(|k, v| !(matches!(k.as_str(), "width" | "height") && v.as_i64() == Some(-1)));
+        *bytes = serde_json::to_vec_pretty(&value).expect("a parsed value serializes");
+    }
     // A vanilla or convention tag that replaces is kept: the game honours it
     // as a data pack's, with a warning (docs/modding/src/how-to/content-mods.md). A tag of the mod's own
     // that replaces: no pack before it defines the tag, so it is the same tag
@@ -1289,7 +1332,7 @@ fn mod_item_predicate(v: &Value) -> Option<String> {
 
 /// A data file's JSON as the carry reads it ([`unreadable`]): without a
 /// byte-order mark, and without comments when it has them.
-pub(crate) fn lenient_json(bytes: &[u8]) -> Option<Value> {
+pub fn lenient_json(bytes: &[u8]) -> Option<Value> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     serde_json::from_slice(bytes)
         .or_else(|_| serde_json::from_slice(&without_comments(bytes)))
@@ -1484,7 +1527,7 @@ pub fn carry(
         let name = legacy.clone().unwrap_or(name);
         let (name, renamed) = match rename(&name) {
             Some(new) => (new, true),
-            None => (name, false),
+            None => (name, legacy.is_some()),
         };
         let Some(keep) = place(&name, &owned) else {
             continue;
@@ -1501,6 +1544,9 @@ pub fn carry(
             .map_err(|e| format!("{name}: {e}"))?;
         if lang.is_some() {
             bytes = legacy_lang::lang_json(&bytes);
+        }
+        if name.starts_with("assets/") && name.contains("/lang/") && name.ends_with(".json") {
+            names_without_gaps(&mut bytes);
         }
         let unreadable = if keep {
             unreadable(&name, &mut bytes)
@@ -1815,6 +1861,18 @@ pub fn carry(
             }
         }
         write(&dest, &bytes)?;
+        // A picture kept outside `textures/`, which a mod's screens draw all the same (`mekanism:gui/base.png`): also
+        // where this game looks for one.
+        if let Some(("assets", ns, rest)) = split(&name)
+            && owned.contains(&ns)
+            && !rest.starts_with("textures/")
+            && (rest.ends_with(".png") || rest.ends_with(".png.mcmeta"))
+        {
+            let there = inside.join(format!("assets/{ns}/textures/{rest}"));
+            if !there.exists() {
+                write(&there, &bytes)?;
+            }
+        }
     }
     // Entries the mod adds to other structure sets in Java code, for the
     // structures it has.
@@ -2119,7 +2177,7 @@ pub fn carry(
         "# Carried over from {jar} by horizon-port-pack, for local use only.\n# Licence: {license}\nid = {}\nname = {}\nversion = {}\napi = \"0.2\"\nside = \"{side}\"\ncapabilities = [\"registries\"]\n",
         q(&folder),
         q(name),
-        q(&info.version),
+        q(&manifest_version(&info.version)),
         // In a `#` comment: a line break from the jar would end it and write keys of its own.
         jar = jar
             .file_name()
@@ -2478,9 +2536,82 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// A block's or an item's name with gaps its mod's code fills in (`"%s%sBarrel"`: the wood, the
+/// colour): shown as the code shows it with nothing to fill in.
+fn names_without_gaps(bytes: &mut Vec<u8>) {
+    let Ok(Value::Object(mut names)) = serde_json::from_slice::<Value>(bytes) else {
+        return;
+    };
+    let mut changed = false;
+    for (key, name) in &mut names {
+        // `block.<mod>.<name>` alone: a line under it (`….tooltip`) is given its arguments.
+        if !(key.starts_with("block.") || key.starts_with("item.")) || key.split('.').count() != 3 {
+            continue;
+        }
+        let Some(text) = name.as_str().filter(|t| t.contains("%s") || t.contains("$s")) else {
+            continue;
+        };
+        let mut out = text.replace("%s", "");
+        for n in 1..=9 {
+            out = out.replace(&format!("%{n}$s"), "");
+        }
+        *name = Value::String(out.split_whitespace().collect::<Vec<_>>().join(" "));
+        changed = true;
+    }
+    if changed && let Ok(new) = serde_json::to_vec(&names) {
+        *bytes = new;
+    }
+}
+
+/// `version` as a content mod's manifest takes it. Loaders take any text (`1.4.0+beta+1.21.1`, `25.02.13-1.21-neoforge`),
+/// and the whole mod would be left out for it.
+fn manifest_version(version: &str) -> String {
+    use horizon_mod_package::dependencies::parse_version;
+    if parse_version(version).is_ok() {
+        return version.to_owned();
+    }
+    let number = |part: &str| -> Option<String> {
+        let digits = part.trim_start_matches('0');
+        part.bytes().all(|b| b.is_ascii_digit()).then(|| if digits.is_empty() { "0".into() } else { digits.to_owned() })
+    };
+    let from = version.find(|c: char| c.is_ascii_digit()).unwrap_or(version.len());
+    let text = &version[from..];
+    let core = text.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(text.len());
+    let numbers: Vec<String> = text[..core].split('.').filter(|p| !p.is_empty()).filter_map(number).collect();
+    // What follows goes in as build metadata, which takes any letters and digits between its dots.
+    let rest: Vec<&str> = text[core..].split(|c: char| !c.is_ascii_alphanumeric()).filter(|p| !p.is_empty()).collect();
+    let mut plain = if numbers.is_empty() { "0".to_owned() } else { numbers.join(".") };
+    if !rest.is_empty() {
+        plain = format!("{plain}+{}", rest.join("."));
+    }
+    if parse_version(&plain).is_ok() { plain } else { "0".to_owned() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn any_version_text_makes_a_manifest_version() {
+        for (given, is) in [
+            ("1.2.3-rc.1+sha.abc", "1.2.3-rc.1+sha.abc"),
+            ("1.4.0+beta+1.21.1", "1.4.0+beta.1.21.1"),
+            ("25.02.13-1.21-neoforge", "25.2.13+1.21.neoforge"),
+            ("v3", "3"),
+            ("${version}", "0"),
+        ] {
+            assert_eq!(super::manifest_version(given), is, "{given}");
+            assert!(horizon_mod_package::dependencies::parse_version(is).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_name_with_gaps_reads_without_them() {
+        let mut bytes = br#"{"block.m.barrel":"Limited %s%sBarrel I","item.m.a":"%1$s Drum","item.m.a.tip":"Holds %s","gui.m":"%s"}"#.to_vec();
+        names_without_gaps(&mut bytes);
+        let names: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(names, serde_json::json!({"block.m.barrel": "Limited Barrel I", "item.m.a": "Drum", "item.m.a.tip": "Holds %s", "gui.m": "%s"}));
+    }
     use std::io::Write;
 
     #[test]
@@ -2867,8 +2998,8 @@ mod tests {
 
     /// A jar made for 1.20 or older names its data folders as before 1.21 (`recipes/`,
     /// `loot_tables/`, `tags/blocks/`), which 26.3 does not read. The carry moves them to
-    /// 1.21's names. Their JSON stays 1.20's (a recipe result naming `item`, which 26.3
-    /// skips), so the report counts the mod as partial and says why.
+    /// 1.21's names and their recipes' results to 26.3's form. NBT in loot stays 1.20's, so the
+    /// report counts the mod as partial and says why.
     #[test]
     fn a_jar_made_for_1_20_is_carried_under_1_21_folder_names_as_partial() {
         use crate::{
@@ -2932,14 +3063,15 @@ mod tests {
         };
         assert_eq!(pickaxe("block"), tag_1_21);
         assert_eq!(pickaxe("blocks"), tag_1_20);
-        // The 1.20 result is kept as it was, not counted as upgraded.
-        assert_eq!(report.recipes_upgraded, 1);
-        assert_eq!(report.recipes_kept, ["stone.json"]);
-        assert_eq!(report.recipes_old_result, 1);
+        // The 1.20 result (`item`) is written as 26.3 reads it (`id`).
+        assert_eq!(report.recipes_upgraded, 2);
+        assert_eq!(report.recipes_kept, Vec::<String>::new());
+        assert_eq!(report.recipes_old_result, 0);
         let stone: Value =
             serde_json::from_slice(&fs::read(carried.join("example/recipe/stone.json")).unwrap())
                 .unwrap();
-        assert_eq!(stone, serde_json::from_slice::<Value>(old_recipe).unwrap());
+        assert_eq!(stone["result"], json!({"id": "example:stone"}));
+        assert_eq!(stone["ingredients"], json!(["minecraft:stone"]));
 
         let records = [Record {
             key: "example".into(),
@@ -2962,12 +3094,7 @@ mod tests {
         assert!(row.old_layout);
         assert!(row.reason.contains("1.20 or older"), "{}", row.reason);
         assert!(!row.reason.contains("  "), "{}", row.reason);
-        assert!(
-            row.reason
-                .contains("(1 recipe result names `item`, which 26.3 skips; NBT"),
-            "{}",
-            row.reason
-        );
+        assert!(row.reason.contains("(NBT in loot"), "{}", row.reason);
         let s = report::summary(&rows);
         assert_eq!((s.needing, s.carried, s.partial, s.later), (1, 1, 1, 0));
 
@@ -2975,7 +3102,10 @@ mod tests {
         let report_file = out.join("carry-report.json");
         let carried_report: Value =
             serde_json::from_slice(&fs::read(&report_file).unwrap()).unwrap();
-        for (n, says) in [(0, "(NBT in loot"), (2, "(2 recipe results name `item`")] {
+        for (n, says) in [
+            (1, "(1 recipe result names `item`, which 26.3 skips; NBT"),
+            (2, "(2 recipe results name `item`"),
+        ] {
             let mut c = carried_report.clone();
             c["recipes_old_result"] = json!(n);
             fs::write(&report_file, serde_json::to_vec(&c).unwrap()).unwrap();
@@ -3639,6 +3769,9 @@ mod tests {
             "minecraft:random_block_match", "block": "minecraft:grass", "probability": 0.5},
             "location_predicate": {"predicate_type": "minecraft:block_match",
             "block": "minecraft:grass_block"}});
+        let mut patch = serde_json::json!({"feature": "minecraft:grass", "to_place": {"id": "minecraft:grass"}});
+        assert!(renamed_ids(&mut patch));
+        assert_eq!(patch, serde_json::json!({"feature": "minecraft:grass", "to_place": {"id": "minecraft:short_grass"}}));
         assert!(renamed_ids(&mut ruins));
         assert_eq!(ruins["input_predicate"]["block"], "minecraft:short_grass");
         assert_eq!(

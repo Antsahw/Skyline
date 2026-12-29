@@ -1177,6 +1177,19 @@ mod particle_registry_reload_tests {
 fn with_java_content(root: &std::path::Path, sources: &ModsState) -> Option<ModsState> {
     static JAVA_CONTENT: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
     let paths = JAVA_CONTENT.get_or_init(|| {
+        // A world's data packs for older versions, as its mods' data.
+        #[cfg(feature = "java-mods-120")]
+        horizon_client::datapack::set_upgrader(horizon_client::datapack::Upgrader {
+            older: horizon_jvm_remote::world_packs::older,
+            upgrade: horizon_jvm_remote::world_packs::upgrade_files,
+        });
+        // The folder every Java mod may be put into, before any of theirs is read.
+        #[cfg(feature = "java-mods-120")]
+        if let Some(folder) = Game::options_path().parent() {
+            for line in horizon_jvm_remote::sort_mods::sort(folder) {
+                log::info!("Java mods: {line}");
+            }
+        }
         #[allow(unused_mut)]
         let mut paths = super::java_mods::java_content(root);
         // So are the 1.20.1 mods' (mods-java-1.20.1/, docs/java-bridge-120.md).
@@ -1193,6 +1206,8 @@ fn with_java_content(root: &std::path::Path, sources: &ModsState) -> Option<Mods
     if paths.is_empty() {
         return None;
     }
+    // Biomes of mods for several versions order the same features differently.
+    horizon_world::worldgen::feature_sort::break_cycles(true);
     let mut with = sources.clone();
     // The ones already chosen, read again (a package isn't Clone).
     let mut selected: Vec<_> = with
@@ -1914,47 +1929,107 @@ fn runtime_sections() -> Vec<horizon_client::mod_list::RuntimeMods> {
 /// The Fabric mods in `jars`, by their `fabric.mod.json` (`Name 1.0`), in name order; a jar
 /// without one is listed by its file name.
 fn jar_mods(jars: &[std::path::PathBuf]) -> Vec<horizon_client::mod_list::RuntimeMod> {
+    // Read once: the window lists them as it starts, and each world's server again.
+    type Read = std::collections::HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, horizon_client::mod_list::RuntimeMod)>;
+    static READ: std::sync::Mutex<Option<Read>> = std::sync::Mutex::new(None);
+    let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
+    let read = read.get_or_insert_with(Default::default);
     let mut mods: Vec<_> = jars
         .iter()
         .map(|jar| {
-            let file = jar
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            let meta = std::fs::File::open(jar)
-                .ok()
-                .and_then(|f| zip::ZipArchive::new(f).ok())
-                .and_then(|mut z| {
-                    let mut text = String::new();
-                    std::io::Read::read_to_string(
-                        &mut z.by_name("fabric.mod.json").ok()?,
-                        &mut text,
-                    )
-                    .ok()?;
-                    serde_json::from_str::<serde_json::Value>(&text).ok()
-                });
-            let Some(meta) = meta else {
-                return horizon_client::mod_list::RuntimeMod {
-                    id: file.clone(),
-                    title: file,
-                    description: String::new(),
-                    icon: None,
-                };
-            };
-            let id = meta["id"].as_str().unwrap_or(&file).to_owned();
-            let name = meta["name"].as_str().unwrap_or(&id).to_owned();
-            let version = meta["version"].as_str().unwrap_or_default();
-            horizon_client::mod_list::RuntimeMod {
-                title: format!("{name} {version}").trim_end().to_owned(),
-                description: meta["description"].as_str().unwrap_or_default().to_owned(),
-                icon: jar_icon(jar, &meta["icon"]).map(std::sync::Arc::new),
-                id,
+            let made = std::fs::metadata(jar).and_then(|m| m.modified()).ok();
+            if let Some((when, known)) = read.get(jar)
+                && *when == made
+            {
+                return known.clone();
             }
+            let known = jar_mod(jar);
+            read.insert(jar.clone(), (made, known.clone()));
+            known
         })
         .collect();
     mods.sort_by_key(|m| m.title.to_lowercase());
     mods
+}
+
+/// The mod in `jar`: a Fabric one by its `fabric.mod.json`, else [`forge_mod`], else the file's name.
+fn jar_mod(jar: &std::path::Path) -> horizon_client::mod_list::RuntimeMod {
+    let file = jar
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let meta = std::fs::File::open(jar)
+        .ok()
+        .and_then(|f| zip::ZipArchive::new(f).ok())
+        .and_then(|mut z| {
+            let mut text = String::new();
+            std::io::Read::read_to_string(
+                &mut z.by_name("fabric.mod.json").ok()?,
+                &mut text,
+            )
+            .ok()?;
+            serde_json::from_str::<serde_json::Value>(&text).ok()
+        });
+    if meta.is_none()
+        && let Some(forge) = forge_mod(jar)
+    {
+        return forge;
+    }
+    let Some(meta) = meta else {
+        return horizon_client::mod_list::RuntimeMod {
+            id: file.clone(),
+            title: file,
+            description: String::new(),
+            icon: None,
+        };
+    };
+    let id = meta["id"].as_str().unwrap_or(&file).to_owned();
+    let name = meta["name"].as_str().unwrap_or(&id).to_owned();
+    let version = meta["version"].as_str().unwrap_or_default();
+    horizon_client::mod_list::RuntimeMod {
+        title: format!("{name} {version}").trim_end().to_owned(),
+        description: meta["description"].as_str().unwrap_or_default().to_owned(),
+        icon: jar_icon(jar, &meta["icon"]).map(std::sync::Arc::new),
+        id,
+    }
+}
+
+/// A NeoForge or Forge mod by its `mods.toml`: the first mod in the jar.
+fn forge_mod(jar: &std::path::Path) -> Option<horizon_client::mod_list::RuntimeMod> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(jar).ok()?).ok()?;
+    let mut read = |name: &str| {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name(name).ok()?, &mut text).ok()?;
+        Some(text)
+    };
+    let text = read("META-INF/neoforge.mods.toml").or_else(|| read("META-INF/mods.toml"))?;
+    let meta: toml::Table = toml::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    let first = meta.get("mods")?.as_array()?.first()?.as_table()?;
+    let word = |table: &toml::Table, key: &str| Some(table.get(key)?.as_str()?.trim().to_owned()).filter(|s| !s.is_empty());
+    let id = word(first, "modId")?;
+    let name = word(first, "displayName").unwrap_or_else(|| id.clone());
+    // `${file.jarVersion}`: what the jar's manifest says.
+    let version = match word(first, "version") {
+        Some(v) if v.contains("${") => read("META-INF/MANIFEST.MF")
+            .and_then(|m| Some(m.lines().find_map(|l| l.strip_prefix("Implementation-Version:"))?.trim().to_owned())),
+        v => v,
+    };
+    // Its icon: the square one it gives Catalogue's list, else its logo, wherever it says so.
+    let icon = meta
+        .get("modproperties")
+        .and_then(|p| p.get(&id)?.as_table())
+        .and_then(|p| word(p, "catalogueImageIcon"))
+        .into_iter()
+        .chain(word(first, "logoFile"))
+        .chain(word(&meta, "logoFile"))
+        .find_map(|path| jar_icon(jar, &path.into()));
+    Some(horizon_client::mod_list::RuntimeMod {
+        title: format!("{name} {}", version.unwrap_or_default()).trim_end().to_owned(),
+        description: word(first, "description").unwrap_or_default().replace('\r', ""),
+        icon: icon.map(std::sync::Arc::new),
+        id,
+    })
 }
 
 /// A jar's icon as fabric.mod.json names it: a path, or sizes to paths (the largest is taken),
@@ -1978,7 +2053,17 @@ fn jar_icon(jar: &std::path::Path, icon: &serde_json::Value) -> Option<Vec<u8>> 
     )
     .ok()?;
     let (w, h, rgba) = horizon_client::hud::decode_image_bytes(&bytes).ok()?;
-    horizon_client::mod_list::runtime_icon(w, h, &rgba)
+    if w == h || w == 0 || h == 0 {
+        return horizon_client::mod_list::runtime_icon(w, h, &rgba);
+    }
+    // A banner whole in the middle of a square, not squeezed into it.
+    let side = w.max(h);
+    let mut square = vec![0; (side * side * 4) as usize];
+    for (y, row) in rgba.chunks_exact((w * 4) as usize).enumerate() {
+        let at = ((y as u32 + (side - h) / 2) * side + (side - w) / 2) as usize * 4;
+        square[at..at + row.len()].copy_from_slice(row);
+    }
+    horizon_client::mod_list::runtime_icon(side, side, &square)
 }
 
 impl Game<'_> {

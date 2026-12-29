@@ -3,7 +3,7 @@
 //! asks where they are and how their renderers draw them, and the entries join the 1.20.1 mobs'
 //! message ([`super::super::java_mods_120::mobs`]), which the window already draws.
 
-use super::super::java_mods_120::mobs::{MobEntry, looks_from_json, split_looks, stale_platform};
+use super::super::java_mods_120::mobs::{MobEntry, Seen, looks_from_json, split_looks, stale_platform};
 use super::{Level121, RUNTIME, tick_failed_once};
 use crate::game::Game;
 use std::sync::Mutex;
@@ -18,7 +18,17 @@ static LAST_COUNT: Mutex<usize> = Mutex::new(0);
 /// Where each mob was at the last tick, for reach checks.
 static POSITIONS: Mutex<Vec<(i32, [f64; 3])>> = Mutex::new(Vec::new());
 /// The 1.21.1 runtime's entity ids start here (`Entities121.FIRST_ID`).
-pub(in crate::game) const FIRST_ID: i32 = 0x7fff_0000;
+pub(in crate::game) const FIRST_ID: i32 = horizon_jvm_remote::boot121::FIRST_ENTITY;
+/// Both 1.21.1 runtimes' ids; the 26.3 bridge's (`java_entities::FIRST_ID`) are above.
+pub(in crate::game) const IDS: std::ops::Range<i32> = FIRST_ID..FIRST_ID + 2 * horizon_jvm_remote::boot121::ENTITY_OFFSET;
+/// The mobs of each dimension after its last tick, for the mob caps: uncounted, they spawned without end.
+static SEEN: Mutex<Option<std::collections::HashMap<String, Vec<Seen>>>> = Mutex::new(None);
+
+pub(in crate::game) fn seen_in(dimension: &str) -> Vec<Seen> {
+    let all = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    all.as_ref().and_then(|all| all.get(dimension)).cloned().unwrap_or_default()
+}
+
 /// How far (squared, in blocks) a player may reach a mob (vanilla's interaction range plus slack).
 const REACH_SQUARED: f64 = 36.0;
 /// Which world's mobs the runtime holds, and the dimensions of it whose saved mobs are in already
@@ -58,11 +68,15 @@ impl Game<'_> {
     pub(in crate::game) fn tick_java121_mob_entries(&mut self) -> (Vec<MobEntry>, bool) {
         let mut last = LAST_ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
         let idle = *LAST_COUNT.lock().unwrap_or_else(|e| e.into_inner()) == 0;
-        if idle && !self.ticks.is_multiple_of(IDLE_EVERY) {
+        if idle && !self.ticks.is_multiple_of(IDLE_EVERY) && !self.others.iter().any(|o| theirs(&o.kind)) && !super::riding::may_be_born(super::riding::MODS_121) {
             return (last.clone(), !last.is_empty());
         }
         let dimension = self.dim.id().to_owned();
         let players = self.java120_players_here();
+        let mut theirs = POSITIONS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        theirs.extend(super::riding::take_born(super::riding::MODS_121));
+        let others = self.java121_may_stand(&theirs);
+        let adopted;
         let answer = {
             let Ok(mut guard) = RUNTIME.try_lock() else {
                 return (last.clone(), !last.is_empty());
@@ -72,18 +86,45 @@ impl Game<'_> {
             };
             let world = Level121(super::super::java_mods_120::Level(self));
             self.java121_bring_mobs(runtime, &world, &dimension);
-            runtime
-                .tick_entities_in_world(&world, &dimension, &players)
-                .and_then(|(entities, out)| {
-                    if entities.is_empty() {
-                        return Ok((entities, out, std::collections::HashMap::new()));
-                    }
+            adopted = self.java121_from_chunks(runtime, &world, &dimension);
+            runtime.tick_entities_in_world(&world, &dimension, &players, &others)
+        };
+        // Theirs from here: saved with their mobs, and no longer with the chunk, or both would come back.
+        for id in adopted {
+            let Some(at) = self.others.iter().position(|o| o.id == id) else {
+                continue;
+            };
+            let other = self.others.remove(at);
+            self.forget_entity(id);
+            self.world.mark_dirty(((other.position.x.floor() as i32) >> 4, (other.position.z.floor() as i32) >> 4));
+        }
+        let (entities, out) = match answer {
+            Ok(answer) => answer,
+            Err(e) => {
+                tick_failed_once(&e);
+                return (last.clone(), !last.is_empty());
+            }
+        };
+        // In the world before they are drawn: a drawing reads the block entities they changed.
+        self.apply_java121(&dimension, &out);
+        self.java121_seat_riders(super::riding::MODS_121, &out.riding, &out.solids);
+        let looks = if entities.is_empty() {
+            Ok(std::collections::HashMap::new())
+        } else {
+            let Ok(mut guard) = RUNTIME.try_lock() else {
+                return (last.clone(), !last.is_empty());
+            };
+            let Some(runtime) = guard.as_mut() else {
+                return (Vec::new(), false);
+            };
+            let world = Level121(super::super::java_mods_120::Level(self));
+            (|| {
                     // A platform jar older than the binary call (not rebuilt since: build121.sh,
                     // build121neo.sh) is asked for JSON.
                     static OLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
                     if !OLD.load(std::sync::atomic::Ordering::Relaxed) {
                         match runtime.render_entities_bin_in_world(&world, &dimension) {
-                            Ok(bytes) => return Ok((entities, out, split_looks(&bytes))),
+                            Ok(bytes) => return Ok(split_looks(&bytes, &last)),
                             Err(e) if stale_platform(&e) => {
                                 OLD.store(true, std::sync::atomic::Ordering::Relaxed);
                                 log::warn!(
@@ -95,11 +136,11 @@ impl Game<'_> {
                         }
                     }
                     let json = runtime.render_entities_in_world(&world, &dimension)?;
-                    Ok((entities, out, looks_from_json(&json)))
-                })
+                    Ok(looks_from_json(&json))
+            })()
         };
-        let (entities, out, looks) = match answer {
-            Ok(answer) => answer,
+        let looks = match looks {
+            Ok(looks) => looks,
             Err(e) => {
                 tick_failed_once(&e);
                 return (last.clone(), !last.is_empty());
@@ -109,9 +150,25 @@ impl Game<'_> {
             &mut *LAST_COUNT.lock().unwrap_or_else(|e| e.into_inner()),
             entities.len(),
         );
-        self.apply_java121(&dimension, &out);
         *POSITIONS.lock().unwrap_or_else(|e| e.into_inner()) =
             entities.iter().map(|e| (e.id, e.pos)).collect();
+        SEEN.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_default()
+            .insert(
+                dimension,
+                entities
+                    .iter()
+                    .map(|e| Seen {
+                        id: e.id,
+                        kind: e.kind.clone(),
+                        category: e.category.clone(),
+                        pos: e.pos,
+                        is_mob: e.is_mob,
+                        persistent: e.persistent,
+                    })
+                    .collect(),
+            );
         if entities.is_empty() && was == 0 {
             last.clear();
             return (Vec::new(), false);
@@ -157,6 +214,55 @@ impl Game<'_> {
 
     /// The server half, before a dimension's first tick: the mobs its save kept go back into the
     /// runtime (and those of another world, opened before in this game, go).
+    /// The mods' entities of a world Java saved, in its chunks (a contraption, its blocks within it; glue): Horizon keeps what
+    /// it doesn't know as it was, and here their own code gets it. Which are theirs now.
+    fn java121_from_chunks(
+        &self,
+        runtime: &mut horizon_jvm_remote::boot121::Runtime121,
+        world: &Level121<'_, '_>,
+        dimension: &str,
+    ) -> Vec<u32> {
+        /// One their code couldn't make isn't tried again each tick.
+        static REFUSED: Mutex<Option<std::collections::HashSet<(std::path::PathBuf, u32)>>> = Mutex::new(None);
+        let mut refused = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+        let refused = refused.get_or_insert_with(Default::default);
+        let mut taken = Vec::new();
+        let waiting: Vec<_> = (self.others.iter())
+            .filter(|o| theirs(&o.kind) && !refused.contains(&(self.world_root.clone(), o.id)))
+            .take(64)
+            .collect();
+        for other in waiting {
+            let Some(tag) = self.persist.raw.get(&other.id) else {
+                continue;
+            };
+            let snbt = horizon_jvm_remote::mirror120::old_snbt(horizon_world::snbt_text::to_snbt(tag));
+            // As Java saved it, kept beside the world whatever becomes of it: a contraption is its blocks too.
+            let kept = kept_at(&self.world_root, dimension).with_file_name("from_java.snbt");
+            let written = (kept.parent().map_or(Ok(()), std::fs::create_dir_all))
+                .and_then(|()| std::fs::OpenOptions::new().create(true).append(true).open(&kept))
+                .and_then(|mut file| std::io::Write::write_all(&mut file, format!("{}\n", snbt.replace('\n', " ")).as_bytes()));
+            if let Err(e) = written {
+                log::warn!("1.21.1 mods: {} not written, so the {} stays as it is: {e}", kept.display(), other.kind);
+                continue;
+            }
+            match runtime.load_entities_in_world(world, dimension, &[snbt]) {
+                Ok(n) if n > 0 => {
+                    log::info!("1.21.1 mods: a {} of this world's own is theirs again, at {:?}", other.kind, other.position);
+                    taken.push(other.id);
+                }
+                Ok(_) => {
+                    log::warn!("1.21.1 mods: the {} at {:?} is already there, or didn't load; kept as it is", other.kind, other.position);
+                    refused.insert((self.world_root.clone(), other.id));
+                }
+                Err(e) => {
+                    log::warn!("1.21.1 mods: the {} at {:?} didn't load: {e}", other.kind, other.position);
+                    refused.insert((self.world_root.clone(), other.id));
+                }
+            }
+        }
+        taken
+    }
+
     fn java121_bring_mobs(
         &self,
         runtime: &mut horizon_jvm_remote::boot121::Runtime121,
@@ -335,7 +441,7 @@ impl Game<'_> {
         id: i32,
         used: Option<&horizon_protocol::packets::play::Interact>,
     ) -> bool {
-        if id < FIRST_ID {
+        if !IDS.contains(&id) {
             return false;
         }
         let Some(guest) = self.hub_host().hub.guest(conn) else {
@@ -369,13 +475,21 @@ impl Game<'_> {
         let off_hand = used.is_some_and(|p| p.hand == 1);
         let hand = if off_hand { crate::game::Hand::Off } else { crate::game::Hand::Main };
         let held = self.with_hand(hand, |g| g.held().cloned());
-        let item = held.as_ref().map(|h| h.item.to_string()).unwrap_or_default();
+        // The whole stack: its enchantments and its wear count in a blow.
+        let item = held.as_ref().map_or_else(String::new, |h| {
+            if h.extra.is_some() || h.damage > 0 {
+                super::super::java_mods_120::screens::stack_snbt_121(h)
+            } else {
+                h.item.to_string()
+            }
+        });
         let count = held.as_ref().map_or(0, |h| h.count as i32);
         let dimension = self.dim.id().to_owned();
         let actor = self.java120_actor();
         let name = self.acting_player_name().to_owned();
         let creative = self.mode == horizon_client::command::args::GameMode::Creative;
         let stance = self.java120_stance().map(|s| (s.feet, f64::from(s.yaw), f64::from(s.pitch)));
+        let charged = self.attack_ticks;
         let done = {
             let mut guard = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
             let runtime = guard.as_mut()?;
@@ -391,6 +505,7 @@ impl Game<'_> {
                 creative,
                 used.is_some_and(|p| p.secondary),
                 stance.unwrap_or(([0.0; 3], 0.0, 0.0)),
+                charged,
             )
         };
         let done = match done {
@@ -404,20 +519,7 @@ impl Game<'_> {
             self.attack_ticks = 0;
         }
         self.apply_java121(&dimension, &done.outcome);
-        if (done.item.as_str(), done.count) != (item.as_str(), count) {
-            self.with_hand(hand, |g| {
-                let damage = g.held().map_or(0, |h| h.damage);
-                *g.held_mut() = (done.count > 0 && !done.item.is_empty() && done.item != "minecraft:air").then(|| {
-                    horizon_client::items::ItemStack {
-                        item: done.item.as_str().into(),
-                        count: done.count as u32,
-                        damage,
-                        extra: None,
-                        stack_id: horizon_core::provenance::StackId::NONE,
-                    }
-                });
-            });
-        }
+        self.java121_held_after(hand, held.as_ref(), &done.item, done.count);
         Some(done.result == 2)
     }
 }

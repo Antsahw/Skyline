@@ -18,7 +18,7 @@ public abstract class NeoWindowHiddenMixin {
     @Inject(method = "<init>", require = 0, at = @At(value = "INVOKE",
             target = "Lorg/lwjgl/glfw/GLFW;glfwCreateWindow(IILjava/lang/CharSequence;JJ)J"))
     private void horizon$hiddenHint(CallbackInfo ci) {
-        if (System.getenv("HORIZON_REMOTE_CONNECT") != null) GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, GLFW.GLFW_FALSE);
+        dev.horizonlab.platform121.NoDisplay121.hints();
     }
 
     /**
@@ -28,7 +28,7 @@ public abstract class NeoWindowHiddenMixin {
     @Inject(method = "<init>", require = 0, at = @At(value = "INVOKE",
             target = "Lnet/neoforged/fml/loading/ImmediateWindowHandler;setupMinecraftWindow(Ljava/util/function/IntSupplier;Ljava/util/function/IntSupplier;Ljava/util/function/Supplier;Ljava/util/function/LongSupplier;)J"))
     private void horizon$hiddenHintNeo(CallbackInfo ci) {
-        if (System.getenv("HORIZON_REMOTE_CONNECT") != null) GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, GLFW.GLFW_FALSE);
+        dev.horizonlab.platform121.NoDisplay121.hints();
     }
 
     @Inject(method = "<init>", at = @At("RETURN"))

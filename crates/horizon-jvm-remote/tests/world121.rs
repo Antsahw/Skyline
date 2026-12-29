@@ -144,8 +144,7 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
             overworld,
             [0.0, 64.0, 0.0],
             4,
-            "setblock 3 70 3 minecraft:stone",
-        )
+            "setblock 3 70 3 minecraft:stone", false)
         .unwrap();
     assert_eq!(result, 1, "{said:?}");
     assert_eq!(ran.set.len(), 1, "{ran:?}");
@@ -157,8 +156,7 @@ fn the_runtime_reads_horizons_blocks_and_reports_what_it_set() {
             overworld,
             [0.0, 64.0, 0.0],
             4,
-            "nonsense",
-        )
+            "nonsense", false)
         .unwrap();
     assert_eq!(failed, 0);
     assert!(!said.is_empty());
@@ -489,7 +487,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         };
         let quads = runtime
             .render_block_in_world(&world, overworld, [20, 64, 0])
-            .unwrap();
+            .unwrap().0;
         println!("{id}: {} quad(s)", quads.len());
     }
     // Every kind of block drawn by code, alone in the world with no block entity: how many give quads.
@@ -506,7 +504,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         };
         tried += 1;
         match runtime.render_block_in_world(&alone, overworld, [20, 64, 0]) {
-            Ok(q) if !q.is_empty() => with_quads += 1,
+            Ok((q, _)) if !q.is_empty() => with_quads += 1,
             Ok(_) => {}
             Err(e) => {
                 failed += 1;
@@ -519,7 +517,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     // The mods' block entity renderers draw what's at the positions (those with none are left out).
     let drawn_entities = runtime
         .render_block_entities(&world, overworld, &[0, 64, 0, 4, 64, 0])
-        .unwrap();
+        .unwrap().0;
     println!(
         "block entity renderers: {}",
         &drawn_entities[..drawn_entities.len().min(300)]
@@ -549,7 +547,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
         };
         let json = runtime
             .render_block_entities(&alone, overworld, &[40 + n as i32 * 2, 64, 0])
-            .unwrap();
+            .unwrap().0;
         // A line each: the position, a tab and its meshes.
         if json.lines().any(|l| l.contains("\t[{")) {
             drew.push(*id);
@@ -565,8 +563,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
             overworld,
             [0.5, 65.0, 0.5],
             4,
-            "modmenu",
-        )
+            "modmenu", false)
         .unwrap();
     println!("/modmenu: {result}");
     assert_eq!(result, 1);
@@ -599,7 +596,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     let mut last = Vec::new();
     for _ in 0..5 {
         last = runtime
-            .tick_entities_in_world(&world, overworld, &[])
+            .tick_entities_in_world(&world, overworld, &[], &[])
             .unwrap()
             .0;
     }
@@ -651,7 +648,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     assert!(with_chunk > 0);
     // The mods' HUD: a frame is asked as a client draws one (what the mods' callbacks draw).
     let state = r#"{"dimension":"minecraft:overworld","health":20.0,"max_health":20.0,"absorption":0.0,"food":18,"saturation":2.5,"exhaustion":0.0,"air":300,"xp_level":3,"xp_progress":0.5,"hurtable":true}"#;
-    let hud = runtime
+    let (hud, _) = runtime
         .hud_frame_in_world(
             &world,
             "11111111-2222-3333-4444-555555555555",
@@ -709,6 +706,9 @@ fn real_mods_blocks_place_open_menus_and_tick() {
             index: n as i32,
             step: 9,
             origin: [8, 64, 8],
+            region: 0,
+            call: 0,
+            changed: Vec::new(),
         };
         let (placed, out) = runtime.place_feature_in_world(&flat, &place).unwrap();
         if placed {
@@ -746,7 +746,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     runtime.clear_entities_in_world().unwrap();
     assert!(
         runtime
-            .tick_entities_in_world(&world, overworld, &[])
+            .tick_entities_in_world(&world, overworld, &[], &[])
             .unwrap()
             .0
             .is_empty()
@@ -757,7 +757,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     println!("entities saved {} back {back}", saved.len());
     assert!(back > 0);
     let last = runtime
-        .tick_entities_in_world(&world, overworld, &[])
+        .tick_entities_in_world(&world, overworld, &[], &[])
         .unwrap()
         .0;
     // A player hits a living one of them: its health falls.
@@ -771,21 +771,24 @@ fn real_mods_blocks_place_open_menus_and_tick() {
                 mob.id,
                 true,
                 false,
-                "",
-                0,
+                r#"{count:1,id:"minecraft:netherite_sword",components:{"minecraft:enchantments":{levels:{"minecraft:sharpness":5}}}}"#,
+                1,
                 false,
                 false,
                 ([mob.pos[0], mob.pos[1], mob.pos[2] + 1.5], 180.0, 0.0),
+                100,
             )
             .unwrap();
         assert_eq!(hit.result, 2);
         let after = runtime
-            .tick_entities_in_world(&world, overworld, &[])
+            .tick_entities_in_world(&world, overworld, &[], &[])
             .unwrap()
             .0;
         let now = after.iter().find(|e| e.id == mob.id).and_then(|e| e.health);
         println!("{} health {before} -> {now:?}", mob.kind);
         assert!(now.is_none_or(|h| h < before), "{before} -> {now:?}");
+        // Eight for the sword and three for its enchantment, not a bare hand's one (armour takes some).
+        assert!(now.is_none_or(|h| h <= 0.0 || h <= before - 5.0), "a sword's blow: {before} -> {now:?}");
     }
     // A break: the mod's block goes as the game's destroyBlock runs it (onRemove), without error.
     runtime
@@ -800,7 +803,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
     // A mod's spawn egg used on the ground makes its mob in the runtime.
     let ground = Fake { blocks: HashMap::from([((20, 63, 20), "minecraft:stone".to_string())]), sounds: Default::default() };
     let plunderers = |all: &[horizon_jvm_remote::mirror120::ModEntity]| all.iter().filter(|e| e.kind == "supplementaries:plunderer").count();
-    let before = plunderers(&runtime.tick_entities_in_world(&ground, overworld, &[]).unwrap().0);
+    let before = plunderers(&runtime.tick_entities_in_world(&ground, overworld, &[], &[]).unwrap().0);
     let egg = runtime
         .use_block_in_world(
             &ground,
@@ -815,7 +818,7 @@ fn real_mods_blocks_place_open_menus_and_tick() {
             None,
         )
         .unwrap();
-    let after = runtime.tick_entities_in_world(&ground, overworld, &[]).unwrap().0;
+    let after = runtime.tick_entities_in_world(&ground, overworld, &[], &[]).unwrap().0;
     println!("the spawn egg: result {}, plunderers {} -> {}", egg.result, before, plunderers(&after));
     assert_eq!(plunderers(&after), before + 1, "the egg made no plunderer: {egg:?}");
     // Horizon replaced the pot (a piston, a fluid): its going runs with the block entity the
@@ -885,7 +888,9 @@ fn a_mods_payloads_go_both_ways() {
             "minecraft:overworld",
             "hello121:echo",
             &body,
+            "",
         )
+        .map(|r| (r.taken, r.outcome))
         .unwrap();
     assert!(taken);
     // The player joined the server as a player does: the mod's JOIN listener welcomed them, then
@@ -973,7 +978,9 @@ fn a_mods_payloads_go_both_ways() {
             "minecraft:overworld",
             "nobody:there",
             &[],
+            "",
         )
+        .map(|r| (r.taken, r.outcome))
         .unwrap();
     assert!(!taken);
     runtime.stop();
@@ -1047,4 +1054,41 @@ fn walk(root: &std::path::Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// A zoom mod's field of view (Zoomify's, its key held) is in the HUD's frame, and gone again when the key is let go. Needs
+/// `HORIZON_121_ZOOM`, a folder with it and what it needs.
+#[test]
+fn a_zoom_mods_field_of_view_is_told() {
+    let Some(mods) = std::env::var_os("HORIZON_121_ZOOM").map(PathBuf::from) else {
+        return;
+    };
+    let Some(mut runtime) = boot("zoom", Some(mods)) else {
+        return;
+    };
+    let world = Fake { blocks: Default::default(), sounds: Default::default() };
+    let player = ("11111111-2222-3333-4444-777777777777", "Zoomer");
+    let state = serde_json::json!({
+        "dimension": "minecraft:overworld", "health": 20, "food": 20, "pos": [30.5, 64.0, 28.0], "yaw": 0.0, "pitch": 0.0,
+        "creative": false, "spectator": false, "sneaking": false, "input": 0,
+        "carried": {"items": "[null]", "armor": "[]", "offhand": "[null]", "selected": 0},
+    })
+    .to_string();
+    let mut factor = |runtime: &mut horizon_jvm_remote::boot121::Runtime121| {
+        let mut last = 1.0;
+        for _ in 0..40 {
+            let frame = runtime.hud_frame_in_world(&world, player.0, player.1, &state, 427, 240).unwrap().0;
+            let ops: serde_json::Value = serde_json::from_str(&frame).unwrap();
+            last = ops.as_array().unwrap().iter().find(|o| o["op"] == "fov").map_or(1.0, |o| o["factor"].as_f64().unwrap());
+        }
+        last
+    };
+    let before = factor(&mut runtime);
+    runtime.key_press_in_world(&world, player.0, player.1, 67, true).unwrap();
+    let held = factor(&mut runtime);
+    runtime.key_press_in_world(&world, player.0, player.1, 67, false).unwrap();
+    let after = factor(&mut runtime);
+    println!("field of view x{before}, held x{held}, after x{after}");
+    runtime.stop();
+    assert!((before - 1.0).abs() < 0.01 && held < 0.5 && (after - 1.0).abs() < 0.01);
 }

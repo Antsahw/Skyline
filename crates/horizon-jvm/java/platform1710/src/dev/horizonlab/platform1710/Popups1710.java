@@ -18,6 +18,10 @@ public final class Popups1710 {
 
     /** The messages whose client handler only makes such an entity (safe to run for a player that is not the client's). */
     private static final Set<String> SHOWN = Set.of("lotr.common.network.LOTRPacketAlignmentBonus");
+    /** Those whose handler only says something in the client's chat, for the player alone. */
+    private static final Set<String> SPOKEN = Set.of("lotr.common.network.LOTRPacketNPCSpeech");
+    /** A message for the bridge's player is being handled by the client (render thread). */
+    static volatile boolean handling;
 
     static final String FONT_PATH = "textures/horizon/popup_font.png";
     private static final String FONT = "minecraft:" + FONT_PATH;
@@ -51,7 +55,11 @@ public final class Popups1710 {
 
     /** `SimpleNetworkWrapper.sendTo`: a mod's message to a player (server thread). */
     public static void sent(Object message, Object to) {
-        if (message == null || to == null || !SHOWN.contains(message.getClass().getName())) return;
+        if (message == null || to == null) return;
+        boolean spoken = SPOKEN.contains(message.getClass().getName());
+        if (!spoken && !SHOWN.contains(message.getClass().getName())) return;
+        // (The hidden client has its own, by its connection.)
+        if (spoken && to != World1710.player) return;
         // The bridge's player, or the hidden client's (they share a mod's player data, which may name either).
         if (to != World1710.player && !"HorizonView".equals(String.valueOf(nameOf(to)))) return;
         Gui1710.renderLater(() -> {
@@ -77,11 +85,17 @@ public final class Popups1710 {
         Set<Object> before = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         before.addAll(all);
         Object handler = Class.forName(message.getClass().getName() + "$Handler", true, message.getClass().getClassLoader()).getConstructor().newInstance();
-        for (Method m : handler.getClass().getMethods()) {
-            if (m.getName().equals("onMessage") && m.getParameterCount() == 2 && m.getParameterTypes()[0].isInstance(message) && !m.isBridge()) {
-                m.invoke(handler, message, null);
-                break;
+        speechInChat(message.getClass().getClassLoader());
+        handling = true;
+        try {
+            for (Method m : handler.getClass().getMethods()) {
+                if (m.getName().equals("onMessage") && m.getParameterCount() == 2 && m.getParameterTypes()[0].isInstance(message) && !m.isBridge()) {
+                    m.invoke(handler, message, null);
+                    break;
+                }
             }
+        } finally {
+            handling = false;
         }
         Class<?> entity = World1710.type("net.minecraft.entity.Entity");
         for (Object made : new ArrayList<Object>(all)) {
@@ -101,6 +115,16 @@ public final class Popups1710 {
             LIVE.put(FIRST - (next++ % MOST), p);
             // One a message (the client's own copy of it may have come meanwhile).
             break;
+        }
+    }
+
+    /** LOTR's speech goes in the chat too (its own option): the bubble it has by default is drawn over the world of a
+     *  window nobody sees. */
+    static void speechInChat(ClassLoader loader) {
+        try {
+            Class.forName("lotr.common.LOTRConfig", true, loader).getField("immersiveSpeechChatLog").setBoolean(null, true);
+        } catch (Throwable t) {
+            // a LOTR without it, or none
         }
     }
 

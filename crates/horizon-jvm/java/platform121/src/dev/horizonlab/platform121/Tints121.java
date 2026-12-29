@@ -32,13 +32,43 @@ final class Tints121 {
 
     /** One ItemColors for the whole JVM: Fabric's registry refuses a second one ("Cannot set colorMap twice"). */
     static synchronized net.minecraft.client.color.item.ItemColors itemColors() {
+        if (itemColors == null) itemColors = clients(net.minecraft.client.color.item.ItemColors.class);
         if (itemColors == null) itemColors = net.minecraft.client.color.item.ItemColors.createDefault(blockColors());
         return itemColors;
     }
 
     static synchronized net.minecraft.client.color.block.BlockColors blockColors() {
+        if (blockColors == null) blockColors = clients(net.minecraft.client.color.block.BlockColors.class);
         if (blockColors == null) blockColors = net.minecraft.client.color.block.BlockColors.createDefault();
         return blockColors;
+    }
+
+    /**
+     * The running client's own colours, where there is one: mods that register theirs as it starts put them into these
+     * (Architectury's ColorHandlerRegistry), and one made anew has none of them.
+     */
+    private static <T> T clients(Class<T> kind) {
+        return of(net.minecraft.client.Minecraft.getInstance(), kind);
+    }
+
+    /** The loaded client's colours, kept as the one of the bridge's own takes its place (Screens121.minecraft). */
+    static synchronized void keep(net.minecraft.client.Minecraft client) {
+        if (blockColors == null) blockColors = of(client, net.minecraft.client.color.block.BlockColors.class);
+        if (itemColors == null) itemColors = of(client, net.minecraft.client.color.item.ItemColors.class);
+    }
+
+    private static <T> T of(net.minecraft.client.Minecraft client, Class<T> kind) {
+        if (client == null) return null;
+        for (var field : net.minecraft.client.Minecraft.class.getDeclaredFields()) {
+            if (field.getType() != kind) continue;
+            try {
+                field.setAccessible(true);
+                return kind.cast(field.get(client));
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /** {block id: [a tint index's "grass", "foliage", "water", "none" or "#rrggbb"]}. */

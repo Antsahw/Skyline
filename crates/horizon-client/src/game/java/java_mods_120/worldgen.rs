@@ -25,11 +25,18 @@ mod j121 {
     pub(super) fn owns(_: &str) -> bool {
         false
     }
+    pub(super) fn waited() -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+    pub(super) fn lasts_on(_: &str, _: &str) -> Result<bool, String> {
+        Err("the 1.21.1 bridge is not built".into())
+    }
     pub(super) fn placement_chunk(_: &str, _: i64, _: [i32; 2]) -> Result<bool, String> {
         Err("the 1.21.1 bridge is not built".into())
     }
     pub(super) fn structure_start(
         _: &dyn World120,
+        _: &str,
         _: &str,
         _: i64,
         _: [i32; 2],
@@ -38,6 +45,7 @@ mod j121 {
     }
     pub(super) fn structure_place(
         _: &dyn World120,
+        _: &str,
         _: i64,
         _: i64,
         _: [i32; 2],
@@ -78,7 +86,53 @@ const FORGE_HANDLE: i64 = 1 << 62;
 /// The 1.21.1 runtime's, likewise.
 const HANDLE_121: i64 = 1 << 61;
 
+/// Whether a mod's block lasts on a ground, by state ids: `None` for one that is no mod's. Few pairs come up, over and over.
+type Lasts = HashMap<(u32, u32), Option<bool>>;
+static LASTS: std::sync::RwLock<Option<Lasts>> = std::sync::RwLock::new(None);
+
 impl ForeignFeatures for Features120 {
+    fn lasts_on(
+        &self,
+        state: horizon_world::registry::BlockStateId,
+        ground: horizon_world::registry::BlockStateId,
+        name: &dyn Fn(horizon_world::registry::BlockStateId) -> Option<String>,
+    ) -> Option<bool> {
+        let key = (state.0, ground.0);
+        if let Some(known) = LASTS.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|l| l.get(&key)) {
+            return *known;
+        }
+        let plant = name(state)?;
+        let answer = if plant.starts_with("minecraft:") {
+            None
+        } else {
+            let ground = name(ground)?;
+            let said: Result<bool, String> = if j121::owns(plant.split('[').next().unwrap_or_default()) {
+                j121::lasts_on(&plant, &ground)
+            } else if super::is_mods_id(plant.split('[').next().unwrap_or_default()) {
+                let _route = super::route_id(&plant);
+                match worldgen_runtime() {
+                    Some(mut guard) => match guard.as_mut() {
+                        Some(runtime) => runtime.lasts_on(&plant, &ground),
+                        None => return None,
+                    },
+                    None => return None,
+                }
+            } else {
+                Err(String::new())
+            };
+            match said {
+                Ok(lasts) => Some(lasts),
+                Err(e) if e.is_empty() => None,
+                Err(e) => {
+                    failed_once(&plant, &e);
+                    None
+                }
+            }
+        };
+        LASTS.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(key, answer);
+        answer
+    }
+
     fn places(&self, feature: &str) -> bool {
         self.features.contains_key(feature) || self.features_121.contains(feature)
     }
@@ -92,13 +146,16 @@ impl ForeignFeatures for Features120 {
             .get(placement.feature)
             .map(|l| super::route(*l));
         let place = PlaceFeature {
-            dimension: "minecraft:overworld".into(),
+            dimension: world.dimension(),
             feature: placement.feature.to_owned(),
             world_seed: placement.world_seed,
             chunk: placement.chunk,
             index: placement.index,
             step: placement.step,
             origin: placement.origin,
+            region: placement.region as i64,
+            call: placement.call as i32,
+            changed: placement.changed.iter().flat_map(|([x, y, z], call)| [*x, *y, *z, *call as i32]).collect(),
         };
         let Some(mut guard) = worldgen_runtime() else {
             return false;
@@ -192,8 +249,9 @@ impl ForeignStructures for Structures120 {
         world: &mut dyn ForeignStartWorld,
     ) -> Option<ForeignStart> {
         if j121::owns(structure) {
+            let dimension = world.dimension();
             let region = StartWorld(std::cell::RefCell::new(world));
-            return match j121::structure_start(&region, structure, world_seed, chunk) {
+            return match j121::structure_start(&region, &dimension, structure, world_seed, chunk) {
                 Ok(start) => start.map(|s| ForeignStart {
                     handle: s.handle | HANDLE_121,
                     position: s.position,
@@ -209,10 +267,11 @@ impl ForeignStructures for Structures120 {
         let forge = super::current() == Loader::Forge;
         let mut guard = worldgen_runtime()?;
         let runtime = guard.as_mut()?;
+        let dimension = world.dimension();
         let mut region = StartRegion { world };
         match runtime.structure_start(
             &mut region,
-            "minecraft:overworld",
+            &dimension,
             structure,
             world_seed,
             chunk,
@@ -243,9 +302,10 @@ impl ForeignStructures for Structures120 {
     ) -> bool {
         if handle & HANDLE_121 != 0 {
             let handle = handle & !HANDLE_121;
+            let dimension = world.dimension();
             let result = {
-                let region = RegionWorld(std::cell::RefCell::new(&mut *world));
-                j121::structure_place(&region, handle, world_seed, chunk, step)
+                let region = RegionWorld(std::cell::RefCell::new(&mut *world), Default::default());
+                j121::structure_place(&region, &dimension, handle, world_seed, chunk, step)
             };
             let (placed, outcome) = match result {
                 Ok(done) => done,
@@ -269,11 +329,12 @@ impl ForeignStructures for Structures120 {
         let Some(runtime) = guard.as_mut() else {
             return false;
         };
+        let dimension = world.dimension();
         let mut region = Region { world };
         runtime
             .structure_place(
                 &mut region,
-                "minecraft:overworld",
+                &dimension,
                 handle,
                 world_seed,
                 chunk,
@@ -299,11 +360,64 @@ impl Region120 for StartRegion<'_> {
     fn height(&mut self, heightmap: &str, x: i32, z: i32) -> Option<i32> {
         self.world.height(heightmap, x, z)
     }
+    fn takes_biome(&mut self, pos: [i32; 3]) -> bool {
+        self.world.takes_biome(pos)
+    }
     fn biome(&mut self, _: i32, _: i32, _: i32) -> Option<String> {
         None
     }
     fn set_block(&mut self, _: [i32; 3], _: &str) {}
     fn set_block_entity(&mut self, _: [i32; 3], _: &str) {}
+}
+
+/// What placing cost so far: by feature, how often, the time the runtime took (the wait for it too), and what it asked
+/// of the chunks. The dearest are said now and then ([`count`]).
+#[derive(Default)]
+struct Cost {
+    times: u64,
+    spent: std::time::Duration,
+    waited: std::time::Duration,
+    asked: [u64; 3],
+}
+
+static COST: Mutex<Option<HashMap<String, Cost>>> = Mutex::new(None);
+
+fn cost(feature: &str, spent: std::time::Duration, waited: std::time::Duration, asked: [u64; 3]) {
+    let mut all = COST.lock().unwrap_or_else(|e| e.into_inner());
+    let all = all.get_or_insert_default();
+    if !all.contains_key(feature) {
+        all.insert(feature.to_owned(), Cost::default());
+    }
+    if let Some(one) = all.get_mut(feature) {
+        one.times += 1;
+        one.spent += spent;
+        one.waited += waited;
+        for (sum, n) in one.asked.iter_mut().zip(asked) {
+            *sum += n;
+        }
+    }
+}
+
+fn say_cost() {
+    let all = COST.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(all) = all.as_ref() else { return };
+    let mut dearest: Vec<_> = all.iter().collect();
+    dearest.sort_by_key(|(_, c)| std::cmp::Reverse(c.spent));
+    let sum = |f: &dyn Fn(&Cost) -> u64| all.values().map(f).sum::<u64>();
+    log::info!(
+        "Java mods' features so far: {} ms placing, {} ms waiting for the runtime; asked {} blocks, {} heights, {} biomes; dearest: {}",
+        sum(&|c| c.spent.as_millis() as u64),
+        sum(&|c| c.waited.as_millis() as u64),
+        sum(&|c| c.asked[0]),
+        sum(&|c| c.asked[1]),
+        sum(&|c| c.asked[2]),
+        dearest
+            .iter()
+            .take(6)
+            .map(|(name, c)| format!("{name} {}x {} ms {} blocks", c.times, c.spent.as_millis(), c.asked[0]))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
 }
 
 /// How many placements were asked and how many placed something, said now and then.
@@ -314,7 +428,10 @@ fn count(placed: bool) {
     let asked = ASKED.fetch_add(1, Ordering::Relaxed) + 1;
     let placed = PLACED.fetch_add(u64::from(placed), Ordering::Relaxed) + u64::from(placed);
     if asked.is_power_of_two() || asked.is_multiple_of(1000) {
-        log::info!("1.20.1 mods' features: {placed} of {asked} placements placed something");
+        log::info!("Java mods' features: {placed} of {asked} placements placed something");
+        if asked.is_multiple_of(1000) {
+            say_cost();
+        }
     }
 }
 
@@ -341,6 +458,9 @@ impl Region120 for Region<'_, '_> {
     }
     fn height(&mut self, heightmap: &str, x: i32, z: i32) -> Option<i32> {
         self.world.height(heightmap, x, z)
+    }
+    fn base_height(&mut self, dimension: &str, heightmap: &str, x: i32, z: i32) -> Option<i32> {
+        if self.world.dimension() != dimension { None } else { self.world.base_height(heightmap, x, z) }
     }
     fn biome(&mut self, x: i32, y: i32, z: i32) -> Option<String> {
         self.world.biome([x, y, z])
@@ -514,16 +634,41 @@ pub(in crate::game) fn install_121(
 }
 
 /// The chunk being decorated as the 1.21.1 runtime reads it (heights and biomes too).
-struct RegionWorld<'a, 'w>(std::cell::RefCell<&'a mut (dyn ForeignWorld + 'w)>);
+struct RegionWorld<'a, 'w>(
+    std::cell::RefCell<&'a mut (dyn ForeignWorld + 'w)>,
+    /// How many blocks, heights and biomes were asked ([`cost`]).
+    [std::cell::Cell<u64>; 3],
+);
 
 impl horizon_jvm_remote::mirror120::World120 for RegionWorld<'_, '_> {
     fn block_state(&self, _: &str, x: i32, y: i32, z: i32) -> Option<String> {
+        self.1[0].set(self.1[0].get() + 1);
         self.0.borrow_mut().block([x, y, z])
     }
+    fn heights(&self, dimension: &str, heightmap: &str, chunk: [i32; 2]) -> Option<Vec<i32>> {
+        let (x, z) = (chunk[0] << 4, chunk[1] << 4);
+        (0..256).map(|i| self.height(dimension, heightmap, x + (i & 15), z + (i >> 4))).collect()
+    }
+    fn section_numbers(&self, _: &str, corner: [i32; 3], out: &mut [u32; 4096]) -> bool {
+        let read = self.0.borrow_mut().section_ids(corner, out);
+        self.1[0].set(self.1[0].get() + if read { 4096 } else { 0 });
+        read
+    }
+    fn state_number(&self, _: &str, x: i32, y: i32, z: i32) -> Option<u32> {
+        self.1[0].set(self.1[0].get() + 1);
+        self.0.borrow_mut().block_id([x, y, z]).map(|id| u32::from(id.0))
+    }
     fn height(&self, _: &str, heightmap: &str, x: i32, z: i32) -> Option<i32> {
+        self.1[1].set(self.1[1].get() + 1);
         self.0.borrow_mut().height(heightmap, x, z)
     }
+    fn base_height(&self, dimension: &str, heightmap: &str, x: i32, z: i32) -> Option<i32> {
+        self.1[1].set(self.1[1].get() + 1);
+        let mut world = self.0.borrow_mut();
+        if world.dimension() != dimension { None } else { world.base_height(heightmap, x, z) }
+    }
     fn biome(&self, _: &str, x: i32, y: i32, z: i32) -> Option<String> {
+        self.1[2].set(self.1[2].get() + 1);
         self.0.borrow_mut().biome([x, y, z])
     }
 }
@@ -531,17 +676,24 @@ impl horizon_jvm_remote::mirror120::World120 for RegionWorld<'_, '_> {
 /// One of the 1.21.1 mods' features, placed with their code; what it set goes into the chunks.
 fn place_121(placement: &ForeignPlacement<'_>, world: &mut dyn ForeignWorld) -> bool {
     let place = PlaceFeature {
-        dimension: "minecraft:overworld".into(),
+        dimension: world.dimension(),
         feature: placement.feature.to_owned(),
         world_seed: placement.world_seed,
         chunk: placement.chunk,
         index: placement.index,
         step: placement.step,
         origin: placement.origin,
+        region: placement.region as i64,
+        call: placement.call as i32,
+        changed: placement.changed.iter().flat_map(|([x, y, z], call)| [*x, *y, *z, *call as i32]).collect(),
     };
     let result = {
-        let region = RegionWorld(std::cell::RefCell::new(&mut *world));
-        j121::place_feature(&region, &place)
+        let region = RegionWorld(std::cell::RefCell::new(&mut *world), Default::default());
+        let (started, waited) = (std::time::Instant::now(), j121::waited());
+        let result = j121::place_feature(&region, &place);
+        let waited = j121::waited().saturating_sub(waited);
+        cost(placement.feature, started.elapsed().saturating_sub(waited), waited, region.1.each_ref().map(|n| n.get()));
+        result
     };
     let (placed, outcome) = match result {
         Ok(done) => done,
@@ -578,6 +730,9 @@ impl horizon_jvm_remote::mirror120::World120 for StartWorld<'_, '_> {
     }
     fn height(&self, _: &str, heightmap: &str, x: i32, z: i32) -> Option<i32> {
         self.0.borrow_mut().height(heightmap, x, z)
+    }
+    fn takes_biome(&self, pos: [i32; 3]) -> bool {
+        self.0.borrow_mut().takes_biome(pos)
     }
 }
 

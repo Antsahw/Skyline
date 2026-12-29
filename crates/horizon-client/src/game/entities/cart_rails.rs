@@ -20,10 +20,17 @@ impl Game<'_> {
             .block_tags
             .get("minecraft:rails")
             .is_some_and(|rails| rails.contains(&*name));
-        if !tagged || !self.res.behaviours().data(state).is(Class::BaseRail) {
+        if !tagged {
             return None;
         }
         let s = self.pack.assets.registry.state(state)?;
+        // A Java mod's rail: its class isn't among vanilla's, its tag and shape say it is one.
+        let theirs = cfg!(feature = "java-mods")
+            && s.properties.contains_key("shape")
+            && !s.name.starts_with("minecraft:");
+        if !theirs && !self.res.behaviours().data(state).is(Class::BaseRail) {
+            return None;
+        }
         let text = s.properties.get("shape").map_or("", String::as_str);
         let powered = s.properties.get("powered").is_some_and(|v| v == "true");
         let shape = self.cart_rail_direction(cart, state, BlockPos::new(x, y, z), text);

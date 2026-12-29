@@ -21,12 +21,20 @@ public abstract class ServerLevelMixin {
     }
 
     @Inject(method = "gameEvent", at = @At("HEAD"), cancellable = true)
-    private void horizon$gameEvent(CallbackInfo ci) {
+    private void horizon$gameEvent(net.minecraft.world.level.gameevent.GameEvent event, net.minecraft.world.phys.Vec3 pos,
+            net.minecraft.world.level.gameevent.GameEvent.Context context, CallbackInfo ci) {
         ci.cancel();
+        try {
+            dev.horizonlab.platform120.Loader120.get().gameEvent((ServerLevel) (Object) this, event, pos, context);
+        } catch (RuntimeException | LinkageError e) {
+            dev.horizonlab.platform120.Dropped120.note(dev.horizonlab.platform120.Dropped120.Kind.FAILED, "a listener of game events", String.valueOf(e));
+        }
     }
 
     @Inject(method = "sendBlockUpdated", at = @At("HEAD"), cancellable = true)
-    private void horizon$blockUpdated(CallbackInfo ci) {
+    private void horizon$blockUpdated(net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.state.BlockState before,
+            net.minecraft.world.level.block.state.BlockState now, int flags, CallbackInfo ci) {
+        dev.horizonlab.platform120.Mirror120.updated((net.minecraft.world.level.Level) (Object) this, pos);
         ci.cancel();
     }
 
@@ -40,14 +48,32 @@ public abstract class ServerLevelMixin {
         ci.cancel();
     }
 
-    @Inject(method = "neighborChanged", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "updateNeighborsAtExceptFromFacing", at = @At("HEAD"), cancellable = true)
+    private void horizon$neighboursExcept(CallbackInfo ci) {
+        ci.cancel();
+    }
+
+    @Inject(method = "neighborChanged(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/Block;Lnet/minecraft/core/BlockPos;)V",
+            at = @At("HEAD"), cancellable = true)
     private void horizon$neighbourChanged(CallbackInfo ci) {
         ci.cancel();
     }
 
-    @Inject(method = "blockEvent", at = @At("HEAD"), cancellable = true)
-    private void horizon$blockEvent(CallbackInfo ci) {
+    /** A mod telling one of its blocks at once (Create's cart assembler looks for redstone as it is placed). */
+    @Inject(method = "neighborChanged(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/Block;Lnet/minecraft/core/BlockPos;Z)V",
+            at = @At("HEAD"), cancellable = true)
+    private void horizon$stateChanged(net.minecraft.world.level.block.state.BlockState state, net.minecraft.core.BlockPos pos,
+            net.minecraft.world.level.block.Block block, net.minecraft.core.BlockPos from, boolean moving, CallbackInfo ci) {
         ci.cancel();
+        var id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        if (!"minecraft".equals(id.getNamespace())) state.neighborChanged((ServerLevel) (Object) this, pos, block, from, moving);
+    }
+
+    @Inject(method = "blockEvent", at = @At("HEAD"), cancellable = true)
+    private void horizon$blockEvent(net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.Block block, int a, int b, CallbackInfo ci) {
+        var level = (ServerLevel) (Object) this;
+        ci.cancel();
+        dev.horizonlab.platform120.BlockEvents120.ask(level, pos, block, a, b);
     }
 
     /**
@@ -160,5 +186,40 @@ public abstract class ServerLevelMixin {
             org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<net.minecraft.world.entity.Entity> cir) {
         var standIn = dev.horizonlab.platform120.Hud120.standIn(id);
         if (standIn != null && standIn.level() == (Object) this) cir.setReturnValue(standIn);
+    }
+
+    /** Every loaded place of a mirror level ticks: it has no chunks of its own to wait for (a train's carriage asks before it appears). */
+    @Inject(method = "isPositionEntityTicking", at = @At("HEAD"), cancellable = true)
+    private void horizon$ticks(net.minecraft.core.BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
+        cir.setReturnValue(((ServerLevel) (Object) this).isLoaded(pos));
+    }
+
+    @Inject(method = "shouldTickBlocksAt", at = @At("HEAD"), cancellable = true)
+    private void horizon$blocksTick(long chunk, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        cir.setReturnValue(((ServerLevel) (Object) this).getChunkSource().isPositionTicking(chunk));
+    }
+
+    @Inject(method = {"areEntitiesLoaded", "isPositionTickingWithEntitiesLoaded"}, at = @At("HEAD"), cancellable = true)
+    private void horizon$entitiesLoaded(long chunk, CallbackInfoReturnable<Boolean> cir) {
+        cir.setReturnValue(true);
+    }
+
+    /** The other ways an entity is added (kept UUID, with passengers): as addFreshEntity's. */
+    @Inject(method = "addEntity", at = @At("HEAD"), cancellable = true)
+    private void horizon$added(net.minecraft.world.entity.Entity entity, CallbackInfoReturnable<Boolean> cir) {
+        cir.setReturnValue(((ServerLevel) (Object) this).addFreshEntity(entity));
+    }
+
+    @Inject(method = "tryAddFreshEntityWithPassengers", at = @At("HEAD"), cancellable = true)
+    private void horizon$addedWithPassengers(net.minecraft.world.entity.Entity entity, CallbackInfoReturnable<Boolean> cir) {
+        entity.getSelfAndPassengers().forEach(((ServerLevel) (Object) this)::addFreshEntity);
+        cir.setReturnValue(true);
+    }
+
+    /** Points of interest (a bed, a bell, a bee nest set down by a mod) are kept by Horizon, as its blocks change. */
+    @Inject(method = "onBlockStateChange", at = @At("HEAD"), cancellable = true)
+    private void horizon$noPoints(net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.state.BlockState before,
+            net.minecraft.world.level.block.state.BlockState after, CallbackInfo ci) {
+        ci.cancel();
     }
 }
