@@ -295,12 +295,14 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
     command
         .current_dir(&config.dir)
         .env("HORIZON_REMOTE_TOKEN", &token)
-        .stdin(Stdio::null())
+        // A pipe closed at once, not the null device: a sandbox around the game may leave `/dev/null` out.
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut process = command
         .spawn()
         .map_err(|e| format!("{}: {e}", config.java.display()))?;
+    drop(process.stdin.take());
     out_of_memory_first(process.id());
     yield_background(process.id());
     watch_resident(process.id(), &config.name, &config.log);

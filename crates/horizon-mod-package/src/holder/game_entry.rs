@@ -89,14 +89,22 @@ fn acquire_standalone(
         }
         // Only ancestors of the data root may be aliases. Keep the root leaf and
         // registry descendants no-follow, as when the launcher creates the registry.
-        crate::runtime_leases::checked(data, true).map_err(lease_error)?;
-        let data = data.canonicalize()?;
-        match Registry::existing(&data) {
-            Ok(registry) => {
-                found = Some((data, registry));
+        let opened = crate::runtime_leases::checked(data, true)
+            .map_err(lease_error)
+            .and_then(|_| data.canonicalize())
+            .and_then(|data| {
+                let registry = Registry::existing(&data).map_err(lease_error)?;
+                Ok((data, registry))
+            });
+        match opened {
+            Ok(opened) => {
+                found = Some(opened);
                 break;
             }
-            Err(error) => return Err(lease_error(error)),
+            // A sandbox around the game alone (Pandora's) hides the launcher's folder: its
+            // holder, outside, keeps the leases while the game runs, and the game can delete nothing there.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Ok(None),
+            Err(error) => return Err(error),
         }
     }
     let Some((data, registry)) = found else {
@@ -525,6 +533,34 @@ mod tests {
         assert!(acquire_standalone(&executable, &selection).is_err());
         drop(directory);
         std::fs::remove_dir(&install).unwrap();
+        assert!(acquire_standalone(&executable, &selection).is_err());
+    }
+
+    /// A sandbox around the game hides the launcher's leases: the game starts, and leaves them to the
+    /// launcher outside.
+    #[cfg(unix)]
+    #[test]
+    fn a_registry_the_game_may_not_open_does_not_stop_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let install = root.path().join("versions/game");
+        std::fs::create_dir_all(&install).unwrap();
+        drop(Registry::with_release(root.path(), Release::Close).unwrap());
+        let leases = root.path().join("run-leases");
+        let allow = |mode| {
+            std::fs::set_permissions(&leases, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        allow(0);
+        // Root reads it all the same: nothing to see then.
+        let hidden = std::fs::read_dir(&leases).is_err();
+        let executable = install.join("game");
+        let selection = LaunchArguments::for_command(&Command::new(&executable)).unwrap();
+        let entered = acquire_standalone(&executable, &selection);
+        allow(0o700);
+        if hidden {
+            assert!(entered.unwrap().is_none());
+        }
+        // One it may open still counts: this install was never registered.
         assert!(acquire_standalone(&executable, &selection).is_err());
     }
 

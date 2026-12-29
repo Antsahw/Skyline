@@ -166,6 +166,12 @@ What the script relies on:
 
 After an upstream sync, pick the launcher nearest to the new commit and change `LAUNCHER_VERSION` and the README's link.
 
+**In a sandbox around the game** (Pandora's "Sandbox game and Java processes") the launcher's folder and `/dev/null`
+may be out of reach. The game then leaves the launcher's leases to the launcher outside (`acquire_standalone`), and
+the runtimes' JVMs start with a closed pipe for input. Checked on 2026-12-29 with Pandora 5.2.3's Flatpak: the game, and
+Fabric and NeoForge 1.21.1 mods on a dedicated server. `~/.cache/horizon-owner` isn't writable there, so the older
+versions' mods ask Mojang at each start.
+
 The 26.3 mods need the launcher to vouch for the account (section 4): the official one can't, so with it only the
 older versions' mods run. All of its commands: [launcher-commands.md](launcher-commands.md); iaxivers' own launcher
 for 26.3 mods: [java-bridge-beta.md](java-bridge-beta.md).
