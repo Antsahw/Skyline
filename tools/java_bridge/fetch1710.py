@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Fetch Forge 1.7.10 (10.13.4.1614) with lwjgl3ify and Mojang's 1.7.10 client for the bridge's
-1.7.10 side (docs/java-bridge-1710.md).
+"""Fetch Forge 1.7.10 (10.13.4.1614) with lwjgl3ify for the bridge's 1.7.10 side
+(docs/java-bridge-1710.md). Mojang's 1.7.10 client is copied from the player's launcher (own_minecraft.py).
 
     python3 -I tools/java_bridge/fetch1710.py [--out ~/.cache/horizon-1710] [--no-assets]
 
@@ -13,7 +13,7 @@ never committed).
 
 Writes into OUT/<forge version>/:
   libraries/...           Mojang's 1.7.10 libraries (without LWJGL 2), Forge's, lwjgl3ify's
-  versions/1.7.10.jar     Mojang's client
+  versions/1.7.10.jar     Mojang's client, the player's own copy
   mods/                   the jars a 1.7.10 game needs beside the user's (lwjgl3ify, UniMixins)
   assets/                 the 1.7.10 asset index and objects
   launch.json             {"class_path", "main_class", "jvm_args", "tweakers", "assets", ...}
@@ -21,7 +21,10 @@ Writes into OUT/<forge version>/:
 Not yet run end to end: the release file names below are lwjgl3ify's and UniMixins' as of
 2026-12; check them on the first run (it stops with the URL that failed).
 """
-import argparse, concurrent.futures as cf, hashlib, json, os, platform, time, urllib.error, urllib.request, zipfile
+import argparse, concurrent.futures as cf, hashlib, json, os, platform, sys, time, urllib.error, urllib.request, zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves it out
+import own_minecraft
 
 MINECRAFT = "1.7.10"
 FORGE = "10.13.4.1614"
@@ -129,6 +132,9 @@ def main():
     a = ap.parse_args()
     out = os.path.join(a.out, FORGE)
     lib_dir = os.path.join(out, "libraries")
+    client_jar = os.path.join(out, "versions", f"{MINECRAFT}.jar")
+    # First: without it nothing else is of use.
+    own_minecraft.place(MINECRAFT, client_jar)
     jobs, class_path = [], []
     # One version per group:artifact[:classifier], the last component's winning, as a launcher
     # merges components by their order (Forge's guava 17 over vanilla's 15).
@@ -196,9 +202,6 @@ def main():
     manifest = json.loads(get(MANIFEST))
     entry = next(v for v in manifest["versions"] if v["id"] == MINECRAFT)
     vj = json.loads(get(entry["url"]))
-    client = vj["downloads"]["client"]
-    client_jar = os.path.join(out, "versions", f"{MINECRAFT}.jar")
-    jobs.append((client["url"], client_jar, client["sha1"]))
     class_path.append(client_jar)
 
     # 4. The mods a 1.7.10 game needs beside the user's.

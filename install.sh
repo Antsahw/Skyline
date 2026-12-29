@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Installs Skyline on Linux: builds it from this folder and sets it up in the official Horizon
-# launcher, which has the Microsoft sign-in (docs/skyline-dev.md, "The official launcher").
+# launcher, which has the Microsoft sign-in (docs/skyline-dev.md, 5).
+# Download that launcher yourself first and leave it in Downloads (README.md has the link).
 #
 #   ./install.sh                       everything: game files, mod runtimes, the game, the launcher
+#   ./install.sh --launcher FILE       the launcher you downloaded (the .tar.gz or the program in it)
 #   ./install.sh --mods 1.21.1         only these Minecraft versions' mods (comma-separated:
 #                                      1.21.1, 1.20.1, 1.7.10; "none" for 26.3 only)
 #   ./install.sh --pack FOLDER         also play this game folder (its mods, worlds) where it is
@@ -16,18 +18,19 @@
 # (/opt/skyline, the command /usr/local/bin/horizon-launcher and a menu entry), which asks for your
 # password when something there changes. Skyline itself, the mods and worlds are yours, in
 # ~/.local/share/skyline (SKYLINE_HOME); the mod runtimes are in ~/.cache.
-# The launcher is a fixed older version, close to Skyline's own code, and does not update itself.
+# The launcher is used as it is and does not update itself.
 set -euo pipefail
 
+# The launcher this was tried with, the nearest to Skyline's own code.
 LAUNCHER_VERSION=0.2.113
-LAUNCHER_SHA256=338277515b749a83a8c202141383aaab88069d4459be3b153af5e13e87c3a813
-LAUNCHER_URL="https://github.com/horizon-rust/horizon/releases/download/launcher@$LAUNCHER_VERSION/horizon-launcher-linux-x86_64.tar.gz"
+LAUNCHER_PAGE="https://github.com/horizon-rust/horizon/releases/tag/launcher%40$LAUNCHER_VERSION"
+LAUNCHER_FILE=horizon-launcher-linux-x86_64.tar.gz
 
 repo="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 home="${SKYLINE_HOME:-$data/skyline}"
 mods=1.21.1,1.20.1,1.7.10
-pack= args= heap= build=1 minecraft= system=1
+pack= args= heap= build=1 minecraft= system=1 launcher=
 # Only for trying this script: a folder that stands in for / in the system part.
 root="${SKYLINE_ROOT:-}"
 
@@ -37,6 +40,7 @@ die() { echo "install: $*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --mods) mods="${2:?--mods needs a list}"; shift 2 ;;
+        --launcher) launcher="$(readlink -f "${2:?--launcher needs a file}")"; shift 2 ;;
         --pack) pack="$(readlink -f "${2:?--pack needs a folder}")"; shift 2 ;;
         --args) args="${2?--args needs a text}"; shift 2 ;;
         --heap) heap="${2:?--heap needs a size}"; shift 2 ;;
@@ -64,7 +68,6 @@ files="$repo/.local/horizon-client/$version"
 # ---- What the computer needs
 missing=()
 need() { command -v "$1" > /dev/null || missing+=("$2"); }
-need curl curl
 need tar tar
 if [ -n "$build" ]; then
     need cargo "Rust (https://rustup.rs)"
@@ -86,6 +89,34 @@ if [ ${#missing[@]} -gt 0 ]; then
     echo "Install these first, then run this again:" >&2
     printf '  - %s\n' "${missing[@]}" >&2
     exit 1
+fi
+# The launcher: the file given, else the one set up before, else the download where browsers put it.
+bin="$home/horizon-launcher"
+if [ -z "$launcher" ] && [ ! -x "$bin" ]; then
+    downloads="$(xdg-user-dir DOWNLOAD 2> /dev/null || true)"
+    for file in "$downloads/$LAUNCHER_FILE" "$HOME/Downloads/$LAUNCHER_FILE" "$repo/$LAUNCHER_FILE"; do
+        if [ -f "$file" ]; then launcher="$file"; break; fi
+    done
+fi
+if [ -n "$launcher" ]; then
+    [ -f "$launcher" ] || die "$launcher is not a file"
+elif [ ! -x "$bin" ]; then
+    echo "Skyline is played from the official Horizon launcher. Download it first:" >&2
+    echo "  1. open $LAUNCHER_PAGE" >&2
+    echo "  2. download $LAUNCHER_FILE and leave it in Downloads" >&2
+    echo "  3. run this again (somewhere else: --launcher FILE)" >&2
+    exit 1
+fi
+# The older versions' own game jars: from the player's Minecraft launcher, never downloaded.
+if [ -n "$build" ]; then
+    look=()
+    if wants 1.21.1 && [ ! -f "${HORIZON_121_CACHE:-$HOME/.cache/horizon-121}/1.21.1/versions/1.21.1.jar" ]; then look+=(1.21.1); fi
+    if wants 1.20.1 && [ ! -f "${HORIZON_120_CACHE:-$HOME/.cache/horizon-120}/1.20.1/versions/1.20.1.jar" ]; then look+=(1.20.1); fi
+    if wants 1.7.10 && [ ! -f "${HORIZON_1710_CACHE:-$HOME/.cache/horizon-1710}/10.13.4.1614/versions/1.7.10.jar" ]; then look+=(1.7.10); fi
+    if [ ${#look[@]} -gt 0 ]; then
+        python3 -I "$repo/tools/java_bridge/own_minecraft.py" "${look[@]}" ||
+            die "or leave versions out with --mods (now: $mods)"
+    fi
 fi
 # The runtimes' jars and the launcher's copy of the game must not change under a running game.
 # (The launcher runs the game for a moment to ask what it can do: that ends by itself.)
@@ -130,7 +161,7 @@ if [ -n "$build" ]; then
     fi
 
     say "Building the game (the first time takes long)"
-    features=horizon-client/java-mods-dev
+    features=horizon-client/java-mods
     if wants 1.21.1; then features+=,horizon-client/java-mods-121; fi
     if wants 1.20.1; then features+=,horizon-client/java-mods-120; fi
     if wants 1.7.10; then features+=,horizon-client/java-mods-1710; fi
@@ -141,17 +172,21 @@ fi
 [ -f "$files/horizon-resources.json" ] || die "no game files at $files: run this without --setup-only"
 
 # ---- The launcher, in a home of its own: a Horizon launcher you have stays as it is
-bin="$home/horizon-launcher"
 export HORIZON_LAUNCHER_HOME="$home/launcher" HORIZON_HOME="$home/game" HORIZON_LAUNCHER_NO_SELF_UPDATE=1
 mkdir -p "$HORIZON_LAUNCHER_HOME/versions" "$HORIZON_HOME/instances"
-if [ "$("$bin" --version 2> /dev/null)" != "horizon-launcher $LAUNCHER_VERSION" ]; then
-    say "Downloading the official Horizon launcher $LAUNCHER_VERSION"
-    part="$(mktemp -d "$home/download.XXXXXX")"
+if [ -n "$launcher" ]; then
+    part="$(mktemp -d "$home/launcher.XXXXXX")"
     trap 'rm -rf "$part"' EXIT
-    curl -fL --retry 3 -o "$part/launcher.tar.gz" "$LAUNCHER_URL"
-    echo "$LAUNCHER_SHA256  $part/launcher.tar.gz" | sha256sum --check --quiet ||
-        die "the download is not the launcher this script expects"
-    tar -xzf "$part/launcher.tar.gz" -C "$part" horizon-launcher
+    case "$launcher" in
+        *.tar.gz | *.tgz) tar -xzf "$launcher" -C "$part" horizon-launcher || die "$launcher holds no horizon-launcher" ;;
+        *) cp "$launcher" "$part/horizon-launcher" ;;
+    esac
+    chmod +x "$part/horizon-launcher"
+    case "$("$part/horizon-launcher" --version 2> /dev/null)" in
+        "horizon-launcher $LAUNCHER_VERSION") ;;
+        "horizon-launcher "*) echo "Note: Skyline was tried with launcher $LAUNCHER_VERSION, this is another version." ;;
+        *) die "$launcher is not the Horizon launcher for Linux" ;;
+    esac
     mv "$part/horizon-launcher" "$bin"
     rm -rf "$part"
 fi
@@ -246,7 +281,7 @@ done
 
 # ---- How to start it
 mine="# Starts the Skyline launcher (written by Skyline's install.sh)."
-icon=packaging/icons/hicolor/256x256/apps/horizon.png
+icon=packaging/skyline/skyline.svg
 start() { # the launcher's program
     cat << START
 #!/bin/sh
@@ -283,9 +318,9 @@ if [ -n "$system" ]; then
     rm -rf "$stage"
     mkdir -p "$stage/opt/skyline" "$stage/usr/local/bin" "$stage/usr/local/share/applications"
     cp "$bin" "$stage/opt/skyline/horizon-launcher"
-    cp "$repo/$icon" "$stage/opt/skyline/skyline.png"
+    cp "$repo/$icon" "$stage/opt/skyline/skyline.svg"
     start /opt/skyline/horizon-launcher > "$stage$command"
-    entry "$command" /opt/skyline/skyline.png > "$stage/usr/local/share/applications/skyline.desktop"
+    entry "$command" /opt/skyline/skyline.svg > "$stage/usr/local/share/applications/skyline.desktop"
     if [ -e "$root$command" ] && ! grep -qF "$mine" "$root$command"; then
         rm -rf "$stage"
         die "$command is another program's: move it away, or run this with --user"
@@ -310,8 +345,8 @@ if [ -n "$system" ]; then
     if grep -qsF "$home/skyline" "$own_entry"; then rm "$own_entry"; fi
 else
     mkdir -p "$data/applications"
-    cp "$repo/$icon" "$home/skyline.png"
-    entry "$home/skyline" "$home/skyline.png" > "$own_entry"
+    cp "$repo/$icon" "$home/skyline.svg"
+    entry "$home/skyline" "$home/skyline.svg" > "$own_entry"
 fi
 
 say "Skyline is ready"

@@ -9,7 +9,6 @@ let
     ".claude"
     ".local"
     "benchmarks"
-    "launcher"
     "nix"
     "target"
     "flake.nix"

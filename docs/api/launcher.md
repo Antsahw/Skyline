@@ -2,7 +2,7 @@
 
 What a player's agent, a script or a pack maker can do with `horizon-launcher`: install and run versions, manage
 accounts, settings, mods, modpacks and hosted servers, from a terminal or over MCP. The launcher itself:
-[launcher/README.md](../../launcher/README.md).
+[launcher/README.md](https://github.com/horizon-rust/horizon/blob/main/launcher/README.md).
 
 ## Overview
 

@@ -40,22 +40,37 @@ A version whose folder is empty or missing starts no Java at all.
 ## Get it
 
 **Skyline has no download yet: it is built from source.** You need your own copy of Minecraft: Java
-Edition, with 26.3 played once in the official Minecraft launcher. On Linux one script does the rest:
+Edition, with 26.3 played once in the official Minecraft launcher. On Linux:
+
+**1. Download the official Horizon launcher**, which signs you in:
+[**Horizon launcher 0.2.113**](https://github.com/horizon-rust/horizon/releases/tag/launcher%400.2.113),
+the file `horizon-launcher-linux-x86_64.tar.gz`. Leave it in your Downloads folder. This older version is
+the one Skyline was tried with. It is Horizon's own program, not part of Skyline.
+
+**2. Start each older Minecraft you want mods for once** in your Minecraft launcher (the official one,
+Pandora, Prism, Modrinth, ATLauncher), without mods: 1.21.1, 1.20.1 or 1.7.10. Skyline takes the game from
+there; it never downloads Minecraft itself. Name the ones you want with `--mods`, such as
+`./install.sh --mods 1.21.1`; without it, all three are needed.
+
+**3. Install Skyline:**
 
 ```sh
 git clone https://github.com/Antsahw/Skyline.git && cd Skyline
 ./install.sh
 ```
 
-It builds the game and the runtimes for the older mods, downloads the official Horizon launcher (a
-fixed older version, checked, that doesn't update itself) and puts Skyline in it, in a folder of its own
-(`~/.local/share/skyline`). The launcher itself is installed for the whole computer, as the command
-`horizon-launcher`, which asks for your password (`--user` leaves that out). When something is missing,
-it says what to install. Then start **Skyline** from the applications menu, sign in with Microsoft and press **Play**.
-It ends by saying where the mod folders are.
+The script builds the game and the runtimes for the older mods, and puts Skyline in the launcher you
+downloaded, in a folder of its own (`~/.local/share/skyline`). The launcher is installed for the whole
+computer, as the command `horizon-launcher`, which asks for your password (`--user` leaves that out). When
+something is missing, it says what to install.
 
-- `--mods 1.21.1` builds only that version's runtimes; `--pack FOLDER` also plays a game folder you
-  have, where it is; `--args "--dark-guis"` gives the game its arguments. `./install.sh --help` has all.
+**4. Start Skyline** from the applications menu, sign in with Microsoft and press **Play**. The script says
+at its end where the mod folders are.
+
+- `--launcher FILE` takes the launcher from somewhere else.
+- `--mods 1.21.1` builds only that version's runtimes.
+- `--pack FOLDER` also plays a game folder you have, where it is; `--args "--dark-guis"` gives the game its
+  arguments. `./install.sh --help` has all.
 - Run it again after pulling a new Skyline.
 - 26.3 Fabric mods don't run this way yet: that launcher can't pass their account check on to the game.
 
@@ -89,8 +104,9 @@ cargo run --release -p horizon-prepare -- sounds         # optional: sounds aren
 Run `--prepare` again after pulling a new Horizon: when a newer game needs data the old prepare
 didn't write, it stops with `… Missing: re-run horizon-prepare`.
 
-**2. Fetch and build the runtimes you want** (none for 26.3 mods). The scripts download Mojang's
-client of that version and its loader, pinned, into `~/.cache/horizon-120`, `-121` and `-1710`,
+**2. Fetch and build the runtimes you want** (none for 26.3 mods). The game itself comes from your own
+Minecraft launcher: start that version there once first, without mods. The scripts copy it, and download its
+loader and libraries, pinned, into `~/.cache/horizon-120`, `-121` and `-1710`,
 outside the repo; the `build*` ones compile the bridge's own Java side:
 
 ```sh
@@ -179,20 +195,6 @@ redoes itself when the jars change, or when a new Skyline changes its format.
 The long version, with the tests and what to do when a fix seems to do nothing, is
 **[docs/skyline-dev.md](docs/skyline-dev.md)**.
 
-### From this repository's own launcher
-
-`install.sh` uses the official launcher because it can sign you in. The one in `launcher/` can play your
-build too. The first time it starts and finds a built game in
-its checkout, it adds **Skyline** as a version, and an instance for each game folder in the checkout
-that holds mods. It always plays the newest build, with all the folders above. Each instance has its
-own **Game arguments** (instance settings, or
-`horizon-launcher instance launch NAME --args="--dark-guis"`). Any other game folder joins with
-`horizon-launcher skyline link FOLDER`: it stays where it is.
-
-Play in the launcher needs a Microsoft sign-in, and a launcher you built yourself has none until it
-is given an app registration of its own ([docs/microsoft-account.md](docs/microsoft-account.md)).
-Until then, start the game as in step 4.
-
 **When something goes wrong.** `HORIZON_120_TRACE=1` turns on the tracing of the 1.20.1 and 1.21.1 bridges: what
 it routed, what the mods answered, what shape they gave a block; `HORIZON_120_TIMING=1` prints
 how long the game waits on the runtimes. `HORIZON_PROFILE=$PWD/prof` records a profile of the
@@ -220,7 +222,7 @@ What was seen working with 1.21.1, 1.20.1 and 1.7.10 mods, mod by mod, is the ta
 | Mods that change vanilla behaviour (mixins) | ✅ Veinminer, Right Click Harvest, Carry On, Serene Seasons, Clumps |
 | Player look | ✅ 3D Skin Layers |
 | Multiplayer with mods | ✅ LAN and dedicated servers: each player's own maps, recipe viewers and mod settings |
-| The launcher | ✅ for 26.3: a **Fabric 26.3 mods (beta)** switch per instance and a **Java mods** tab (add, remove, which mods failed last game); fetches Java 25 after the Microsoft sign-in |
+| 26.3 mods in a launcher | ✅ with iaxivers' launcher: a **Fabric 26.3 mods (beta)** switch per instance and a **Java mods** tab (add, remove, which mods failed last game); fetches Java 25 after the Microsoft sign-in |
 | Renderer replacements (Sodium, Iris) | ➖ not needed: Horizon has its own renderer, so they have nothing to replace |
 | Known not working yet | 🐛 Flashback's recording, Chat Heads' heads, Litematica's overlay in the world; on LAN, the host's own REI list (each player running their mods' client, `HORIZON_JAVA_OWN_CLIENT=1`, is still opt-in). TACZ's guns fire and draw, still rough. Testers track mods on [their Trello](https://trello.com/b/2uhi4jkj) |
 | Windows | ✅ builds and plays on Windows 11 (Windows support by [martipops](https://github.com/martipops)); macOS untested |
@@ -230,8 +232,8 @@ What was seen working with 1.21.1, 1.20.1 and 1.7.10 mods, mod by mod, is the ta
 
 - **Horizon owns the game.** Rust runs the world, ticks, mobs, physics, saving, networking and every frame.
 - **Java runs only the mods.** A JVM loads the version's real loader, the mods and their mixins against that version's real Minecraft classes, and handles only what a mod changes; the result goes back into Horizon's world. Mods' screens and drawings are captured and drawn by Horizon's renderer.
-- **Generic, no mod-specific code.** Nothing in the bridge targets one mod's internals; a test fails if a mod's package name appears in its code. Every bug fixed is fixed for every mod.
-- **Off by default.** A cargo feature for each version, and for 26.3 a per-instance launcher switch. Off, or with no jars, means no Java and no cost.
+- **Generic.** Fixes are made for every mod, not for one. In the 26.3 bridge a test fails if a mod's package name appears in its code; the older versions' bridges have a few hooks into Create's libraries and GraphLib.
+- **Off by default.** A cargo feature for each version, and for 26.3 iaxivers' launcher has a switch per instance. Off, or with no jars, means no Java and no cost.
 
 Details for developers: **[docs/java-bridge.md](docs/java-bridge.md)** (where everything is, the tick flow, 26.3 traps, the test tools). One-page overview: [docs/java-bridge-pitch.md](docs/java-bridge-pitch.md). Performance numbers: [docs/java-bridge-perf.md](docs/java-bridge-perf.md). NeoForge 26.3 is a prototype ([plan](docs/java-bridge-neoforge.md)).
 

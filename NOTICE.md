@@ -34,7 +34,7 @@ licence allows. When in doubt about a part, `git log` says who wrote it.
       Copyright (c) 2026 Horizon Veinminer contributors
       Copyright (c) 2026 Horizon native mod contributors
 
-      (the MIT permission notice, as in LICENSE)
+      (the MIT permission notice, as in [LICENSES/MIT.txt](LICENSES/MIT.txt))
 
 - **Just Enough Items for Horizon** by
   [DeportedToHell](https://github.com/DeportedToHell/MCRE-Mods/tree/e662a0c6672c8f2b0770fb815bfae6611b9f0e16/justenoughitems)
@@ -64,10 +64,11 @@ player's own copy of the game to run — the same posture as a launcher.
   no prepared resources. `tools/check_public_tree.py` rejects them, and the commit hook runs it.
   If it ever fires on your commit, the answer is to remove the file, not to bypass the hook.
 - **The player's own install is the source.** `horizon-prepare` builds Horizon's resources from
-  the player's Minecraft install on their machine. The 1.20.1 runtime downloads the 1.20.1
-  client from Mojang's own endpoints (`piston-meta.mojang.com`,
-  `resources.download.minecraft.net`), pinned by SHA-1 from Mojang's own manifest
-  (`tools/java_bridge/fetch120.py`). Those files land outside the repository, in a cache.
+  the player's Minecraft install on their machine. The older versions' runtimes take
+  that version's client jar from the player's own launcher (`tools/java_bridge/own_minecraft.py`, checked by
+  SHA-1), never from the network. From Mojang's own servers the fetch scripts download the libraries, the name
+  mappings Mojang publishes, and, through NeoForge's installer, the 1.21.1 server jar. All of it lands outside the
+  repository, in a cache.
 - **Do not redistribute any of it.** Not the downloaded jars, not the prepared resources, not
   the converted content cache (`.horizon-cache/mod-content`), which is derived from Mojang's
   assets and the player's mod jars. Those are build outputs on one machine, not releases.
@@ -119,7 +120,8 @@ redistributes any.
   Nothing in the repository contains a mod.
 - **Mods are run unmodified.** Skyline does not patch, decompile or reimplement a mod's code. It
   loads the author's jar as published and builds the scenery around it. The Mixins in this
-  project target *Minecraft's* classes, not mods'.
+  project target *Minecraft's* classes, but for a few in the older versions' bridges, applied in memory as the
+  game runs, to Create's libraries (Create's value settings screen, Catnip's screens and item drawing) and GraphLib's client.
 - **The converted content is local.** Turning a mod's blocks, models and recipes into a Horizon
   content mod produces a derivative of that mod's assets. It stays in the local cache, for that
   user, from jars they already have. Do not publish converted content without the mod author's

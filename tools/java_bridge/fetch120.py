@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fetch Mojang's 1.20.1 client and the 1.20.1 Fabric stack for the bridge's 1.20.1 runtime.
+"""Fetch the 1.20.1 Fabric stack and Mojang's libraries for the bridge's 1.20.1 runtime. The game's own jar
+is not downloaded: it is copied from the player's launcher (own_minecraft.py).
 
     python3 -I tools/java_bridge/fetch120.py [--out ~/.cache/horizon-120] [--assets]
 
@@ -21,6 +22,9 @@ Writes into OUT/1.20.1/:
   launch.json                                 read by horizon-jvm-remote's boot120.rs and run120.sh
 """
 import argparse, concurrent.futures as cf, hashlib, json, os, platform, sys, time, urllib.error, urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves it out
+import own_minecraft
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -179,10 +183,14 @@ def main():
     lock = json.load(open(os.path.join(ROOT, "research-lock.json")))[a.runtime]
     base = a.out or os.path.expanduser("~/.cache/horizon-" + a.runtime[-3:])
     out = os.path.join(base, lock["minecraft"])
+    # First: without it nothing else is of use.
+    own_minecraft.place(lock["minecraft"], os.path.join(out, "versions", lock["minecraft"] + ".jar"))
     vj_path = save(lock["version_json_url"], os.path.join(out, "versions", lock["minecraft"] + ".json"),
                    "sha1", lock["version_json_sha1"])
     vj = json.load(open(vj_path))
     jobs, launch = plan(vj, lock, out)
+    # The game's jar is the player's own copy, put there above.
+    jobs = [j for j in jobs if j[1] != launch["game_jar"]]
     with cf.ThreadPoolExecutor(6) as ex:
         list(ex.map(lambda j: save(*j), jobs))
     print(f"files: {len(jobs) + 1} (Fabric Loader {launch['loader_version']}, "

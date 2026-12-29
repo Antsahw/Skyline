@@ -13,7 +13,7 @@ The launcher can play the build you make here, with every mod folder: [section 5
 | Rust | stable, with the repo's toolchain |
 | Java | **a JDK 25**, not a runtime — the bridges compile Java; plus a **Java 21 or 17** for the Forge 1.20.1 runtime (`/usr/lib/jvm/…`, or `HORIZON_FORGE_JAVA_HOME`) |
 | Python | 3, for the fetch scripts |
-| Linux packages | `libasound2-dev libudev-dev`; the launcher also wants `libxkbcommon-x11-dev` (Fedora: `alsa-lib-devel systemd-devel libxkbcommon-x11-devel`, and `java-25-openjdk-devel`) |
+| Linux packages | `libasound2-dev libudev-dev` (Fedora: `alsa-lib-devel systemd-devel`, and `java-25-openjdk-devel`) |
 | Minecraft | your own copy of Java Edition, played once in the official launcher |
 | Disk, RAM | ~30 GB for a full build and the caches; 16 GB of RAM, 32 GB for a big modpack (a JVM for each version with mods, beside the game) |
 
@@ -37,8 +37,10 @@ didn't write stops with `… Missing: re-run horizon-prepare`.
 
 ### 1.20.1
 
-Only needed for 1.20.1 mods. Downloads Mojang's 1.20.1 client, the Fabric stack and Forge 47.4,
-every file pinned by hash, into `~/.cache/horizon-120` (`HORIZON_120_CACHE`) — outside the
+Each older version's own game jar comes from a Minecraft launcher on this computer that has run it once
+(`own_minecraft.py`; another folder: `HORIZON_MINECRAFT_DIRS`). The scripts stop when there is none.
+
+Only needed for 1.20.1 mods. Downloads the Fabric stack, Mojang's libraries and Forge 47.4 into `~/.cache/horizon-120` (`HORIZON_120_CACHE`) — outside the
 repository:
 
 ```sh
@@ -139,40 +141,17 @@ owners, and release builds don't have the switch at all.
 
 ## 5. The launcher
 
-```sh
-cd launcher && CARGO_TARGET_DIR=../target/launcher cargo build --release
-HORIZON_LAUNCHER_NO_SELF_UPDATE=1 ../target/launcher/release/horizon-launcher
-```
+`install.sh` puts the build in Horizon's official launcher, which has the Microsoft sign-in. This repository has no
+launcher of its own (it was removed on 2026-12-29: without a registered Microsoft app it couldn't sign anyone in).
+What the script relies on:
 
-The first start that finds a built game in the launcher's own checkout adds Skyline to it
-(`launcher/src/skyline.rs`):
-
-- the version **Skyline (built on this computer)**: Play starts the newest of `target/fast` and
-  `target/release` with the checkout's `.local/horizon-client/26.3`, so a rebuild needs no import;
-- an instance for each folder of the checkout that has `saves/` and a `mods-java*` folder with jars. It
-  is a link: worlds and mods stay there, and deleting the instance deletes the link alone. A
-  `skyline-pack.json` in the folder names it and sets how it starts:
-
-  ```json
-  { "name": "My pack", "launch": { "args": "--dark-guis", "env": { "HORIZON_RUNTIME_HEAP": "6G" }, "dedicated_gpu": true } }
-  ```
-
-Every mod folder is played; a version without jars starts no Java. The **Java mods** tab lists
-`mods-java/` (26.3) only. By hand:
-
-```sh
-horizon-launcher skyline add [--checkout DIR]       # again after removing it, or another checkout
-horizon-launcher skyline link FOLDER [--name NAME]  # any game folder, where it is
-horizon-launcher instance launch NAME --args="--dark-guis --render-distance 16"
-```
-
-### The official launcher
-
-`install.sh` puts the build in Horizon's official launcher instead, which has the sign-in. What it relies on:
-
-- The launcher is pinned (`LAUNCHER_VERSION`, its SHA-256): 0.2.113 of 2026-12-22, the nearest still
-  published to the Horizon commit Skyline is on (2026-12-19). It runs with
+- The player downloads the launcher; the script only takes the file (`--launcher`, or from Downloads) and uses it
+  unchanged. It must not download it: the launcher holds Horizon's Microsoft app ID, and
+  [forking.md](forking.md) has the rule. Whether Horizon is fine with this use has not been asked yet.
+- The version the README links and `LAUNCHER_VERSION` names is 0.2.113 of 2026-12-22, the nearest still published
+  to the Horizon commit Skyline is on (2026-12-19). Another one gets a note. It runs with
   `HORIZON_LAUNCHER_NO_SELF_UPDATE=1` and homes of its own under `~/.local/share/skyline`.
+- The game is built with `java-mods`, never `java-mods-dev`.
 - The program goes to `/opt/skyline` and its start script to `/usr/local/bin/horizon-launcher`, where other
   launchers look for it; `--user` keeps both in the home folder. `SKYLINE_ROOT=DIR` stands in for `/` to try that part.
 - Horizon's newer builds are for a later Minecraft and it offers none for 26.3 any more, so the script makes a
@@ -181,16 +160,11 @@ horizon-launcher instance launch NAME --args="--dark-guis --render-distance 16"
   game refuses to start from files that aren't registered.
 - The game's arguments go through the instance's wrapper, as that launcher has no field for them.
 
-After an upstream sync, pick the launcher nearest to the new commit and change both constants.
+After an upstream sync, pick the launcher nearest to the new commit and change `LAUNCHER_VERSION` and the README's link.
 
-**Signing in.** Play needs a Microsoft account that owns the game. A launcher built from source has no
-app registration and says sign-in isn't configured: it needs one of the fork's own
-([microsoft-account.md](microsoft-account.md), [forking.md](forking.md)), never Horizon's. Without it,
-start the game by hand (section 4).
-
-A Horizon version's own 26.3 build can still be replaced with
-`horizon-launcher java-mods use-build PROGRAM`. All commands: [launcher-commands.md](launcher-commands.md);
-the walkthrough of iaxivers' launcher: [java-bridge-beta.md](java-bridge-beta.md).
+The 26.3 mods need the launcher to vouch for the account (section 4): the official one can't, so with it only the
+older versions' mods run. All of its commands: [launcher-commands.md](launcher-commands.md); iaxivers' own launcher
+for 26.3 mods: [java-bridge-beta.md](java-bridge-beta.md).
 
 ## 6. Tests
 
