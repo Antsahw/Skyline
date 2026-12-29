@@ -1,8 +1,8 @@
 # Horizon
 
-> **You are in Skyline**, a fork that runs real Java mods inside Horizon: Fabric 26.3 mods
-> (`mods-java/`) and Fabric 1.20.1 mods (`mods-java-1.20.1/`), both unmodified. **Read
-> [docs/skyline.md](docs/skyline.md) first** — what the fork is for, how the two bridges work,
+> **You are in Skyline**, a fork that runs real Java mods inside Horizon: mods for 26.3 (Fabric),
+> 1.21.1 (NeoForge, Fabric), 1.20.1 (Fabric, Forge) and 1.7.10 (Forge), all unmodified. **Read
+> [docs/skyline.md](docs/skyline.md) first** — what the fork is for, how the bridges work,
 > the mistakes that cost days, and where to start. Who wrote which part, and what may never be
 > committed: [NOTICE.md](NOTICE.md). The rest of this page is Horizon's own map, and still holds.
 
@@ -12,12 +12,12 @@ feature; performance work may differ inside as long as it stays compatible with 
 this page tells you where things are.
 Feature → files → harness for the most-changed areas: [docs/architecture.md](docs/architecture.md).
 
-**Skyline's branch `multiversion` carries both bridges**: the 26.3 one (crates `horizon-jvm`,
-`game/java_*.rs`, `game/java_server.rs`) and the 1.20.1 one (`horizon-jvm-remote`,
-`game/java_mods_120.rs`). Working on the 26.3 side? Read
+**Skyline's branch `multiversion` carries all the bridges**: the 26.3 one (crates `horizon-jvm`,
+`game/java/java_*.rs`, `game/java/java_server.rs`) and the older versions' (`horizon-jvm-remote`,
+`game/java/java_mods_{120,121,1710}.rs`). Working on the 26.3 side? Read
 [docs/java-bridge.md](docs/java-bridge.md) first: where everything is, the tick flow, 26.3 facts
-that cost time, and `tools/java_bridge/` to test headless with screenshots. The 1.20.1 side:
-[docs/java-bridge-120.md](docs/java-bridge-120.md).
+that cost time, and `tools/java_bridge/` to test headless with screenshots. The others:
+[1.21.1](docs/java-bridge-121.md), [1.20.1](docs/java-bridge-120.md), [1.7.10](docs/java-bridge-1710.md).
 
 ## Rules that bite
 
@@ -115,6 +115,7 @@ Game workspace (root `Cargo.toml`); `launcher/` and `crates/horizon-telemetry-se
 | `horizon-server-files` | `server.properties`, eula, ops/whitelist/bans, usercache |
 | `horizon-anticheat` | The dedicated server's anticheat, off by default: `[anticheat]` settings, violation levels, the checks' rules; the hub runs them (`lan/anticheat.rs`) ([docs/anticheat.md](docs/anticheat.md)) |
 | `horizon-cosmetics` | Cosmetic items Horizon clients draw on players (off by default): the item format, bones and animations ([docs/cosmetics.md](docs/cosmetics.md)) |
+| `horizon-jvm`, `horizon-jvm-remote` | Skyline's Java mod bridges: 26.3 in the game's process; 1.21.1, 1.20.1 and 1.7.10 in JVMs of their own. The Java side of all is `crates/horizon-jvm/java/` |
 | `horizon-addresses` | Every built-in address of an outside service vanilla doesn't contact (Horizon layer; [docs/layers.md](docs/layers.md#built-in-addresses)) |
 | `horizon-friends`, `horizon-relay` | Play with Friends: invite codes, encrypted tunnel, the relay ([docs/play-with-friends.md](docs/play-with-friends.md)) |
 | `horizon-mods`, `cargo-horizon-mod` | Content mods (`.hmod`: manifest, content fence, no code), the registry index and `.hpack`, and `cargo horizon-mod` (`new`, `build`, `run`, `check`, `registry`) ([docs/mods.md](docs/mods.md)). Code mods are native, built by the launcher ([docs/native-mods.md](docs/native-mods.md)) |

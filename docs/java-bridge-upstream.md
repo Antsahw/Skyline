@@ -16,12 +16,12 @@ Ludovic agree on the plan below.
 
 The rest left the shared files for files that are ours (all new): `<file>/java.rs` child
 modules next to the file they hook (a child sees its parent's private items, so nothing had
-to become `pub`), `game/java_*.rs`, `tools/java_bridge/`. General Horizon improvements the
+to become `pub`), `game/java/java_*.rs`, `tools/java_bridge/`. General Horizon improvements the
 bridge needed (kind **G** below) moved into topic-named child modules (`oracle/state_table.rs`,
 `models/catalog/baked_quad.rs`...): each is a PR of its own that stands without Java.
 
 How to see what's left: `git diff 73d3ee3d2 -- <file>`; the moved code: `git ls-files '*/java.rs'
-'*/java/*'` and `game/java_*.rs`.
+'*/java/*'` and `game/java/java_*.rs`.
 
 Kinds: **H** a hook (a call into our code, a field holding our state, a `mod`/`pub use` line, an
 enum variant every `match` needs); **G** general (a fix or feature that works without Java).
@@ -29,7 +29,7 @@ enum variant every `match` needs); **G** general (a fix or feature that works wi
 ## The plain build
 
 `cargo build -p horizon-client` (no `java-mods`) didn't compile on `java-bridge` (60 errors:
-`game/java_mods.rs` used `horizon_jvm` unconditionally; hooks called `java_entities.rs`
+`game/java/java_mods.rs` used `horizon_jvm` unconditionally; hooks called `java_entities.rs`
 methods, which only exist with the feature). Fixed here: `java_mods.rs` keeps the `JavaGame`
 state, the bridge's start is `java_mods/bridge.rs` (feature only), `java_mods/off.rs` answers
 "none" for the entity and click hooks. Clippy `-D warnings` is clean with and without the
@@ -190,7 +190,7 @@ Every PR builds and passes **without** `java-mods`; from PR 10 on, CI also build
     `crates/horizon-jvm/ @iaxivers`, reviewed by subsystem (server mirror · client ·
     screens/graphics · entities · worldgen · mixins table · GPU), ~8 PRs.
 12. Fixtures and tests (`java/fixtures`, `tests/`: ~4,100 lines).
-13. Gameplay: `game/java_*.rs` (~8,700) + the `<file>/java.rs` children (~3,400) and their
+13. Gameplay: `game/java/java_*.rs` (~8,700) + the `<file>/java.rs` children (~3,400) and their
     hooks, by area: server tick and actions · screens/HUD · entities · worldgen ·
     LAN/guests · client (remote) · device mods. ~7 PRs, each with its own hooks.
 14. Launcher: the switch, the Java mods tab, the `-java` variant (~1,000 + hooks + 10 lang

@@ -6,7 +6,7 @@
 NeoForge's own installer does the install, as a launcher runs it (NeoForge is LGPL: it is run
 as it ships, never read, never committed). Installs a server first (libraries, the processors),
 then the client half over Horizon's Mojang 1.21.1 client jar (OUT/1.21.1/versions/1.21.1.jar,
-which fetch121.py / the Fabric child already keep): the patched client and server jars land in
+which fetch120.py --runtime fabric121 / the Fabric child already keep): the patched client and server jars land in
 OUT/1.21.1/neoforge/libraries/net/neoforged/neoforge/<v>/.
 
 If the machine can't reach Mojang's mappings host, the installer's DOWNLOAD_MOJMAPS step fails;

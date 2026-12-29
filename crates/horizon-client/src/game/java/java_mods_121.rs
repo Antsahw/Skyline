@@ -7,7 +7,7 @@
 //! (or starts beside the game's start when the content came from the cache) for the mods' code to
 //! run in Horizon's world (`mirror121`).
 //!
-//! Needs, on this machine, what Mojang's files make (never shipped): `fetch121.py`'s folder
+//! Needs, on this machine, what Mojang's files make (never shipped): `fetch120.py --runtime fabric121`'s folder
 //! (`HORIZON_121_CACHE`, default `~/.cache/horizon-121`) and `build121.sh`'s platform jar in it.
 //! Without them the game says which command to run and starts without the 1.21.1 mods.
 
@@ -614,7 +614,7 @@ fn kept_folder(dir: &Path, home: &Path) -> Result<PathBuf, String> {
     Ok(folder)
 }
 
-/// fetch121.py's folder for 1.21.1.
+/// fetch120.py --runtime fabric121's folder for 1.21.1.
 fn install() -> PathBuf {
     std::env::var_os("HORIZON_121_CACHE")
         .map(PathBuf::from)
@@ -661,7 +661,7 @@ fn start(loader: Loader121, dir: &Path, home: &Path) -> Result<(Runtime121, Stri
     let install = install();
     if !install.join("launch.json").exists() {
         return Err(format!(
-            "no {} (run tools/java_bridge/fetch121.py)",
+            "no {} (run tools/java_bridge/fetch120.py --runtime fabric121)",
             install.display()
         ));
     }

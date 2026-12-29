@@ -4,7 +4,7 @@
 # its report: mods and how their entrypoints went, blocks, items, entities, biomes, dimensions.
 #   tools/java_bridge/run121.sh [MODS_DIR] [REPORT.json]
 # MODS_DIR: 1.21.1 Fabric mods (copied into a fresh game folder; GAME=DIR uses that folder and
-# its mods/ instead). Fabric API comes along unless the mods hold their own. Needs fetch121.py.
+# its mods/ instead). Fabric API comes along unless the mods hold their own. Needs fetch120.py --runtime fabric121.
 # Java: HORIZON_JAVA_HOME, JAVA_HOME, /usr/lib/jvm/default (Arch), then java on the PATH.
 # The same boot through Rust and the socket: cargo test -p horizon-jvm-remote --test boot121
 set -euo pipefail

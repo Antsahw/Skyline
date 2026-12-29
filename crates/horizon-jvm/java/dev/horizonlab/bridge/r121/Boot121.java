@@ -19,7 +19,7 @@ import dev.horizonlab.bridge.remote.RemoteRuntime;
  * Started by horizon-jvm-remote's boot121.rs through {@code remote.Child}; standalone with
  * {@link #main} (tools/java_bridge/run121.sh).
  *
- * <p>The class path is a Fabric launcher profile's for 1.21.1 (fetch121.py's launch.json):
+ * <p>The class path is a Fabric launcher profile's for 1.21.1 (fetch120.py --runtime fabric121's launch.json):
  * Fabric Loader and its libraries, the intermediary mappings, Mojang's libraries, Mojang's
  * client jar. So Fabric's own Minecraft provider runs as it does under a launcher: it finds the
  * game, remaps it from Mojang's obfuscated names to intermediary (cached in

@@ -1,11 +1,11 @@
 # 1.7.10 Forge bridge: roadmap
 
-State on 2026-12-20. Target: LOTR (v36.15) first, then Electrical Age and CoFH-based mods.
+First written 2026-12-20; the newest part is "2026-12-26: looked at in the game". Target: LOTR (v36.15) first, then Electrical Age and CoFH-based mods.
 "Untested" means written but not yet run in the real game.
 
 ## Plan to near 100% (2026-12-23)
 
-Written and compiling; none of it tried in the game yet.
+As planned on 2026-12-23; what the game showed since is under 2026-12-26.
 1. Tint colours in captured mob models (dyed armour, clothes). White mobs checked on the runtime; a dyed one not.
 2. Held keys for the mods' key bindings.
 3. Mobs: head turning apart from the body, attack swing (frames checked on the runtime).

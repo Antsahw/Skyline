@@ -2,31 +2,33 @@
 
 **Skyline is a fork of [Horizon](https://github.com/horizon-rust/horizon) that runs real Java
 mods inside it.** Horizon is Minecraft: Java Edition 26.3 rewritten in Rust; Skyline keeps all
-of that and adds the bridges that let Fabric mods — written for Java, compiled against Mojang's
-jars, never touched — run against Horizon's world.
+of that and adds the bridges that let Fabric, Forge and NeoForge mods — written for Java, compiled against
+Mojang's jars, never touched — run against Horizon's world.
 
 This page is the map for anyone new to the fork, human or agent. It says what the fork is for,
-how the two bridges work, and where to start. For the depth, read
-[java-bridge.md](java-bridge.md) (26.3) and [java-bridge-120.md](java-bridge-120.md) (1.20.1).
+how the bridges work, and where to start. For the depth, read [java-bridge.md](java-bridge.md)
+(26.3), [java-bridge-121.md](java-bridge-121.md) (1.21.1), [java-bridge-120.md](java-bridge-120.md)
+and [java-bridge-120-forge.md](java-bridge-120-forge.md) (1.20.1), and
+[java-bridge-1710.md](java-bridge-1710.md) (1.7.10).
 
 ## What it is for
 
 1. **Run a mod nobody is maintaining any more.** A great deal of Minecraft's mod ecosystem is
-   stuck on old versions, 1.20.1 above all. Those mods will never be ported. Skyline's answer is
+   stuck on old versions: 1.21.1, 1.20.1, 1.7.10. Those mods will never be ported. Skyline's answer is
    not to port them but to run them where they are, against a world that is no longer theirs.
 2. **Run mods at all on a Rust client.** A rewrite with no mods is a tech demo. The 26.3 bridge
    is what makes Horizon a thing people could actually play.
-3. **Several versions at once.** 26.3 mods and 1.20.1 mods in the same game, in the same world,
-   each in a runtime that believes it is at home.
+3. **Several versions at once.** mods of 26.3, 1.21.1, 1.20.1 and 1.7.10 in the same game, in the same
+   world, each in a runtime that believes it is at home.
 
 Not goals: being a mod loader of Skyline's own; changing mods to fit; asking mod authors for
 anything. A mod that needs a patched jar is a mod Skyline has failed to run.
 
 ## The shape of it
 
-Both bridges rest on the same idea, which is worth saying in one line:
+All the bridges rest on the same idea, which is worth saying in one line:
 
-> A real Minecraft jar, a real Fabric Loader and the real mod jars run in a JVM. The classes a
+> A real Minecraft jar, its real mod loader and the real mod jars run in a JVM. The classes a
 > mod reaches through — the server, the level, the player list — are **hollow**: allocated
 > without constructors, with their world-facing methods redirected by Mixins to Horizon. The mod
 > believes it is talking to Minecraft. It is talking to Rust.
@@ -34,22 +36,22 @@ Both bridges rest on the same idea, which is worth saying in one line:
 The mod's own code is never modified, decompiled or reimplemented. What is written here is the
 *scenery* it acts against.
 
-Where the two differ:
+The 26.3 bridge runs in the game's process; the older versions share the other design, first made for
+1.20.1. Where the two differ:
 
-| | 26.3 bridge | 1.20.1 bridge |
+| | 26.3 bridge | The older versions' bridges |
 |---|---|---|
 | Crate | `horizon-jvm` | `horizon-jvm-remote` |
-| Mods go in | `mods-java/` | `mods-java-1.20.1/` |
-| Cargo feature | `java-mods` | `java-mods-120` |
-| JVM | in-process, JNI | a child process of its own |
+| Mods go in | `mods-java/` | `mods-java-neoforge-1.21.1/`, `mods-java-fabric-1.21.1/`, `mods-java-1.20.1/`, `mods-java-forge-1.20.1/`, `mods-java-1.7.10/` |
+| Cargo feature | `java-mods` | `java-mods-121`, `java-mods-120`, `java-mods-1710` |
+| JVM | in-process, JNI | a child process for each version and loader |
 | Calls cross by | JNI (`Natives.java`) | a Unix socket (`wire.rs`, `peer.rs`) |
 | Cost of a call | a JNI call | ~14–32 µs round trip |
-| Version translation | none needed | 1.20.1 ↔ 26.3, both ways |
-| Java side | `java/platform/` (~138 files) | `java/platform120/` |
-| Game side | `game/java_mods.rs`, `java_server.rs` | `game/java_mods_120.rs` |
+| Version translation | none needed | theirs ↔ 26.3, both ways |
+| Java side | `java/platform/` | `java/platform121/`, `java/platform120/`, `java/platform1710/` |
+| Game side | `game/java/java_mods.rs`, `java_server.rs` | `game/java/java_mods_121.rs`, `java_mods_120.rs`, `java_mods_1710.rs` |
 
-The 1.20.1 side runs out of process for one reason: it needs *its own* Minecraft, its own Fabric
-Loader and its own class graph, which cannot share a JVM with 26.3's. The socket is a deliberate
+They run out of process for one reason: each needs *its own* Minecraft, its own loader and its own class graph, which cannot share a JVM with 26.3's. The socket is a deliberate
 serialisation of the same call surface JNI gives the 26.3 side, so methods map one to one. A
 side waiting for a reply keeps serving incoming calls (`peer.rs`), so calls nest in both
 directions as they do on one JNI thread.
@@ -63,10 +65,10 @@ directions as they do on one JNI thread.
   decoded items. Horizon never learns what it means; the mod reads it back unchanged.
 - **Items.** 1.20.1 NBT ↔ 26.3 components, through vanilla's own datafixers
   (`horizon_world::datafix`, 1.20.5's `ItemStackComponentizationFix` is exactly the conversion
-  needed). The downgrade direction — 26.3 items shown *to* 1.20.1 code — is still thin.
+  needed). 1.21.1 has components already; 1.7.10 has numeric ids and damage.
 - **Shapes.** A block whose shape is its block entity's has none worth exporting, so Horizon
   asks the mod per position and keeps the answer as a synced attachment
-  (`game/mod_block_shape.rs`).
+  (`game/modding/mod_block_shape.rs`).
 - **Content.** Mod jars are converted once into Horizon content mods — blocks, items, models,
   recipes, tags — cached by jar-set hash. A mod's block becomes a native Horizon block.
 
@@ -89,6 +91,8 @@ directions as they do on one JNI thread.
 | You want to | Start at |
 |---|---|
 | Make a 1.20.1 mod work | [java-bridge-120.md](java-bridge-120.md), then `java/platform120/` |
+| Make a 1.21.1 mod work | [java-bridge-121.md](java-bridge-121.md), then `java/platform121/` (`src/`, shared by both loaders, and `neoforge/`) |
+| Make a 1.7.10 mod work | [java-bridge-1710.md](java-bridge-1710.md) and [roadmap-1710.md](roadmap-1710.md), then `java/platform1710/` |
 | Make a 26.3 mod work | [java-bridge.md](java-bridge.md), then `java/platform/` |
 | Change what crosses the wire | `crates/horizon-jvm-remote/src/{wire,peer,mirror120}.rs` |
 | Change how mod jars become content | `crates/horizon-jvm-remote/src/content120.rs`, `crates/horizon-port-pack/` |
@@ -96,9 +100,9 @@ directions as they do on one JNI thread.
 
 Building, running with both mod sets, and the tests: [skyline-dev.md](skyline-dev.md).
 
-Tests for the 1.20.1 bridge are in `crates/horizon-jvm-remote/tests/boot120.rs`: they boot a real
-runtime with real mod jars. Point `HORIZON_120_MODS` at a folder of jars to run them against your
-own mods. `HORIZON_120_TRACE=1` turns on the bridge's tracing in a running game.
+Tests are in `crates/horizon-jvm-remote/tests/`, one or more files for each version and loader: they
+boot a real runtime with real mod jars. Point `HORIZON_120_MODS` at a folder of jars to run
+1.20.1's against your own mods. `HORIZON_120_TRACE=1` turns on the bridge's tracing in a running game.
 
 ## How to judge a change here
 
@@ -121,9 +125,8 @@ Read it before promising anyone a mod works.
 
 ## Status
 
-What works, what does not, and what is next are kept in the phase sections of
-[java-bridge-120.md](java-bridge-120.md) and [java-bridge.md](java-bridge.md) rather than here,
-so there is one place to update. The short version for 1.20.1: mod blocks place, respond to
-clicks, keep their block entity state, tick, drop items, and have the shape their mod gives
-them. They are drawn with a stand-in model, their screens do not open yet, and their own
-networking does not reach players.
+What was seen working, mod by mod, what is open and what is next are in
+[skyline-roadmap.md](skyline-roadmap.md); the details are in each bridge's own page. In short: with
+1.21.1 and 1.20.1 mods, blocks, machines, screens, items, mobs, networking, HUD, keys, dimensions and
+world generation work, for several players too. 1.7.10 was made with two mods, The Lord of the Rings
+Mod: Legacy and Electrical Age. Not yet: Xaero's 1.21.1 maps and biomes made with wover.

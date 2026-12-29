@@ -1,7 +1,8 @@
 # Java bridge performance
 
-Where the bridges' time goes, what was fixed, and what comes next. Nothing here was measured yet: the
-fixes come from reading the code; the logs below are for measuring them.
+Where the bridges' time goes, what was fixed, and what comes next. The first fixes here came from
+reading the code, unmeasured; measured numbers are in [skyline-roadmap.md](skyline-roadmap.md) (4) and
+[java-bridge-121.md](java-bridge-121.md#a-real-create-factory-2026-12-26).
 
 ## How to measure
 

@@ -7,7 +7,7 @@
 # -> $OUT/platform121-neoforge.jar. The shared sources need Fabric API's named jars (build121.sh's)
 # to compile: FabricLoader121 rides along unused, never loaded (Loader121 picks NeoForge's side).
 # Everything made from Mojang's or NeoForge's files stays in the cache, never in the repo.
-#   python3 -I tools/java_bridge/fetch121.py && python3 -I tools/java_bridge/fetch121neo.py \
+#   python3 -I tools/java_bridge/fetch120.py --runtime fabric121 && python3 -I tools/java_bridge/fetch121neo.py \
 #     && tools/java_bridge/build121neo.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)

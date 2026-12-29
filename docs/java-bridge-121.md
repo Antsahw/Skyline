@@ -1,4 +1,4 @@
-# Unmodified Fabric 1.21.1 mods on Horizon 26.3
+# Unmodified Fabric and NeoForge 1.21.1 mods on Horizon 26.3
 
 Plan and status of the bridge's 1.21.1 runtime. It is the 1.20.1 runtime's sibling
 ([java-bridge-120.md](java-bridge-120.md): read its "idea", "one JVM per runtime" and
@@ -43,7 +43,8 @@ Code: `java/dev/horizonlab/bridge/r121/` (Java, JDK types only), `crates/horizon
 
 ## Milestones
 
-Overall: about 91% (2026-11-29). Each milestone's share is a rough count of its items done.
+The shares are rough counts from 2026-11-29. Since then a player's pack of 280 NeoForge mods with a
+large Create factory is played on it (below, and [skyline-roadmap.md](skyline-roadmap.md)).
 
 | | What | Done |
 |---|---|---|
@@ -53,8 +54,8 @@ Overall: about 91% (2026-11-29). Each milestone's share is a rough count of its 
 | M4 | Mods' blocks and items look right: models, block entity renderers, tints | 94% |
 | M5 | Entities and mobs, fluids, worldgen, recipes and loot | 95% |
 | M6 | Screens: a menu's slots and a mod's screen shown and synced | 99% |
-| M7 | NeoForge 1.21.1 as another child | 97% (runs beside Fabric; its loader's systems and Horizon's gameplay as its events; a real pack untested; Traveler's Backpack on hold) |
-| M8 | A real pack played end to end; performance; the bugs that shows | 0% |
+| M7 | NeoForge 1.21.1 as another child | 97% (runs beside Fabric; its loader's systems and Horizon's gameplay as its events) |
+| M8 | A real pack played end to end; performance; the bugs that shows | going on: [A real Create factory](#a-real-create-factory-2026-12-26) |
 
 ### M2 (100%)
 - [x] carry-over of content, block/block entity mirror, server and data packs, players, game-mode use
@@ -180,7 +181,7 @@ the log names each with its reason.
   - fluid and energy capabilities: nothing on Horizon's side moves fluids or energy between blocks (no pipes, cables or tanks of its own); a bucket on a mod's tank is the mod's own click, run in their runtime
   - items drawn by code that look at the client's player (Create's linked controller, worldshaper) draw with a stand-in: 53 of 53
   - stacks go to the mods with their components (a backpack's contents)
-- [ ] not yet: a real NeoForge pack played end to end (Anthony's machine)
+- [x] a real NeoForge pack played (280 mods, 2026-12-25 on)
 - [x] NeoForge 1.21.1 (21.1.268) installs with `tools/java_bridge/fetch121neo.py` into the cache (installer from maven.neoforged.net; when Mojang's mappings host is out of reach the names come from Fabric's file and the installer's processors run here); patched client and server jars built; a dedicated server starts under it (ModLauncher, Mixin 0.8.7, mojmap names, so `platform121`'s named jar fits without a remap)
 - [x] a NeoForge child (`neoforge121::start`): NeoForge's client started as a launcher starts it (`fetch121neo.py` writes `neoforge/launch.json`), the platform as a NeoForge mod (`build121neo.sh`'s `platform121-neoforge.jar`: `NeoMod121`, `NeoRuntime121`) hides the window once the client has loaded and connects back; `start`/`report` give the mods and the registries in Report121's names. Tested (`tests/neoforge121.rs`, Xvfb, Java 21): vanilla boots in 24 s (1060 blocks, 1333 items, 130 entity types, as Fabric's); with Create 6.0.10 and Farmer's Delight 1.3.4 in 28 s (7 mods, 1835 blocks, 2217 items, 140 entity types)
 - [x] a pack that can't load (a missing dependency) fails at once with NeoForge's reason (`child::Config::gives_up`: its crash report line), not after the timeout behind a hidden error screen; Forge 1.20.1's child too
@@ -195,11 +196,11 @@ the log names each with its reason.
 - [ ] **Traveler's Backpack: on hold (2026-12-10).** Done: a full backpack places through its mod (`use_block` reads the stack's top-level id), draws and drops its contents when placed; foreign items (another runtime's, 26.3's) go in as carried paper (`Foreign121`) and come out as themselves; no ghost block on the client (no placement prediction for 1.21.1 items); JEI search typing. Still missing, as the user found in the game:
   - (fixed 2026-12-25, tested) a backpack opened **from the hand** lost what was put in and doubled what was taken out: `useBlock` didn't pin the stack its screen works on (`HELD_OPEN`), as `useItem` did, and `Mirror121.key` told stacks apart by `getComponentsPatch()`'s text, where a mod's component may print as its name alone. The player's `selected` is Horizon's now too
   - carried items still show as paper in its screen while inside (the frame's stacks are the runtime's)
-  - an empty backpack used in the air doesn't open (no log of it reached yet)
+  - (fixed) an empty backpack used in the air didn't open
 
-### M8 (0%) a real pack, performance, Java 25
+### M8 a real pack, performance, Java 25
 - [x] the child runs on Java 25 (tested: the real-mods world test passes with `HORIZON_121_JAVA` set to a JDK 25 runtime from PyPI's `jdk4py`; the JDK choice prefers 25, accepts 21+)
-- [ ] a real pack end to end and a game test: need Anthony's machine (GPU)
+- [x] a real pack in the game (GPU): the sections from 2026-12-25 on
 
 ## M1 status: Fabric 1.21.1 boots hidden in its own JVM (2026-11-28)
 
@@ -386,7 +387,7 @@ Feature `java-mods-121` (`game/java/java_mods_121.rs`): Fabric 1.21.1 jars in `m
 beside `options.txt` (NeoForge's will be `mods-java-neoforge-1.21.1/`; the loader is in the name) become
 content mods like the 1.20.1 ones: from the cache when the jars are the ones it was made from (the
 runtime then boots beside the game's start), else made with the runtime, which then stays up. The
-runtime gets Horizon's block states (`States121`). Needs `fetch121.py`'s folder and `build121.sh`'s
+runtime gets Horizon's block states (`States121`). Needs `fetch120.py --runtime fabric121`'s folder and `build121.sh`'s
 platform jar. A right-click on a 1.21.1 mod's block or with its item runs the mods' own `useItemOn` on Horizon's world (`java121_use_block`, after the 1.20.1 hook; the feature turns `java-mods-120` on for the shared world glue); what it set, dropped and did to the held stack lands. Their block entities and Fabric's server tick events run each game tick (`tick_java121`). Not yet: menus shown, payloads to the client half. (The client is type-checked with the feature on by `tools/java_bridge/check_client121.sh`, which stubs the audio and HID system libraries a build container lacks; a real build and a run still need a machine that has them.)
 
 ## What Mekanism and Sophisticated Storage needed (2026-12-25)

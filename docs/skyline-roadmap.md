@@ -1,4 +1,4 @@
-# Skyline: the next 9 hours
+# Skyline: roadmap, and what was seen
 
 Written 2026-12-24, after Create 1.21.1's trains, contraptions and machines worked in the game.
 Hours are agent time, builds and test runs included, estimated from that round. In order: what loses

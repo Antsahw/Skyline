@@ -15,8 +15,9 @@ Skyline is the third link in a chain, and the credit has to say so:
    [martipops](https://github.com/martipops) — the 26.3 Java mod bridge: the embedded JVM, the
    mirror, the headless client, the content conversion, the launcher integration. The mirror
    idea this whole project rests on is theirs.
-3. **Skyline** — this fork, which adds the 1.20.1 bridge (`horizon-jvm-remote`,
-   `java/platform120/`, `game/java_mods_120.rs`) so that mods written for 1.20.1 run too.
+3. **Skyline** — this fork, which adds the 1.20.1, 1.21.1 and 1.7.10 bridges (`horizon-jvm-remote`,
+   `java/platform120/`, `platform121/`, `platform1710/`, `game/java/java_mods_{120,121,1710}.rs`) so that
+   mods written for those versions run too.
 
 Describing Skyline as though the 26.3 bridge were its own work would be false, whatever the
 licence allows. When in doubt about a part, `git log` says who wrote it.
@@ -24,8 +25,8 @@ licence allows. When in doubt about a part, `git log` says who wrote it.
 ## Built in from other projects
 
 - **Mod Menu for Horizon** by [tariksabanuz](https://github.com/tariksabanuz/ModMenuHorizon)
-  (0.3.5, MIT): the Mods screen behind the title screen's ☰ button (`game/mod_menu.rs`,
-  `game/mod_menu_ui.rs`, `title/mod_menu.rs`). Skyline adds the Java runtimes' mods to its list.
+  (0.3.5, MIT): the Mods screen behind the title screen's ☰ button (`title/mod_menu.rs`,
+  `game/modding/mod_menu_ui.rs`). Skyline adds the Java runtimes' mods to its list.
   Its licence:
 
       MIT License
@@ -38,17 +39,16 @@ licence allows. When in doubt about a part, `git log` says who wrote it.
 - **Just Enough Items for Horizon** by
   [DeportedToHell](https://github.com/DeportedToHell/MCRE-Mods/tree/e662a0c6672c8f2b0770fb815bfae6611b9f0e16/justenoughitems)
   (1.1.2, MIT), a port of [JEI](https://github.com/mezz/JustEnoughItems) by mezz (MIT): a
-  native mod in `crates/horizon-client/src/game/jei/`, with its own LICENSE and NOTICE. Skyline's
+  native mod, built into the game in `crates/horizon-client/src/game/jei/`, with its own LICENSE and NOTICE. Skyline's
   changes, for its older Horizon: the creative screen's hook target, and three parts left out
   (the game's tooltips hidden under the recipes screen, the blur behind the config screen, the
-  search box's own skin), and a "Mod Recipes" category listing the Java mods' recipes of their own types. Built with `tools/skyline_native.py`.
+  search box's own skin), and a "Mod Recipes" category listing the Java mods' recipes of their own types..
 
 ## This project's licence
 
-Skyline is MIT-licensed, like both projects before it. [LICENSE](LICENSE) is Horizon's,
-unchanged, and it stays: the MIT licence allows a fork to rename, modify and redistribute, **on
-the condition that the copyright notice and the permission notice travel with the code**.
-Renaming the project does not retire that line.
+Skyline is LGPL-3.0-or-later, like Horizon since it moved from MIT. [LICENSE](LICENSE) is Horizon's,
+unchanged, and it stays; the GPL text it builds on is in [LICENSES/](LICENSES). Code that came under MIT
+keeps its copyright and permission notices. Renaming the project does not retire them.
 
     Copyright (c) 2026 Ludovic Marie and the Horizon contributors
 

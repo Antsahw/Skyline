@@ -8,7 +8,9 @@ Started 2026-12-10. Targets, as the user asked:
 - **Electrical Age (ELN)**, `curseforge.com/minecraft/mc-mods/electrical-age-eln`: the maintained
   fork (age-series / jrddunbr's edition), 1.7.10 Forge 10.13.4.1614, LGPL-3.0.
 
-Nothing here runs yet. Read [java-bridge.md](java-bridge.md) first:
+**Status (2026-12-26):** both mods are played in the game: LOTR's blocks, 420 mobs, screens, quests and
+Middle-earth, Electrical Age's machines and cables. The current state is [roadmap-1710.md](roadmap-1710.md);
+this page is the design and how it grew, phase by phase. Read [java-bridge.md](java-bridge.md) first:
 1.7.10 reuses its shape (a mirror of Horizon's
 world on the Java side; Horizon stays the game).
 
@@ -551,11 +553,10 @@ Today a mod's mob is a Horizon stand-in copied from a zombie: no AI, invisible, 
 
 - **Repo:** Anthony's PC, `~/Documents/code/rs/bkp/horizon-old-fb-1201/horizon-java-bridge`, branch `multiversion`. Never push to upstream (iaxivers').
 - **Commits:**
-  - Author: `git -c user.name=Anthony -c user.email=anthony24681013@gmail.com commit`.
   - Add files by explicit path: the tree holds unrelated untracked files.
   - Deleting isn't allowed in the connected folder. Before and after a commit, move `.git/HEAD.lock` and `.git/index.lock` aside as `stale-*`, and tell him to `rm .git/stale-*`.
   - Other sessions may edit the same files: stage the file again and diff it before committing over it.
-- **Build:** `python3 -I tools/java_bridge/fetch1710.py --no-assets && tools/java_bridge/build1710.sh && python3 tools/skyline_native.py`. He tests in the real game himself.
+- **Build:** `python3 -I tools/java_bridge/fetch1710.py --no-assets && tools/java_bridge/build1710.sh`, then the game ([skyline-dev.md](skyline-dev.md), 3). He tests in the real game himself.
 - **Cloud harness:** `crates/horizon-jvm-remote/tests/forge1710.rs` with `HORIZON_1710_MODS`, under `xvfb-run`. The cloud disk is small: a full client build doesn't fit; `cargo check -p horizon-jvm-remote` does, and its output should be deleted after.
 - **Pitfalls found:**
   - The player's window is a LAN guest of the game that runs the turn. Anything sent from the turn must go to the player's connection (`lan_acting`, else `SCREEN_CONN`). The acting game has no renderer, so never use its `gui_size()` or renderer config for the player's window.

@@ -1,6 +1,7 @@
 # Unmodified Forge 1.20.1 mods on Horizon 26.3 (plan, 2026-11-22)
 
-Status: phases 1 and 2 done; Forge's client runs the platform and talks to Horizon (phases 3 and 4, first half).
+**Status (2026-12-26):** played in the game: Create with a train, Mekanism, Waystones, TerraBlender's biomes
+([skyline-roadmap.md](skyline-roadmap.md#what-was-seen)). The rest of this page is the plan it was made by.
 
 **Phase 1 (2026-11-22):** `tools/java_bridge/fetch120forge.py --boot` fetched Forge 47.4.28 (its
 recommended 1.20.1 build), installed the client over fetch120.py's Mojang files (81 class path

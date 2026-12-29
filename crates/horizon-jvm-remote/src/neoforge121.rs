@@ -44,7 +44,7 @@ pub fn find_java() -> PathBuf {
 pub struct NeoForge121 {
     /// A Java 21 (or newer) for NeoForge.
     pub java: PathBuf,
-    /// `fetch121.py`'s folder for 1.21.1, with `fetch121neo.py`'s `neoforge/` in it.
+    /// `fetch120.py --runtime fabric121`'s folder for 1.21.1, with `fetch121neo.py`'s `neoforge/` in it.
     pub install: PathBuf,
     /// The NeoForge game folder: `mods/`, `config/`; the socket's folder.
     pub game_dir: PathBuf,

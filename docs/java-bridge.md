@@ -24,14 +24,14 @@ saying something works.
 | Screen drawing | `HorizonGraphics.java` records `GuiGraphicsExtractor` calls as JSON ops (blit, sprite, fill, gradient, text, item, decorations, tooltips, pose, `typing`) |
 | Mods' messages | `HorizonLoop.java`: server→client payloads queued and delivered after `syncMenus` (`flush`); client→server run at once. Mixins: `PlayNetworkingMixin` (server side), `ClientPlayNetworkingMixin` |
 | Mixins | `java/platform/horizon-platform.mixins.json` (`client` list: headless-client only) |
-| Mods' entities | `HorizonEntities.java` (live per level, ticked as `tickNonPassenger`, saved in `horizon-java/entities/`, attack/interact), `HorizonEntityRender.java` (the mod's renderer submits into a recording collector: part trees once, poses + matrix + texture per tick), `HorizonSpawner.java` (natural spawning, the levels' biomes), `HorizonPackets.java` (sounds and particles to Horizon's players), mixins `ServerChunkCacheMixin` (a chunk source holding nothing), `PathNavigationRegionMixin`, `BlockScanMixin`, `ItemModelResolverMixin` + `ItemStackRenderStateMixin` (held items), `EntitySelectorMixin`; Rust: `game/java_entities.rs` (draw, aim), `java_server/entities.rs` (`send_java_entities`, `java_entity_attack`/`interact`, `routed_hit`), `java_server/commands.rs` (`/summon`) |
+| Mods' entities | `HorizonEntities.java` (live per level, ticked as `tickNonPassenger`, saved in `horizon-java/entities/`, attack/interact), `HorizonEntityRender.java` (the mod's renderer submits into a recording collector: part trees once, poses + matrix + texture per tick), `HorizonSpawner.java` (natural spawning, the levels' biomes), `HorizonPackets.java` (sounds and particles to Horizon's players), mixins `ServerChunkCacheMixin` (a chunk source holding nothing), `PathNavigationRegionMixin`, `BlockScanMixin`, `ItemModelResolverMixin` + `ItemStackRenderStateMixin` (held items), `EntitySelectorMixin`; Rust: `game/java/java_entities.rs` (draw, aim), `java_server/entities.rs` (`send_java_entities`, `java_entity_attack`/`interact`, `routed_hit`), `java_server/commands.rs` (`/summon`) |
 | GPU (mods that draw with the GPU) | `crates/horizon-jvm/src/gpu/` (`mod.rs`: renderpearl's device on wgpu, natives on `dev.horizonlab.bridge.Gpu`; `spirv.rs`: combined samplers split for naga), `HorizonGpu.java` (the renderpearl backend: textures, buffers, transient memory, encoder, passes, pipelines), `HorizonGraphics` (pictures in picture, GPU textures as HUD images), `HorizonClient.guiRenderer` (the game renderer's GPU parts) |
-| Mods' worldgen | `HorizonWorldgen.java` (also the biome queries: `biomes`, `findBiome`), `HorizonChunks.java` (chunk copies for code that reads chunks: saplings), `HorizonTints.java` (mods' block tints for the mesher) (vanilla's chunk steps on the mirror's level, chunks back as vanilla saves them), mixin `WorldGenRegionMixin`; Rust: `game/java_worldgen.rs` (`JavaTerrain`, wraps `VanillaTerrain` in `world_loading::make_streaming`), mods' biomes in `biome.rs` (`mod_biomes`) and the biome registry (`lan/data.rs`) |
+| Mods' worldgen | `HorizonWorldgen.java` (also the biome queries: `biomes`, `findBiome`), `HorizonChunks.java` (chunk copies for code that reads chunks: saplings), `HorizonTints.java` (mods' block tints for the mesher) (vanilla's chunk steps on the mirror's level, chunks back as vanilla saves them), mixin `WorldGenRegionMixin`; Rust: `game/java/java_worldgen.rs` (`JavaTerrain`, wraps `VanillaTerrain` in `world_loading::make_streaming`), mods' biomes in `biome.rs` (`mod_biomes`) and the biome registry (`lan/data.rs`) |
 | Content conversion | `crates/horizon-port-pack` (`oracle.rs`, `carry.rs`), `HorizonContent.java` (facts, creative tabs), `crates/horizon-client/src/mod_content.rs` (content root) |
 | Recording, replays | `HorizonPacketTap.java` (the window's player's packets through a vanilla client pipeline), mixin `TapConnectionMixin`; Rust: `lan/packet_tap.rs` (kept from `lan/conn.rs`), `events::client_packets`/`wants_packets`/`client_closed`; Horizon's replay viewer `lan/replay.rs` (`--replay FILE.mcpr`); `HorizonClientCommands.java` (mods' Fabric client commands) |
-| Voice chat, device mods, the player's own client | `HorizonDeviceMods.java` (which mods use the player's sound devices; where each mod's client code runs, per player), `HorizonDeviceClient.java` (their client half in a game connected to another's server: the mods the server lacks, or every mod), `crates/horizon-jvm/src/device.rs`, `game/java_device.rs`; test `tools/java_bridge/voice_test.sh` |
-| Game side (Rust) | `crates/horizon-client/src/game/java_mods.rs` (the `java` state; `bridge.rs`: start, content, creative), `java_server.rs` (the types Horizon's files name) + feature-only `java_server/` by area: `tick.rs` (the tick, `apply_java_actions`, `with_java_world`, saves), `blocks.rs` (`JavaBlocks`, random ticks, fluids, neighbours, breaks, level writes, `JAVA_STATES`), `players.rs` (hurts, effects, falls, jumps, teleports, deaths, chat), `menus.rs` (`java_open_menu`, clicks, screens' input, `JAVA_WINDOWS`), `commands.rs`, `items.rs` (items, hoppers, pickups, drops), `entities.rs` (snapshots, attacks, rides, `routed_hit`); `java_screen.rs` (draws frames, sends input, key maps; `Screen::JavaMod` and `CLIENT_WINDOW` for client-only screens; plain, so a plain client draws a bridge server's screens; the server's sends in feature-only `java_screen/host.rs`) |
-| Plain build (no `java-mods`) | `game/java_hooks/{blocks,players,screens,entities,worldgen,lan,remote}.rs`: every hook Horizon's files call, answering "none"; `java_mods/off.rs`, `java_server/off.rs`: the state. Horizon's own files carry no `cfg(feature = "java-mods")`: the bridge's files are feature-only (`#![cfg]`: `java_device`, `java_entities`, `java_profile`, `java_worldgen`, `creatures/java.rs`, `mounts/java.rs`, `world_loading/java.rs`) or plain hook glue (`<file>/java.rs` in the game) |
+| Voice chat, device mods, the player's own client | `HorizonDeviceMods.java` (which mods use the player's sound devices; where each mod's client code runs, per player), `HorizonDeviceClient.java` (their client half in a game connected to another's server: the mods the server lacks, or every mod), `crates/horizon-jvm/src/device.rs`, `game/java/java_device.rs`; test `tools/java_bridge/voice_test.sh` |
+| Game side (Rust) | `crates/horizon-client/src/game/java/java_mods.rs` (the `java` state; `bridge.rs`: start, content, creative), `java_server.rs` (the types Horizon's files name) + feature-only `java_server/` by area: `tick.rs` (the tick, `apply_java_actions`, `with_java_world`, saves), `blocks.rs` (`JavaBlocks`, random ticks, fluids, neighbours, breaks, level writes, `JAVA_STATES`), `players.rs` (hurts, effects, falls, jumps, teleports, deaths, chat), `menus.rs` (`java_open_menu`, clicks, screens' input, `JAVA_WINDOWS`), `commands.rs`, `items.rs` (items, hoppers, pickups, drops), `entities.rs` (snapshots, attacks, rides, `routed_hit`); `java_screen.rs` (draws frames, sends input, key maps; `Screen::JavaMod` and `CLIENT_WINDOW` for client-only screens; plain, so a plain client draws a bridge server's screens; the server's sends in feature-only `java_screen/host.rs`) |
+| Plain build (no `java-mods`) | `game/java/java_hooks/{blocks,players,screens,entities,worldgen,lan,remote}.rs`: every hook Horizon's files call, answering "none"; `java_mods/off.rs`, `java_server/off.rs`: the state. Horizon's own files carry no `cfg(feature = "java-mods")`: the bridge's files are feature-only (`#![cfg]`: `java_device`, `java_entities`, `java_profile`, `java_worldgen`, `creatures/java.rs`, `mounts/java.rs`, `world_loading/java.rs`) or plain hook glue (`<file>/java.rs` in the game) |
 | NeoForge (prototype) | `java/dev/horizonlab/bridge/neo/NeoBoot.java`, `src/neoforge.rs`, `java_mods.rs` (`start_neoforge`, `HORIZON_NEOFORGE`), `java/neoforge/` (fixture, prototype platform), `tools/java_bridge/neoforge/`: see [java-bridge-neoforge.md](java-bridge-neoforge.md) |
 
 ## How a tick flows
@@ -582,7 +582,7 @@ counts is what a mod's client code does.
   JVM is idle (no world of its own); `HorizonDeviceClient` makes it that player's client for the
   device mods only (`HorizonDeviceMods.runs`: only they run there): a `LocalPlayer`, a
   `ClientLevel` holding the player and the others where Horizon's game sees them (each tick,
-  `game/java_device.rs` → `device::tick`), a connection whose channel answers the server's
+  `game/java/java_device.rs` → `device::tick`), a connection whose channel answers the server's
   address (SVC sends its voice to it), Fabric's INIT and JOIN, the client's tick with the
   player's keys, frames and tasks. It joins 40 ticks after the player is in the world (the
   server has mirrored them by then). Its HUD is drawn over the game's (`draw_java_hud`), its
@@ -652,7 +652,7 @@ above) from some mods to all of them.
   game whatever the server runs, the server's messages waiting for a game's client (regress
   `maps-lan` and `rei-lan` set it).
 - **In a game connected to another's server** (LAN guest, a dedicated server's player;
-  `game/java_device.rs` `tick_own_client`, `HorizonDeviceClient` `own*`,
+  `game/java/java_device.rs` `tick_own_client`, `HorizonDeviceClient` `own*`,
   `HorizonServer.ownClientTick`): its JVM keeps a **mirror of what it sees**: a server's mirror
   (`setUp(true)`: mods name per-server data by the server, not by a world folder) with its one
   player where its game has it (position, look, mode, health, food, sneak, inventory when it
@@ -3252,7 +3252,7 @@ mktemp).
 ### Profiling
 
 `HORIZON_JAVA_PROFILE=1` logs every 200 server ticks where the time goes: the game's calls into
-Java by call site (`game/java_profile.rs`: `Java profile: …`) and the mirror tick's phases and
+Java by call site (`game/java/java_profile.rs`: `Java profile: …`) and the mirror tick's phases and
 each worldgen status (`HorizonProfile`: `Java profile (mirror tick): …`). Worldgen runs on
 Horizon's workers, so its numbers are time summed over threads, not tick time.
 
@@ -3393,7 +3393,7 @@ HUD).
 **Since bridge-p0 (2026-11-06):** Horizon's own files have no `cfg(feature = "java-mods")` left: each
 calls a hook that exists in both builds (a `Game` method or associated function; free-function
 hooks became associated ones, `Game::java_fluid(state)`), whose plain answer is in
-`game/java_hooks/<area>.rs` (one file per C PR) and whose body is in a feature-only file.
+`game/java/java_hooks/<area>.rs` (one file per C PR) and whose body is in a feature-only file.
 `java_server.rs` is split by area (`java_server/{tick,blocks,players,menus,commands,items,entities}.rs`).
 The lower crates' bridge children have neutral names: render `assets/mod_fluids.rs`,
 `biome/mod_biomes.rs`, `datapack/mod_jars.rs`, `hud/mod_textures.rs`, `mesher/mod_blocks.rs`,
@@ -3406,14 +3406,14 @@ launcher's fork fallback is `launcher/src/java_variant/fork.rs`. A new hook: its
 Horizon's file, its stub in `java_hooks/<area>.rs`, its body in a feature-only file.
 
 **Since bridge-upstream-prep-2 (2026-11-05):** logic left Horizon's files for `<file>/java.rs`
-child modules and `game/java_*.rs`; Game's `java_*` fields are one `java: JavaGame`
-(`game/java_mods.rs`); `routed_hit` is in `java_server.rs`; the plain build compiles again
+child modules and `game/java/java_*.rs`; Game's `java_*` fields are one `java: JavaGame`
+(`game/java/java_mods.rs`); `routed_hit` is in `java_server.rs`; the plain build compiles again
 (`java_mods/off.rs`). Every remaining hook, file by file, and the PR series:
 [java-bridge-upstream.md](java-bridge-upstream.md). New code goes in our files the same way:
 a child module next to the file it hooks, one-line calls in Horizon's file.
 
 Since the 2026-11-01 sync with upstream `main`, the bridge's calls from Horizon's own files are
-one-line calls into `game/java_server.rs` (upstream deleted `server_mods.rs` with WebAssembly code
+one-line calls into `game/java/java_server.rs` (upstream deleted `server_mods.rs` with WebAssembly code
 mods: our half of it is that file now). Where they are, and what upstream's native mod hook points
 (docs/native-mods.md, `game/native_hooks.rs`) could replace later. Switched (mixins round 5): our
 call sits where the native one is, so Horizon's files carry one hook point, not two. The others

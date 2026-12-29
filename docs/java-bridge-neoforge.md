@@ -191,5 +191,5 @@ The fixture logs who drives each loading stage with `-Dneohello.stack=true` (the
 threads' stacks at construction and common setup): how the start sequence above was found.
 
 Files: `crates/horizon-jvm/java/dev/horizonlab/bridge/neo/NeoBoot.java`,
-`crates/horizon-jvm/src/neoforge.rs`, `crates/horizon-client/src/game/java_mods.rs`
+`crates/horizon-jvm/src/neoforge.rs`, `crates/horizon-client/src/game/java/java_mods.rs`
 (`start_neoforge`), `crates/horizon-jvm/java/neoforge/` (the fixture `neohello`, the prototype platform mod), `tools/java_bridge/neoforge/` (scripts).

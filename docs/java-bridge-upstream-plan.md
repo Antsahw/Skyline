@@ -10,10 +10,10 @@ dependency cycles in the Java platform). Baseline: upstream main `2b74332fbe`, f
 
 - **~70 PRs.** Without the crate and gameplay bodies upstream sees ~20k lines; with them ~66k (reviewer said ~64k).
 - **Two fork-side refactors come first**, or the planned order doesn't compile:
-  - **P0** — **done** (`bridge-p0`, 2026-11-06; see below). Was: (`bridge-split-prep`, no behaviour change): split `game/java_server.rs` (lines 1–807 plain-build, 808–4514
+  - **P0** — **done** (`bridge-p0`, 2026-11-06; see below). Was: (`bridge-split-prep`, no behaviour change): split `game/java/java_server.rs` (lines 1–807 plain-build, 808–4514
     feature) into shared types + `off.rs` + per-area files; same for `java_screen.rs` (1,361 lines compiled in the
     plain build — decision: gate it, or keep plain clients able to draw a bridge server's screens); off-stubs per area
-    (`game/java_hooks/{blocks,players,screens,entities,worldgen,lan,remote}.rs`); rename generic lower-crate
+    (`game/java/java_hooks/{blocks,players,screens,entities,worldgen,lan,remote}.rs`); rename generic lower-crate
     `*/java.rs` to `mod_*`; move every `#[cfg(feature="java-mods")]` call site out of the C areas into G; launcher
     fork fallback into `java_variant/fork.rs`.
   - **P1** (before J1): the Java platform has one **37-class cycle across 12 J groups** (HorizonServer refers to 28
@@ -31,14 +31,14 @@ dependency cycles in the Java platform). Baseline: upstream main `2b74332fbe`, f
 
 ## P0 as done (bridge-p0)
 
-- `game/java_server.rs`: shared types (`Who`, `JavaBreak`, `ModEvent`, `add_effect_asking_mods`,
+- `game/java/java_server.rs`: shared types (`Who`, `JavaBreak`, `ModEvent`, `add_effect_asking_mods`,
   `java_item_storage`) in every build; `java_server/off.rs` (plain state); feature-only
   `java_server/{tick,blocks,players,menus,commands,items,entities}.rs`.
-- `game/java_screen.rs` stays plain (decision: a plain client joined to a bridge server draws its
+- `game/java/java_screen.rs` stays plain (decision: a plain client joined to a bridge server draws its
   screens, HUD, overlay, keys and view from the frames the server sends; no JVM involved). Its
   server half is feature-only `java_screen/host.rs`; this game's own mods' client's part is
   hooked (`java_hooks/screens.rs`). G2 is then `host.rs` plus `java_device.rs`, not 1,361 lines.
-- `game/java_hooks/{blocks,players,screens,entities,worldgen,lan,remote}.rs`: plain-build stubs per
+- `game/java/java_hooks/{blocks,players,screens,entities,worldgen,lan,remote}.rs`: plain-build stubs per
   C PR (C1 blocks, C2 players, C3 screens, C4 entities, C5 worldgen, C6 lan, C7 remote);
   `java_hooks.rs` lists them (one line each). `java_mods/off.rs` holds C0's (start, content,
   levels' names, entry's owner record and exit).

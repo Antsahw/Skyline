@@ -15,9 +15,8 @@ Status words mean one thing each:
 The phases themselves are in [java-bridge-120.md](java-bridge-120.md); this page is the view
 from the mod's side rather than the bridge's.
 
-> **After the merge of Horizon's `main` (2026-11-21):** the statuses below were last checked
-> before it. The merge compiles and lints clean but has not been played, so read **done** as
-> "done before the merge" until a mod set has been tried on it.
+> **This is the 1.20.1 bridge as of November 2026.** Much marked partial here has been done since, and
+> 1.21.1 has the same parts. What was seen lately, mod by mod: [skyline-roadmap.md](skyline-roadmap.md#what-was-seen).
 
 ## Tier 1 — a mod is unusable without these
 
@@ -35,9 +34,6 @@ from the mod's side rather than the bridge's.
 | Items with their own use behaviour (tools, food, wands) | **partial** | phase 5d: a right-click at nothing runs the item's own use (wands, guide books, backpacks); food, bows and shields are Horizon's; tools on blocks run with phase 3a's clicks |
 | Sounds the mod ships | **done** | phase 5f: what the mod's server code plays reaches the players near, its own sounds by name; sounds its client code plays (ambient loops) not yet |
 | Particles the mod spawns | **done** | phase 5f/5g: particles its server code sends and those its blocks' client code makes (`animateTick`: a stove's flames and smoke, checked in a game) reach the players near, vanilla's types and its own simple ones; a mod's particle types with parameters not yet |
-
-The one that blocks most mods today is **screens**. A machine that cooks but cannot be opened is
-not a working machine, and almost every content mod has at least one screen.
 
 ## Tier 2 — most mods of their kind need these
 
@@ -64,7 +60,7 @@ not a working machine, and almost every content mod has at least one screen.
 | Villager trades, advancements | **partial** | phase 5l: the trades mods add to vanilla's professions and the wandering trader join their pools (Farmer's Delight's rice and cabbage for a farmer's emerald, checked in a game); one that needs a villager to answer (a map), gives an item with data, or belongs to a mod's own profession is left out. The mods' advancements with vanilla's triggers are granted (Supplementaries', Tech Reborn's seen in a game); five use their own triggers, which don't fire yet |
 | Armour and tool tiers, durability, repair | **done** | phase 5m: a mod's tools mine their blocks at their tier's speed and drop what their tier allows, its weapons and tools hit for their own damage and speed, its armour gives its own defence and toughness, all with their durability and repair items (Tech Reborn's bronze pickaxe and armour, Farmer's Delight's knife: checked in a game). A tool whose speed is its own code (a drill's energy) mines as its tier |
 | Mod fluids placed in the world | **partial** | phase 6e: a mod's fluid flows by its own code (its spread, delay and drop-off: Tech Reborn's oil spreads as oil, eight blocks, and stops) and is drawn with its own sprites (black oil), checked in a game. Not yet: entities in them (Horizon's physics read the template: oil swims as water), what Horizon's water and lava do when they meet them, the fluids' sprites on a remote player's game, and Tech Reborn's oil lakes in worldgen (they fail in the runtime's chunk) |
-| Client-only mods with no server half | **partial** | They load (your survey of the top 150: all of them). Phase 5n: what mods add to item tooltips shows in Horizon's (a mod item's own lines, Fabric's tooltip callback: Farmer's Delight's meal effects, checked in a game), and a mod item's tooltip image (the cooking pot's meal, checked in a game); Mod Menu's settings work (5h); render and performance mods (Sodium, Iris, Lithium...) have nothing to do, Horizon draws the world. Recipe viewing: Horizon's native Just Enough Items (`native-mods/`, built with `tools/skyline_native.py`) lists the 1.20.1 mods' items and their crafting, smelting and other vanilla-type recipes (Farmer's Delight's, checked in a game); the mods' own recipe types (cooking pot, cutting board, machines) show in a "Mod Recipes" category as shapeless grids, from the runtime's recipe manager, with the block they're made in, their time, experience and container where the recipe keeps them (the cooking pot's 10s, 1.0 XP and bowl, checked in a game); the Java JEI, REI and EMI themselves don't draw. Pictures mods give vanilla items' tooltips show too (AppleSkin's food bar on bread, checked in a game). Zoom mods zoom (Logical Zoom, checked in a game). Not yet: minimaps |
+| Client-only mods with no server half | **partial** | They load (your survey of the top 150: all of them). Phase 5n: what mods add to item tooltips shows in Horizon's (a mod item's own lines, Fabric's tooltip callback: Farmer's Delight's meal effects, checked in a game), and a mod item's tooltip image (the cooking pot's meal, checked in a game); Mod Menu's settings work (5h); render and performance mods (Sodium, Iris, Lithium...) have nothing to do, Horizon draws the world. Recipe viewing: Horizon's native Just Enough Items (built into the game, `game/jei/`) lists the 1.20.1 mods' items and their crafting, smelting and other vanilla-type recipes (Farmer's Delight's, checked in a game); the mods' own recipe types (cooking pot, cutting board, machines) show in a "Mod Recipes" category as shapeless grids, from the runtime's recipe manager, with the block they're made in, their time, experience and container where the recipe keeps them (the cooking pot's 10s, 1.0 XP and bowl, checked in a game); the Java JEI, REI and EMI themselves don't draw. Pictures mods give vanilla items' tooltips show too (AppleSkin's food bar on bread, checked in a game). Zoom mods zoom (Logical Zoom, checked in a game). Not yet: minimaps |
 | Mods that draw in the world (holograms, outlines) | **not yet** | phase 7 |
 
 ## What "full support" would mean

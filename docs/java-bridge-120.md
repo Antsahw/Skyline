@@ -262,7 +262,7 @@ folders.
 Recipes of the mods' own types (Farmer's Delight's cooking pot, Tech Reborn's machines) are
 carried as they are: they need the mods' machines (phase 3).
 
-**In the game:** `game/java_mods_120.rs` behind the `java-mods-120` feature (no JNI: the
+**In the game:** `game/java/java_mods_120.rs` behind the `java-mods-120` feature (no JNI: the
 1.20.1 runtime is a child process). When `mods-java-1.20.1/` beside `options.txt` holds jars,
 the game makes their content mods once per set of jars (cached under their stamp in
 `.horizon-cache/java-120`) and layers them in like the 26.3 bridge's. The bridge's classes come
@@ -350,7 +350,7 @@ Tested (`tests/boot120.rs`, a one-block fake world, with the 14 mods loaded): fl
 lights vanilla's campfire (`CONSUME`, worn by 1), makes fire on stone, and **Farmer's
 Delight's own `StoveBlock.use` lights its stove** (`SUCCESS`, worn by 1).
 
-In the game (`game/java_mods_120.rs`): the runtime stays up after the content is made, or
+In the game (`game/java/java_mods_120.rs`): the runtime stays up after the content is made, or
 boots in the background when the content came from the cache (~30 s for the 36-jar pack;
 clicks pass until then). A click on a block of a 1.20.1 mod's namespace, or with one of
 their items, goes to it at `useItemOn`'s head (`java120_use_block`, beside the 26.3 bridge's
@@ -482,8 +482,8 @@ taller). Checked in a game: beef stew in the cooking pot, 10s and 1.0 XP, with i
 
 The title screen's ☰ button (after Accessibility) opens **Mod Menu for Horizon** by tariksabanuz
 (MIT, github.com/tariksabanuz/ModMenuHorizon 0.3.5), built into Skyline instead of applied as a
-native mod, since the launcher can't build the 1.20.1 bridge (`game/mod_menu.rs`,
-`game/mod_menu_ui.rs`, `title/mod_menu.rs`; its injections are plain calls in `title.rs` and
+native mod, since the launcher can't build the 1.20.1 bridge (`title/mod_menu.rs`,
+`game/modding/mod_menu_ui.rs`, `title/mod_menu.rs`; its injections are plain calls in `title.rs` and
 `game/options.rs`). It lists Horizon's mods and the Java mods together, each Java mod with a
 badge named after its runtime, **Fabric 26.3** (`mods-java/`) or **Fabric 1.20.1**
 (`mods-java-1.20.1/`), and its jar's `fabric.mod.json` name, version and description
@@ -696,7 +696,7 @@ template, so Horizon's fluid code ran it as that: a placed oil source spread as
 `minecraft:water`. Now their states are foreign to Horizon's fluids (`LevelAccess::
 foreign_fluid`, as the 26.3 bridge's): Horizon's water and lava leave them, and where Horizon
 would schedule their tick (placed, a neighbour changed) it tells
-`game/java_mods_120/fluids.rs` instead. Each server tick those positions go to the runtime
+`game/java/java_mods_120/fluids.rs` instead. Each server tick those positions go to the runtime
 (`fluidChanged`), which schedules each fluid's tick at the mod's own delay in the mirror level's
 fluid ticks (`FluidTicks120`: a schedule kept by position, as a level without chunks drops
 vanilla's), and the ticks due run there (`fluidTicks`: `FluidState.tick`, the mod's own spread
@@ -726,7 +726,7 @@ the end of `getTooltipLines`) at the end (`tooltip`). The runtime is the server'
 shows in a player's game, so the server tells each game once that it answers tooltips; the game
 asks for a stack the first time its tooltip shows, and again a second later while it still
 shows; the answer is kept per stack and its lines go in as 1.20.1 puts them
-(`game/java_mods_120/tooltips.rs`). The stack goes down as 1.20.1 NBT with what the fixes kept
+(`game/java/java_mods_120/tooltips.rs`). The stack goes down as 1.20.1 NBT with what the fixes kept
 of its own data (`minecraft:custom_data`: a battery's charge) back under its `tag`.
 
 Checked: in the runtime test, beef stew's own line is Comfort for 3:00 and bread has none from
@@ -847,7 +847,7 @@ command tree and run. The runtime's server has them in its dispatcher (Fabric AP
 callback registers them as its data loads); Horizon takes the names that aren't its own
 (`commandNames`) and their tree in the commands report's form (`commandTree`: an argument of a
 mod's own type goes as a greedy string), merged after vanilla's and the other mods'
-(`game/java_mods_120/commands.rs`). A player's line for one runs in the runtime as that player,
+(`game/java/java_mods_120/commands.rs`). A player's line for one runs in the runtime as that player,
 at their permission level, in their level (`command`); what it changes lands in Horizon as any
 call's changes do.
 
@@ -945,7 +945,7 @@ The player is Horizon's: health, max health, absorption, food, saturation, exhau
 experience go with each frame and are set on the runtime's player, whose state the client player
 shares (its synced data, food, attributes, effects, abilities). The server draws each player's
 HUD every tick and sends it on the 26.3 bridge's HUD channel when it changed
-(`game/java_mods_120/hud.rs`); the game draws it over its HUD and says its GUI size, which the
+(`game/java/java_mods_120/hud.rs`); the game draws it over its HUD and says its GUI size, which the
 next frame is laid out in. With both bridges' mods in one world, a player gets one frame with
 both parts (`java_screen/hud_parts.rs`).
 
@@ -970,7 +970,7 @@ A mod's settings screen opens from Mod Menu's screen (above) or Horizon's Mods p
 finds them as Mod Menu does, from the mods' `modmenu` entrypoints (`Config120`, through
 FabricLoader by reflection: it isn't on the glue's classpath), and lists every mod with a
 factory (`configMods`); the server sends the list to its players with the keys
-(`game/java_mods_120/config.rs`, channel `horizon:java120_config_mods`) and a click opens the
+(`game/java/java_mods_120/config.rs`, channel `horizon:java120_config_mods`) and a click opens the
 mod's screen for that player (`openConfig`). Checked with AppleSkin's (Cloth Config): its
 options drawn with their labels, a tooltip on hover, a toggle clicked to "No", Save & Quit
 writing the mod's `appleskin.json5`, and the screen closing back to Options.
@@ -1014,7 +1014,7 @@ What the mods' code plays and shows in the world reaches Horizon's players. A so
 (`ServerLevel.playSeededSound`, both overloads: where every `Level.playSound` and
 `Entity.playSound` ends) goes to Horizon by name with its position, source, volume and pitch;
 particles (`ServerLevel.sendParticles`) as vanilla's own string of them with where, how many,
-spread and speed. They wait in `game/java_mods_120/effects.rs` and the server's next tick sends
+spread and speed. They wait in `game/java/java_mods_120/effects.rs` and the server's next tick sends
 them to the players near through the queues Horizon's native mods' sounds and particles use:
 a mod's own sounds by name (they're in its content), vanilla's particle types as Horizon's
 (block particles with their block's state, dust with its colour), a mod's own particle type by
@@ -1049,7 +1049,7 @@ cutting board showing its item, a skillet its food), is drawn by that renderer. 
 makes the mods' renderers from `BlockEntityRenderers`' providers with a context as the client's
 (an `ItemRenderer` over the client's baked item models: a `ModelManager` given `Models120`'s
 top-level bake; the client is handed it, and renderers that ask it, as FD's does, get it). The
-server half (`game/java_mods_120/block_renders.rs`) asks the runtime, every other tick, to draw
+server half (`game/java/java_mods_120/block_renders.rs`) asks the runtime, every other tick, to draw
 the mods' block entities within 48 blocks of a player (`renderBlockEntities`: the meshes of each,
 relative to the block's corner, as the mobs' are) and sends them on
 `horizon:java120_block_renders` when they changed (and every five seconds for a player who joined);
@@ -1094,7 +1094,7 @@ mob's own `EntityRenderer` (made once from `EntityRenderers`' providers, with th
 models and baked block models) into a capture of its quads: positions relative to the mob, the
 texture each is drawn with (from its `RenderType`), the overlay (the hurt flash). Quads drawn on
 the block atlas (the moobloom's flowers) are split into per-sprite meshes. The server half
-(`game/java_mods_120/mobs.rs`) sends each player of the dimension the mobs and their meshes on
+(`game/java/java_mods_120/mobs.rs`) sends each player of the dimension the mobs and their meshes on
 `horizon:java120_entities`; the window draws them where the mob is between the last two ticks,
 with the GUI atlas' sprites, lit by the light where it stands.
 
@@ -1185,7 +1185,7 @@ entity (the wire, its side, its connections, its power). They drew as stone.
   mirror level (Horizon's blocks and block entities). The quads come back with their sprite,
   corners in the block, UVs in the sprite and colour (`Runtime120::render_block`). The server
   half draws such blocks again when their state or block entity changed
-  (`game/java_mods_120/drawn.rs`). The window puts the quads into the mesher as that
+  (`game/java/java_mods_120/drawn.rs`). The window puts the quads into the mesher as that
   position's model, on Horizon's sprite of the same name (the mods' block textures are in the
   block atlas), and meshes the section again.
 - **LibMultipart's model keys.** The container keeps its parts' model keys and makes them again
@@ -1292,7 +1292,7 @@ custom placement modifier) has no Rust implementation, so Horizon's generator sk
     step), and the region being decorated as blocks, biomes and heightmaps by name.
   - Writes are allowed inside the region's write zone only.
 - **The runtime places them.** With 1.20.1 mods, the game installs the hook as their runtime
-  starts (`game/java_mods_120/worldgen.rs`). The runtime places the mods' features
+  starts (`game/java/java_mods_120/worldgen.rs`). The runtime places the mods' features
   (`Worldgen120.place`):
   - Seeding: a `WorldgenRandom` seeded as vanilla seeds it.
   - The call: `PlacedFeature.placeWithBiomeCheck` on the mirror level, with a stand-in chunk
@@ -1336,7 +1336,7 @@ game with Anthony's set: 78 modifications to 41 biomes, 11 modifiers, FD's 9 pat
 
 - **The keys the 1.20.1 mods bind** (Fabric's `KeyBindingHelper` registry, read by
   `Keys120.modKeys`) go to each player's game once, on their own channel
-  (`horizon:java120_keys`, `game/java_mods_120/keys.rs`), so the 26.3 bridge's list and this
+  (`horizon:java120_keys`, `game/java/java_mods_120/keys.rs`), so the 26.3 bridge's list and this
   one don't replace each other. The game sends those keys while playing exactly as it sends
   the 26.3 mods' (`{"kind": "bind", ...}` on the screen input channel); the server hands each
   press to the runtime and still passes it on to the 26.3 bridge.
@@ -1355,7 +1355,7 @@ All three mod sets pass. HUD overlays drawn by mods (`HudRenderCallback`) are no
 ## Phase 5d status: items used, mods' own screens, players leaving (2026-11-12)
 
 - **A right-click with a 1.20.1 mod's item at nothing** runs 1.20.1's own
-  `ServerPlayerGameMode.useItem` (`Mirror120.useItem`, `game/java_mods_120/items.rs`), from
+  `ServerPlayerGameMode.useItem` (`Mirror120.useItem`, `game/java/java_mods_120/items.rs`), from
   the point in Horizon's use where the 26.3 bridge asks too: the item's own use and Fabric's
   `UseItemCallback`. The stack comes back as the mods left it. A use held over many ticks
   (eating, drawing a bow, raising a shield) is let go and passed back: Horizon runs those for
@@ -1417,7 +1417,7 @@ tick yet).
   (`Events120`): `ServerLifecycleEvents.SERVER_STARTING`, each level's
   `ServerWorldEvents.LOAD`, `SERVER_STARTED` (once, on the first tick), then every tick
   `ServerTickEvents` START/END of the server tick and of each level's, paced by Horizon's
-  server (`game/java_mods_120/ticks.rs`). Wired Redstone's GraphLib ticks its graphs this way.
+  server (`game/java/java_mods_120/ticks.rs`). Wired Redstone's GraphLib ticks its graphs this way.
 - **Each mod's listener on its own.** Not through the event's invoker: a listener that throws
   here is said once and skipped in that place, and the next mod's still runs.
 - **A quiet mod set costs nothing**: when no mod listens to ticks, Horizon asks again only
@@ -1435,7 +1435,7 @@ asks the level's world generator, which is phase 6.
 ## Phase 5a status: breaking blocks, and where the player stands (2026-11-11)
 
 - **A 1.20.1 mod's block is broken by 1.20.1's own code**: `ServerPlayerGameMode.destroyBlock`
-  on the mirror (`Mirror120.breakBlock`, `game/java_mods_120/breaking.rs`), from the same point
+  on the mirror (`Mirror120.breakBlock`, `game/java/java_mods_120/breaking.rs`), from the same point
   in Horizon's break as the 26.3 bridge's hook. The block's `playerWillDestroy`, its own loot
   table with the real tool (enchantments go down: `stack_to_120`), the tool's wear and Fabric's
   `PlayerBlockBreakEvents` (fired by Fabric itself) all run as in 1.20.1.
@@ -1466,7 +1466,7 @@ every call's changes do.
 
 - Horizon's hopper code asks the 26.3 bridge first and then this one
   (`machines/java.rs`, `mod_hopper_insert`/`mod_hopper_extract`), only where a 1.20.1 mod's
-  block is (`game/java_mods_120/hoppers.rs`). A face with no item storage (a stove's) is left
+  block is (`game/java/java_mods_120/hoppers.rs`). A face with no item storage (a stove's) is left
   alone for 40 ticks rather than asked every hopper cooldown.
 - platform120 compiles against Fabric API's Transfer API now: `build120.sh` remaps the three
   modules it calls (api-base, lookup, transfer) from intermediary to Mojang's names into the
@@ -1495,7 +1495,7 @@ draws a frame -- in the runtime, not yet in the game.
   `Screen.init`.
 - **Its drawing is recorded, not drawn.** Mixins on `GuiGraphics` take each call at its head
   (`GuiGraphicsMixin`, `Graphics120`) and record it as the operations Horizon's screen drawing
-  already reads (`game/java_screen.rs`, shared with the 26.3 bridge). The screen's pose is
+  already reads (`game/java/java_screen.rs`, shared with the 26.3 bridge). The screen's pose is
   applied, so slots drawn relative to the screen's corner land where they go.
 
 What a headless 1.20.1 client was missing, found one crash at a time:
@@ -1522,9 +1522,9 @@ in a real game is pending.)
 
 - **Shown with the 26.3 bridge's screen code.** A click that opens a mod's menu
   (`Used::opened`) registers the screen for that player's connection
-  (`game/java_mods_120/screens.rs`); every server tick its frame is drawn and, when it changed,
+  (`game/java/java_mods_120/screens.rs`); every server tick its frame is drawn and, when it changed,
   sent on `horizon:java_screen` as a client-only screen (window -1). The player's game shows it
-  with `game/java_screen.rs` exactly as it shows a 26.3 mod's: nothing new on the client. The
+  with `game/java/java_screen.rs` exactly as it shows a 26.3 mod's: nothing new on the client. The
   recorder's rectangles became corners (`x0 y0 x1 y1`) to match what that code reads.
 - **Input runs through the screen's own handlers.** Clicks, releases, drags, scrolls, keys and
   typed characters come back on `horizon:java_screen_input`, converted to 1.20.1's terms (GLFW
@@ -1618,7 +1618,7 @@ So the shape travels from where it is known:
 - The answer comes back over the wire as a flat `double[]` (a count, then that many boxes of
   six), which `Value::F64s` carries: the wire's first new value kind since it was written.
 - Horizon keeps it on the block entity as the synced attachment `horizon:block_shape`
-  (`game/mod_block_shape.rs`), set whenever a call of the mods' leaves a block entity changed
+  (`game/modding/mod_block_shape.rs`), set whenever a call of the mods' leaves a block entity changed
   (`refresh_java120_shapes`). Attachments already go to every client that can see the holder
   and are saved with the chunk, so a reloaded world has the shape before the mod has ticked.
 - The aiming reads it first (`Game::outline_boxes`): a window reads what the server synced, a
@@ -1867,7 +1867,7 @@ NeoForge could run beside Fabric 26.3 rather than in its place.
      the `loader-compat` shim (start: Rhino's two calls), and the child's Java chosen by the
      scan (`java<=21` → a Java 21 child) instead of by hand.
    - 1c: Horizon's game starts the child when `mods-java-1.20.1/` holds jars (the gate,
-     `game/java_*.rs`), and the report feeds `horizon-port-pack`.
+     `game/java/java_*.rs`), and the report feeds `horizon-port-pack`.
 2. **placed120.** Done for the 14-mod set (Phase 2 status): blocks, items, models, textures,
    recipes, loot and tags. **Milestone met:** 1.20.1 mod blocks placed, drawn, saved and
    reloaded; they drop themselves and their recipes craft. Next here: more mods through it

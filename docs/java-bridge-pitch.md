@@ -25,7 +25,7 @@ translated or rewritten. The bridge copies nothing: it runs the jar the player h
   nothing downloaded before sign-in. Mojang's files come from the player's own install.
 - **Generic, no mod-specific code.** Nothing in the bridge targets one mod's internals.
   `regress.py` fails if any mod's package name appears in the bridge's code.
-- **Isolated.** Its own crates and files (`horizon-jvm`, `game/java_*.rs`, its Java platform);
+- **Isolated.** Its own crates and files (`horizon-jvm`, `game/java/java_*.rs`, its Java platform);
   Horizon's files get small hooks into it, listed in [java-bridge-upstream.md](java-bridge-upstream.md).
 - **Real HotSpot.** C2 and its garbage collectors: mods behave as on Fabric (mixins, reflection,
   class loading). No custom runtime to maintain.

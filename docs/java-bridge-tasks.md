@@ -24,11 +24,11 @@ Never write as the user; mark what you post (CLAUDE.md). Never run mod jars the 
 
 | Area | Owns |
 |---|---|
-| entities | `HorizonEntities`, `HorizonEntityRender`, `HorizonSpawner`, `game/java_entities.rs` |
-| worldgen | `HorizonWorldgen`, `HorizonChunks`' generation, `game/java_worldgen.rs`, LOD |
+| entities | `HorizonEntities`, `HorizonEntityRender`, `HorizonSpawner`, `game/java/java_entities.rs` |
+| worldgen | `HorizonWorldgen`, `HorizonChunks`' generation, `game/java/java_worldgen.rs`, LOD |
 | pack | `HorizonData`, `HorizonFunctions`, `HorizonContent`, `content.rs`, the big pack |
-| client | `HorizonClient` (screens, HUD, join), `HorizonRecipeViewer`, `game/java_screen.rs` |
-| mixins | `HorizonHooks`, `HorizonMixinTable`, routed actions in `game/java_server.rs` |
+| client | `HorizonClient` (screens, HUD, join), `HorizonRecipeViewer`, `game/java/java_screen.rs` |
+| mixins | `HorizonHooks`, `HorizonMixinTable`, routed actions in `game/java/java_server.rs` |
 | gpu | `HorizonGpu`, `horizon-jvm/src/gpu/`, map mods |
 
 ## Queue (in order)
@@ -689,7 +689,7 @@ put back as small calls.
 
 What moved where:
 - `game/server_mods.rs` (deleted upstream with WebAssembly code mods): its Java half is
-  `game/java_server.rs`. The WASM parts (lent world, server mod output, block writes) are gone;
+  `game/java/java_server.rs`. The WASM parts (lent world, server mod output, block writes) are gone;
   what Java needed of them is now its own: `JavaPlayer` (was `horizon_mods::ServerPlayer`),
   `ModsState::java` (players, events, block writes), `add_java_chat_line`. Renames:
   `tick_server_mods` → `tick_java_server` (game.rs `fn tick`, after `native_tick`),
@@ -1295,7 +1295,7 @@ out (the bridge adds them since round 2; it failed on java-bridge too). Not run 
     REI's reload thread, where no player's client runs: the request is dropped, and it waits
     (3 x 30 s).
   Small changes outside gpu: `HorizonClient`/`HorizonServer` (extended menus: client area),
-  `game/control.rs` + `game/java_screen.rs` (`type` into mod screens), `HorizonGraphics`'
+  `game/control.rs` + `game/java/java_screen.rs` (`type` into mod screens), `HorizonGraphics`'
   tooltips, a scene in `screen_test.sh`. Regress `pot terminal reiscreen` pass with it. Test:
   CC: Tweaked in `~/hz-test/mods-java`, place `computercraft:computer_advanced`, right-click,
   type `ls`.
@@ -1758,7 +1758,7 @@ voxelmap xaeroplus worldmap-lazy minihud litematica maps-server maps-lan`.
   input events); a mod's own GuiGraphicsExtractor records (`PlatformPlugin`); keys the inventory
   doesn't use go to the overlay with the hovered slot (R/U for any viewer); typing seen from any
   focused EditBox (`EditBoxFocusMixin`) or a mod taking the typed characters; slot presses
-  reach the mods (`horizon: true`). Small Rust change in `game/java_screen.rs` (client area).
+  reach the mods (`horizon: true`). Small Rust change in `game/java/java_screen.rs` (client area).
 - **Works**: regress `rei jei pot-jei hud modsettings join` pass (rei, jei and reiscreen
   rewritten for the key path, screenshot checks); `reiscreen` intermittent (REI's list beside a
   pot opened at the join: 1 of 2 runs). Found on the way: a screen opened
@@ -2053,7 +2053,7 @@ All generic (`nomodcode` passes); java-bridge.md, "The client from its start..."
 - **Wheel**: `MouseHandler.onScroll` injections while playing (fixture `kineticmod` now has
   Create's pattern); a cancel puts the hotbar back.
 - Shared files touched (small): `game.rs` (one call in the wheel), `game/control.rs` (ctl's
-  `mouse` on a Java client screen), `game/java_screen.rs` (`java_bind_scroll`),
+  `mouse` on a Java client screen), `game/java/java_screen.rs` (`java_bind_scroll`),
   `HorizonServer.useBlock` (mixins' area: the client part first), `fixture_mod.sh` (MixinExtras
   on the class path).
 - Not done: Create's world-drawn outlines (value box frames, Outliner: gpu), looping sounds play

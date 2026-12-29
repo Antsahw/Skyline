@@ -2,6 +2,16 @@
 
 To play, use [the launcher](../launcher/README.md); the project site is [playhorizon.dev](https://playhorizon.dev). These pages are for developers. What is being done now and next, the work board and how to help: [the hub](https://playhorizon.dev/hub) ([ROADMAP.md](../ROADMAP.md), [roadmap/README.md](../roadmap/README.md) for keeping it current).
 
+## Skyline: the Java mod bridges
+
+- [Skyline](skyline.md): what the fork is for, how the bridges work, where to start.
+- [Building, running and testing](skyline-dev.md): resources, runtimes, the game, mods, the launcher, tests.
+- [Roadmap, and what was seen](skyline-roadmap.md): mod by mod, and what is open.
+- The bridges: [26.3 Fabric](java-bridge.md), [1.21.1 NeoForge and Fabric](java-bridge-121.md), [1.20.1 Fabric](java-bridge-120.md), [1.20.1 Forge](java-bridge-120-forge.md), [1.7.10 Forge](java-bridge-1710.md) ([its roadmap](roadmap-1710.md)), [26.3 NeoForge, a prototype](java-bridge-neoforge.md).
+- [What a mod needs](skyline-mod-support.md) (1.20.1, November 2026), [bridge performance](bridge-performance.md), [a server of its own](skyline-server.md).
+
+The rest of this page is Horizon's own.
+
 ## Start here and workflow
 
 - [AGENTS.md](../AGENTS.md) and [Architecture](architecture.md): where each part of the code lives, how `Game` is organised, which harness checks which area.
