@@ -124,8 +124,12 @@ Clicking such a mod's block before that second line does nothing.
 Started by hand, a `java-mods` build plays without its 26.3 mods and says to use the launcher.
 That is the 26.3 bridge's ownership check (iaxivers'): before it downloads Fabric and runs mods
 on your Minecraft jar, the game asks Mojang's services whether the signed-in account owns
-Minecraft: Java Edition, and only the launcher can hand it that sign-in. The other
-versions' mods are not affected.
+Minecraft: Java Edition, and only the launcher can hand it that sign-in.
+
+The older versions' mods ask for less (`gate::older_versions`, `java_mods_120/owner.rs`): the account the launcher
+started the game with, whichever launcher, must own the game. The answer is remembered for 30 days in
+`~/.cache/horizon-owner/confirmed.json` (no token), so starting by hand or offline works after one start from the
+launcher. Dedicated servers and `java-mods-dev` builds aren't asked.
 
 For your own testing, build with `java-mods-dev` instead (everything `java-mods` has, plus a
 developer's switch) and turn the switch on:

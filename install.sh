@@ -135,6 +135,10 @@ if [ -n "$build" ]; then
             echo "No sounds found: the game will be silent."
     fi
 
+    if ! wants none; then
+        echo "The older versions' runtimes download files from Mojang, Fabric, NeoForge and Forge, among them"
+        echo "Minecraft's 1.21.1 server. Using them means agreeing to Minecraft's EULA: https://aka.ms/MinecraftEULA"
+    fi
     # The runtimes are fetched once; the bridge's own jars are built each time (they must fit the game).
     tool="$repo/tools/java_bridge"
     if wants 1.21.1; then
@@ -281,7 +285,7 @@ done
 
 # ---- How to start it
 mine="# Starts the Skyline launcher (written by Skyline's install.sh)."
-icon=packaging/skyline/skyline.svg
+icon=packaging/icons/hicolor/256x256/apps/horizon.png
 start() { # the launcher's program
     cat << START
 #!/bin/sh
@@ -297,14 +301,14 @@ entry() { # what to start, the icon
     cat << ENTRY
 [Desktop Entry]
 Type=Application
-Name=Skyline
-GenericName=Horizon launcher
-Comment=Minecraft: Java Edition in Rust, with Java mods
+Name=Horizon
+GenericName=Game launcher
+Comment=The Horizon launcher, with Skyline in it
 Exec="$1"
 Icon=$2
 Terminal=false
 Categories=Game;
-Keywords=Horizon;Minecraft;
+Keywords=Skyline;Minecraft;
 ENTRY
 }
 start "$bin" > "$home/skyline"
@@ -318,9 +322,9 @@ if [ -n "$system" ]; then
     rm -rf "$stage"
     mkdir -p "$stage/opt/skyline" "$stage/usr/local/bin" "$stage/usr/local/share/applications"
     cp "$bin" "$stage/opt/skyline/horizon-launcher"
-    cp "$repo/$icon" "$stage/opt/skyline/skyline.svg"
+    cp "$repo/$icon" "$stage/opt/skyline/horizon.png"
     start /opt/skyline/horizon-launcher > "$stage$command"
-    entry "$command" /opt/skyline/skyline.svg > "$stage/usr/local/share/applications/skyline.desktop"
+    entry "$command" /opt/skyline/horizon.png > "$stage/usr/local/share/applications/skyline.desktop"
     if [ -e "$root$command" ] && ! grep -qF "$mine" "$root$command"; then
         rm -rf "$stage"
         die "$command is another program's: move it away, or run this with --user"
@@ -345,11 +349,11 @@ if [ -n "$system" ]; then
     if grep -qsF "$home/skyline" "$own_entry"; then rm "$own_entry"; fi
 else
     mkdir -p "$data/applications"
-    cp "$repo/$icon" "$home/skyline.svg"
-    entry "$home/skyline" "$home/skyline.svg" > "$own_entry"
+    cp "$repo/$icon" "$home/horizon.png"
+    entry "$home/skyline" "$home/horizon.png" > "$own_entry"
 fi
 
 say "Skyline is ready"
-echo "Start it from the applications menu (Skyline) or with $command"
+echo "Start the launcher from the applications menu (Horizon) or with $command"
 echo "Sign in with Microsoft there, then press Play."
 echo "Mods and worlds: $(readlink -f "$HORIZON_HOME/instances/$id")"

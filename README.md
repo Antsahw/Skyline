@@ -49,7 +49,7 @@ the one Skyline was tried with. It is Horizon's own program, not part of Skyline
 
 **2. Start each older Minecraft you want mods for once** in your Minecraft launcher (the official one,
 Pandora, Prism, Modrinth, ATLauncher), without mods: 1.21.1, 1.20.1 or 1.7.10. Skyline takes the game from
-there; it never downloads Minecraft itself. Name the ones you want with `--mods`, such as
+there; it does not download the game. Name the ones you want with `--mods`, such as
 `./install.sh --mods 1.21.1`; without it, all three are needed.
 
 **3. Install Skyline:**
@@ -64,13 +64,18 @@ downloaded, in a folder of its own (`~/.local/share/skyline`). The launcher is i
 computer, as the command `horizon-launcher`, which asks for your password (`--user` leaves that out). When
 something is missing, it says what to install.
 
-**4. Start Skyline** from the applications menu, sign in with Microsoft and press **Play**. The script says
+**4. Start Horizon** from the applications menu (the launcher, with Skyline in it), sign in with Microsoft and
+press **Play**. The script says
 at its end where the mod folders are.
 
 - `--launcher FILE` takes the launcher from somewhere else.
 - `--mods 1.21.1` builds only that version's runtimes.
 - `--pack FOLDER` also plays a game folder you have, where it is; `--args "--dark-guis"` gives the game its
   arguments. `./install.sh --help` has all.
+- The older versions' mods need an account that owns Minecraft: play once from the launcher, signed in and
+  online. That is remembered for 30 days, also for playing offline.
+- The runtimes download files from Mojang (libraries, name mappings, the 1.21.1 server for NeoForge). Using
+  them means agreeing to [Minecraft's EULA](https://aka.ms/MinecraftEULA).
 - Run it again after pulling a new Skyline.
 - 26.3 Fabric mods don't run this way yet: that launcher can't pass their account check on to the game.
 

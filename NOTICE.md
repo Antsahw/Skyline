@@ -68,7 +68,7 @@ player's own copy of the game to run — the same posture as a launcher.
   that version's client jar from the player's own launcher (`tools/java_bridge/own_minecraft.py`, checked by
   SHA-1), never from the network. From Mojang's own servers the fetch scripts download the libraries, the name
   mappings Mojang publishes, and, through NeoForge's installer, the 1.21.1 server jar. All of it lands outside the
-  repository, in a cache.
+  repository, in a cache, and is used under Minecraft's EULA (https://aka.ms/MinecraftEULA).
 - **Do not redistribute any of it.** Not the downloaded jars, not the prepared resources, not
   the converted content cache (`.horizon-cache/mod-content`), which is derived from Mojang's
   assets and the player's mod jars. Those are build outputs on one machine, not releases.

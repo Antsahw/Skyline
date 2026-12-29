@@ -589,6 +589,9 @@ fn jars(dir: &Path) -> Vec<PathBuf> {
             said.push(one.jar);
         }
     }
+    if !kept.is_empty() {
+        super::java_mods_120::owner::require();
+    }
     kept
 }
 

@@ -285,3 +285,58 @@ fn the_services_check_reads_profile_and_entitlements() {
     };
     assert!(matches!(check_at(&closed, &record), Services::NoAnswer(_)));
 }
+
+/// Older versions' mods: an owner's session is asked once and then remembered, also offline and for
+/// a start by hand; nobody else gets in, and the memory runs out.
+#[test]
+fn older_versions_run_for_an_owner_and_remember_it() {
+    let dir = std::env::temp_dir().join(format!("hz-gate-older-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let memory = dir.join("deep/confirmed.json");
+    let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let day = |n: u64| start + Duration::from_secs(n * 24 * 3600);
+    let session = |uuid: &str| Record {
+        uuid: uuid.into(),
+        access_token: "tok".into(),
+    };
+    let me = session(UUID);
+    let offline = |_: &Record| Services::NoAnswer("offline".into());
+    let unasked = |_: &Record| -> Services { panic!("asked") };
+
+    assert_eq!(
+        older_versions(None, &memory, start, unasked),
+        Err(Refused::NoRecord)
+    );
+    assert_eq!(
+        older_versions(Some(&me), &memory, start, offline),
+        Err(Refused::NoAnswer)
+    );
+    assert_eq!(
+        older_versions(Some(&me), &memory, start, |_| Services::DoesNot),
+        Err(Refused::NotOwner)
+    );
+    assert!(!memory.exists());
+
+    assert_eq!(
+        older_versions(Some(&me), &memory, start, |_| Services::Owns),
+        Ok(())
+    );
+    assert!(!std::fs::read_to_string(&memory).unwrap().contains("tok"));
+    assert_eq!(older_versions(Some(&me), &memory, day(29), unasked), Ok(()));
+    assert_eq!(older_versions(None, &memory, day(29), unasked), Ok(()));
+    // Another account is asked for itself.
+    let other = session("ffffffffffffffffffffffffffffffff");
+    assert_eq!(
+        older_versions(Some(&other), &memory, day(1), |_| Services::DoesNot),
+        Err(Refused::NotOwner)
+    );
+    assert_eq!(
+        older_versions(None, &memory, day(31), unasked),
+        Err(Refused::NoRecord)
+    );
+    assert_eq!(
+        older_versions(Some(&me), &memory, day(31), offline),
+        Err(Refused::NoAnswer)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

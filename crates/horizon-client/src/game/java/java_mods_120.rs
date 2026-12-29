@@ -178,6 +178,9 @@ fn jars(dir: &Path) -> Vec<PathBuf> {
             said.push(one.jar);
         }
     }
+    if !kept.is_empty() {
+        owner::require();
+    }
     kept
 }
 
@@ -1996,6 +1999,8 @@ mod tests {
     }
 }
 
+#[path = "java_mods_120/owner.rs"]
+pub(in crate::game) mod owner;
 #[path = "java_mods_120/player_changes.rs"]
 pub(in crate::game) mod player_changes;
 #[path = "java_mods_120/block_renders.rs"]

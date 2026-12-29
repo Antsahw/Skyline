@@ -306,9 +306,68 @@ pub fn decide<S: AsRef<str>>(
     }
 }
 
+/// How long an ownership the Minecraft services confirmed is remembered for the older versions'
+/// mods ([`older_versions`]): playing offline, or starting the game by hand, needs no new answer.
+pub const REMEMBERED_FOR: Duration = Duration::from_secs(30 * 24 * 3600);
+
+/// Whether the mods of older Minecraft versions may run (`horizon-jvm-remote`): they run on the
+/// player's own copy of that version, so for an account that owns the game. `session` is the account
+/// the launcher started the game with, whichever launcher; its ownership is asked of the Minecraft
+/// services through `ask` and remembered in `memory` (the account and the
+/// time, no token) for [`REMEMBERED_FOR`]. Without a session, or
+/// with no answer, an ownership confirmed on this computer lately is enough.
+pub fn older_versions(
+    session: Option<&Record>,
+    memory: &Path,
+    now: SystemTime,
+    ask: impl FnOnce(&Record) -> Services,
+) -> Result<(), Refused> {
+    let now = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let remembered = std::fs::read(memory)
+        .ok()
+        .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+        .filter(|r| {
+            r["confirmed"]
+                .as_u64()
+                .is_some_and(|then| then <= now && now - then < REMEMBERED_FOR.as_secs())
+        });
+    let Some(session) = session else {
+        return remembered.map(|_| ()).ok_or(Refused::NoRecord);
+    };
+    if remembered
+        .as_ref()
+        .is_some_and(|r| r["uuid"] == session.uuid.as_str())
+    {
+        return Ok(());
+    }
+    match ask(session) {
+        Services::Owns => {
+            let record = serde_json::json!({"uuid": session.uuid, "confirmed": now});
+            let kept = memory
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(memory, record.to_string()));
+            if let Err(e) = kept {
+                log::warn!(
+                    "{}: the confirmed ownership is not kept: {e}",
+                    memory.display()
+                );
+            }
+            Ok(())
+        }
+        Services::DoesNot => Err(Refused::NotOwner),
+        Services::NoAnswer(e) => {
+            log::warn!("Java mods: the Minecraft services gave no answer: {e}");
+            remembered.map(|_| ()).ok_or(Refused::NoAnswer)
+        }
+    }
+}
+
 /// Asks the Minecraft services about `record`: Mojang's. A developer's build may name a
 /// stand-in (`SERVICES_VAR`, on localhost: asked with no proxy between).
-fn ask_services(record: &Record) -> Services {
+pub fn ask_services(record: &Record) -> Services {
     #[cfg(feature = "dev")]
     if let Some(base) = std::env::var(SERVICES_VAR).ok().filter(|v| !v.is_empty()) {
         return services_check_with(&ureq::AgentBuilder::new().build(), &base, record);

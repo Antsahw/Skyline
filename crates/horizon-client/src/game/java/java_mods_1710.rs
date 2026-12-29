@@ -344,6 +344,9 @@ fn jars(dir: &Path) -> Vec<PathBuf> {
         .filter(|p| p.extension().is_some_and(|e| e == "jar"))
         .collect();
     out.sort();
+    if !out.is_empty() {
+        super::java_mods_120::owner::require();
+    }
     out
 }
 
