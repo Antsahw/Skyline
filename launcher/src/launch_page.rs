@@ -86,6 +86,9 @@ impl Launcher {
         self.servers
             .text(Field::PostExit)
             .set(i.launch.post_exit.clone());
+        self.servers
+            .text(Field::LaunchArgs)
+            .set(i.launch.args.clone());
         self.launch = Some(LaunchPanel {
             instance: i.id,
             saved: None,
@@ -96,7 +99,7 @@ impl Launcher {
 
     /// What the hook fields hold now, when the panel is open for `id`: the commands before and
     /// after the game, the wrapper and the variables, as typed.
-    pub(super) fn hooks_typed(&self, id: &str) -> Option<[String; 4]> {
+    pub(super) fn hooks_typed(&self, id: &str) -> Option<[String; 5]> {
         self.launch.as_ref().filter(|p| p.instance == id)?;
         let typed = |f: Field| self.servers.value(f).trim().to_string();
         Some([
@@ -104,6 +107,7 @@ impl Launcher {
             typed(Field::Wrapper),
             typed(Field::PostExit),
             typed(Field::LaunchEnv),
+            typed(Field::LaunchArgs),
         ])
     }
 
@@ -667,6 +671,18 @@ impl Launcher {
             "For example ./backup.sh",
             "A shell command, run in the instance's folder once the game has exited.",
         );
+        // A Java instance has its own arguments, for Java and the game's window.
+        let java = self.selected_instance().is_some_and(|i| i.java.is_some());
+        let args = (!java).then(|| {
+            row(
+                self,
+                cx,
+                "Game arguments",
+                Field::LaunchArgs,
+                "For example --dark-guis",
+                "Extra arguments for the game in this instance (quotes group a word with spaces).",
+            )
+        });
         let save = button("launch-save", "Save", Kind::Secondary, &t).on_click(cx.listener(
             |this, _: &ClickEvent, _, cx| {
                 this.save_launch();
@@ -695,6 +711,7 @@ impl Launcher {
                 .child(wrapper)
                 .child(env)
                 .child(post)
+                .children(args)
                 .children(self.java_mods_switch(cx))
                 .children(self.linux_switches(cx))
                 .child(
@@ -738,10 +755,22 @@ impl Launcher {
                 .child(this.field(field, tr(placeholder), 560., cx))
                 .child(ui::text(12.5, FontWeight::NORMAL, ink::NOTE).child(tr(about)))
         };
+        // A Java instance has its own arguments, for Java and the game's window.
+        let args = selected.java.is_none().then(|| {
+            row(
+                self,
+                cx,
+                "Game arguments",
+                Field::LaunchArgs,
+                "For example --dark-guis",
+                "Extra arguments for the game in this instance (quotes group a word with spaces).",
+            )
+        });
         let mut body = div()
             .flex()
             .flex_col()
             .gap(px(18.))
+            .children(args)
             .child(row(
                 self,
                 cx,
@@ -851,12 +880,13 @@ impl Launcher {
 
 fn parse_commands(
     mut launch: launch::Launch,
-    [pre, wrapper, post, env]: [String; 4],
+    [pre, wrapper, post, env, args]: [String; 5],
 ) -> Result<launch::Launch, String> {
     launch.env = launch::parse_env(&env)?;
     launch.pre_launch = pre;
     launch.wrapper = wrapper;
     launch.post_exit = post;
+    launch.args = args;
     Ok(launch)
 }
 
@@ -872,6 +902,7 @@ mod command_tests {
             "wrapper".into(),
             "after".into(),
             "MODE=play".into(),
+            "--dark-guis".into(),
         ];
         let draft = parse_commands(saved.clone(), fields).unwrap();
         assert!(saved.pre_launch.is_empty());
@@ -879,6 +910,7 @@ mod command_tests {
         assert_eq!(draft.pre_launch, "backup");
         assert_eq!(draft.wrapper, "wrapper");
         assert_eq!(draft.post_exit, "after");
+        assert_eq!(draft.args, "--dark-guis");
         assert_eq!(draft.env.get("MODE").unwrap(), "play");
         assert!(parse_commands(
             saved,
@@ -886,7 +918,8 @@ mod command_tests {
                 String::new(),
                 String::new(),
                 String::new(),
-                "not an assignment".into()
+                "not an assignment".into(),
+                String::new()
             ]
         )
         .is_err());

@@ -37,6 +37,10 @@ pub struct Launch {
     /// A shell command run in the instance's folder after the game exits, whatever its exit.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub post_exit: String,
+    /// The game's own arguments for this instance (`--dark-guis`), after the launcher's and before
+    /// the ones Settings gives every instance (quotes group a word).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub args: String,
     /// Environment variables for the game (and the two commands above).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
@@ -255,6 +259,12 @@ impl Launch {
             parts.push(crate::i18n::trf(
                 "runs {command} after",
                 &[("command", self.post_exit.trim())],
+            ));
+        }
+        if !self.args.trim().is_empty() {
+            parts.push(crate::i18n::trf(
+                "with {arguments}",
+                &[("arguments", self.args.trim())],
             ));
         }
         if self.gamemode {

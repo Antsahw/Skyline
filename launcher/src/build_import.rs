@@ -34,6 +34,9 @@ pub fn is_imported(version: &str) -> bool {
 
 /// An imported build as a player reads it: `Imported · 2026-11-01`, or None for any other version.
 pub fn label(version: &str) -> Option<String> {
+    if crate::skyline::is(version) {
+        return Some(tr("Skyline (built on this computer)").into());
+    }
     let date = version.strip_prefix(PREFIX)?.get(..10)?;
     Some(trf("Imported · {date}", &[("date", date)]))
 }

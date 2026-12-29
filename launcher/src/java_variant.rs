@@ -1,7 +1,7 @@
 //! Fabric 26.3 mods (beta): the game build with the Java mod bridge (docs/java-bridge.md), per
 //! instance. Off by default: an instance plays the plain build, has no Java mods tab and never
 //! starts Java, even with jars in its `mods-java/`. On: the launcher installs the version's
-//! Java mods build (`<asset>-java`: its release's own, else the fork's, [`java_release`](crate::java_release)) in
+//! Java mods build (`<asset>-java`, the fork's, [`java_release`](crate::java_release)) in
 //! the version's `java/` folder, beside the plain one, where it plays with the version's prepared files, and starts it with
 //! [`OPT_IN_ARG`] and the Java 25 to run the mods on ([`JAVA_HOME_VAR`]).
 //!
@@ -9,7 +9,7 @@
 //! version (`java-runtime-epsilon`) come only for a signed-in account that owns Minecraft: Java
 //! Edition ([`owner_signed_in`]), and Play with the switch on never takes the developer option's
 //! way past the gate (`dev_offline`). The game itself downloads no Java.
-use crate::backend::{self, Release, CLIENT};
+use crate::backend::{self, CLIENT};
 use crate::{account, java};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,6 +33,8 @@ const OPT_IN_VAR: &str = "HORIZON_JAVA_MODS";
 pub const OWNER_VAR: &str = "HORIZON_JAVA_MODS_OWNER";
 /// The Minecraft services the game checks the owner record with (`horizon_jvm::gate::SERVICES`).
 const SERVICES_URL: &str = "https://api.minecraftservices.com/";
+/// The most a build's archive may take.
+const MAX_BUILD: u64 = 1 << 30;
 /// Written once the build is all there.
 const COMPLETE: &str = ".installed";
 /// The Java home the game runs the mods on (`horizon_jvm::JAVA_HOME_VAR`).
@@ -137,33 +139,35 @@ fn complete(dir: &Path) -> bool {
     dir.join(COMPLETE).is_file() && dir.join(CLIENT).is_file()
 }
 
-/// Installs `release`'s Java mods build as installed version `tag`'s, checked against the
-/// release's signed checksums as the plain build is.
-pub fn install(release: &Release, tag: &str, progress: impl Fn(f32)) -> Result<(), String> {
-    let asset = asset().ok_or_else(no_build_here)?;
-    if !backend::version_dir(tag).join(CLIENT).is_file() {
-        return Err(format!("{tag} is not installed."));
-    }
-    let published = release.nightly.as_deref().unwrap_or(&release.tag);
-    let sha256 = backend::release_digest(release, asset).map_err(|e| missing(tag, &e))?;
-    let url = crate::signed::asset_url(published, asset);
-    download_into(tag, &url, &sha256, "", &progress)
-}
-
 /// Downloads `url` (`sha256`), unpacks it and makes it `tag`'s Java mods build.
 fn download_into(
     tag: &str,
     url: &str,
     sha256: &str,
     marker: &str,
-    progress: &impl Fn(f32),
+    progress: &dyn Fn(f32),
 ) -> Result<(), String> {
     let version = backend::version_dir(tag);
     let partial = version.join(".java.partial");
     let _ = fs::remove_dir_all(&partial);
     fs::create_dir_all(&partial).map_err(|e| e.to_string())?;
     let archive = partial.join("download");
-    backend::download(url, 0, sha256, &archive, progress).map_err(|e| missing(tag, &e))?;
+    let response = crate::dist::open(url)
+        .and_then(|r| r.ok_or_else(|| format!("{url} answered 404")))
+        .map_err(|e| missing(tag, &e))?;
+    let size = response
+        .header("Content-Length")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
+    backend::save_checked_until(
+        crate::dist::AtMost::new(response.into_reader(), MAX_BUILD, url),
+        size,
+        asset().unwrap_or(CLIENT),
+        sha256,
+        &archive,
+        &|p| progress(p),
+        &|| Ok(()),
+    )?;
     let unpacked = partial.join("unpacked");
     backend::unpack(&archive, url, &unpacked)?;
     // One top folder (horizon-linux-x86_64-java/...), as the plain build's archive.
@@ -181,7 +185,7 @@ fn download_into(
     Ok(())
 }
 
-/// A 404 or an asset the signed checksums don't list: the release has no Java mods build.
+/// A 404: the release has no Java mods build.
 fn missing(tag: &str, why: &str) -> String {
     if why.ends_with("answered 404") || why.contains(asset().unwrap_or("-java")) {
         crate::i18n::trf(
@@ -287,8 +291,7 @@ fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
     BUILD_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Installs `tag`'s Java mods build unless it has it (the release of that tag, from GitHub, else
-/// the fork's), and Java 25 unless there is one: only past the owner gate, when something is
+/// Installs `tag`'s Java mods build unless it has it (the fork's, from GitHub), and Java 25 unless there is one: only past the owner gate, when something is
 /// missing. An installed build stays as it is: a new version gets its own, and [`update`]
 /// replaces it when the player asks.
 pub fn ensure(tag: &str, progress: impl Fn(f32)) -> Result<(), String> {
@@ -323,7 +326,7 @@ pub fn ensure_with(tag: &str, progress: &dyn Fn(f32), log: &dyn Fn(&str)) -> Res
 /// the prepared resources, so a version whose resources were copied from another installed
 /// version (`backend::reuse_prepared`) has none.
 fn game_jar(tag: &str) -> PathBuf {
-    backend::version_dir(tag)
+    backend::files_root(tag)
         .join(".local/minecraft")
         .join(backend::game_version(tag))
         .join("jars/client.jar")
@@ -366,27 +369,20 @@ fn ensure_game_files(tag: &str, say: &dyn Fn(&str)) -> Result<(), String> {
     if has_game_files(tag) {
         return Ok(());
     }
+    crate::skyline::refuse_prepare(tag)?;
     say(&crate::i18n::trf(
         "Getting Minecraft's own files for Fabric mods into {tag}…",
         &[("tag", tag)],
     ));
     let dir = backend::version_dir(tag);
-    if horizon_prepare::artifacts::reuse_imported(&dir, say).unwrap_or(false) && has_game_files(tag)
+    if horizon_platform::prepare::artifacts::reuse_imported(&dir, say).unwrap_or(false)
+        && has_game_files(tag)
     {
         return Ok(());
     }
     let log = |line: String| say(&line);
     let minecraft = backend::minecraft_dir(None)?;
-    let (preparer, _) = backend::preparer(tag, &minecraft, backend::MinecraftFrom::Install, &log)?;
-    match preparer {
-        backend::Preparer::Process(mut cmd) => {
-            let status = cmd.status().map_err(|e| format!("Preparing {tag}: {e}"))?;
-            if !status.success() {
-                return Err(format!("Preparing {tag} for Fabric mods failed ({status})"));
-            }
-        }
-        backend::Preparer::InProcess(options) => backend::prepare_in_process(&options, &log)?,
-    }
+    backend::prepare_job::logged(tag, &minecraft, backend::MinecraftFrom::Install, &log)?;
     if has_game_files(tag) {
         Ok(())
     } else {
@@ -408,15 +404,7 @@ fn fetch(tag: &str, progress: &dyn Fn(f32)) -> Result<(), String> {
             &[("tag", tag)],
         ));
     }
-    // The version's own release first; the fork's build when it has none (`fork`).
-    let own = backend::releases().and_then(|releases| {
-        let release = releases
-            .iter()
-            .find(|r| r.tag == tag)
-            .ok_or_else(|| format!("No Horizon release is tagged {tag}."))?;
-        install(release, tag, progress)
-    });
-    fork::or_fork(own, tag, progress)
+    install_from_fork(tag, progress)
 }
 
 /// Downloads `tag`'s Java mods build again, the newest that fits it and this launcher
@@ -431,10 +419,10 @@ pub fn update(tag: &str, progress: impl Fn(f32)) -> Result<(), String> {
     ensure_java(&log).map(|_| ())
 }
 
-/// After `release` installed as `tag`: its Java mods build too, when an instance with the switch
+/// After `tag` was installed: its Java mods build too, when an instance with the switch
 /// on plays that version (pinned to it, or following the launcher's). Best effort: Play tries
 /// again.
-pub fn follow(release: &Release, tag: &str) {
+pub fn follow(tag: &str) {
     let wanted = crate::instances::list()
         .iter()
         .any(|i| i.java_mods && i.version.as_deref().is_none_or(|v| v == tag));
@@ -449,7 +437,7 @@ pub fn follow(release: &Release, tag: &str) {
         eprintln!("Fabric mods build of {tag} not installed: {e}");
         return;
     }
-    if let Err(e) = fork::or_fork(install(release, tag, |_| {}), tag, &|_| {}) {
+    if let Err(e) = install_from_fork(tag, |_| {}) {
         eprintln!("Fabric mods build of {tag} not installed: {e}");
     }
 }
@@ -471,7 +459,8 @@ pub fn ensure_for(
 /// run them ([`switch_command`]); the plain game's command otherwise.
 pub fn apply(cmd: &mut Command, instance: &crate::instances::Instance) -> Result<(), String> {
     // Fabric 26.3 mods on: the version's Java mods build, told to run them.
-    if instance.java_mods {
+    // Skyline always: with no jars for a Minecraft version, that version's Java isn't started.
+    if instance.java_mods || crate::skyline::is_program(Path::new(cmd.get_program())) {
         switch_command(cmd)?;
     } else {
         // Off means off: a `HORIZON_JAVA_MODS=1` the launcher itself was started with (a
@@ -494,6 +483,10 @@ pub fn switch_command(cmd: &mut Command) -> Result<(), String> {
 /// [`switch_command`] with the owner record at `record`.
 fn switch_command_for(cmd: &mut Command, record: &Path) -> Result<(), String> {
     let plain = PathBuf::from(cmd.get_program());
+    if crate::skyline::is_program(&plain) {
+        // Skyline's own build runs the mods itself, for every version it has a bridge for.
+        return play_with(cmd, &plain, record);
+    }
     let version = plain
         .parent()
         .ok_or_else(|| format!("{}: no version folder", plain.display()))?;
@@ -511,6 +504,11 @@ fn switch_command_for(cmd: &mut Command, record: &Path) -> Result<(), String> {
             &[("tag", &tag)],
         ));
     };
+    play_with(cmd, &program, record)
+}
+
+/// `cmd` started as `program`, told to run the mods for the owner in `record`.
+fn play_with(cmd: &mut Command, program: &Path, record: &Path) -> Result<(), String> {
     let mut next = Command::new(program);
     next.args(cmd.get_args());
     for (key, value) in cmd.get_envs() {

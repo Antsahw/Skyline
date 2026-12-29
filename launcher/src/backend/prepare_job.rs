@@ -182,6 +182,33 @@ pub fn attached(tag: &str, minecraft: &Path, from: MinecraftFrom) -> Result<i32,
     status.code().ok_or_else(|| format!("Exited with {status}"))
 }
 
+/// Prepares `tag` for a caller without a window or a terminal of its own, each line to `log`.
+pub(crate) fn logged(
+    tag: &str,
+    minecraft: &Path,
+    from: MinecraftFrom,
+    log: &dyn Fn(String),
+) -> Result<(), String> {
+    let stop = AtomicBool::new(false);
+    let mut read = |_, line: String| log(line);
+    let status = run(
+        tag,
+        minecraft,
+        from,
+        log,
+        Some(&mut read),
+        &Stop::Window(&stop),
+    )?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(trf(
+            "Preparing {version} failed ({status}).",
+            &[("version", tag), ("status", &status.to_string())],
+        ))
+    }
+}
+
 type Lines<'a> = dyn FnMut(bool, String) + 'a;
 
 fn run(

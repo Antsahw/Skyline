@@ -933,6 +933,8 @@ fn instance_at(
             ),
         }
     };
+    // Skyline runs its Java mods without a switch (`skyline`).
+    let skyline = java.is_none() && version.as_deref().is_some_and(crate::skyline::is);
     Instance {
         name: name.unwrap_or_else(|| match fallback {
             NameFallback::Text(text) => text.to_string(),
@@ -947,7 +949,7 @@ fn instance_at(
         last_played: last_played.map(|d| UNIX_EPOCH + Duration::from_secs(d)),
         launch,
         java,
-        java_mods,
+        java_mods: java_mods || skyline,
         java_mods_warned,
         id,
         kind,
@@ -1142,8 +1144,13 @@ fn delete_in(
             instance.name
         ));
     }
-    trash(&instance.work)
-        .map_err(|e| format!("{} could not go to the Trash: {e}", instance.name))?;
+    // A linked folder (`skyline::link`) stays where it is: only its link goes.
+    let linked = fs::symlink_metadata(&instance.work).is_ok_and(|m| m.is_symlink());
+    let gone = match linked {
+        true => fs::remove_file(&instance.work).map_err(|e| e.to_string()),
+        false => trash(&instance.work),
+    };
+    gone.map_err(|e| format!("{} could not go to the Trash: {e}", instance.name))?;
     let saved = if store.instances.remove(&instance.id).is_some() {
         store.save(data)
     } else {
@@ -1510,6 +1517,52 @@ pub fn create_java(name: &str, minecraft: &str) -> Result<Instance, String> {
     )
 }
 
+/// Makes `folder`, a game folder that stays where it is, an instance named `name`: a link to it
+/// among the launcher's own. Deleting the instance deletes the link alone (`delete_in`).
+pub(crate) fn link(
+    name: &str,
+    folder: &Path,
+    change: impl FnOnce(&mut Meta),
+) -> Result<Instance, String> {
+    let folder = backend::plain(
+        folder
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", folder.display()))?,
+    );
+    if !folder.is_dir() {
+        return Err(crate::i18n::trf(
+            "{folder} is not a folder.",
+            &[("folder", &folder.display().to_string())],
+        ));
+    }
+    let same = |i: &Instance| {
+        (i.home.canonicalize().ok()).is_some_and(|home| backend::plain(home) == folder)
+    };
+    if let Some(i) = list().iter().find(|i| same(i)) {
+        return Err(crate::i18n::trf(
+            "{folder} is the instance {name} already.",
+            &[("folder", &folder.display().to_string()), ("name", &i.name)],
+        ));
+    }
+    let made = create(name, None)?;
+    // `create` made its own folder, with copies of the player's options: the link takes its place.
+    let linked = fs::remove_dir_all(&made.work)
+        .and_then(|()| link_dir(&folder, &made.work))
+        .map_err(|e| format!("{}: {e}", made.work.display()));
+    if let Err(e) = linked {
+        let _ = list();
+        return Err(e);
+    }
+    edit(&made.id, change)
+}
+
+fn link_dir(folder: &Path, link: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(folder, link);
+    #[cfg(windows)]
+    return std::os::windows::fs::symlink_dir(folder, link);
+}
+
 /// What creating or renaming an instance says when another already has `name`.
 pub fn name_taken(name: &str) -> String {
     crate::i18n::trf(
@@ -1849,6 +1902,8 @@ pub fn play_time(played: Duration) -> String {
 pub fn apply(cmd: &mut Command, instance: &Instance) -> Result<(), String> {
     instance.horizon()?;
     crate::java_variant::apply(cmd, instance)?;
+    crate::skyline::apply(cmd);
+    cmd.args(backend::split_args(&instance.launch.args));
     match instance.kind {
         Kind::Default => return Ok(()),
         Kind::Own => {

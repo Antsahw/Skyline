@@ -51,6 +51,27 @@ This executes the checkout's build code and an unsigned game with your rights. T
 
 MCP: none: the player's switch.
 
+## `horizon-launcher skyline add`
+
+Add Skyline's version, and an instance for each folder of the checkout with Java mods.
+
+    horizon-launcher skyline add
+
+- `--checkout`: The checkout (default: the one this launcher was built in)
+
+MCP: `skyline_add`.
+
+## `horizon-launcher skyline link`
+
+Make a game folder an instance that plays Skyline: its worlds and mods stay where they are.
+
+    horizon-launcher skyline link <FOLDER>
+
+- `FOLDER`
+- `--name`: The instance's name (default: the folder's)
+
+MCP: `skyline_link`.
+
 ## `horizon-launcher remove`
 
 Remove an installed version.
@@ -566,6 +587,7 @@ Show or set what runs around an instance's game: a shell command before it (the 
 - `--wrapper`
 - `--post-exit`
 - `--env`
+- `--args`: The game's own arguments for this instance: --args="--dark-guis --render-distance 16"
 - `--gamemode`: Linux: run it through GameMode (gamemoderun), on or off
 - `--mangohud`: Linux: MangoHud's overlay, on or off
 - `--dedicated-gpu`: Linux: the dedicated graphics card (DRI_PRIME, or NVIDIA's offload), on or off
@@ -1042,6 +1064,16 @@ What failed with the Java mods in the instance's last game (its log).
 
 MCP: `java_mods_failed`.
 
+## `horizon-launcher java-mods report`
+
+A bug report to paste in an issue: versions, system, Java, jars, the log's tail and errors, the last crash (secrets taken out; nothing is uploaded).
+
+    horizon-launcher java-mods report
+
+- `--instance`
+
+MCP: `java_mods_report`.
+
 ## `horizon-launcher java-mods status`
 
 Whether the instance plays Fabric 26.3 mods (beta), and its version's Java mods build.
@@ -1072,6 +1104,17 @@ Turn them off: the plain build, no Java started, whatever mods-java/ holds.
 
 MCP: `java_mods_off`.
 
+## `horizon-launcher java-mods update`
+
+Download the version's Fabric mods build again, the newest that fits it (an installed build is never replaced otherwise, but by a new version).
+
+    horizon-launcher java-mods update
+
+- `--version`: The installed version (default: the one the instance plays)
+- `--instance`
+
+MCP: `java_mods_update`.
+
 ## `horizon-launcher java-mods use-build`
 
 Use a Java mods build of your own (a horizon-client built with --features java-mods) as an installed version's, in place of a download.
@@ -1079,6 +1122,7 @@ Use a Java mods build of your own (a horizon-client built with --features java-m
     horizon-launcher java-mods use-build <PROGRAM>
 
 - `PROGRAM`
+- `--version`: The installed version (default: the one the instance plays)
 - `--instance`
 
 MCP: `java_mods_use_build`.

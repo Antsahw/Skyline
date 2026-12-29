@@ -119,8 +119,8 @@ struct Draft {
     plays: Plays,
     /// A Java instance's arguments and window size.
     java: (String, (String, String)),
-    /// The hook fields (before, wrapper, after, variables), once the Hooks section was opened.
-    hooks: Option<[String; 4]>,
+    /// The hook fields (before, wrapper, after, variables, arguments), once the Hooks section was opened.
+    hooks: Option<[String; 5]>,
     /// The Linux switches, once one was flipped.
     switches: Option<[bool; 3]>,
     /// A Java instance's maximum memory, once changed; Err while the box holds no size.
@@ -135,6 +135,7 @@ impl Draft {
             saved.launch.wrapper.clone(),
             saved.launch.post_exit.clone(),
             horizon_launcher::launch::env_line(&saved.launch.env),
+            saved.launch.args.clone(),
         ];
         let general = self.name != saved.name
             || self.group != saved.group.clone().unwrap_or_default()
@@ -977,6 +978,8 @@ mod tests {
 
     fn saved() -> Instance {
         Instance {
+            java_mods: false,
+            java_mods_warned: false,
             id: "mine".into(),
             name: "Mine".into(),
             kind: InstanceKind::Own,
@@ -1063,6 +1066,7 @@ mod tests {
                 |d| {
                     d.hooks = Some([
                         "./backup.sh".into(),
+                        String::new(),
                         String::new(),
                         String::new(),
                         String::new(),

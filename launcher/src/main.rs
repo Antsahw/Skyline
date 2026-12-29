@@ -58,8 +58,8 @@ mod instance_icons;
 mod instance_mods;
 mod instances_page;
 mod internet;
-mod java_mods_page;
 mod jar_launch;
+mod java_mods_page;
 mod language_page;
 mod launch_page;
 mod line_edit;
@@ -1130,6 +1130,8 @@ mod tests {
         );
 
         let make = |id: &str, name: &str, kind: Kind| Instance {
+            java_mods: false,
+            java_mods_warned: false,
             id: id.into(),
             name: name.into(),
             kind,

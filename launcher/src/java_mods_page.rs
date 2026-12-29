@@ -72,6 +72,9 @@ impl Launcher {
         let Some(i) = self.selected_instance() else {
             return;
         };
+        if horizon_launcher::skyline::plays(i) {
+            return;
+        }
         if !i.java_mods && !i.java_mods_warned {
             self.java_mods.confirm_on = true;
             return;
@@ -132,6 +135,9 @@ impl Launcher {
     /// them off is never refused.
     pub(super) fn java_mods_lock(&self) -> Option<&'static str> {
         let i = self.selected_instance()?;
+        if horizon_launcher::skyline::plays(i) {
+            return Some(tr("Always on in Skyline"));
+        }
         if i.java_mods {
             return None;
         }
@@ -198,7 +204,7 @@ impl Launcher {
     pub(super) fn java_mods_switch(&self, cx: &mut Context<Self>) -> Option<Div> {
         let t = self.theme;
         let i = self.selected_instance()?;
-        if i.java.is_some() || !java_variant::available() {
+        if i.java.is_some() || !java_variant::available() || horizon_launcher::skyline::plays(i) {
             return None;
         }
         let row = div()

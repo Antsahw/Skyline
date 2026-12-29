@@ -105,6 +105,7 @@ impl Launcher {
                 }
             });
         }
+        horizon_launcher::skyline::at_startup();
         let installed = backend::installed();
         let installed_minecraft = installed
             .iter()

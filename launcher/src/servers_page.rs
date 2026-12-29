@@ -75,6 +75,7 @@ pub(super) enum Field {
     Wrapper,
     LaunchEnv,
     PostExit,
+    LaunchArgs,
     /// Home's memory row (`launch_page.rs`).
     MemoryLimit,
     DeleteServer,
@@ -1252,9 +1253,11 @@ impl Launcher {
             | Field::WindowHeight
             | Field::DeleteServer
             | Field::AccentHex => {}
-            Field::PreLaunch | Field::Wrapper | Field::LaunchEnv | Field::PostExit => {
-                self.save_launch()
-            }
+            Field::PreLaunch
+            | Field::Wrapper
+            | Field::LaunchEnv
+            | Field::PostExit
+            | Field::LaunchArgs => self.save_launch(),
             Field::MemoryLimit => self.memory_enter(),
             Field::ShopGift => self.shop.find_soon = true,
             Field::ServerName | Field::ServerAddress => self.add_server(),

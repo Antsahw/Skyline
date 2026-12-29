@@ -1,6 +1,5 @@
-//! The java-bridge fork's own Fabric mods builds (fork-only, never upstream): when a Horizon
-//! release has no Fabric mods build, the fork's release ([`java_release`]) is installed instead,
-//! signed with the fork's key.
+//! The Fabric mods builds of the java-bridge fork ([`java_release`]), signed with the fork's key:
+//! Horizon's own releases have none.
 use super::{asset, download_into, no_build_here, CLIENT};
 use crate::{backend, java_release};
 
@@ -13,7 +12,7 @@ pub fn install_from_fork(tag: &str, progress: impl Fn(f32)) -> Result<(), String
         return Err(format!("{tag} is not installed."));
     }
     let keys = java_release::keys();
-    let fetch = |url: &str| backend::fetch_small(url);
+    let fetch = small;
     let manifest = java_release::manifest(&keys, &fetch)?;
     java_release::fits(&manifest, java_release::prepared_format(&version), tag)?;
     let sha256 = java_release::digest(asset, &keys, &fetch)?;
@@ -27,15 +26,15 @@ pub fn install_from_fork(tag: &str, progress: impl Fn(f32)) -> Result<(), String
     )
 }
 
-/// `own` (installing the version's own release's build), else the fork's build for `tag`: the
-/// fallback when the release has none. The error names both.
-pub(super) fn or_fork(
-    own: Result<(), String>,
-    tag: &str,
-    progress: &dyn Fn(f32),
-) -> Result<(), String> {
-    own.or_else(|own| {
-        install_from_fork(tag, progress)
-            .map_err(|fork| format!("{own} From {}: {fork}", java_release::REPO))
-    })
+/// `url`'s small file whole; None on a 404.
+fn small(url: &str) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read;
+    let Some(response) = crate::dist::open(url)? else {
+        return Ok(None);
+    };
+    let mut body = Vec::new();
+    crate::dist::AtMost::new(response.into_reader(), 1 << 20, url)
+        .read_to_end(&mut body)
+        .map_err(|e| format!("Download interrupted: {e}"))?;
+    Ok(Some(body))
 }

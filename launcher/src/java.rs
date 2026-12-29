@@ -162,7 +162,7 @@ pub fn installed() -> Vec<Runtime> {
     for home in homes {
         // Without Windows' `\\?\` prefix: the home goes to the game in HORIZON_JAVA_HOME, and
         // HotSpot loaded from a verbatim path finds no `lib\modules` ("jimage file name is null").
-        let home = horizon_prepare::java::real_path(home);
+        let home = horizon_platform::prepare::java::real_path(home);
         if !found.iter().any(|r| r.home == home) {
             found.extend(runtime(home, Source::Installed));
         }

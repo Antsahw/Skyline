@@ -100,6 +100,8 @@ mod tests {
         last_played: Option<std::time::SystemTime>,
     ) -> instances::Instance {
         instances::Instance {
+            java_mods: false,
+            java_mods_warned: false,
             id: "test".into(),
             name: "Test".into(),
             kind: instances::Kind::Own,

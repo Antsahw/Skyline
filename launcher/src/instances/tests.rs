@@ -1362,6 +1362,8 @@ fn an_instance_without_a_channel_is_nightly_and_an_unknown_one_too() {
 #[test]
 fn a_pinned_version_that_is_gone_stays_unresolved() {
     let instance = |version: Option<&str>, java: Option<JavaGame>| Instance {
+        java_mods: false,
+        java_mods_warned: false,
         id: "own".into(),
         name: "Own".into(),
         kind: Kind::Own,

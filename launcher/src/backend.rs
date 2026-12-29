@@ -1002,7 +1002,7 @@ pub fn data_dir() -> PathBuf {
 /// all. A drive path loses its `\\?\`, a share's `\\?\UNC\` becomes `\\`; any other path is
 /// left as it is.
 pub(crate) fn plain(path: PathBuf) -> PathBuf {
-    horizon_prepare::java::without_verbatim(path)
+    prepare::java::without_verbatim(path)
 }
 
 /// `path` spelled only in ASCII: what Windows' MinGW-w64 tools can open (they read paths
@@ -1376,7 +1376,7 @@ fn install_release(release: &Release, progress: impl Fn(f32)) -> Result<(), Stri
         selected_game_architecture(&settings),
         progress,
     )?;
-    crate::java_variant::follow(release, &release.tag);
+    crate::java_variant::follow(&release.tag);
     Ok(())
 }
 
@@ -1476,7 +1476,7 @@ fn game_version_at(dir: &Path) -> String {
 }
 
 pub fn resources(tag: &str) -> PathBuf {
-    resources_at(&version_dir(&prepared_in(tag)))
+    resources_at(&files_root(&prepared_in(tag)))
 }
 
 /// The version whose folder holds `tag`'s prepared files: a native build's base, since the build
@@ -1493,6 +1493,12 @@ pub fn prepare_target(tag: &str) -> (String, Option<String>) {
     let prepared = prepared_in(tag);
     let native = (prepared != tag).then(|| tag.to_owned());
     (prepared, native)
+}
+
+/// The folder holding `tag`'s game files (`.local/`, `research-lock.json`): its version folder, or
+/// for Skyline the checkout it plays from.
+pub(crate) fn files_root(tag: &str) -> PathBuf {
+    crate::skyline::checkout_of(tag).unwrap_or_else(|| version_dir(tag))
 }
 
 fn resources_at(dir: &Path) -> PathBuf {
@@ -2734,6 +2740,7 @@ fn preparer(
     if !is_installed(tag) {
         return Err(version_gone(tag));
     }
+    crate::skyline::refuse_prepare(tag)?;
     MOJANG_OFFERED.store(false, std::sync::atomic::Ordering::Relaxed);
     let version = game_version(tag);
     let dir = version_dir(tag);
@@ -3579,6 +3586,9 @@ pub fn client_command(tag: &str) -> Command {
 /// The game's program: on macOS the one inside the version's Horizon.app, so the Dock and Cmd+Tab
 /// show Horizon's name and icon (game_app.rs); the bare binary elsewhere, or if that fails.
 pub(crate) fn client_program(tag: &str) -> PathBuf {
+    if let Some(program) = crate::skyline::program_of(tag) {
+        return program;
+    }
     let dir = version_dir(tag);
     #[cfg(target_os = "macos")]
     match crate::game_app::ensure(&dir) {
@@ -3589,7 +3599,7 @@ pub(crate) fn client_program(tag: &str) -> PathBuf {
 }
 
 pub fn server_command(tag: &str, folder: &Path) -> Result<Command, String> {
-    let program = version_dir(tag).join(CLIENT);
+    let program = client_program(tag);
     let resources = resources(tag);
     // The program, its resources and the working folder must not be an instance's game
     // folder (or inside one, through a link): a server there mixes its files with the
@@ -5344,9 +5354,6 @@ pub fn spawn(job: Job, cmd: Command, tx: Sender<Msg>) -> Result<Running, String>
 
 mod settings;
 pub use settings::{Appearance, Settings, WhilePlaying};
-
-mod release_digest;
-pub(crate) use release_digest::release_digest;
 
 #[cfg(test)]
 #[path = "backend/java_tests.rs"]

@@ -325,6 +325,9 @@ enum InstanceCmd {
         post_exit: Option<String>,
         #[arg(long)]
         env: Option<String>,
+        /// The game's own arguments for this instance: --args="--dark-guis --render-distance 16"
+        #[arg(long, allow_hyphen_values = true)]
+        args: Option<String>,
         /// Linux: run it through GameMode (gamemoderun), on or off
         #[arg(long)]
         gamemode: Option<String>,
@@ -712,6 +715,12 @@ enum Cmd {
     /// Install a local unsigned developer build from a trusted checkout
     #[command(about = tr("Install a local unsigned developer build from a trusted checkout"), after_help = tr("Example: horizon-launcher developer-install CHECKOUT --program CHECKOUT/target/debug/horizon-client --trust-unsigned\nThis executes the checkout's build code and an unsigned game with your rights. Trust both before continuing."), long_about = tr("Install a local unsigned developer build. This runs the checkout's build code through cargo run -p xtask -- package. Commit tracked changes and build the game program with cargo build -p horizon-game first. Build horizon-ctl, horizon-prepare and horizon-server beside the game, generate horizon-wasm-std.wasm beside it with cargo run --locked -p cargo-horizon-mod -- wasm-std PATH, and compile exporters into the checkout's exporters folder. Native builds use the saved local source commit, including unpublished commits. Select this base explicitly; automatic updates never replace it."))]
     DeveloperInstall(developer_builds::DeveloperInstall),
+    /// Skyline, the game built in its checkout on this computer, as a version: Play starts the
+    /// newest build there, with every Java mod folder of the instance
+    Skyline {
+        #[command(subcommand)]
+        action: skyline::SkylineCmd,
+    },
     /// Remove an installed version
     Remove { tag: String },
     /// Install a game program you have, such as a horizon-client built on your fork's Actions,
@@ -1584,6 +1593,7 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             );
         }
         Cmd::DeveloperInstall(args) => developer_builds::install(args, as_json)?,
+        Cmd::Skyline { action } => skyline::run(action, as_json)?,
         Cmd::Remove { tag } => {
             backend::remove_version(&tag)?;
             println!("Removed {tag}.");
@@ -3170,6 +3180,7 @@ fn instance(action: InstanceCmd, as_json: bool) -> Result<(), String> {
             pre_launch,
             wrapper,
             env,
+            args,
             gamemode,
             mangohud,
             dedicated_gpu,
@@ -3200,6 +3211,7 @@ fn instance(action: InstanceCmd, as_json: bool) -> Result<(), String> {
                 || wrapper.is_some()
                 || post_exit.is_some()
                 || env.is_some()
+                || args.is_some()
                 || gamemode.is_some()
                 || mangohud.is_some()
                 || dedicated_gpu.is_some();
@@ -3218,6 +3230,9 @@ fn instance(action: InstanceCmd, as_json: bool) -> Result<(), String> {
                     if let Some(e) = env {
                         m.launch.env = e;
                     }
+                    if let Some(a) = args {
+                        m.launch.args = a.trim().to_string();
+                    }
                     if let Some(on) = gamemode {
                         m.launch.gamemode = on;
                     }
@@ -3233,7 +3248,7 @@ fn instance(action: InstanceCmd, as_json: bool) -> Result<(), String> {
             if as_json {
                 json(serde_json::json!({
                     "instance": i.id, "pre_launch": l.pre_launch, "wrapper": l.wrapper, "env": l.env,
-                    "post_exit": l.post_exit,
+                    "post_exit": l.post_exit, "args": l.args,
                     "gamemode": l.gamemode, "mangohud": l.mangohud, "dedicated_gpu": l.dedicated_gpu,
                     "found": {
                         "gamemode": found.gamemode, "mangohud": found.mangohud,
@@ -3250,6 +3265,7 @@ fn instance(action: InstanceCmd, as_json: bool) -> Result<(), String> {
                 println!("  wrapper:    {}", l.wrapper);
                 println!("  env:        {}", launch::env_line(&l.env));
                 println!("  post-exit:  {}", l.post_exit);
+                println!("  arguments:  {}", l.args);
                 let yes = |b: bool| if b { "on" } else { "off" };
                 for (name, on, has) in [
                     ("gamemode:", l.gamemode, found.gamemode),
@@ -4616,6 +4632,8 @@ mod native_permission_impl;
 use native_permission_impl::{github_native, native_permission, registry_consent};
 
 mod developer_builds;
+
+mod skyline;
 
 mod instance_output;
 use instance_output::{instance_json, instance_line};
