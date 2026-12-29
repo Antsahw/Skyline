@@ -84,6 +84,9 @@ fn horizon_shadow_terrain(c: HorizonCorner, origin: vec4<f32>, slot: u32, corner
     if horizon_shadow_taken(in.base, in.layer) { discard; }
     horizon_shadow_cutout(in);
 }
+";
+
+const ENGINE_COVERAGE: &str = "
 fn horizon_shadow_cutout(in: HorizonShadowOut) {
     // Bit 15 of the layer marks opaque leaves (forceOpaque): no alpha cutout.
     let alpha = horizon_terrain_sprite(in.uv, in.layer & 0x7fffu).a;
@@ -95,6 +98,25 @@ fn horizon_shadow_cutout(in: HorizonShadowOut) {
     let color = horizon_terrain_sprite(in.uv, in.layer & 0x7fffu);
     if color.a < 0.01 { discard; }
     return vec4(horizon_line_in(color.rgb * in.tint), select(min(color.a, 0.99), 1.0, in.fluid != 0u));
+}
+";
+
+const PACK_COVERAGE: &str = "
+fn horizon_caster_input(in: HorizonShadowOut, translucent: bool) -> horizon_caster_ShadowInput {
+    let layer = in.layer & 0x7fffu;
+    let sprite = horizon_terrain_sprite(in.uv, layer);
+    let solid = (in.layer & 0x8000u) != 0u || horizon_shadow_solid(layer);
+    let covered = select(solid || sprite.a >= 0.5, sprite.a >= 0.01, translucent);
+    let alpha = select(min(sprite.a, 0.99), 1.0, in.fluid != 0u);
+    let transmission = vec4(horizon_line_in(sprite.rgb * in.tint), alpha);
+    return horizon_caster_ShadowInput(sprite, in.tint, in.uv, horizon_sprite_material(layer),
+        translucent, in.fluid != 0u, covered, transmission);
+}
+fn horizon_shadow_cutout(in: HorizonShadowOut) {
+    _ = horizon_caster_shadow(horizon_caster_input(in, false));
+}
+@fragment fn horizon_shadow_fs_translucent(in: HorizonShadowOut) -> @location(0) vec4<f32> {
+    return horizon_caster_shadow(horizon_caster_input(in, true));
 }
 ";
 
@@ -571,6 +593,7 @@ fn shader_source(
     vertex: Option<&str>,
     materials: &[(u32, u32)],
     grid: Option<&str>,
+    caster: Option<&str>,
 ) -> String {
     let table = super::native_material::layer_table("horizon_sprite_material", materials);
     let (head, displace) = match (grid, vertex) {
@@ -602,8 +625,19 @@ fn shader_source(
             super::native_material::DISPLACE_VANILLA,
         ),
     };
+    let coverage = match caster {
+        Some(source) => {
+            let ids = if grid.is_none() && vertex.is_none() {
+                table.as_str()
+            } else {
+                ""
+            };
+            format!("{ids}{source}{PACK_COVERAGE}")
+        }
+        None => ENGINE_COVERAGE.to_owned(),
+    };
     format!(
-        "{head}// Horizon's terrain (terrain.wgsl)\n{}{solid}{}{displace}{}{ENTRIES}",
+        "{head}// Horizon's terrain (terrain.wgsl)\n{}{solid}{}{displace}{}{ENTRIES}{coverage}",
         super::world_warp::with_warp(&prefixed(
             &(super::wgsl_prefix::HDR_LIGHT.to_owned()
                 + section(&super::bound_terrain(), "struct Globals {", "// Sky (SkyRenderer)")),
@@ -619,17 +653,18 @@ impl NativeShadow {
         device: &wgpu::Device,
         shape: &TerrainShape<'_>,
         frame: &super::native_post::NativeFrame,
-        solid_materials: &[u32],
+        settings: (&[u32], Option<&str>),
         vertex: Option<&horizon_shader_api::check::CheckedStage>,
         constants: &[(String, f64)],
         grid: Option<ShadowGrid<'_>>,
     ) -> Result<Self, String> {
         let text = shader_source(
-            &(shadow_solid(shape.sprite_materials, solid_materials)
+            &(shadow_solid(shape.sprite_materials, settings.0)
                 + super::looks::wgsl(shape.looks.is_some())),
             vertex.map(|s| s.source.as_str()),
             shape.sprite_materials,
             grid.as_ref().map(|g| g.material.source.as_str()),
+            settings.1,
         );
         // The vertex stage's call (`DISPLACE_PACK`) passes `shaded_tint` where its input has it.
         let shaded = vertex.is_some_and(horizon_shader_api::check::CheckedStage::shaded_tint);
@@ -1135,6 +1170,7 @@ mod tests {
                 None,
                 materials,
                 None,
+                None,
             );
             let module = naga::front::wgsl::parse_str(&text).unwrap();
             naga::valid::Validator::new(
@@ -1157,7 +1193,7 @@ mod tests {
             "88afec7c6709091383bffd26f431131ac68e2f6fd5d1079dd7febb591209211a"
         );
         assert!(entity_source().starts_with(&frame));
-        let solid = shader_source(&shadow_solid(&[], &[7]), None, &[], None);
+        let solid = shader_source(&shadow_solid(&[], &[7]), None, &[], None, None);
         assert!(solid.starts_with(&frame));
     }
 
@@ -1165,14 +1201,22 @@ mod tests {
     fn the_shadow_shader_with_the_displaced_grid_validates() {
         use horizon_shader_api::{MANIFEST, Pack, StageKind, check};
         let manifest = "schema = 1\nid = \"t\"\nname = \"T\"\nversion = \"1\"\napi = \"0.2\"\n\
-            [material]\nfile = \"material.wgsl\"\n[shadow]\n[displacement]\n";
+            [material]\nfile = \"material.wgsl\"\n[shadow]\nfile = \"caster.wgsl\"\n[displacement]\n";
+        let caster = "fn shadow(input: ShadowInput) -> vec4<f32> {
+            if input.material == 7u && !input.covered { discard; }
+            return input.transmission;
+        }";
         let material = "fn material(input: MaterialInput) -> Surface {\n    \
                 return Surface(input.albedo);\n}\n\
             fn displacement(input: DisplacementInput) -> f32 {\n    \
                 return (1.0 - input.height) * 0.125;\n}\n";
-        let files = [(MANIFEST, manifest), ("material.wgsl", material)]
-            .map(|(n, t)| (n.to_owned(), t.as_bytes().to_vec()))
-            .into();
+        let files = [
+            (MANIFEST, manifest),
+            ("material.wgsl", material),
+            ("caster.wgsl", caster),
+        ]
+        .map(|(n, t)| (n.to_owned(), t.as_bytes().to_vec()))
+        .into();
         let report = check(&Pack::from_files(files).unwrap()).unwrap();
         let stage = report
             .stages
@@ -1180,25 +1224,28 @@ mod tests {
             .find(|s| s.kind == StageKind::Material)
             .unwrap();
         let materials = [(3, 7)];
-        let text = shader_source(
-            &(shadow_solid(&materials, &[7]) + crate::gfx::looks::NO_LOOK_WGSL),
-            None,
-            &materials,
-            Some(&stage.source),
-        );
-        let module = naga::front::wgsl::parse_str(&text)
-            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
-        )
-        .validate(&module)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
-        for entry in ["horizon_shadow_vs_displaced", "horizon_shadow_fs_displaced"] {
-            assert!(
-                module.entry_points.iter().any(|e| e.name == entry),
-                "{entry}"
+        for source in [None, Some(report.shadow_source.as_deref().unwrap())] {
+            let text = shader_source(
+                &(shadow_solid(&materials, &[7]) + crate::gfx::looks::NO_LOOK_WGSL),
+                None,
+                &materials,
+                Some(&stage.source),
+                source,
             );
+            let module = naga::front::wgsl::parse_str(&text)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+            for entry in ["horizon_shadow_vs_displaced", "horizon_shadow_fs_displaced"] {
+                assert!(
+                    module.entry_points.iter().any(|e| e.name == entry),
+                    "{entry}"
+                );
+            }
         }
     }
 

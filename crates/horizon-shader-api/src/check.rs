@@ -23,6 +23,8 @@ use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
+mod shadow;
+
 /// naga expressions a stage may hold, over all its functions: a traced material stage holds
 /// about 21 000 with the `[ray_tracing]` prelude counted in.
 pub const MAX_EXPRESSIONS: usize = 24_000;
@@ -409,6 +411,8 @@ pub struct Report {
     pub reflection: Option<crate::manifest::Reflection>,
     /// The manifest's `[shadow]`.
     pub shadow: Option<crate::manifest::Shadow>,
+    /// Validated, self-contained terrain shadow function and input declaration.
+    pub shadow_source: Option<String>,
     /// Whether Horizon fogs the material's colour: not under `[frame] fog = "pack"`.
     pub material_fog: bool,
     /// The manifest's `[[textures]]`, and each PNG decoded, in that order: none for an entry
@@ -547,6 +551,19 @@ pub fn check(pack: &Pack) -> Result<Report, Vec<Problem>> {
         .chain(m.tonemap.iter().map(|s| (StageKind::Tonemap, s, None)))
         .chain(m.entity.iter().map(|s| (StageKind::Entity, s, None)));
     let (mut checked, mut problems) = (Vec::new(), Vec::new());
+    let shadow_source = m
+        .shadow
+        .as_ref()
+        .and_then(|s| s.file.as_deref())
+        .and_then(
+            |file| match shadow::checked(pack.source(file).unwrap_or_default()) {
+                Ok(source) => Some(source),
+                Err(why) => {
+                    problems.push(problem(file, why));
+                    None
+                }
+            },
+        );
     for (kind, stage, at) in stages {
         match check_entry(pack, kind, &stage.file, at) {
             Ok(mut c) => {
@@ -654,6 +671,7 @@ pub fn check(pack: &Pack) -> Result<Report, Vec<Problem>> {
             textures,
             reflection: m.reflection.clone(),
             shadow: m.shadow.clone(),
+            shadow_source,
             material_fog: m.fog == crate::Fog::Engine,
             manifest,
         })
