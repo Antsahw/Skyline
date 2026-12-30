@@ -63,6 +63,7 @@ case "$args" in *"'"*) die "--args can't hold a single quote" ;; esac
 version="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["minecraft"]["version"])' \
     "$repo/research-lock.json")" || die "Python 3 is needed"
 game="$repo/target/fast/horizon-client"
+server="$repo/target/fast/horizon-server"
 files="$repo/.local/horizon-client/$version"
 
 # ---- What the computer needs
@@ -171,8 +172,10 @@ if [ -n "$build" ]; then
     if wants 1.7.10; then features+=,horizon-client/java-mods-1710; fi
     CARGO_TARGET_DIR="$repo/target" cargo build --profile fast -p horizon-game --bin horizon-client \
         --features "$features"
+    CARGO_TARGET_DIR="$repo/target" cargo build --profile fast -p horizon-server --bin horizon-server
 fi
 [ -x "$game" ] || die "no built game at $game: run this without --setup-only"
+[ -x "$server" ] || die "no server program at $server: run this without --setup-only"
 [ -f "$files/horizon-resources.json" ] || die "no game files at $files: run this without --setup-only"
 
 # ---- The launcher, in a home of its own: a Horizon launcher you have stays as it is
@@ -270,6 +273,23 @@ if ! cmp -s "$files/horizon-resources.json" \
 fi
 rm -rf "$stand_in"
 for i in $playing "$id"; do "$bin" instance version "$i" "$tag" > /dev/null; done
+
+# The program that hosts servers, which an imported build has none of: with it they can be Skyline's too.
+cp "$server" "$HORIZON_LAUNCHER_HOME/versions/$tag/horizon-server"
+# Servers run a copy of their own, made with the first of them: that copy is this build now, unless one is on.
+runtime="$HORIZON_LAUNCHER_HOME/server-runtime/current"
+if [ -L "$runtime" ] && [ "$(basename "$(readlink "$runtime")")" != "$tag" ]; then
+    on="$("$bin" --json servers list | python3 -I -c '
+import json, sys
+print("\n".join(s["name"] for s in json.load(sys.stdin) if s.get("phase") != "stopped"))')"
+    if [ -n "$on" ]; then
+        echo "Servers keep the earlier build: stop them and run this again ($(tr '\n' ' ' <<< "$on"))."
+    else
+        before="$(readlink "$runtime")"
+        rm "$runtime"
+        "$bin" servers set-up --version "$tag" > /dev/null || { ln -s "$before" "$runtime"; die "the servers could not be moved to this build"; }
+    fi
+fi
 
 env="HORIZON_MORE_SPRITE_ARRAYS=1 HORIZON_ACQUIRE_FENCE=0"
 [ -z "$heap" ] || env+=" HORIZON_RUNTIME_HEAP=$heap"
