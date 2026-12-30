@@ -288,7 +288,18 @@ fn command(
             entities.max_collisions.to_string(),
         );
     }
+    if let Ok(extra) = std::env::var(EXTRA_ARGS) {
+        command.args(extra_args(&extra)).env_remove(EXTRA_ARGS);
+    }
     Ok(command)
+}
+
+/// More arguments for the game, one to a line, from the launcher that starts the server: a server has no
+/// setting for them.
+const EXTRA_ARGS: &str = "HORIZON_SERVER_ARGS";
+
+fn extra_args(lines: &str) -> impl Iterator<Item = &str> {
+    lines.lines().filter(|line| !line.is_empty())
 }
 
 /// How long a [`Control`] waits for each reply.
@@ -355,6 +366,13 @@ impl Control {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    #[test]
+    fn extra_arguments_are_one_to_a_line_and_keep_their_spaces() {
+        let args: Vec<&str> = extra_args("--name\ntwo words\n\n--flag\n").collect();
+        assert_eq!(args, ["--name", "two words", "--flag"]);
+        assert_eq!(extra_args("").count(), 0);
+    }
+
     #[test]
     #[ignore = "daily"]
     fn a_request_with_a_line_break_is_refused_unsent() {
