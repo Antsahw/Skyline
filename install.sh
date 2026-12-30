@@ -278,12 +278,17 @@ for i in $playing "$id"; do "$bin" instance version "$i" "$tag" > /dev/null; don
 cp "$server" "$HORIZON_LAUNCHER_HOME/versions/$tag/horizon-server"
 # Servers run a copy of their own, made with the first of them: that copy is this build now, unless one is on.
 runtime="$HORIZON_LAUNCHER_HOME/server-runtime/current"
-if [ -L "$runtime" ] && [ "$(basename "$(readlink "$runtime")")" != "$tag" ]; then
+if [ -L "$runtime" ] &&
+    { [ "$(basename "$(readlink "$runtime")")" != "$tag" ] || ! cmp -s "$server" "$runtime/horizon-server"; }; then
     on="$("$bin" --json servers list | python3 -I -c '
 import json, sys
 print("\n".join(s["name"] for s in json.load(sys.stdin) if s.get("phase") != "stopped"))')"
     if [ -n "$on" ]; then
         echo "Servers keep the earlier build: stop them and run this again ($(tr '\n' ' ' <<< "$on"))."
+    elif [ "$(basename "$(readlink "$runtime")")" = "$tag" ]; then
+        # The same game with another server program.
+        cp "$server" "$runtime/horizon-server.new"
+        mv "$runtime/horizon-server.new" "$runtime/horizon-server"
     else
         before="$(readlink "$runtime")"
         rm "$runtime"
