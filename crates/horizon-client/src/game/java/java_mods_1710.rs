@@ -606,6 +606,7 @@ fn make_content(_base: &Path) -> Vec<PathBuf> {
             install.display(),
             platform.display()
         );
+        horizon_jvm_remote::trouble::not_started("forge-1.7.10", &format!("no {} (run tools/)", install.display()));
         return Vec::new();
     }
     let home = super::mods::horizon_cache().join("java-1710");
@@ -618,13 +619,14 @@ fn make_content(_base: &Path) -> Vec<PathBuf> {
         game_dir: super::mods::horizon_cache().join("java-1710").join("game"),
         platform: forge1710::default_install().join("horizon/platform1710.jar"),
         mods: jars(&super::Game::options_path().with_file_name(DIR)),
-        max_heap: "3G".into(),
+        max_heap: horizon_jvm_remote::heap::first(jars(&super::Game::options_path().with_file_name(DIR)).len()),
         jvm_args: Vec::new(),
         timeout: Duration::from_secs(900),
         log: Arc::new(|line: &str| log::info!("{line}")),
     };
     let cache = home.join("content");
-    match content1710::make(&config(), &cache, &|l| log::info!("{l}")) {
+    let said: horizon_jvm_remote::child::Log = Arc::new(|line: &str| log::info!("{line}"));
+    match horizon_jvm_remote::heap::start("forge-1.7.10", &said, || content1710::make(&config(), &cache, &|l| log::info!("{l}"))) {
         Ok((folders, runtime)) => {
             log::info!("1.7.10 mods: {} content mod(s)", folders.len());
             *MAPPING.lock().unwrap_or_else(|e| e.into_inner()) = content1710::Mapping::read(&cache);
@@ -676,6 +678,7 @@ fn make_content(_base: &Path) -> Vec<PathBuf> {
         }
         Err(e) => {
             log::warn!("1.7.10 mods: their content was not made: {e}");
+            horizon_jvm_remote::trouble::not_started("forge-1.7.10", &e);
             Vec::new()
         }
     }
@@ -700,12 +703,17 @@ pub(in crate::game) fn starting() -> bool {
 fn start_runtime(config: fn() -> forge1710::Forge1710) {
     *STARTING.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
     let started = std::thread::Builder::new().name("1.7.10 runtime start".into()).spawn(move || {
-        match forge1710::start(&config()).and_then(|(mut runtime, _)| runtime.call("world").map(|_| runtime)) {
+        let said: horizon_jvm_remote::child::Log = Arc::new(|line: &str| log::info!("{line}"));
+        let up = || forge1710::start(&config()).and_then(|(mut runtime, _)| runtime.call("world").map(|_| runtime));
+        match horizon_jvm_remote::heap::start("forge-1.7.10", &said, up) {
             Ok(runtime) => {
                 log::info!("1.7.10 mods: the runtime is up");
                 *RUNTIME.lock().unwrap_or_else(|e| e.into_inner()) = Some(runtime);
             }
-            Err(e) => log::warn!("1.7.10 mods: their code doesn't run: {e}"),
+            Err(e) => {
+                log::warn!("1.7.10 mods: their code doesn't run: {e}");
+                horizon_jvm_remote::trouble::not_started("forge-1.7.10", &e);
+            }
         }
         *STARTING.lock().unwrap_or_else(|e| e.into_inner()) = None;
     });

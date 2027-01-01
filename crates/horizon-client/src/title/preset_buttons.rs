@@ -622,6 +622,14 @@ impl Title {
                 } else {
                     confirm_top(h, lines) + 41.0 + lines as f32 * 9.0
                 };
+                if matches!(alert, Some(Alert::JavaMods)) {
+                    let left = (w / 2.0).floor();
+                    return vec![
+                        b(left - 152.0, y, 150.0, &lang::get_or("horizon.java_trouble.open_log", "Open Log"), true, OPEN_LOG),
+                        b(left + 2.0, y, 150.0, &lang::get_or("gui.back", "Back"), true, 39)
+                            .does(crate::widgets::Action::Back),
+                    ];
+                }
                 vec![
                     b(
                         (w / 2.0).floor() - 75.0,

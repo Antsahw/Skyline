@@ -660,7 +660,13 @@ fn stamped(loader: Loader121, jars: &[PathBuf]) -> Vec<PathBuf> {
     all
 }
 
+/// The runtime and its report; started again with more memory when it ran out of it.
 fn start(loader: Loader121, dir: &Path, home: &Path) -> Result<(Runtime121, String), String> {
+    let log: horizon_jvm_remote::child::Log = Arc::new(|line: &str| log::info!("{line}"));
+    horizon_jvm_remote::heap::start(runtime_name(loader), &log, || start_once(loader, dir, home))
+}
+
+fn start_once(loader: Loader121, dir: &Path, home: &Path) -> Result<(Runtime121, String), String> {
     let install = install();
     if !install.join("launch.json").exists() {
         return Err(format!(
@@ -691,7 +697,7 @@ fn start(loader: Loader121, dir: &Path, home: &Path) -> Result<(Runtime121, Stri
             game_dir: home.join("game"),
             platform,
             mods: jars(dir),
-            max_heap: "3G".into(),
+            max_heap: horizon_jvm_remote::heap::first(jars(dir).len()),
             jvm_args: Vec::new(),
             timeout: Duration::from_secs(900),
             log: Arc::new(|line: &str| log::info!("{line}")),
@@ -713,7 +719,7 @@ fn start(loader: Loader121, dir: &Path, home: &Path) -> Result<(Runtime121, Stri
         mods: Some(kept_folder(dir, home)?),
         platform: Some(platform),
         side: Side::Client,
-        max_heap: "3G".into(),
+        max_heap: horizon_jvm_remote::heap::first(jars(dir).len()),
         jvm_args: Vec::new(),
         timeout: Duration::from_secs(900),
         log: Arc::new(|line: &str| log::info!("{line}")),
@@ -876,6 +882,19 @@ pub(in crate::game) fn content(base: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The player is told that `loader`'s mods don't run (`java_trouble`).
+fn not_started(loader: Loader121, error: &str) {
+    horizon_jvm_remote::trouble::not_started(runtime_name(loader), error);
+}
+
+/// The name `loader`'s runtime goes by (its `Config::name`).
+fn runtime_name(loader: Loader121) -> &'static str {
+    match loader {
+        Loader121::Fabric => "fabric-1.21.1",
+        Loader121::NeoForge => "neoforge-1.21.1",
+    }
+}
+
 fn content_of(loader: Loader121, base: &Path) -> Vec<PathBuf> {
     let dir = dir(loader);
     let jars = jars(&dir);
@@ -896,6 +915,7 @@ fn content_of(loader: Loader121, base: &Path) -> Vec<PathBuf> {
                 Ok((runtime, _)) => keep(loader, runtime, &resources),
                 Err(e) => {
                     log::warn!("1.21.1 mods: their {loader:?} code doesn't run: {e}");
+                    not_started(loader, &e);
                     gave_up(&resources);
                 }
             });
@@ -910,7 +930,7 @@ fn content_of(loader: Loader121, base: &Path) -> Vec<PathBuf> {
         "1.21.1 mods: making the {loader:?} content of {} jar(s) (once for this set of mods)",
         jars.len()
     );
-    let made = start(loader, &dir, &home).map(|(mut runtime, _)| {
+    let make = || start(loader, &dir, &home).map(|(mut runtime, _)| {
         let loader_jar = (loader == Loader121::NeoForge).then(|| {
             install().join(
                 "neoforge/libraries/net/neoforged/neoforge/21.1.268/neoforge-21.1.268-universal.jar",
@@ -926,6 +946,15 @@ fn content_of(loader: Loader121, base: &Path) -> Vec<PathBuf> {
         );
         (built, runtime)
     });
+    let mut made = make();
+    while let Ok((Err(e), _)) = &made
+        && horizon_jvm_remote::heap::again(runtime_name(loader), e)
+    {
+        log::info!("1.21.1 mods: {loader:?} ran out of memory; its content is made again with more");
+        // (The old one ends first: the machine may not have room for both.)
+        drop(made);
+        made = make();
+    }
     match made {
         Ok((Ok(folders), runtime)) => {
             let old = horizon_jvm_remote::content120::old_entity_pictures(
@@ -955,11 +984,13 @@ fn content_of(loader: Loader121, base: &Path) -> Vec<PathBuf> {
         }
         Ok((Err(e), runtime)) => {
             log::warn!("1.21.1 mods: their {loader:?} content was not made: {e}");
+            not_started(loader, &e);
             keep(loader, runtime, base);
             Vec::new()
         }
         Err(e) => {
             log::warn!("1.21.1 mods: their {loader:?} content was not made: {e}");
+            not_started(loader, &e);
             gave_up(base);
             Vec::new()
         }

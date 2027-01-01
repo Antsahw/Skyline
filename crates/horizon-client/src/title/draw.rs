@@ -927,6 +927,11 @@ impl Title {
                             "The world folder contains links",
                             u32::MAX,
                         ),
+                        Alert::JavaMods => (
+                            "horizon.java_trouble.title",
+                            "Java mods not running",
+                            rgba(255, 85, 85, 255),
+                        ),
                     };
                     (70.0, 90.0, key, fallback, color)
                 } else {

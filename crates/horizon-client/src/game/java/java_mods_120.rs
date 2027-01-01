@@ -249,6 +249,7 @@ pub(in crate::game) fn content(base: &Path) -> Vec<PathBuf> {
                     Ok(folders) => folders,
                     Err(e) => {
                         log::warn!("1.20.1 mods ({loader:?}): their content was not made: {e}");
+                        not_started(loader, &e);
                         Vec::new()
                     }
                 };
@@ -267,6 +268,19 @@ pub(in crate::game) fn content(base: &Path) -> Vec<PathBuf> {
         all.extend(folders);
     }
     all
+}
+
+/// The player is told that `loader`'s mods don't run (`java_trouble`).
+fn not_started(loader: Loader, error: &str) {
+    horizon_jvm_remote::trouble::not_started(runtime_name(loader), error);
+}
+
+/// The name `loader`'s runtime goes by (its `Config::name`).
+fn runtime_name(loader: Loader) -> &'static str {
+    match loader {
+        Loader::Fabric => "fabric-1.20.1",
+        Loader::Forge => "forge-1.20.1",
+    }
 }
 
 /// The content of `loader`'s mods in `dir`, made or from the cache, and their runtime started.
@@ -290,7 +304,10 @@ fn content_of(loader: Loader, dir: PathBuf, base: &Path) -> Vec<PathBuf> {
             .spawn(move || {
                 match start(loader, &dir, &home) {
                     Ok((runtime, _)) => keep(loader, runtime),
-                    Err(e) => log::warn!("1.20.1 mods: their code doesn't run: {e}"),
+                    Err(e) => {
+                        log::warn!("1.20.1 mods: their code doesn't run: {e}");
+                        not_started(loader, &e);
+                    }
                 }
                 foreign_pending(false);
             });
@@ -308,6 +325,7 @@ fn content_of(loader: Loader, dir: PathBuf, base: &Path) -> Vec<PathBuf> {
         }
         Err(e) => {
             log::warn!("1.20.1 mods: their content was not made: {e}");
+            not_started(loader, &e);
             Vec::new()
         }
     }
@@ -576,8 +594,13 @@ fn stamped(loader: Loader, jars: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// Starts the 1.20.1 runtime with the jars in `dir` and the platform jar: the runtime and its
-/// report.
+/// report. Again with more memory when it ran out of it.
 fn start(loader: Loader, dir: &Path, home: &Path) -> Result<(Runtime120, String), String> {
+    let log: horizon_jvm_remote::child::Log = Arc::new(|line: &str| log::info!("{line}"));
+    horizon_jvm_remote::heap::start(runtime_name(loader), &log, || start_once(loader, dir, home))
+}
+
+fn start_once(loader: Loader, dir: &Path, home: &Path) -> Result<(Runtime120, String), String> {
     let install = install();
     if !install.join("launch.json").exists() {
         return Err(format!(
@@ -603,7 +626,7 @@ fn start(loader: Loader, dir: &Path, home: &Path) -> Result<(Runtime120, String)
             game_dir: home.join("game"),
             platform,
             mods: jars(dir),
-            max_heap: "3G".into(),
+            max_heap: horizon_jvm_remote::heap::first(jars(dir).len()),
             jvm_args: Vec::new(),
             timeout: Duration::from_secs(900),
             log: Arc::new(|line: &str| log::info!("{line}")),
@@ -620,7 +643,7 @@ fn start(loader: Loader, dir: &Path, home: &Path) -> Result<(Runtime120, String)
         mods: Some(kept_folder(dir, home)?),
         platform: Some(platform),
         side: Side::Client,
-        max_heap: "3G".into(),
+        max_heap: horizon_jvm_remote::heap::first(jars(dir).len()),
         jvm_args: Vec::new(),
         timeout: Duration::from_secs(900),
         log: Arc::new(|line: &str| log::info!("{line}")),
@@ -649,6 +672,13 @@ fn make(
     let built = horizon_jvm_remote::content120::build(&mut runtime, jars, base, cache, &|l| {
         log::info!("{l}")
     });
+    if let Err(e) = &built
+        && horizon_jvm_remote::heap::again(runtime_name(loader), e)
+    {
+        log::info!("1.20.1 mods ({loader:?}): out of memory; made again with more");
+        runtime.stop();
+        return make(loader, dir, jars, base, home, cache);
+    }
     // Kept: the mods' code runs in it from now on.
     keep(loader, runtime);
     let folders = built?;

@@ -1,5 +1,17 @@
 # Skyline: roadmap, and what was seen
 
+## To do
+
+- [x] **The player is told when a mods' JVM fails or dies, and why** (2027-01-01): a screen over the title, a chat line in a
+      world, each with a button to the log (`horizon_jvm_remote::trouble`, `java_trouble.rs`). Test:
+      `scratch-keep/trouble_all.py`. Not covered: the 26.3 mods, which still end the game when they can't start.
+- [x] **Memory by the number of mods** (2027-01-01): 3 GB, and more from a hundred jars on; one that runs out is started again
+      with twice as much (`heap.rs`).
+- [ ] **What 1.21.1 has and 1.20.1 doesn't** (begun 2027-01-01; `scratch-keep/create_moves.py` runs one Create scene on all three).
+      Done: machines see and push the players (fans), blocks let one player through (crushing wheels). Left, in this order: what is
+      read and told for the machines' tick (TPS) and the lag tool, shapes that hang on the block entity, items held in use, the
+      loader's events (damage, mining speed), mods' particles, the free camera.
+
 Written 2026-12-24, after Create 1.21.1's trains, contraptions and machines worked in the game.
 Hours are agent time, builds and test runs included, estimated from that round. In order: what loses
 items first, then Create, then the other mods. **Done when** is what must be seen in the game or in

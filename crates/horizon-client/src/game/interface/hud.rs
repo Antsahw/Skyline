@@ -181,6 +181,7 @@ impl Game<'_> {
             return;
         }
         self.settle_title_toasts();
+        self.settle_java_trouble();
         if let Some(title) = &mut self.title {
             title.mods = self.settings.mods.installed.len();
             if std::mem::take(&mut title.onboarding_finished) {

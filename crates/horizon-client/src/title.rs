@@ -311,6 +311,8 @@ impl WorldEntry {
         }
     }
 }
+/// The button of [`Alert::JavaMods`] that opens the log.
+const OPEN_LOG: u8 = 40;
 /// The AlertScreen an `Error` shows in place of the access failure.
 #[derive(Clone, Copy, Debug)]
 pub enum Alert {
@@ -321,6 +323,8 @@ pub enum Alert {
     /// `symlink_warning.title.world`
     /// (`NoticeWithLinkScreen.createWorldSymlinkWarningScreen`).
     Symlink,
+    /// Java mods that don't run, and why (Skyline's).
+    JavaMods,
 }
 #[derive(Clone, Debug)]
 pub enum Mode {
@@ -2088,6 +2092,19 @@ impl Title {
         self.scroll.set(scroll);
         false
     }
+    /// Whether a message may come up now: only over the title itself, not over what the player does.
+    pub fn takes_notice(&self) -> bool {
+        matches!(self.mode, Mode::Main) && self.requested.is_none()
+    }
+    /// Java mods that don't run, and why, with a button to the log.
+    pub fn java_mods_failed(&mut self, message: String) {
+        let return_to = Box::new(self.mode.clone());
+        self.set_mode(Mode::Error {
+            message,
+            return_to,
+            alert: Some(Alert::JavaMods),
+        });
+    }
     pub fn failed(&mut self, error: impl std::fmt::Display) {
         let return_to = Box::new(self.mode.clone());
         self.set_mode(Mode::Error {
@@ -3004,6 +3021,9 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                         "symlink_warning.title.world",
                         "The world folder contains links",
                     ),
+                    Some(Alert::JavaMods) => {
+                        get("horizon.java_trouble.title", "Java mods not running")
+                    }
                     None => get("selectWorld.access_failure", "Failed to access world"),
                 };
                 ScreenInfo::new("world_error", join(&[&title, message]))
@@ -3742,6 +3762,14 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             }
             (Mode::Recover { .. } | Mode::Recovered { .. }, Some(91 | 93)) => {
                 self.escape();
+                Action::None
+            }
+            (Mode::Error { .. }, Some(OPEN_LOG)) => {
+                if let Some(log) = crate::logging::latest_path()
+                    && let Err(e) = crate::desktop::open_path(&log)
+                {
+                    log::warn!("{}: {e}", log.display());
+                }
                 Action::None
             }
             (Mode::Error { return_to, .. }, Some(39)) => {

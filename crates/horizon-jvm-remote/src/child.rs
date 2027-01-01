@@ -12,12 +12,15 @@
 //! The child's stdout and stderr (log4j, mods' prints, crashes) become log lines prefixed
 //! with the runtime's name; the last lines are kept for the error when it dies early.
 
+use crate::heap;
 use crate::peer::{Error, Handler, Peer};
+use crate::trouble::{self, What, Why};
 use crate::wire::Value;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -123,11 +126,37 @@ pub struct Hello {
 pub struct Child {
     pub peer: Peer,
     pub hello: Hello,
-    process: std::process::Child,
-    tail: Arc<Mutex<VecDeque<String>>>,
+    process: Arc<Mutex<std::process::Child>>,
+    /// Told to end: its end is no crash.
+    stopping: Arc<AtomicBool>,
+    tail: Arc<Mutex<Tail>>,
 }
 
 const TAIL: usize = 40;
+
+/// The child's last output lines, and those before them that say why it failed ([`trouble::telling`]).
+#[derive(Default)]
+struct Tail {
+    telling: Vec<String>,
+    last: VecDeque<String>,
+}
+
+impl Tail {
+    fn push(&mut self, line: String) {
+        if self.last.len() == TAIL
+            && let Some(old) = self.last.pop_front()
+            && self.telling.len() < 10
+            && trouble::telling(&old)
+        {
+            self.telling.push(old);
+        }
+        self.last.push_back(line);
+    }
+
+    fn lines(&self) -> Vec<String> {
+        self.telling.iter().chain(&self.last).cloned().collect()
+    }
+}
 
 /// A token nobody else can guess: the OS's random bytes where there are some.
 fn token() -> String {
@@ -247,8 +276,8 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
         std::env::join_paths(&config.class_path).map_err(|e| format!("class path: {e}"))?;
     let mut command = Command::new(&config.java);
     // Its heap sized by what it needed last time (R2), and the file its memory watch writes that to.
-    let peak_file = config.dir.join(format!("{}-heap-peak", config.name));
-    let jvm_args = sized_heap(&config.jvm_args, &peak_file, &config.log, &config.name);
+    let peak_file = heap::peak_file(&config.dir, &config.name);
+    let jvm_args = heap::sized(&config.jvm_args, &config.dir, &config.log, &config.name);
     command
         .args(pause_options(&jvm_args))
         .args(share_options(&jvm_args))
@@ -301,12 +330,13 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
         .stderr(Stdio::piped());
     let mut process = command
         .spawn()
-        .map_err(|e| format!("{}: {e}", config.java.display()))?;
+        .map_err(|e| format!("{}{}: {e}", crate::trouble::NO_JAVA, config.java.display()))?;
     drop(process.stdin.take());
     out_of_memory_first(process.id());
     yield_background(process.id());
     watch_resident(process.id(), &config.name, &config.log);
-    let tail = Arc::new(Mutex::new(VecDeque::with_capacity(TAIL)));
+    let tail = Arc::new(Mutex::new(Tail::default()));
+    let connected = Arc::new(AtomicBool::new(false));
     // What a game that gave up said (gives_up), and whether it did.
     let gave_up = Arc::new(Mutex::new((false, Vec::<String>::new())));
     for stream in [
@@ -327,6 +357,7 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
         let gave_up = gave_up.clone();
         let gives_up = config.gives_up;
         let prefix = format!("[{}] ", config.name);
+        let (name, connected) = (config.name.clone(), connected.clone());
         let _ = std::thread::Builder::new()
             .name(format!("{} output", config.name))
             .spawn(move || {
@@ -337,7 +368,16 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
                     if line.contains("Missing sound for event") && !*SOUND_LINES {
                         continue;
                     }
+                    // What its class archive leaves out, hundreds of lines as it ends.
+                    if line.contains("][warning][cds") {
+                        continue;
+                    }
                     log(&format!("{prefix}{line}"));
+                    // A thread of the mods' ended for want of memory: the rest goes on, without what it did. (Before
+                    // it is connected, its start says how it went.)
+                    if connected.load(Ordering::Relaxed) && line.contains("java.lang.OutOfMemoryError") {
+                        report(&name, What::Struggles, Why::Memory);
+                    }
                     if let Some(gives_up) = gives_up {
                         let mut gave = gave_up.lock().unwrap_or_else(|e| e.into_inner());
                         if why_line(&line) && gave.1.len() < 20 {
@@ -347,11 +387,7 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
                             gave.0 = true;
                         }
                     }
-                    let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
-                    if tail.len() == TAIL {
-                        tail.pop_front();
-                    }
-                    tail.push_back(line);
+                    tail.lock().unwrap_or_else(|e| e.into_inner()).push(line);
                 }
             });
     }
@@ -360,12 +396,7 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
         let status = process.wait().ok();
         // The output threads may still be reading the last lines.
         std::thread::sleep(Duration::from_millis(100));
-        let lines: Vec<String> = tail
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .cloned()
-            .collect();
+        let lines = tail.lock().unwrap_or_else(|e| e.into_inner()).lines();
         let status = status.map(|s| format!(" ({s})")).unwrap_or_default();
         format!("{why}{status}; its last lines:\n{}", lines.join("\n"))
     };
@@ -438,12 +469,53 @@ pub fn spawn(config: &Config) -> Result<Child, String> {
     if let Err(e) = peer.welcome(&welcome) {
         return Err(fail(&mut process, format!("welcome: {e}")));
     }
+    connected.store(true, Ordering::Relaxed);
+    let process = Arc::new(Mutex::new(process));
+    let stopping = Arc::new(AtomicBool::new(false));
+    watch_end(&config.name, process.clone(), stopping.clone(), tail.clone());
     Ok(Child {
         peer,
         hello,
         process,
+        stopping,
         tail,
     })
+}
+
+fn report(name: &str, what: What, why: Why) {
+    trouble::report(name, what, why);
+}
+
+/// Finds out when the process ends though nobody told it to, and reports why ([`trouble`]).
+fn watch_end(
+    name: &str,
+    process: Arc<Mutex<std::process::Child>>,
+    stopping: Arc<AtomicBool>,
+    tail: Arc<Mutex<Tail>>,
+) {
+    let name = name.to_owned();
+    let _ = std::thread::Builder::new().name(format!("{name} watch")).spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            if stopping.load(Ordering::Acquire) {
+                return;
+            }
+            let status = match process.lock().unwrap_or_else(|e| e.into_inner()).try_wait() {
+                Ok(None) => continue,
+                Ok(Some(status)) => status,
+                Err(_) => return,
+            };
+            // `stop` may have been what ended it.
+            if stopping.load(Ordering::Acquire) {
+                return;
+            }
+            // The output threads may still be reading the last lines.
+            std::thread::sleep(Duration::from_millis(100));
+            let lines = tail.lock().unwrap_or_else(|e| e.into_inner()).lines();
+            report(&name, What::Ended, trouble::why(&lines.join("\n"), Some(status)));
+            return;
+        }
+    });
 }
 
 impl Child {
@@ -459,36 +531,37 @@ impl Child {
 
     /// The child's last output lines (for an error message).
     pub fn last_lines(&self) -> Vec<String> {
-        self.tail
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .cloned()
-            .collect()
+        self.tail.lock().unwrap_or_else(|e| e.into_inner()).lines()
     }
 
     /// The process's id (another for each runtime started).
     pub fn id(&self) -> u32 {
-        self.process.id()
+        self.process().id()
     }
 
     /// Whether the process still runs.
     pub fn running(&mut self) -> bool {
-        matches!(self.process.try_wait(), Ok(None))
+        matches!(self.process().try_wait(), Ok(None))
     }
 
     /// Says goodbye and waits up to `grace` for the process to end, then kills it.
     pub fn stop(&mut self, grace: Duration) -> Option<std::process::ExitStatus> {
+        self.stopping.store(true, Ordering::Release);
         let _ = self.peer.bye();
         let until = Instant::now() + grace;
         while Instant::now() < until {
-            if let Ok(Some(status)) = self.process.try_wait() {
+            if let Ok(Some(status)) = self.process().try_wait() {
                 return Some(status);
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let _ = self.process.kill();
-        self.process.wait().ok()
+        let mut process = self.process();
+        let _ = process.kill();
+        process.wait().ok()
+    }
+
+    fn process(&self) -> std::sync::MutexGuard<'_, std::process::Child> {
+        self.process.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -584,7 +657,7 @@ fn pause_options(given: &[String]) -> Vec<String> {
 }
 
 /// A heap size as `-Xmx` writes it, in MB (`3G` → 3072).
-fn megabytes(size: &str) -> Option<u64> {
+pub(crate) fn megabytes(size: &str) -> Option<u64> {
     let (number, unit) = size.split_at(size.find(|c: char| !c.is_ascii_digit()).unwrap_or(size.len()));
     let n = number.parse::<u64>().ok()?;
     Some(match unit.to_ascii_lowercase().as_str() {
@@ -597,53 +670,11 @@ fn megabytes(size: &str) -> Option<u64> {
 }
 
 /// The machine's memory in MB (`/proc/meminfo`), when known.
-fn machine_megabytes() -> Option<u64> {
+pub(crate) fn machine_megabytes() -> Option<u64> {
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;
     let line = text.lines().find(|l| l.starts_with("MemTotal:"))?;
     let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
     Some(kb / 1024)
-}
-
-/// The runtime's options with its `-Xmx` sized by need (docs/bridge-performance.md R2): three times the most live heap
-/// it had in an earlier run (its memory watch, `Memory.java`, writes it to `peak_file`), at least 1.5 GB; before a
-/// first run, as given. Never more than half of what the machine has beside the game (4 GB kept for it), nor under
-/// 1 GB. `HORIZON_RUNTIME_HEAP=4G` sets every runtime's instead; `HORIZON_RUNTIME_HEAP=given` keeps the given.
-fn sized_heap(given: &[String], peak_file: &Path, log: &Log, name: &str) -> Vec<String> {
-    let mut args = given.to_vec();
-    let Some(at) = args.iter().rposition(|a| a.starts_with("-Xmx")) else {
-        return args;
-    };
-    let wanted = std::env::var("HORIZON_RUNTIME_HEAP").unwrap_or_default();
-    if wanted.eq_ignore_ascii_case("given") {
-        return args;
-    }
-    if megabytes(&wanted).is_some() {
-        args[at] = format!("-Xmx{wanted}");
-        return args;
-    }
-    let Some(given_mb) = megabytes(&args[at][4..]) else {
-        return args;
-    };
-    let live = std::fs::read_to_string(peak_file)
-        .ok()
-        .and_then(|t| t.trim().parse::<u64>().ok())
-        .filter(|&mb| mb > 0);
-    let mut mb = match live {
-        Some(live) => (live * 3).max(1536).div_ceil(256) * 256,
-        None => given_mb,
-    };
-    if let Some(machine) = machine_megabytes() {
-        mb = mb.min((machine.saturating_sub(4096) / 2).max(1024));
-    }
-    let mb = mb.max(1024);
-    if mb != given_mb {
-        log(&format!(
-            "{name}: heap {mb} MB (live heap last time: {}; HORIZON_RUNTIME_HEAP sets it)",
-            live.map_or("unknown".to_owned(), |l| format!("{l} MB"))
-        ));
-        args[at] = format!("-Xmx{mb}M");
-    }
-    args
 }
 
 /// Each runtime sized for its share of the machine (R5): the processors it believes it has (its GC workers, JIT

@@ -18,6 +18,7 @@ pub mod content1710;
 pub mod engine_mods;
 pub mod forge120;
 pub mod forge1710;
+pub mod heap;
 mod lithostitched;
 pub mod mirror120;
 pub mod mirror121;
@@ -29,6 +30,7 @@ pub mod shared_config;
 pub mod sort_mods;
 pub use horizon_port_pack::world_packs;
 pub mod states121;
+pub mod trouble;
 pub mod wire;
 
 pub use peer::{Error, Handler, Peer};
