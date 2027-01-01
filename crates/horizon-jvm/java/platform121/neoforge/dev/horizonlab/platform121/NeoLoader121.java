@@ -1200,4 +1200,17 @@ final class NeoLoader121 implements Loader121 {
     public net.minecraft.client.resources.model.BakedModel inSlot(net.minecraft.client.resources.model.BakedModel model) {
         return model.applyTransform(net.minecraft.world.item.ItemDisplayContext.GUI, new com.mojang.blaze3d.vertex.PoseStack(), false);
     }
+
+    /** NeoForge asks for them as the tags load (VillagerTradingManager.loadTrades), each time from vanilla's own tables on. */
+    @Override public void collectTrades() {
+        for (String post : new String[] {"postWandererEvent", "postVillagerEvents"}) {
+            try {
+                var method = net.neoforged.neoforge.common.VillagerTradingManager.class.getDeclaredMethod(post, net.minecraft.core.RegistryAccess.class);
+                method.setAccessible(true);
+                method.invoke(null, Server121.registries());
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                System.out.println("[horizon-platform121] the mods' villager trades (" + post + "): " + (e.getCause() == null ? e : e.getCause()));
+            }
+        }
+    }
 }

@@ -807,8 +807,8 @@ listing for its offer once (the facts' `trades`) and writes it as a `villager_tr
 carried mod of the namespace it trades in, added (not over vanilla's) to its level's tag or the
 wandering trader's pool (`content120.rs`: `trades`; 1.20.1's rare wandering trades go to 26.3's
 `uncommon`). Left out: a listing that needs a villager or a level to answer (Supplementaries'
-adventurer maps), one that gives an item with data, and the trades of a mod's own profession
-(Tech Reborn's), which has no villagers in Horizon. A random listing keeps the offer it gave.
+adventurer maps), one that gives an item with data, and, until 2027-01-01
+(java-bridge-121.md, "Villager trades"), those of a mod's own profession (Tech Reborn's). A random listing keeps the offer it gave.
 
 Horizon's trade loader read only `data/minecraft/`, so a content mod's trades never loaded
 though its tag named them: it now reads every namespace's `villager_trade` and `trade_set`, as

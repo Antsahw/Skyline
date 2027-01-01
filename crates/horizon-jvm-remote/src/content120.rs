@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 /// files for 26.3 (its pack's overlays for 26.3's format: Geophilic's biomes) go in as they are.
 /// 14: a creative tab whose icon only code draws takes its first item's. 15: the mods' block
 /// tints ([`BLOCK_TINTS`]). 16: their items' tints ([`item_tints`]).
-const FORMAT: u32 = 35;
+const FORMAT: u32 = 37;
 
 /// The file under the cache holding the pools the mods add to loot tables ([`loot_added`]).
 pub const LOOT_ADDED: &str = "loot_added.json";
@@ -802,12 +802,15 @@ pub(crate) fn trades(facts: &serde_json::Value, carried: &[PathBuf]) -> usize {
         let (Some(set), Some(offer)) = (trade["set"].as_str(), trade.get("offer")) else {
             continue;
         };
-        // The namespace of a mod's item it trades in: the trade is that mod's.
-        let ns = ["gives", "wants", "additional_wants"]
-            .iter()
-            .filter_map(|k| offer[*k]["id"].as_str())
-            .filter_map(|id| id.split_once(':').map(|(ns, _)| ns))
-            .find(|ns| *ns != "minecraft" && carrying(carried, ns).is_some());
+        // The namespace of a mod's item it trades in: the trade is that mod's. A mod's own profession's are its own.
+        let (owner, set) = set.split_once(':').map_or((None, set), |(ns, set)| (Some(ns), set));
+        let ns = owner.or_else(|| {
+            ["gives", "wants", "additional_wants"]
+                .iter()
+                .filter_map(|k| offer[*k]["id"].as_str())
+                .filter_map(|id| id.split_once(':').map(|(ns, _)| ns))
+                .find(|ns| *ns != "minecraft" && carrying(carried, ns).is_some())
+        });
         let Some(ns) = ns else {
             continue;
         };
@@ -827,13 +830,23 @@ pub(crate) fn trades(facts: &serde_json::Value, carried: &[PathBuf]) -> usize {
             .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
             && std::fs::write(&file, offer.to_string()).is_ok()
         {
-            tags.entry((carry.clone(), set.to_owned()))
+            tags.entry((carry.clone(), owner.map_or_else(|| set.to_owned(), |ns| format!("{ns}:{set}"))))
                 .or_default()
                 .push(format!("{ns}:{path}"));
             written += 1;
         }
     }
     for ((carry, set), ids) in tags {
+        // (A profession of their own: a set of its own, two offers a level as vanilla's.)
+        if let Some((ns, set)) = set.split_once(':') {
+            let file = carry.join("data").join(ns).join("trade_set").join(format!("{set}.json"));
+            let json = serde_json::json!({"amount": 2, "random_sequence": format!("{ns}:trade_set/{set}"), "trades": ids});
+            if let Some(dir) = file.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(&file, json.to_string());
+            continue;
+        }
         let file = carry
             .join("data/minecraft/tags/villager_trade")
             .join(format!("{set}.json"));
@@ -844,6 +857,45 @@ pub(crate) fn trades(facts: &serde_json::Value, carried: &[PathBuf]) -> usize {
         let _ = std::fs::write(&file, json.to_string());
     }
     written
+}
+
+/// The mods' own villager professions, for the game ([`professions`]).
+pub const PROFESSIONS: &str = "professions.json";
+
+/// The mods' own villager professions (the facts' `professions`), each with the trade sets [`trades`] wrote for it
+/// (`"trades": {"1": set id}`), and their names where the game looks for them. Those with a block to work at.
+pub(crate) fn professions(facts: &serde_json::Value, carried: &[PathBuf]) -> Vec<serde_json::Value> {
+    let mut all = Vec::new();
+    for profession in facts["professions"].as_array().into_iter().flatten() {
+        let Some((ns, path)) = profession["id"].as_str().and_then(|id| id.split_once(':')) else { continue };
+        let Some(carry) = carrying(carried, ns) else { continue };
+        if profession["work"].as_array().is_none_or(Vec::is_empty) {
+            continue;
+        }
+        let mut one = profession.clone();
+        let sets: serde_json::Map<String, serde_json::Value> = (1..=5)
+            .filter(|level| carry.join("data").join(ns).join("trade_set").join(format!("{path}/level_{level}.json")).exists())
+            .map(|level| (level.to_string(), format!("{ns}:{path}/level_{level}").into()))
+            .collect();
+        one["trades"] = sets.into();
+        // Forge's key has the mod's name in it, vanilla's only the profession's.
+        let old = [format!("entity.minecraft.villager.{ns}.{path}"), format!("entity.minecraft.villager.{path}")];
+        for lang in carried.iter().flat_map(|c| std::fs::read_dir(c.join("assets")).into_iter().flatten().flatten()) {
+            for file in std::fs::read_dir(lang.path().join("lang")).into_iter().flatten().flatten() {
+                let Ok(text) = std::fs::read_to_string(file.path()) else { continue };
+                if !old.iter().any(|key| text.contains(key.as_str())) {
+                    continue;
+                }
+                let Ok(serde_json::Value::Object(mut names)) = serde_json::from_str(&text) else { continue };
+                if let Some(name) = old.iter().find_map(|key| names.get(key)).cloned() {
+                    names.insert(format!("entity.minecraft.villager.{ns}:{path}"), name);
+                    let _ = std::fs::write(file.path(), serde_json::Value::Object(names).to_string());
+                }
+            }
+        }
+        all.push(one);
+    }
+    all
 }
 
 /// Vanilla's blocks in the facts as 26.3 has them. The facts are 1.20.1's, and the carry-over
@@ -1024,6 +1076,11 @@ pub fn build(
     let eaten = foods(&facts_json, &carried(&work));
     numbers(&facts_json, &carried(&work));
     let traded = trades(&facts_json, &carried(&work));
+    let jobs = professions(&facts_json, &carried(&work));
+    if !jobs.is_empty() {
+        log(format!("1.20.1 mods' content: {} villager profession(s) of theirs", jobs.len()));
+    }
+    std::fs::write(cache.join(PROFESSIONS), serde_json::Value::Array(jobs).to_string()).map_err(|e| format!("{PROFESSIONS}: {e}"))?;
     if traded > 0 {
         log(format!(
             "1.20.1 mods' content: {traded} villager trade(s) of theirs"

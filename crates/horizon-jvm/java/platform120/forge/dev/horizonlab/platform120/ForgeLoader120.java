@@ -1052,4 +1052,17 @@ public final class ForgeLoader120 implements Loader120 {
             net.minecraft.world.level.storage.loot.LootContext context) {
         return net.minecraftforge.common.ForgeHooks.modifyLoot(table, items, context);
     }
+
+    /** Forge asks for them as a server starts (VillagerTradingManager.loadTrades), each time from vanilla's own tables on. */
+    @Override public void collectTrades() {
+        for (String post : new String[] {"postWandererEvent", "postVillagerEvents"}) {
+            try {
+                var method = net.minecraftforge.common.VillagerTradingManager.class.getDeclaredMethod(post);
+                method.setAccessible(true);
+                method.invoke(null);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                Mirror120.log("the mods' villager trades (" + post + "): " + (e.getCause() == null ? e : e.getCause()));
+            }
+        }
+    }
 }

@@ -515,6 +515,24 @@ impl Trades {
             potion_tags: expand_all(&raw_potions),
         }
     }
+    /// What `base` has and these files lack (the content mods' trades, which a server thread's pack doesn't hold): its trades
+    /// and sets, and its own trades in the tags of the game's sets.
+    pub fn adopt_missing(&mut self, base: &Trades) {
+        let missing: std::collections::HashSet<&String> = base.trades.keys().filter(|id| !self.trades.contains_key(*id)).collect();
+        for (tag, members) in &base.tags {
+            let new = members.iter().filter(|id| missing.contains(id)).cloned();
+            let mut new = new.peekable();
+            if new.peek().is_some() {
+                self.tags.entry(tag.clone()).or_default().extend(new);
+            }
+        }
+        for (id, trade) in &base.trades {
+            self.trades.entry(id.clone()).or_insert_with(|| trade.clone());
+        }
+        for (id, set) in &base.sets {
+            self.sets.entry(id.clone()).or_insert_with(|| set.clone());
+        }
+    }
     /// The random sequence of a trade set (`TradeSet.randomSequence`).
     pub fn sequence(&self, set_id: &str) -> Option<String> {
         self.sets

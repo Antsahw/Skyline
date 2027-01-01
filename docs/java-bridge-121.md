@@ -766,3 +766,17 @@ machine): five of `cache_behavior_tests`, two of `frame_gen::hdr_tests`, three o
 `every_horizon_id_in_en_us_is_one_the_code_names`, `the_emote_key_moves_from_options_txt_to_the_extras_file`,
 `a_forced_chunks_ring_is_ranked_around_it`, `prepared_vanilla_edition`. `tests/neoforge121.rs` needs `HORIZON_NEO_MODS`
 (a folder with Create in it), or its first test fails.
+
+## Villager trades and the mods' own professions (2027-01-01, 1.20.1 too)
+
+- **The facts' `trades`** (`Content121.trades`): each listing of `VillagerTrades`' tables asked for its offer once, after the loader's
+  own event for them (`Loader12x.collectTrades`: Forge and NeoForge tell `VillagerTradesEvent` only as a server starts). By what is
+  traded, not by the listing's class: mods use vanilla's classes. Left out: offers with data on their items, and those that ask for a
+  villager or a level (maps). A random listing keeps the offer it gave.
+- **`professions`** (Immersive Engineering's engineer, Tech Reborn's metallurgist): job blocks, work sound, a trade set a level
+  (`content120::professions`, `professions.json` in the content). `java_professions.rs` hands them to Horizon's own declarations; one the
+  game could not take is left out there, as Horizon refuses the whole world for a bad one. Not carried: the items they ask for.
+  Names: Horizon looks for `entity.minecraft.villager.<mod>:<name>`, added to the mods' language files.
+- **The world's tables lacked every content mod's trades**: a server thread's pack holds the game's own data only. `Trades::adopt_missing`,
+  as for recipes, items and tags.
+- Test: `scratch-keep/trades.py`.

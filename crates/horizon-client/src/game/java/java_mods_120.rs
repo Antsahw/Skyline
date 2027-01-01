@@ -384,6 +384,7 @@ fn remember_tints(cache: &Path) {
     remember_regions(cache);
     #[cfg(feature = "java-mods-121")]
     super::java_mods_121::holding::remember_uses(cache);
+    super::java_professions::remember(cache);
     let Ok(json) = std::fs::read_to_string(cache.join(horizon_jvm_remote::content120::BLOCK_TINTS))
     else {
         return;

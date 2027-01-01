@@ -176,7 +176,10 @@ impl super::Game<'_> {
                 &mod_api::RegistrationContext::new(),
                 &mut registrar,
             );
-            registrar.into_entries()
+            let declared = registrar.into_entries();
+            #[cfg(feature = "java-mods-121")]
+            let declared = crate::game::java_professions::with_theirs(declared, self.pack.assets.registry);
+            declared
         });
         // The client consumes only identity slots. World-dependent POI/trade references
         // are validated by the authoritative server's complete world preparation.

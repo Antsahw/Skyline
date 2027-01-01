@@ -821,6 +821,7 @@ fn land_waits(waits: bool) {
 /// jar's water colour).
 fn remember_tints(cache: &Path) {
     holding::remember_uses(cache);
+    super::java_professions::remember(cache);
     super::java_mods_120::remember_regions(cache);
     let Ok(json) = std::fs::read_to_string(cache.join(horizon_jvm_remote::content120::BLOCK_TINTS))
     else {

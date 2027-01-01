@@ -456,4 +456,7 @@ public interface Loader120 {
     default net.minecraft.client.resources.model.BakedModel inSlot(net.minecraft.client.resources.model.BakedModel model) {
         return model;
     }
+
+    /** The loader's event for the mods' villager trades is told, where it has one: they are in VillagerTrades' tables then. */
+    default void collectTrades() {}
 }

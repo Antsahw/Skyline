@@ -106,8 +106,7 @@ public final class Content121 {
             items();
             creativeTabs();
             mobEffects();
-            // Later in M2: villager trades.
-            json.name("trades").beginArray().endArray();
+            trades();
             json.name("tags");
             json.beginObject();
             Tags121.Loaded tags = Tags121.load();
@@ -118,6 +117,138 @@ public final class Content121 {
             json.beginObject();
             for (var e : skipped.entrySet()) json.name(e.getKey()).value(e.getValue());
             json.endObject();
+            json.endObject();
+        }
+
+        /**
+         * The trades the mods add to villagers and the wandering trader (Fabric's
+         * TradeOfferHelper puts their listings into VillagerTrades' tables, beside vanilla's):
+         * {@code [{"set": "farmer/level_1" | "wandering_trader/common", "offer": {...}}]}, each
+         * listing asked for its offer once, as 26.3's villager_trade has it (`wants`,
+         * `additional_wants`, `gives`, `max_uses`, `xp`, `reputation_discount`). A listing whose
+         * offer is random (a random item, a random price) keeps the one it gave; one that needs
+         * a villager or a level to answer, or gives an item with data, is left out.
+         */
+        void trades() throws IOException {
+            json.name("trades");
+            json.beginArray();
+            Loader121.get().collectTrades();
+            var random = net.minecraft.util.RandomSource.create(1211L);
+            for (var entry : net.minecraft.world.entity.npc.VillagerTrades.TRADES.entrySet()) {
+                ResourceLocation profession = BuiltInRegistries.VILLAGER_PROFESSION.getKey(entry.getKey());
+                if (profession == null) continue;
+                // (A mod's own profession: its whole list, by its full name.)
+                boolean own = !profession.getNamespace().equals("minecraft");
+                for (var level : entry.getValue().int2ObjectEntrySet()) {
+                    String set = (own ? profession.toString() : profession.getPath()) + "/level_" + level.getIntKey();
+                    for (var listing : level.getValue()) offer(set, listing, random, own);
+                }
+            }
+            for (var level : net.minecraft.world.entity.npc.VillagerTrades.WANDERING_TRADER_TRADES.int2ObjectEntrySet()) {
+                String set = "wandering_trader/" + (level.getIntKey() == 1 ? "common" : "uncommon");
+                for (var listing : level.getValue()) offer(set, listing, random, false);
+            }
+            json.endArray();
+            professions();
+        }
+
+        /**
+         * The mods' own professions (Immersive Engineering's engineer): `{"id", "sound", "secondary": [block], "work": [{"poi",
+         * "block", "properties"}]}`, the blocks at which a villager takes it up. One that works at vanilla's job sites is left out:
+         * those have their profession.
+         */
+        private void professions() throws IOException {
+            json.name("professions");
+            json.beginArray();
+            for (var profession : BuiltInRegistries.VILLAGER_PROFESSION) {
+                ResourceLocation id = BuiltInRegistries.VILLAGER_PROFESSION.getKey(profession);
+                if (id == null || id.getNamespace().equals("minecraft")) continue;
+                json.beginObject();
+                json.name("id").value(id.toString());
+                if (profession.workSound() != null) json.name("sound").value(profession.workSound().getLocation().toString());
+                json.name("secondary").beginArray();
+                for (var block : profession.secondaryPoi()) json.value(BuiltInRegistries.BLOCK.getKey(block).toString());
+                json.endArray();
+                json.name("work").beginArray();
+                for (var poi : BuiltInRegistries.POINT_OF_INTEREST_TYPE.holders().toList()) {
+                    ResourceLocation at = poi.key().location();
+                    boolean takes;
+                    try {
+                        takes = !at.getNamespace().equals("minecraft") && profession.acquirableJobSite().test(poi);
+                    } catch (RuntimeException | LinkageError e) {
+                        continue;
+                    }
+                    if (!takes) continue;
+                    var byBlock = new java.util.LinkedHashMap<net.minecraft.world.level.block.Block, java.util.List<net.minecraft.world.level.block.state.BlockState>>();
+                    for (var state : poi.value().matchingStates()) byBlock.computeIfAbsent(state.getBlock(), b -> new java.util.ArrayList<>()).add(state);
+                    for (var of : byBlock.entrySet()) {
+                        json.beginObject();
+                        json.name("poi").value(at.toString());
+                        json.name("block").value(BuiltInRegistries.BLOCK.getKey(of.getKey()).toString());
+                        json.name("properties").beginObject();
+                        // What all of them have in common, where only some of the block's states count.
+                        if (of.getValue().size() < of.getKey().getStateDefinition().getPossibleStates().size()) {
+                            for (var property : of.getKey().getStateDefinition().getProperties()) common(property, of.getValue());
+                        }
+                        json.endObject();
+                        json.endObject();
+                    }
+                }
+                json.endArray();
+                json.endObject();
+            }
+            json.endArray();
+        }
+
+        private <T extends Comparable<T>> void common(net.minecraft.world.level.block.state.properties.Property<T> property,
+                java.util.List<net.minecraft.world.level.block.state.BlockState> states) throws IOException {
+            T value = states.get(0).getValue(property);
+            for (var state : states) if (!state.getValue(property).equals(value)) return;
+            json.name(property.getName()).value(property.getName(value));
+        }
+
+        private void offer(String set, net.minecraft.world.entity.npc.VillagerTrades.ItemListing listing,
+                net.minecraft.util.RandomSource random, boolean any) throws IOException {
+            net.minecraft.world.item.trading.MerchantOffer offer;
+            try {
+                offer = listing.getOffer(null, random);
+            } catch (Throwable t) {
+                return;
+            }
+            // Vanilla's own are 26.3's data already. (By what is traded: mods use vanilla's classes of listing for their items.)
+            if (offer == null || !any && !theirs(offer.getResult()) && !theirs(offer.getBaseCostA()) && !theirs(offer.getCostB())) return;
+            if (offer == null || offer.getResult().isEmpty() || !offer.getResult().getComponentsPatch().isEmpty()
+                    || !offer.getItemCostA().components().equals(net.minecraft.core.component.DataComponentPredicate.EMPTY)
+                    || offer.getItemCostB().stream().anyMatch(c -> !c.components().equals(net.minecraft.core.component.DataComponentPredicate.EMPTY))) {
+                return;
+            }
+            json.beginObject();
+            json.name("set").value(set);
+            json.name("offer");
+            json.beginObject();
+            json.name("wants");
+            stack(offer.getBaseCostA());
+            if (!offer.getCostB().isEmpty()) {
+                json.name("additional_wants");
+                stack(offer.getCostB());
+            }
+            json.name("gives");
+            stack(offer.getResult());
+            json.name("max_uses").value(offer.getMaxUses());
+            json.name("xp").value(offer.getXp());
+            json.name("reputation_discount").value(offer.getPriceMultiplier());
+            json.endObject();
+            json.endObject();
+        }
+
+        private boolean theirs(net.minecraft.world.item.ItemStack stack) {
+            return !stack.isEmpty() && ours(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+        }
+
+        private void stack(net.minecraft.world.item.ItemStack stack) throws IOException {
+            json.beginObject();
+            json.name("id").value(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+            if (stack.getCount() != 1) json.name("count").value(stack.getCount());
             json.endObject();
         }
 

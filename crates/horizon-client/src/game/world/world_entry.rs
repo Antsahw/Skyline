@@ -762,6 +762,7 @@ impl Game<'_> {
                     (&sources, &recipes),
                 )
             });
+            stations.trades.adopt_missing(&self.res.stations().trades);
             self.prepare_professions(&items, &mut stations)?;
             (
                 Arc::new(recipes),

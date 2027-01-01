@@ -13,7 +13,10 @@ impl Game<'_> {
                 &mod_api::RegistrationContext::new(),
                 &mut registrar,
             );
-            registrar.into_entries()
+            let declared = registrar.into_entries();
+            #[cfg(feature = "java-mods-121")]
+            let declared = crate::game::java_professions::with_theirs(declared, self.pack.assets.registry);
+            declared
         });
         let mut poi_types = Vec::new();
         for (owner, definition) in declarations {
@@ -56,7 +59,18 @@ impl Game<'_> {
             format!("{owners}: {reason}")
         })?;
         let mut candidate = horizon_client::mobs::villager::ResolvedProfessions::prepare(
-            declarations.clone(),
+            {
+                #[allow(unused_mut)]
+                let mut declared = declarations.clone();
+                // (A level without its trades is no reason to refuse the world for a Java mod's.)
+                #[cfg(feature = "java-mods-121")]
+                for (_, definition) in &mut declared {
+                    if crate::game::java_professions::is_theirs(&definition.key.0.to_string()) {
+                        definition.trades.retain(|(_, set)| stations.trades.sets.contains_key(&set.0.to_string()));
+                    }
+                }
+                declared
+            },
             |kind, id| {
                 let name = id.to_string();
                 match kind {

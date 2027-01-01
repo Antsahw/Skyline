@@ -21,6 +21,13 @@
       events ([java-bridge-1710.md](java-bridge-1710.md), phase 57, with what is left).
 - [x] **A log for each version's mods** (2027-01-01): `logs/forge-1.7.10.log`, `logs/neoforge-1.21.1.log`..., the last run's as
       `-previous.log`; `latest.log` keeps the game's own. `HORIZON_JAVA_LOG=all` writes them there too.
+- [x] **Villagers trade the mods' items, and the mods' own professions exist** (2027-01-01, 1.21.1 and 1.20.1): found by comparing what
+      487 jars listen to with what the bridge tells (`events_used.py`); [java-bridge-121.md](java-bridge-121.md), last section.
+- [ ] **The loaders' own test mods, read with the report of what is lost** (Anthony, 2027-01-01): NeoForge's, Forge's and Fabric's test
+      mods in the game (`target/skyline-test/{nftest,fgtest,ftest}`), then `tools/java_bridge/dropped.py` on each: they listen to
+      nearly every event, so what never comes shows. First for the pickup of items (`ItemEntityPickupEvent.Pre`, `EntityItemPickupEvent`),
+      then players' data kept through death (`PlayerEvent.Clone`) and tools that change blocks (`BlockToolModificationEvent`).
+      `scratch-keep/events_used.py` says which events the mods here use and the bridge never names.
 - [ ] **Parallel Tick** is in the game's settings again (Performance), off by default. It is right (`HORIZON_PARALLEL_TICK=verify`,
       `scratch-keep/par.py`) and does little: nothing with 400 animals, a tenth with 900 dropped items.
 - [x] **Mobs' own ticks side by side: measured, left out** (2027-01-01, `scratch-keep/crowd.py`). On one thread 3,000 cows take
