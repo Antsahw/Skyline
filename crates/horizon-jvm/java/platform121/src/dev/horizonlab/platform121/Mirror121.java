@@ -976,9 +976,54 @@ public final class Mirror121 {
         }
     }
 
+    /** While a client's tick runs for what it shows and plays ({@link #animateTicks}): that goes to Horizon, the rest stays. */
+    private static boolean effects;
+
+    /** A particle or a sound a mirror level's client code makes: dropped by a server's level, as vanilla's. */
+    public static boolean effects() {
+        return effects;
+    }
+
+    private static final net.minecraft.util.RandomSource ANIMATE = net.minecraft.util.RandomSource.create();
+    private static final java.util.Set<String> ANIMATE_FAILED = new java.util.HashSet<>();
+
+    /**
+     * Block.animateTick of the blocks at `positions` (x, y, z each), as a client calls it on the blocks around its player:
+     * the particles and sounds the blocks' client code makes go to Horizon (LevelMixin), which picks the blocks as often
+     * as ClientLevel.animateTick would. Then the client's tick of the block entities at `machines`, those near a player.
+     */
+    public static synchronized Object[] animateTicks(String dimension, int[] positions, int[] machines) {
+        begin0();
+        ServerLevel level = level(dimension);
+        var access = (dev.horizonlab.platform121.mixin.LevelAccess) level;
+        boolean before = clientHalf;
+        effects = true;
+        try {
+            ClientBlockEntities121.tickNear(level, machines);
+            half(true);
+            access.horizon$setClientSide(true);
+            for (int i = 0; i + 2 < positions.length; i += 3) {
+                BlockPos pos = new BlockPos(positions[i], positions[i + 1], positions[i + 2]);
+                BlockState state = blockState(level, pos);
+                try {
+                    state.getBlock().animateTick(state, level, pos, ANIMATE);
+                } catch (RuntimeException | LinkageError e) {
+                    String block = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+                    if (ANIMATE_FAILED.add(block)) System.out.println("a " + block + "'s animateTick failed: " + e);
+                }
+            }
+            return new Object[0];
+        } finally {
+            effects = false;
+            access.horizon$setClientSide(false);
+            half(before);
+            looked();
+        }
+    }
+
     public static synchronized void emit(String name, Object[] args) {
         // A client's changes to the world are dropped; what it sends its server is not.
-        if (clientHalf && !name.equals("serverPacket")) {
+        if (clientHalf && !name.equals("serverPacket") && !(effects && (name.equals("particles") || name.equals("sound")))) {
             Dropped121.note(name.equals("packet") ? Dropped121.Kind.LOST : Dropped121.Kind.EXPECTED, "client half's " + name, "only the server half changes the world");
             return;
         }

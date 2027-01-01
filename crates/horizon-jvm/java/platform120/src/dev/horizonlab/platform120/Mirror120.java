@@ -138,9 +138,12 @@ public final class Mirror120 {
         }
     }
 
+    /** While a client's tick runs for what it shows and plays ({@link #animateTicks}): that goes to Horizon, the rest stays. */
+    private static boolean effects;
+
     /** To Horizon, unless it is the mods' client half's doing. */
     static void emit(String name, Object[] args) {
-        if (!clientHalf) event.accept(name, args);
+        if (!clientHalf || effects && (name.equals("particles") || name.equals("sound"))) event.accept(name, args);
         else Dropped120.note(Dropped120.Kind.EXPECTED, "client half's " + name, "only the server half changes the world");
     }
 
@@ -2197,12 +2200,15 @@ public final class Mirror120 {
     /**
      * Block.animateTick of the blocks at `positions` (x, y, z each), as a client calls it on the
      * blocks around its player: the particles and sounds the blocks' client code makes go to
-     * Horizon (LevelMixin). Horizon picks which, as often as ClientLevel.animateTick would.
+     * Horizon (LevelMixin). Horizon picks which, as often as ClientLevel.animateTick would. Then the client's tick of the
+     * block entities at `machines`, those near a player.
      */
-    public static Object[] animateTicks(String dimension, int[] positions) {
+    public static Object[] animateTicks(String dimension, int[] positions, int[] machines) {
         begin();
         try {
             ServerLevel level = level(dimension);
+            effects = true;
+            ClientBlockEntities120.tickNear(level, machines);
             for (int i = 0; i + 2 < positions.length; i += 3) {
                 BlockPos pos = new BlockPos(positions[i], positions[i + 1], positions[i + 2]);
                 BlockState state = blockState(level, pos);
@@ -2215,6 +2221,7 @@ public final class Mirror120 {
             }
             return new Object[0];
         } finally {
+            effects = false;
             finish();
         }
     }

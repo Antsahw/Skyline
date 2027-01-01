@@ -11,8 +11,12 @@
       machines see and push the players (fans), blocks let one player through (crushing wheels), only changed machines are drawn
       again, blocks known between calls, changes told now and then: 1,200 Create shafts took 19 ms a tick, now 7. Then the loader's
       events (damage, mining speed, 32 kinds: 29 heard on Forge with `told.py`; Fabric's ten all heard, `told_fab.py`), loot modifiers, the mods' own particles, and the
-      blocks and items 26.3 renamed (`short_grass` is `grass` to them). Left: the crafting event, the particles seen on a screen, shapes that hang on the block entity, items held in use, the
+      blocks and items 26.3 renamed (`short_grass` is `grass` to them). Items held in use and the
+      crafting event work (`shapes_fab.py`, `told.py`); a block whose shape changes without its mod saying so is followed. Left: the
       free camera, the lag tool. Tests in `scratch-keep/`: `create_moves.py`, `create_tps.py`, `create_still.py`, `create_keep.py`.
+- [x] **What mods' machines show by themselves** (2027-01-01, 1.20.1 and 1.21.1): the client's tick of those within 16 blocks of a
+      player runs, a millisecond a tick at most, and its particles and sounds reach Horizon (a cooking pot's steam, `steam.py`);
+      before, both were dropped. 1.21.1 has blocks' ambient effects too now (`animateTick`: a lit stove's flames).
 - [ ] **Parallel Tick** is in the game's settings again (Performance), off by default. It is right (`HORIZON_PARALLEL_TICK=verify`,
       `scratch-keep/par.py`) and does little: nothing with 400 animals, a tenth with 900 dropped items.
 - [x] **Mobs' own ticks side by side: measured, left out** (2027-01-01, `scratch-keep/crowd.py`). On one thread 3,000 cows take

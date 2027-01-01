@@ -67,6 +67,59 @@ final class ClientBlockEntities120 {
         COPIES.clear();
     }
 
+    /** How long a tick's {@link #tickNear} may take, and which of them is first this time. */
+    private static final long NEAR_NANOS = 1_000_000L;
+    private static int first;
+    /** Whether a client ticks the block entity of a block in this state. */
+    private static final Map<net.minecraft.world.level.block.state.BlockState, Boolean> TICKS = new java.util.IdentityHashMap<>();
+
+    /**
+     * The client's tick of the block entities at `positions` (x, y, z each), near a player: what a machine shows and plays by
+     * itself (a cooking pot's steam, a fan's air) goes to Horizon. Those drawn by code tick here too, and no second time as
+     * they are drawn.
+     */
+    static void tickNear(Level level, int[] positions) {
+        int count = positions.length / 3;
+        if (count == 0) return;
+        // What `tick` counts from: less is left of its time.
+        long begun = System.nanoTime();
+        started = begun + NEAR_NANOS - TICK_NANOS;
+        long now = level.getGameTime();
+        for (int i = 0; i < count; i++) {
+            int at = (first + i) % count * 3;
+            if (System.nanoTime() - begun > NEAR_NANOS) {
+                // The others first next time.
+                first = at / 3;
+                return;
+            }
+            BlockPos pos = new BlockPos(positions[at], positions[at + 1], positions[at + 2]);
+            BlockEntity server = level.getBlockEntity(pos);
+            if (server == null || FAILED.contains(server.getType()) || !ticks(level, server)) continue;
+            var copies = COPIES.get(level);
+            var copy = copies == null ? null : copies.get(pos.asLong());
+            // Written out to see whether it changed: once it said so, and now and then.
+            boolean look = copy == null || TOLD.contains(server) || Math.floorMod(now + pos.hashCode(), 20) == 0;
+            of(server, look ? data(level, server) : copy.data);
+        }
+        first = 0;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static boolean ticks(Level level, BlockEntity server) {
+        return TICKS.computeIfAbsent(server.getBlockState(), state -> {
+            if (!(state.getBlock() instanceof EntityBlock block)) return false;
+            var access = (dev.horizonlab.platform120.mixin.LevelAccess) level;
+            access.horizon$setClientSide(true);
+            try {
+                return block.getTicker(level, state, (BlockEntityType) server.getType()) != null;
+            } catch (RuntimeException | LinkageError e) {
+                return false;
+            } finally {
+                access.horizon$setClientSide(false);
+            }
+        });
+    }
+
     /** A call that draws: copies tick within its budget, and those long unused go. */
     static void begin(Level level) {
         started = System.nanoTime();

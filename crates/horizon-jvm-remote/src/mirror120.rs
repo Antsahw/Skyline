@@ -2395,12 +2395,14 @@ impl Runtime120 {
 
     /// `Block.animateTick` of the blocks at `positions` (x, y, z each), as a client calls it on
     /// the blocks around its player (`Mirror120.animateTicks`): the particles and sounds their
-    /// client code makes come to `world` ([`World120::send_particles`], [`World120::play_sound`]).
+    /// client code makes come to `world` ([`World120::send_particles`], [`World120::play_sound`]). So does what the
+    /// block entities at `machines` do in a client's tick.
     pub fn animate_ticks(
         &mut self,
         world: &dyn World120,
         dimension: &str,
         positions: &[i32],
+        machines: &[i32],
     ) -> Result<(), String> {
         let mut handler = InWorld {
             world,
@@ -2412,6 +2414,7 @@ impl Runtime120 {
         let args = [
             Value::Str(dimension.to_owned()),
             Value::I32s(positions.to_vec()),
+            Value::I32s(machines.to_vec()),
         ];
         self.call_values("animateTicks", &args, &mut handler)
             .map(|_| ())

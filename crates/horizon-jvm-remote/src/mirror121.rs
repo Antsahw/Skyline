@@ -581,6 +581,23 @@ impl Runtime121 {
         Ok(flat.chunks_exact(12).map(|c| std::array::from_fn(|i| c[i].clamp(0, 15) as u8)).collect())
     }
 
+    /// What the blocks at `positions` and the block entities at `machines` show and play in a client's tick, as
+    /// [`crate::mirror120::Runtime120::animate_ticks`].
+    pub fn animate_ticks_in_world(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        positions: &[i32],
+        machines: &[i32],
+    ) -> Result<(), String> {
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::I32s(positions.to_vec()),
+            Value::I32s(machines.to_vec()),
+        ];
+        self.in_world(world, "animateTicks", &args).map(|_| ())
+    }
+
     /// Of the blocks at `positions`, those whose shape isn't what this last gave: the boxes to aim at
     /// (`getShape`) and to walk into (`getCollisionShape`); `None` where both are their state's own. `states`:
     /// the state id Horizon has at each, which the answer is kept for (given again once it is another).

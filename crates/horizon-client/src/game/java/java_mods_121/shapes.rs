@@ -33,4 +33,33 @@ impl Game<'_> {
             self.java_shape_is(pos, boxes);
         }
     }
+
+    /// What the 1.21.1 mods' blocks at `blocks` and machines at `machines` show and play in a client's tick.
+    pub(in crate::game) fn animate_java121_blocks(&mut self, dimension: &str, blocks: &[[i32; 3]], machines: &[[i32; 3]]) {
+        if !self.java121_up() {
+            return;
+        }
+        let registry = self.pack.assets.registry;
+        let theirs = |all: &[[i32; 3]]| -> Vec<i32> {
+            all.iter()
+                .filter(|[x, y, z]| registry.state(self.world.block(*x, *y, *z)).is_some_and(|s| super::owns(&s.name)))
+                .flatten()
+                .copied()
+                .collect()
+        };
+        let (blocks, machines) = (theirs(blocks), theirs(machines));
+        if blocks.is_empty() && machines.is_empty() {
+            return;
+        }
+        let Ok(mut guard) = super::RUNTIME.try_lock() else {
+            return;
+        };
+        let Some(runtime) = guard.as_mut() else {
+            return;
+        };
+        let world = super::Level121(super::super::java_mods_120::Level(self));
+        if let Err(e) = runtime.animate_ticks_in_world(&world, dimension, &blocks, &machines) {
+            super::tick_failed_once(&format!("what their blocks show: {e}"));
+        }
+    }
 }

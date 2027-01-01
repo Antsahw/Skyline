@@ -166,7 +166,7 @@ impl Game<'_> {
     /// (`Block.animateTick`), picked as `ClientLevel.animateTick` picks them -- 667 random
     /// blocks within 16 of the player and 667 within 32, each `x + nextInt(r) - nextInt(r)` --
     /// so a lit stove smokes as often as it would in a 1.20.1 client.
-    fn animate_java120_blocks(&mut self) {
+    fn animate_java_blocks(&mut self) {
         let Some(host) = self.lan.as_ref() else {
             return;
         };
@@ -182,7 +182,7 @@ impl Game<'_> {
         }
         let registry = self.pack.assets.registry;
         let mut positions = Vec::new();
-        for [px, py, pz] in players {
+        for &[px, py, pz] in &players {
             for _ in 0..667 {
                 for r in [16, 32] {
                     let x = px + below(r) - below(r);
@@ -195,32 +195,54 @@ impl Game<'_> {
                         .state(self.world.block(x, y, z))
                         .is_some_and(|s| !s.name.starts_with("minecraft:"));
                     if theirs {
-                        positions.extend([x, y, z]);
+                        positions.push([x, y, z]);
                     }
                 }
             }
         }
-        if positions.is_empty() {
+        // The mods' machines a player stands by, whose client's tick shows and plays something by itself.
+        let machines: Vec<[i32; 3]> = self
+            .world
+            .block_entities
+            .iter()
+            .filter(|((x, y, z), entity)| {
+                matches!(entity, horizon_client::containers::BlockEntity::Mod(_))
+                    && players
+                        .iter()
+                        .any(|p| (x - p[0]).abs() <= 16 && (y - p[1]).abs() <= 16 && (z - p[2]).abs() <= 16)
+            })
+            .map(|((x, y, z), _)| [*x, *y, *z])
+            .collect();
+        if positions.is_empty() && machines.is_empty() {
             return;
         }
-        let all: Vec<[i32; 3]> = positions
-            .chunks_exact(3)
-            .map(|p| [p[0], p[1], p[2]])
-            .collect();
         let dimension = self.dim.id().to_owned();
-        for (loader, group) in self.java120_by_owner(&all) {
+        let flat = |group: &[[i32; 3]]| -> Vec<i32> { group.iter().flatten().copied().collect() };
+        let mut asked: Vec<(super::Loader, [Vec<[i32; 3]>; 2])> = Vec::new();
+        for (i, all) in [&positions, &machines].into_iter().enumerate() {
+            for (loader, group) in self.java120_by_owner(all) {
+                if !asked.iter().any(|(l, _)| *l == loader) {
+                    asked.push((loader, Default::default()));
+                }
+                if let Some((_, both)) = asked.iter_mut().find(|(l, _)| *l == loader) {
+                    both[i] = group;
+                }
+            }
+        }
+        for (loader, [blocks, machines]) in asked {
             let _route = super::route(loader);
-            let positions: Vec<i32> = group.iter().flatten().copied().collect();
             let Ok(mut guard) = super::runtime().try_lock() else {
                 continue;
             };
             let Some(runtime) = guard.as_mut() else {
                 continue;
             };
-            if let Err(e) = runtime.animate_ticks(&super::Level(self), &dimension, &positions) {
+            if let Err(e) = runtime.animate_ticks(&super::Level(self), &dimension, &flat(&blocks), &flat(&machines)) {
                 super::tick_failed_once(&e);
             }
         }
+        #[cfg(feature = "java-mods-121")]
+        self.animate_java121_blocks(&dimension, &positions, &machines);
     }
 
     /// The server half, each tick: what the mods' code played and showed in this dimension
@@ -230,7 +252,7 @@ impl Game<'_> {
         if self.remote.is_some() {
             return;
         }
-        self.animate_java120_blocks();
+        self.animate_java_blocks();
         let dimension = self.dim.id();
         let sounds: Vec<PlayedSound> = {
             let mut all = SOUNDS.lock().unwrap_or_else(|e| e.into_inner());

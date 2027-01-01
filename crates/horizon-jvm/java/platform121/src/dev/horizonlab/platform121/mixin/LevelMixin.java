@@ -211,4 +211,46 @@ public abstract class LevelMixin {
     private void horizon$spawnAngle(CallbackInfoReturnable<Float> cir) {
         if (horizon$mirror()) cir.setReturnValue(0.0f);
     }
+
+    // What a block's client code shows and plays while it runs over a mirror level (Mirror121.animateTicks). A particle
+    // added with a velocity is the packet's count 0 (its spread times the speed is the velocity).
+    @Inject(method = "addParticle(Lnet/minecraft/core/particles/ParticleOptions;ZDDDDDD)V", at = @At("HEAD"), cancellable = true)
+    private void horizon$client0(net.minecraft.core.particles.ParticleOptions options, boolean far, double x, double y, double z,
+            double vx, double vy, double vz, CallbackInfo ci) {
+        horizon$shown(options, x, y, z, vx, vy, vz, ci);
+    }
+
+    @Inject(method = "addParticle(Lnet/minecraft/core/particles/ParticleOptions;DDDDDD)V", at = @At("HEAD"), cancellable = true)
+    private void horizon$client1(net.minecraft.core.particles.ParticleOptions options, double x, double y, double z,
+            double vx, double vy, double vz, CallbackInfo ci) {
+        horizon$shown(options, x, y, z, vx, vy, vz, ci);
+    }
+
+    @Inject(method = "addAlwaysVisibleParticle(Lnet/minecraft/core/particles/ParticleOptions;DDDDDD)V", at = @At("HEAD"), cancellable = true)
+    private void horizon$client2(net.minecraft.core.particles.ParticleOptions options, double x, double y, double z,
+            double vx, double vy, double vz, CallbackInfo ci) {
+        horizon$shown(options, x, y, z, vx, vy, vz, ci);
+    }
+
+    @Inject(method = "addAlwaysVisibleParticle(Lnet/minecraft/core/particles/ParticleOptions;ZDDDDDD)V", at = @At("HEAD"), cancellable = true)
+    private void horizon$client3(net.minecraft.core.particles.ParticleOptions options, boolean far, double x, double y, double z,
+            double vx, double vy, double vz, CallbackInfo ci) {
+        horizon$shown(options, x, y, z, vx, vy, vz, ci);
+    }
+
+    private void horizon$shown(net.minecraft.core.particles.ParticleOptions options, double x, double y, double z,
+            double vx, double vy, double vz, CallbackInfo ci) {
+        if (!(Mirror121.effects() && horizon$mirror())) return;
+        Mirror121.particles((Level) (Object) this, options, x, y, z, 0, vx, vy, vz, 1.0);
+        ci.cancel();
+    }
+
+    @Inject(method = "playLocalSound(DDDLnet/minecraft/sounds/SoundEvent;Lnet/minecraft/sounds/SoundSource;FFZ)V", at = @At("HEAD"), cancellable = true)
+    private void horizon$played(double x, double y, double z, net.minecraft.sounds.SoundEvent sound,
+            net.minecraft.sounds.SoundSource source, float volume, float pitch, boolean delayed, CallbackInfo ci) {
+        if (!Mirror121.effects() || !horizon$mirror()) return;
+        Mirror121.sound((Level) (Object) this, x, y, z,
+                net.minecraft.core.registries.BuiltInRegistries.SOUND_EVENT.wrapAsHolder(sound), source, volume, pitch);
+        ci.cancel();
+    }
 }

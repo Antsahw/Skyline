@@ -247,4 +247,23 @@ public abstract class LevelMixin {
             ci.cancel();
         }
     }
+
+    @Inject(method = "addParticle(Lnet/minecraft/core/particles/ParticleOptions;ZDDDDDD)V", at = @At("HEAD"), cancellable = true)
+    private void horizon$client0(net.minecraft.core.particles.ParticleOptions options, boolean far, double x, double y, double z,
+            double vx, double vy, double vz, CallbackInfo ci) {
+        horizon$shown(options, x, y, z, vx, vy, vz, ci);
+    }
+
+    @Inject(method = "addAlwaysVisibleParticle(Lnet/minecraft/core/particles/ParticleOptions;ZDDDDDD)V", at = @At("HEAD"), cancellable = true)
+    private void horizon$client1(net.minecraft.core.particles.ParticleOptions options, boolean far, double x, double y, double z,
+            double vx, double vy, double vz, CallbackInfo ci) {
+        horizon$shown(options, x, y, z, vx, vy, vz, ci);
+    }
+
+    private void horizon$shown(net.minecraft.core.particles.ParticleOptions options, double x, double y, double z,
+            double vx, double vy, double vz, CallbackInfo ci) {
+        if (!horizon$mirror()) return;
+        Mirror120.particles((Level) (Object) this, options, x, y, z, 0, vx, vy, vz, 1.0);
+        ci.cancel();
+    }
 }

@@ -1259,7 +1259,7 @@ fn right_clicking_a_block_runs_its_1_20_1_code_on_horizons_blocks() {
         };
         for _ in 0..40 {
             runtime
-                .animate_ticks(&stove, "minecraft:overworld", &[0, 64, 0])
+                .animate_ticks(&stove, "minecraft:overworld", &[0, 64, 0], &[])
                 .expect("the stove's animateTick");
         }
         let smoke = stove.seen.into_inner();
