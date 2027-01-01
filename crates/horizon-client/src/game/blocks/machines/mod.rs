@@ -3083,7 +3083,7 @@ mod brewing_fuel_transfer_tests {
                         bare_two[slot - 27] = held.clone();
                     }
                     let double = View {
-                        parts: Parts::Two([(first, 27), (second, 27)]),
+                        parts: vec![(first, 27), (second, 27)],
                         kind: Kind::Generic,
                         container: None,
                     };
@@ -3119,7 +3119,7 @@ mod brewing_fuel_transfer_tests {
                 .insert(first, BlockEntity::Chest(full()));
             game.world.block_entities.remove(&second);
             let double = View {
-                parts: Parts::Two([(second, 27), (first, 27)]),
+                parts: vec![(second, 27), (first, 27)],
                 kind: Kind::Generic,
                 container: None,
             };

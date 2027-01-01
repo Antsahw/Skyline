@@ -1727,10 +1727,10 @@ fn right_clicking_a_block_runs_its_1_20_1_code_on_horizons_blocks() {
                  {Slot:1b,id:\"minecraft:coal\",Count:1b}]}"
             .into(),
     };
-    // A furnace that stays lit only marks itself changed, so it comes back with the next
-    // full comparison, at most twenty calls later -- not necessarily at once.
+    // A furnace that stays lit doesn't say that it changed: it is looked at by turns, every
+    // sixty-fourth tick (`Mirror120.TURNS`).
     let mut burned = Vec::new();
-    for _ in 0..45 {
+    for _ in 0..140 {
         let ticked = runtime
             .tick_block_entities(&world, "minecraft:overworld", &[8, 64, 0], &[])
             .expect("the furnace ticks");

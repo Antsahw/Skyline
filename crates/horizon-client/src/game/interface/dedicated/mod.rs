@@ -5211,6 +5211,7 @@ mod tests {
                 disable_gravity_block_duplication: false,
                 disable_tnt_duplication: false,
                 disable_vanilla_chunk_loaders: false,
+                restore_tripwire_duplication: false,
             })
         );
         assert_eq!(
@@ -5223,6 +5224,7 @@ mod tests {
                 disable_gravity_block_duplication: true,
                 disable_tnt_duplication: true,
                 disable_vanilla_chunk_loaders: true,
+                restore_tripwire_duplication: false,
             })
         );
         for bad in [

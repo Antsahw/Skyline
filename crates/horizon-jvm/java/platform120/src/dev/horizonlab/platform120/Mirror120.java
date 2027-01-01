@@ -855,6 +855,8 @@ public final class Mirror120 {
         if (since == null) {
             BlockState state = entity.getBlockState();
             if (state.getBlock().hasDynamicShape() || state.isSignalSource() || state.hasAnalogOutputSignal()) return false;
+            // Vanilla's are Horizon's own (a chest beside a funnel): told at once, or what was taken out is there twice.
+            if ("minecraft".equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace())) return false;
             WAITING.put(entity, since = machineTicks - Math.floorMod(turn(key), TOLD_EVERY / 2));
         }
         boolean looked = false;
