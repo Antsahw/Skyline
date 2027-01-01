@@ -531,6 +531,8 @@ pub enum PendingRealmsCreate {
     },
 }
 pub struct Title {
+    /// What the button of [`Alert::JavaMods`] opens.
+    java_log: Option<PathBuf>,
     rule_registry: std::sync::Arc<crate::gamerules::RuleRegistry>,
     /// The screen shown. Code here changes it through `set_mode`.
     pub mode: Mode,
@@ -1351,6 +1353,7 @@ impl Title {
         let mode = Mode::Main;
         let now = std::time::Instant::now();
         Self {
+            java_log: None,
             rule_registry: crate::gamerules::rule_registry(),
             mode,
             gated: false,
@@ -2096,8 +2099,9 @@ impl Title {
     pub fn takes_notice(&self) -> bool {
         matches!(self.mode, Mode::Main) && self.requested.is_none()
     }
-    /// Java mods that don't run, and why, with a button to the log.
-    pub fn java_mods_failed(&mut self, message: String) {
+    /// Java mods that don't run, and why, with a button to their `log`.
+    pub fn java_mods_failed(&mut self, message: String, log: Option<PathBuf>) {
+        self.java_log = log;
         let return_to = Box::new(self.mode.clone());
         self.set_mode(Mode::Error {
             message,
@@ -3765,7 +3769,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 Action::None
             }
             (Mode::Error { .. }, Some(OPEN_LOG)) => {
-                if let Some(log) = crate::logging::latest_path()
+                if let Some(log) = self.java_log.clone()
                     && let Err(e) = crate::desktop::open_path(&log)
                 {
                     log::warn!("{}: {e}", log.display());

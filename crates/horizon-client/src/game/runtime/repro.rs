@@ -1788,6 +1788,13 @@ fn write_bundle(
         if log.is_file() {
             add_text_file(&mut zip, &log, "logs/latest.log", &scrubber)?;
         }
+        // The older versions' Java mods', each its own.
+        for name in ["fabric-1.20.1", "forge-1.20.1", "fabric-1.21.1", "neoforge-1.21.1", "forge-1.7.10"] {
+            let log = log.with_file_name(format!("{name}.log"));
+            if log.is_file() {
+                add_text_file(&mut zip, &log, &format!("logs/{name}.log"), &scrubber)?;
+            }
+        }
         // Only a crash from this recording is evidence for this repro.
         if let Some(crash) = horizon_client::logging::newest_crash_report(home)
             && crash

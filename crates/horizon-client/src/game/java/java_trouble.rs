@@ -21,14 +21,14 @@ impl super::Game<'_> {
         }
         if let Some(title) = &mut self.title {
             let said: Vec<String> = troubles.iter().map(|t| format!("{}\n{}", words::head(t).plain(), words::body(t).plain())).collect();
-            title.java_mods_failed(said.join("\n\n"));
+            title.java_mods_failed(said.join("\n\n"), troubles.first().and_then(|t| log_of(&t.runtime)));
             return;
         }
         for trouble in &troubles {
             let mut line = words::head(trouble).with_style(&Style::color(RED));
             line.push(" ");
             line.push(words::body(trouble).with_style(&Style::color(GRAY)));
-            if let Some(log) = horizon_client::logging::latest_path() {
+            if let Some(log) = log_of(&trouble.runtime) {
                 line.push(" ");
                 line.push(Text::translate("horizon.java_trouble.open_log_button", &[]).with_style(&Style {
                     color: Some(GOLD),
@@ -39,6 +39,12 @@ impl super::Game<'_> {
             self.chat_line(line);
         }
     }
+}
+
+/// The log that says what happened to `runtime`: its own, else the game's.
+#[cfg(feature = "java-mods-120")]
+fn log_of(runtime: &str) -> Option<std::path::PathBuf> {
+    horizon_client::mods_log::path(runtime).filter(|p| p.is_file()).or_else(horizon_client::logging::latest_path)
 }
 
 #[cfg(feature = "java-mods-120")]

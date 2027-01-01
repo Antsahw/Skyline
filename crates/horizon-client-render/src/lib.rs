@@ -82,6 +82,7 @@ pub mod level_loading;
 pub mod light;
 pub mod lod;
 pub mod logging;
+pub mod mods_log;
 pub mod mem_log;
 pub mod mark_sprite;
 pub mod menu_blur;

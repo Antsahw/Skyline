@@ -662,7 +662,7 @@ fn stamped(loader: Loader121, jars: &[PathBuf]) -> Vec<PathBuf> {
 
 /// The runtime and its report; started again with more memory when it ran out of it.
 fn start(loader: Loader121, dir: &Path, home: &Path) -> Result<(Runtime121, String), String> {
-    let log: horizon_jvm_remote::child::Log = Arc::new(|line: &str| log::info!("{line}"));
+    let log: horizon_jvm_remote::child::Log = Arc::new(move |line: &str| horizon_client::mods_log::write(runtime_name(loader), line));
     horizon_jvm_remote::heap::start(runtime_name(loader), &log, || start_once(loader, dir, home))
 }
 
@@ -700,7 +700,7 @@ fn start_once(loader: Loader121, dir: &Path, home: &Path) -> Result<(Runtime121,
             max_heap: horizon_jvm_remote::heap::first(jars(dir).len()),
             jvm_args: Vec::new(),
             timeout: Duration::from_secs(900),
-            log: Arc::new(|line: &str| log::info!("{line}")),
+            log: Arc::new(move |line: &str| horizon_client::mods_log::write(runtime_name(loader), line)),
         });
     }
     if !platform.exists() {
@@ -722,7 +722,7 @@ fn start_once(loader: Loader121, dir: &Path, home: &Path) -> Result<(Runtime121,
         max_heap: horizon_jvm_remote::heap::first(jars(dir).len()),
         jvm_args: Vec::new(),
         timeout: Duration::from_secs(900),
-        log: Arc::new(|line: &str| log::info!("{line}")),
+        log: Arc::new(move |line: &str| horizon_client::mods_log::write(runtime_name(loader), line)),
     })
 }
 

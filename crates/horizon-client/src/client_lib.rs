@@ -45,7 +45,7 @@ pub use horizon_client_render::{
     crash, custom_sky, datapack, dynamic_light, dynamic_resolution, effects, environment, extras,
     fast_hash, fluid_models, fluid_render, fog, font, gfx, graphics, graphics_style, graphics_ui,
     hdr_calibration, hud, hud_kit, hud_layout, hud_overlays, inventory_effects, java_text,
-    jigsaw_block, json_folder, level_loading, light, lod, logging, mark_sprite, mem_log, menu_blur,
+    jigsaw_block, json_folder, level_loading, light, lod, logging, mark_sprite, mem_log, menu_blur, mods_log,
     menu_style, mesher, minimap, mipmap, mod_browser, mod_chunk_tickets, mod_list, mod_pipelines,
     model_library, models, mods_screen, monitor, multiline_edit, native_emissive, options_file,
     options_fixes, options_ui, overlay, pack_browser, pack_hooks, pack_palette, pack_screen, packs,

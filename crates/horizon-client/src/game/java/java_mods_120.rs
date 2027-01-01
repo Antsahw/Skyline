@@ -598,7 +598,7 @@ fn stamped(loader: Loader, jars: &[PathBuf]) -> Vec<PathBuf> {
 /// Starts the 1.20.1 runtime with the jars in `dir` and the platform jar: the runtime and its
 /// report. Again with more memory when it ran out of it.
 fn start(loader: Loader, dir: &Path, home: &Path) -> Result<(Runtime120, String), String> {
-    let log: horizon_jvm_remote::child::Log = Arc::new(|line: &str| log::info!("{line}"));
+    let log: horizon_jvm_remote::child::Log = Arc::new(move |line: &str| horizon_client::mods_log::write(runtime_name(loader), line));
     horizon_jvm_remote::heap::start(runtime_name(loader), &log, || start_once(loader, dir, home))
 }
 
@@ -631,7 +631,7 @@ fn start_once(loader: Loader, dir: &Path, home: &Path) -> Result<(Runtime120, St
             max_heap: horizon_jvm_remote::heap::first(jars(dir).len()),
             jvm_args: Vec::new(),
             timeout: Duration::from_secs(900),
-            log: Arc::new(|line: &str| log::info!("{line}")),
+            log: Arc::new(move |line: &str| horizon_client::mods_log::write(runtime_name(loader), line)),
         };
         return horizon_jvm_remote::forge120::start(&config);
     }
@@ -648,7 +648,7 @@ fn start_once(loader: Loader, dir: &Path, home: &Path) -> Result<(Runtime120, St
         max_heap: horizon_jvm_remote::heap::first(jars(dir).len()),
         jvm_args: Vec::new(),
         timeout: Duration::from_secs(900),
-        log: Arc::new(|line: &str| log::info!("{line}")),
+        log: Arc::new(move |line: &str| horizon_client::mods_log::write(runtime_name(loader), line)),
     };
     boot120::start(&config)
 }
