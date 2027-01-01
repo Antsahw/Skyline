@@ -2032,7 +2032,7 @@ pub fn carry(
         // worn in its slot, one to a stack.
         let armor = tagged_armor(&inside);
         for m in item_models.iter().filter(|m| !blockstates.contains_key(*m)) {
-            let mut v = json!({"template": "minecraft:stick"});
+            let mut v = json!({"template": "minecraft:flint"});
             if let Some(slot) = armor.get(&format!("{id}:{m}")) {
                 v["max_stack_size"] = json!(1);
                 v["components"] = json!({"minecraft:equippable": {"slot": slot}});
@@ -4308,14 +4308,14 @@ mod tests {
             serde_json::from_slice(&fs::read(f).unwrap()).unwrap()
         };
         let worn = |slot: &str| {
-            json!({"template": "minecraft:stick", "max_stack_size": 1,
+            json!({"template": "minecraft:flint", "max_stack_size": 1,
                 "components": {"minecraft:equippable": {"slot": slot}}})
         };
         let (hat, robe, gem) = (decl("hat"), decl("robe"), decl("gem"));
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(hat, worn("head"));
         assert_eq!(robe, worn("chest"));
-        assert_eq!(gem, json!({"template": "minecraft:stick"}));
+        assert_eq!(gem, json!({"template": "minecraft:flint"}));
     }
 
     /// A mod shipping its files under other names than its id: the

@@ -15,14 +15,14 @@
 use crate::boot121::Runtime121;
 use crate::content120::{
     BLOCK_TINTS, HELD_USES, LOOT_ADDED, biome_modifiers, carried, code_items, creative_tabs, entries_crc, held_uses,
-    foods, item_tints, mob_effects, nested_jars, spawn_eggs, trades, vanilla_as_in_26_3,
+    foods, item_tints, mob_effects, nested_jars, numbers, spawn_eggs, trades, vanilla_as_in_26_3,
 };
 use crate::wire::Value;
 use std::path::{Path, PathBuf};
 
 /// The version of what this module writes: bump it when the facts or the carry-over change, in the platform's Java too
 /// (`Oracle121`, `Tints121`, `Render121`'s items...): another platform jar alone makes nothing again.
-const FORMAT: u32 = 24;
+const FORMAT: u32 = 25;
 
 /// The stamp of a set of jars: their names, sizes and modification times, and [`FORMAT`]. Not the bridge's own
 /// platform jar: a big pack takes minutes to make again, and most of what changes there makes no content.
@@ -187,6 +187,7 @@ pub fn build(
     let _ = std::fs::create_dir_all(cache);
     std::fs::write(cache.join(HELD_USES), held_uses(&facts_json)).map_err(|e| format!("{HELD_USES}: {e}"))?;
     let eaten = foods(&facts_json, &carried(&work));
+    numbers(&facts_json, &carried(&work));
     let traded = trades(&facts_json, &carried(&work));
     if traded > 0 {
         log(format!(

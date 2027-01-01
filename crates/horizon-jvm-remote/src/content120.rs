@@ -12,7 +12,7 @@
 pub(crate) mod code;
 pub(crate) use code::code_items;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use crate::boot120::Runtime120;
 use crate::wire::Value;
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 /// files for 26.3 (its pack's overlays for 26.3's format: Geophilic's biomes) go in as they are.
 /// 14: a creative tab whose icon only code draws takes its first item's. 15: the mods' block
 /// tints ([`BLOCK_TINTS`]). 16: their items' tints ([`item_tints`]).
-const FORMAT: u32 = 34;
+const FORMAT: u32 = 35;
 
 /// The file under the cache holding the pools the mods add to loot tables ([`loot_added`]).
 pub const LOOT_ADDED: &str = "loot_added.json";
@@ -642,6 +642,94 @@ fn consumable(consume: &serde_json::Value) -> (serde_json::Value, Option<serde_j
     (component, remainder)
 }
 
+/// How long the wood and wool a mod puts in vanilla's tags burns: those tags are fuel in both versions, and a runtime that
+/// has loaded no data yet does not know who is in them.
+const FUEL_TAGS: &[(&str, i64)] = &[
+    ("logs", 300), ("bamboo_blocks", 300), ("planks", 300), ("wooden_stairs", 300), ("wooden_slabs", 150), ("wooden_trapdoors", 300),
+    ("wooden_pressure_plates", 300), ("wooden_fences", 300), ("fence_gates", 300), ("banners", 300), ("signs", 200), ("hanging_signs", 800),
+    ("wooden_doors", 200), ("boats", 1200), ("wool", 100), ("wooden_buttons", 100), ("saplings", 100), ("wool_carpets", 67),
+];
+
+/// The items in vanilla's item tag `tag`, and in the tags in it, as the carried mods' data has them.
+fn tagged(carried: &[PathBuf], tag: &str, seen: &mut HashSet<String>, out: &mut HashSet<String>) {
+    if !seen.insert(tag.to_owned()) {
+        return;
+    }
+    let (ns, path) = tag.split_once(':').unwrap_or(("minecraft", tag));
+    for carry in carried {
+        let file = carry.join("data").join(ns).join("tags/item").join(format!("{path}.json"));
+        let values = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+        for value in values.iter().filter_map(|v| v["values"].as_array()).flatten() {
+            let Some(id) = value.as_str().or_else(|| value["id"].as_str()) else { continue };
+            match id.strip_prefix('#') {
+                Some(inner) => tagged(carried, inner, seen, out),
+                None => _ = out.insert(id.to_owned()),
+            }
+        }
+    }
+}
+
+/// What an item is in a furnace and a composter, on every item of the mods' and on their blocks' items; and for those, which
+/// have no declaration of their own, their stack size, rarity and worn place too (a cooking pot stacked to 64). How many.
+pub(crate) fn numbers(facts: &serde_json::Value, carried: &[PathBuf]) -> usize {
+    let (mut burning, mut never) = (HashMap::new(), HashSet::new());
+    tagged(carried, "minecraft:non_flammable_wood", &mut HashSet::new(), &mut never);
+    for (tag, ticks) in FUEL_TAGS {
+        let mut items = HashSet::new();
+        tagged(carried, &format!("minecraft:{tag}"), &mut HashSet::new(), &mut items);
+        for item in items.into_iter().filter(|i| !never.contains(i)) {
+            burning.entry(item).or_insert(*ticks);
+        }
+    }
+    let mut written = 0;
+    for (id, item) in facts["items"].as_object().into_iter().flatten() {
+        let Some((ns, path)) = id.split_once(':').filter(|(ns, _)| *ns != "minecraft") else { continue };
+        let Some(data) = carrying(carried, ns).map(|c| c.join("data").join(ns).join("horizon")) else { continue };
+        let known = &item["components"];
+        let mut own = serde_json::Map::new();
+        for name in ["minecraft:cooking_fuel", "minecraft:compostable"] {
+            if let Some(value) = known.get(name) {
+                own.insert(name.into(), value.clone());
+            }
+        }
+        if let Some(ticks) = burning.get(id)
+            && !own.contains_key("minecraft:cooking_fuel")
+        {
+            own.insert("minecraft:cooking_fuel".into(), serde_json::json!({"burn_time": ticks, "speed_multiplier": 1.0}));
+        }
+        let mut file = data.join("item").join(format!("{path}.json"));
+        if !file.is_file() {
+            file = data.join("block").join(format!("{path}.json"));
+            for (name, plain) in [("minecraft:max_stack_size", serde_json::json!(64)), ("minecraft:rarity", serde_json::json!("common"))] {
+                if let Some(value) = known.get(name).filter(|v| **v != plain) {
+                    own.insert(name.into(), value.clone());
+                }
+            }
+            if let Some(value) = known.get("minecraft:equippable") {
+                own.insert("minecraft:equippable".into(), value.clone());
+            }
+        }
+        if own.is_empty() {
+            continue;
+        }
+        let Some(mut decl) = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else { continue };
+        // (A block with no item has none to give them to.)
+        if decl["item"] == false || !decl.is_object() {
+            continue;
+        }
+        let Some(components) = decl["components"].as_object_mut() else {
+            decl["components"] = serde_json::Value::Object(own);
+            written += usize::from(std::fs::write(&file, serde_json::to_string_pretty(&decl).unwrap_or_default()).is_ok());
+            continue;
+        };
+        for (name, value) in own {
+            components.entry(name).or_insert(value);
+        }
+        written += usize::from(std::fs::write(&file, serde_json::to_string_pretty(&decl).unwrap_or_default()).is_ok());
+    }
+    written
+}
+
 /// Every food of the mods' eaten as in 1.20.1 ([`consumable`]): written over its carried item
 /// declaration's components. How many foods.
 pub(crate) fn foods(facts: &serde_json::Value, carried: &[PathBuf]) -> usize {
@@ -934,6 +1022,7 @@ pub fn build(
     let _ = std::fs::create_dir_all(cache);
     std::fs::write(cache.join(HELD_USES), held_uses(&facts_json)).map_err(|e| format!("{HELD_USES}: {e}"))?;
     let eaten = foods(&facts_json, &carried(&work));
+    numbers(&facts_json, &carried(&work));
     let traded = trades(&facts_json, &carried(&work));
     if traded > 0 {
         log(format!(
@@ -2331,5 +2420,35 @@ mod tests {
             .collect();
         assert_eq!(got, ["libmultipart"]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_blocks_item_keeps_its_stack_and_wood_burns_by_its_tag() {
+        let dir = std::env::temp_dir().join(format!("horizon-numbers-{}", std::process::id()));
+        let write = |path: &str, text: &str| {
+            let file = dir.join("data").join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        write("m/horizon/block/pot.json", r#"{"template": "minecraft:stone"}"#);
+        write("m/horizon/block/elm_planks.json", r#"{"template": "minecraft:stone"}"#);
+        write("m/horizon/block/cursed_planks.json", r#"{"template": "minecraft:stone"}"#);
+        write("m/horizon/item/peat.json", r#"{"template": "minecraft:flint", "components": {}}"#);
+        write("minecraft/tags/item/planks.json", r##"{"values": ["#m:planks"]}"##);
+        write("m/tags/item/planks.json", r#"{"values": ["m:elm_planks", {"id": "m:cursed_planks", "required": false}]}"#);
+        write("minecraft/tags/item/non_flammable_wood.json", r#"{"values": ["m:cursed_planks"]}"#);
+        let facts = serde_json::json!({"items": {
+            "m:pot": {"components": {"minecraft:max_stack_size": 1, "minecraft:rarity": "common"}},
+            "m:elm_planks": {"components": {"minecraft:max_stack_size": 64}},
+            "m:cursed_planks": {"components": {}},
+            "m:peat": {"components": {"minecraft:cooking_fuel": {"burn_time": 800, "speed_multiplier": 1.0}}},
+        }});
+        assert_eq!(numbers(&facts, std::slice::from_ref(&dir)), 3);
+        let read = |path: &str| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(dir.join("data/m/horizon").join(path)).unwrap()).unwrap() };
+        assert_eq!(read("block/pot.json")["components"], serde_json::json!({"minecraft:max_stack_size": 1}));
+        assert_eq!(read("block/elm_planks.json")["components"]["minecraft:cooking_fuel"]["burn_time"], 300);
+        assert_eq!(read("item/peat.json")["components"]["minecraft:cooking_fuel"]["burn_time"], 800);
+        assert!(read("block/cursed_planks.json")["components"].is_null());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -165,7 +165,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 69;
+const FORMAT: u32 = 70;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -1498,7 +1498,7 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             if let Some(ticks) = item["fuel"].as_i64().filter(|&t| t > 0) {
                 components.insert("minecraft:cooking_fuel".into(), json!({"burn_time": ticks, "speed_multiplier": 1.0}));
             }
-            let mut template = "minecraft:stick".to_string();
+            let mut template = "minecraft:flint".to_string();
             // A bow: the game's own bow (drawn, fired, held as one), its draw time and damage the mod's, drawn with its
             // own pulling icons as the draw goes on.
             // A crossbow (LOTR's): the game's crossbow, charged with the mod's bolts, shown with its own textures.

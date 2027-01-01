@@ -456,6 +456,21 @@ public final class Content120 {
                     json.name("minecraft:damage").value(0);
                 }
                 if (item.isFireResistant()) json.name("minecraft:fire_resistant").beginObject().endObject();
+                // What 26.3 keeps as components and 1.20.1 kept beside the item: how long it burns, and its compost chance.
+                try {
+                    int burns = Loader120.get().burnTime(stack);
+                    if (burns > 0) {
+                        json.name("minecraft:cooking_fuel");
+                        json.beginObject();
+                        json.name("burn_time").value(burns);
+                        json.name("speed_multiplier").value(1.0);
+                        json.endObject();
+                    }
+                    float compost = net.minecraft.world.level.block.ComposterBlock.COMPOSTABLES.getFloat(item);
+                    if (compost > 0) json.name("minecraft:compostable").beginObject().name("layers").value(compost).endObject();
+                } catch (RuntimeException | LinkageError e) {
+                    // As one that does neither.
+                }
                 tool(item);
                 if (food != null) {
                     json.name("minecraft:food");

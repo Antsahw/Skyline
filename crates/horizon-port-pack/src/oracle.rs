@@ -201,7 +201,8 @@ fn item_template(item: &Item) -> &'static str {
         (Some("ArmorItem"), Some("chest")) => "minecraft:iron_chestplate",
         (Some("ArmorItem"), Some("legs")) => "minecraft:iron_leggings",
         (Some("ArmorItem"), Some("feet")) => "minecraft:iron_boots",
-        _ => "minecraft:stick",
+        // (Nothing but an item: a stick, which burns, made furnace fuel of every ingot.)
+        _ => "minecraft:flint",
     }
 }
 
@@ -1227,7 +1228,7 @@ mod tests {
         assert_eq!(boots["components"]["!minecraft:repairable"], json!({}));
         // Facts without components (exported before they were) keep the plain template.
         let (gem, _) = facts.item("m:gem", &["m"]).unwrap();
-        assert_eq!(gem, json!({"template": "minecraft:stick"}));
+        assert_eq!(gem, json!({"template": "minecraft:flint"}));
     }
 
     #[test]

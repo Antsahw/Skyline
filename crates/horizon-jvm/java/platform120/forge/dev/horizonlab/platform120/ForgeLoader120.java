@@ -49,6 +49,12 @@ import net.minecraftforge.items.IItemHandler;
  * signatures of its public classes), never from its sources, which are LGPL.
  */
 public final class ForgeLoader120 implements Loader120 {
+    /** The item's own say first ({@code getBurnTime}), and the mods' (FurnaceFuelBurnTimeEvent). */
+    @Override
+    public int burnTime(net.minecraft.world.item.ItemStack stack) {
+        return Math.max(0, net.minecraftforge.common.ForgeHooks.getBurnTime(stack, null));
+    }
+
     private static final Set<String> FAILED = new HashSet<>();
     private boolean started;
     /** Forge's start of the mirror server has run (it can run once: it modifies the biomes). */

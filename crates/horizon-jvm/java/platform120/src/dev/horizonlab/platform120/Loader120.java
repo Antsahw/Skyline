@@ -28,6 +28,11 @@ import net.minecraft.world.phys.EntityHitResult;
  * Minecraft 1.20.1's and the same under both.
  */
 public interface Loader120 {
+    /** How long a stack burns in a furnace, in ticks: vanilla's table, which Fabric's registry of fuels is in. */
+    default int burnTime(net.minecraft.world.item.ItemStack stack) {
+        return net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity.getFuel().getOrDefault(stack.getItem(), 0);
+    }
+
     // Server events: the server starting, levels loading, players coming and going, ticks.
 
     /** The server starting and started, and the levels made so far loading: once. */
