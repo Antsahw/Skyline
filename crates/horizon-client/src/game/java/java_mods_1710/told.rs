@@ -16,7 +16,7 @@ use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
 const EVENTS: &[&str] = &[
-    "incomingDamage", "attackEntity", "rightClickBlock", "rightClickItem", "blockPlaced", "blockBroken", "bonemeal",
+    "incomingDamage", "attackEntity", "rightClickBlock", "rightClickItem", "blockPlaced", "blockBroken", "bonemeal", "anvilUpdate",
     "explosionDetonate", "chat", "respawn", "breakSpeed", "harvestCheck", "itemToss", "heal", "fall", "jump", "livingDrops",
     "crafted", "smelted", "picked",
 ];
@@ -99,16 +99,13 @@ fn block_text(state: &str) -> String {
 fn old(mut json: Value) -> Value {
     let stack = |value: &mut Value| {
         if let Some(text) = value.as_str().filter(|t| !t.is_empty()) {
-            let read = if text.contains("Count:") {
-                super::super::java_mods_120::stack_from_120(text)
-            } else {
-                super::super::java_mods_121::stack_from_121(text)
-            };
-            *value = read.map_or_else(String::new, |s| stack_text(&s)).into();
+            *value = super::super::java_mods_120::told::stack_from_either(text).map_or_else(String::new, |s| stack_text(&s)).into();
         }
     };
-    if let Some(one) = json.get_mut("stack") {
-        stack(one);
+    for key in ["stack", "left", "right"] {
+        if let Some(one) = json.get_mut(key) {
+            stack(one);
+        }
     }
     for list in ["items", "grid"] {
         if let Some(all) = json.get_mut(list).and_then(Value::as_array_mut) {
@@ -150,17 +147,24 @@ pub(in crate::game) fn tell(name: &str, json: &Value) -> Option<Answer> {
         std::thread::sleep(Duration::from_millis(1));
     };
     let mut answer = said.map(|out| parse(&out)).map_err(|e| log::warn!("1.7.10 mods: the {name} event: {e}")).ok()?;
+    let read = |one: &str| {
+        let parts: Vec<&str> = one.splitn(4, ',').collect();
+        let [name, meta, count, data] = parts[..] else { return None };
+        horizon_stack(name, meta.parse().ok()?, count.parse().ok()?, data).map(|s| stack_to_120(&s))
+    };
+    // What an anvil gives, as the newer ones write it.
+    if let Some(made) = answer.remove("output")
+        && let Some(made) = made.as_str().and_then(read)
+    {
+        answer.insert("output".into(), made.into());
+    }
     // A mob's drops: Horizon's stay as they are, with what the mods added (none, where one took them away).
     if name == "livingDrops" {
         let mut left: Vec<Value> = Vec::new();
         if answer.remove("cancel").is_none() {
             left.extend(json["items"].as_array().into_iter().flatten().cloned());
         }
-        left.extend(answer.remove("more").iter().filter_map(Value::as_array).flatten().filter_map(Value::as_str).filter_map(|one| {
-            let parts: Vec<&str> = one.splitn(4, ',').collect();
-            let [name, meta, count, data] = parts[..] else { return None };
-            horizon_stack(name, meta.parse().ok()?, count.parse().ok()?, data).map(|s| stack_to_120(&s).into())
-        }));
+        left.extend(answer.remove("more").iter().filter_map(Value::as_array).flatten().filter_map(Value::as_str).filter_map(|one| read(one).map(Value::from)));
         answer.insert("items".into(), left.into());
     }
     Some(answer)

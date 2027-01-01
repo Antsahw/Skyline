@@ -921,7 +921,7 @@ public final class Mirror121 {
         return keys;
     }
 
-    private static String written(net.minecraft.world.item.ItemStack stack) {
+    static String written(net.minecraft.world.item.ItemStack stack) {
         return stack.isEmpty() ? "" : Foreign121.out((net.minecraft.nbt.CompoundTag) stack.save(Registries121.provider()));
     }
 

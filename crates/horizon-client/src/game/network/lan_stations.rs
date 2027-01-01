@@ -240,7 +240,8 @@ impl Game<'_> {
         // is no createResult.
         let anvil_created = kind == StationKind::Anvil && menu.anvil_created() && !cancelled;
         if anvil_created
-            && mod_api::__private::listened(mod_api::HookId::AnvilUpdate)
+            && (mod_api::__private::listened(mod_api::HookId::AnvilUpdate)
+                || crate::game::java_listens::java_listens("anvilUpdate"))
             && let Some(mut update) = menu.anvil_update()
         {
             let (uuid, entity_id) = self

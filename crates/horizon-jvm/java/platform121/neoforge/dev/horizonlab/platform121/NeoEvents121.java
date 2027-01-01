@@ -63,6 +63,7 @@ final class NeoEvents121 {
             Map.entry("blockPlaced", new Class<?>[] {BlockEvent.EntityPlaceEvent.class}),
             Map.entry("cropGrowPre", new Class<?>[] {CropGrowEvent.Pre.class}),
             Map.entry("cropGrowPost", new Class<?>[] {CropGrowEvent.Post.class}),
+            Map.entry("anvilUpdate", new Class<?>[] {net.neoforged.neoforge.event.AnvilUpdateEvent.class}),
             Map.entry("bonemeal", new Class<?>[] {BonemealEvent.class}),
             Map.entry("explosionStart", new Class<?>[] {ExplosionEvent.Start.class}),
             Map.entry("explosionDetonate", new Class<?>[] {ExplosionEvent.Detonate.class}),
@@ -217,6 +218,19 @@ final class NeoEvents121 {
                 var event = post(new BonemealEvent(player, e.level, e.pos(), e.state(), e.stack()));
                 cancel(e, event);
                 e.set("successful", event.isSuccessful());
+            }
+            case "anvilUpdate" -> {
+                var left = e.stack("left");
+                var right = e.stack("right");
+                if (left.isEmpty()) return;
+                var worked = net.minecraft.core.component.DataComponents.REPAIR_COST;
+                var event = post(new net.neoforged.neoforge.event.AnvilUpdateEvent(left, right, e.str("rename"),
+                        (long) left.getOrDefault(worked, 0) + right.getOrDefault(worked, 0), e.playerOrThrow()));
+                e.cancel(event.isCanceled());
+                if (event.isCanceled() || event.getOutput().isEmpty()) return;
+                e.set("output", Mirror121.written(event.getOutput()));
+                e.set("cost", event.getCost());
+                e.set("materialCost", event.getMaterialCost());
             }
             case "explosionStart" -> {
                 var explosion = explosion(e);

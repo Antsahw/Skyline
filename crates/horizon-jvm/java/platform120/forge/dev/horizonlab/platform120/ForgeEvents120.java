@@ -49,6 +49,7 @@ final class ForgeEvents120 {
             Map.entry("blockPlaced", new Class<?>[] {BlockEvent.EntityPlaceEvent.class}),
             Map.entry("cropGrowPre", new Class<?>[] {BlockEvent.CropGrowEvent.Pre.class}),
             Map.entry("cropGrowPost", new Class<?>[] {BlockEvent.CropGrowEvent.Post.class}),
+            Map.entry("anvilUpdate", new Class<?>[] {net.minecraftforge.event.AnvilUpdateEvent.class}),
             Map.entry("bonemeal", new Class<?>[] {BonemealEvent.class}),
             Map.entry("explosionStart", new Class<?>[] {ExplosionEvent.Start.class}),
             Map.entry("explosionDetonate", new Class<?>[] {ExplosionEvent.Detonate.class}),
@@ -187,6 +188,18 @@ final class ForgeEvents120 {
                 cancel(e, event);
                 if (event.getResult() == Event.Result.ALLOW) e.cancel(true);
                 e.set("successful", event.getResult() == Event.Result.ALLOW);
+            }
+            case "anvilUpdate" -> {
+                var left = e.stack("left");
+                var right = e.stack("right");
+                if (left.isEmpty()) return;
+                var event = post(new net.minecraftforge.event.AnvilUpdateEvent(left, right, e.str("rename"),
+                        left.getBaseRepairCost() + (right.isEmpty() ? 0 : right.getBaseRepairCost()), e.playerOrThrow()));
+                cancel(e, event);
+                if (event.isCanceled() || event.getOutput().isEmpty()) return;
+                e.set("output", Event120.written(event.getOutput()));
+                e.set("cost", event.getCost());
+                e.set("materialCost", event.getMaterialCost());
             }
             case "explosionStart" -> {
                 var explosion = explosion(e);

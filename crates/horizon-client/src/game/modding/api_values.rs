@@ -698,6 +698,11 @@ impl super::Game<'_> {
         value: &mut crate::menu::AnvilUpdate,
         cancel: &mut bool,
     ) {
+        #[cfg(feature = "java-mods-121")]
+        if self.java121_anvil_update(value) {
+            *cancel = true;
+            return;
+        }
         let Ok(mut api) = value.try_into_api() else {
             return;
         };

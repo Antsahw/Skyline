@@ -186,7 +186,7 @@ impl super::super::Game<'_> {
 /// The events Horizon can tell the 1.21.1 mods, by the names `NeoEvents121` knows them.
 const EVENTS: &[&str] = &[
     "incomingDamage", "damagePre", "damagePost", "attackEntity", "entityInteract", "rightClickBlock",
-    "leftClickBlock", "rightClickItem", "blockPlaced", "cropGrowPre", "cropGrowPost", "bonemeal",
+    "leftClickBlock", "rightClickItem", "blockPlaced", "cropGrowPre", "cropGrowPost", "bonemeal", "anvilUpdate",
     "explosionStart", "explosionDetonate", "xpChange", "xpDrop", "chat", "loggedOut", "respawn", "wakeUp",
     "changedDimension", "travel", "playerTick", "entityJoin", "finalizeSpawn", "breakSpeed", "harvestCheck",
     "itemToss", "heal", "fall", "jump", "trample", "entityTicks", "chunks",
@@ -618,6 +618,31 @@ impl super::super::Game<'_> {
     /// The block state at `pos` by name, as the mods read one.
     pub(in crate::game) fn java121_state_at(&self, pos: [i32; 3]) -> String {
         super::super::java_mods_120::state_name(self.pack.assets.registry, self.world.block(pos[0], pos[1], pos[2]))
+    }
+
+    /// An anvil made `update` of what the acting player put in: their `AnvilUpdateEvent`, which makes something else of the
+    /// two stacks or stops it. True when a mod stopped it.
+    pub(in crate::game) fn java121_anvil_update(&mut self, update: &mut crate::menu::AnvilUpdate) -> bool {
+        if !listens("anvilUpdate") {
+            return false;
+        }
+        let mut json = serde_json::json!({
+            "left": snbt(&update.left),
+            "right": update.right.as_ref().map(snbt).unwrap_or_default(),
+            "rename": update.name.clone().unwrap_or_default(),
+        });
+        self.java121_actor_json(&mut json);
+        let Some(answer) = self.java121_event("anvilUpdate", json) else { return false };
+        if canceled(&answer) {
+            return true;
+        }
+        let output = answer.get("output").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty());
+        if let Some(output) = output.and_then(super::super::java_mods_120::told::stack_from_either) {
+            let whole = |key: &str| number(&answer, key).map_or(0, |n| n as i32);
+            (update.xp_cost, update.material_cost) = (whole("cost"), whole("materialCost"));
+            update.output = Some(output);
+        }
+        false
     }
 
     /// Bone meal from `stack` used on `pos` (by the acting player when `by_player`), as

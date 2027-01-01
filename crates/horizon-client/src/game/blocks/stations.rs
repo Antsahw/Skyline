@@ -676,7 +676,7 @@ impl Game<'_> {
     }
     /// Apply the client anvil hook once for each input and name combination.
     fn update_anvil_answer(&mut self, s: &mut Station, name: String) {
-        if !mod_api::__private::listened(mod_api::HookId::AnvilUpdate) {
+        if !mod_api::__private::listened(mod_api::HookId::AnvilUpdate) && !crate::game::java_listens::java_listens("anvilUpdate") {
             return;
         }
         let Some(left) = s.inputs[0].clone() else {

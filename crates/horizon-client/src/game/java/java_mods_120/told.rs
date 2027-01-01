@@ -18,7 +18,7 @@ use std::time::Duration;
 
 const EVENTS: &[&str] = &[
     "incomingDamage", "damagePre", "attackEntity", "rightClickBlock", "rightClickItem", "blockPlaced", "cropGrowPre",
-    "cropGrowPost", "bonemeal", "explosionStart", "explosionDetonate", "xpChange", "xpDrop", "chat", "respawn", "wakeUp",
+    "cropGrowPost", "bonemeal", "anvilUpdate", "explosionStart", "explosionDetonate", "xpChange", "xpDrop", "chat", "respawn", "wakeUp",
     "playerTick", "entityJoin", "finalizeSpawn", "breakSpeed", "harvestCheck", "itemToss", "heal", "fall", "jump", "trample",
     "entityTicks", "livingDrops", "crafted", "smelted", "picked", "animalTame",
 ];
@@ -73,8 +73,10 @@ fn down(mut json: serde_json::Value) -> serde_json::Value {
             *value = super::breaking::stack_to_120(&read).into();
         }
     }
-    if let Some(one) = json.get_mut("stack") {
-        stack(one);
+    for key in ["stack", "left", "right"] {
+        if let Some(one) = json.get_mut(key) {
+            stack(one);
+        }
     }
     for list in ["items", "grid"] {
         if let Some(all) = json.get_mut(list).and_then(serde_json::Value::as_array_mut) {
@@ -82,6 +84,11 @@ fn down(mut json: serde_json::Value) -> serde_json::Value {
         }
     }
     json
+}
+
+/// A stack as either version's mods write one (1.20.1 counts with `Count`).
+pub(in crate::game) fn stack_from_either(text: &str) -> Option<ItemStack> {
+    if text.contains("Count:") { stack_from_120(text) } else { super::super::java_mods_121::stack_from_121(text) }
 }
 
 /// Event `name` told to each loader whose mods listen and who isn't in `skip`, one after the other, each with what the one

@@ -33,6 +33,7 @@ final class Events1710 {
             Map.entry("rightClickItem", new String[] {PLAYER + "PlayerInteractEvent"}),
             Map.entry("blockPlaced", new String[] {"net.minecraftforge.event.world.BlockEvent$PlaceEvent"}),
             Map.entry("blockBroken", new String[] {"net.minecraftforge.event.world.BlockEvent$BreakEvent"}),
+            Map.entry("anvilUpdate", new String[] {"net.minecraftforge.event.AnvilUpdateEvent"}),
             Map.entry("bonemeal", new String[] {PLAYER + "BonemealEvent"}),
             Map.entry("explosionDetonate", new String[] {"net.minecraftforge.event.world.ExplosionEvent$Detonate"}),
             Map.entry("chat", new String[] {"net.minecraftforge.event.ServerChatEvent"}),
@@ -244,6 +245,21 @@ final class Events1710 {
                 if (event.getResult() == Event.Result.ALLOW) set(out, "cancel", true);
                 set(out, "successful", event.getResult() == Event.Result.ALLOW);
                 Machines1710.debugColumn("bone meal event " + event.getResult(), p[0], p[1], p[2]);
+            }
+            case "anvilUpdate" -> {
+                Object left = stack(str(in, "left")), right = stack(str(in, "right"));
+                if (left == null) return;
+                int worked = 0;
+                for (Object one : new Object[] {left, right}) {
+                    if (one != null) worked += ((Number) Content1710.named(one.getClass(), "func_82838_A").invoke(one)).intValue();
+                }
+                Event event = post(make("net.minecraftforge.event.AnvilUpdateEvent", left, right, str(in, "rename"), worked));
+                cancel(out, event);
+                Object output = Content1710.field(event, "output");
+                if (event.isCanceled() || output == null) return;
+                set(out, "output", Machines1710.written(output));
+                set(out, "cost", Content1710.field(event, "cost"));
+                set(out, "materialCost", Content1710.field(event, "materialCost"));
             }
             case "explosionDetonate" -> {
                 if (!has(in, "blocks")) return;

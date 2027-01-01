@@ -568,8 +568,11 @@ Today a mod's mob is a Horizon stand-in copied from a zombie: no AI, invisible, 
 - **`logs/skyline-dropped-1710-forge.txt`** (`Dropped1710`, read by `tools/java_bridge/dropped.py`): what was lost or failed, and each
   event mods listen to with how often it came (`UNHEARD`: never). `HORIZON_1710_DEBUG=1` logs what each redstone block gets and gives.
 - Tests: `scratch-keep/gap1710.py` (blocks), `told1710.py` (events).
-- Left: LOTR's fast-travel timer, alignment and shield messages for the bridge's own player; `FillBucketEvent`, `UseHoeEvent`,
-  `AnvilUpdateEvent`, `ArrowNockEvent`, `EntityInteractEvent` and minecarts of Horizon's own; comparators reading their blocks.
+- **Messages a mod sends the bridge's own player** (LOTR's alignment, shield, fast-travel clock) go to the hidden client
+  (`Popups1710.handOn`), which shows them on its screens; those sent at the login wait for it. Not those that open a screen.
+- **`AnvilUpdateEvent`**: what a mod makes of two stacks comes out of Horizon's anvil, on 1.20.1's Forge and NeoForge 1.21.1 as well
+  (`java121_anvil_update`; `scratch-keep/anvil.py`).
+- Left: `FillBucketEvent`, `UseHoeEvent`, `ArrowNockEvent`, `EntityInteractEvent` and minecarts of Horizon's own; comparators reading their blocks.
 
 ## Working on this bridge (handoff)
 
