@@ -54,9 +54,10 @@ public final class Popups1710 {
     }
 
     /** `SimpleNetworkWrapper.sendTo`: a mod's message to a player (server thread). */
-    public static void sent(Object message, Object to) {
+    public static void sent(Object wrapper, Object message, Object to) {
         if (message == null || to == null) return;
-        if (to == World1710.player) told(message);
+        if (to == World1710.player) told(wrapper, message);
+        else if (to == Gui1710.viewer) VIEWED.add(message.getClass());
         boolean spoken = SPOKEN.contains(message.getClass().getName());
         if (!spoken && !SHOWN.contains(message.getClass().getName())) return;
         // (The hidden client has its own, by its connection.)
@@ -69,12 +70,55 @@ public final class Popups1710 {
         });
     }
 
-    /** A message for the bridge's own player, who has no client: the hidden client's player gets its own copy of what a mod
-     *  sends each player, so only which ones come is noted. */
-    private static void told(Object message) {
-        String kind = message.getClass().getSimpleName();
-        boolean passed = SHOWN.contains(message.getClass().getName()) || SPOKEN.contains(message.getClass().getName());
-        Dropped1710.note(passed ? Dropped1710.Kind.EXPECTED : Dropped1710.Kind.LOST, "message to the player " + kind, passed ? "handed on" : "the bridge's own player has no client");
+    /** What mods sent the bridge's own player, whose client is the hidden one (its screens show what such messages
+     *  say: LOTR's fast-travel clock, its alignments); and the kinds that one was sent by itself. Server thread. */
+    private static final List<Object[]> OWN = new ArrayList<>();
+    private static final Set<Class<?>> VIEWED = new java.util.HashSet<>();
+
+    private static void told(Object wrapper, Object message) {
+        String name = message.getClass().getName();
+        // (Those have a way of their own, below.)
+        // (Nor one that opens a screen there, which nobody asked for.)
+        boolean opens = name.contains("GUI") || name.contains("Gui") || name.contains("Screen") || name.contains("Login");
+        if (opens) Dropped1710.note(Dropped1710.Kind.LOST, "message to the player " + message.getClass().getSimpleName(), "opens a screen in a client nobody sees");
+        else if (!SHOWN.contains(name) && !SPOKEN.contains(name)) {
+            // (Those sent at the login wait for that client, which comes later. Too many: the newest say how things are now.)
+            if (OWN.size() >= 256) {
+                Object[] oldest = OWN.remove(0);
+                Dropped1710.note(Dropped1710.Kind.LOST, "message to the player " + oldest[1].getClass().getSimpleName(), "too many at once for the screens' client");
+            }
+            OWN.add(new Object[] {wrapper, message});
+        }
+    }
+
+    /** After each tick: to the hidden client, unless it got its own. */
+    static void handOn() {
+        Object viewer = Gui1710.viewer;
+        if (viewer == null || OWN.isEmpty()) {
+            VIEWED.clear();
+            return;
+        }
+        List<Object[]> all = new ArrayList<>(OWN);
+        OWN.clear();
+        Set<Class<?>> had = new java.util.HashSet<>(VIEWED);
+        for (Object[] one : all) {
+            String kind = "message to the player " + one[1].getClass().getSimpleName();
+            if (had.contains(one[1].getClass())) {
+                Dropped1710.note(Dropped1710.Kind.EXPECTED, kind, "the screens' client got its own");
+            } else {
+                try {
+                    for (Method m : one[0].getClass().getMethods()) {
+                        if (!m.getName().equals("sendTo") || m.getParameterCount() != 2 || !m.getParameterTypes()[1].isInstance(viewer)) continue;
+                        m.invoke(one[0], one[1], viewer);
+                        break;
+                    }
+                    Dropped1710.note(Dropped1710.Kind.EXPECTED, kind, "handed on to the screens' client");
+                } catch (Throwable t) {
+                    Dropped1710.note(Dropped1710.Kind.FAILED, kind, World1710.causeOf(t));
+                }
+            }
+        }
+        VIEWED.clear();
     }
 
     private static Object nameOf(Object player) {

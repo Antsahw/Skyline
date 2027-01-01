@@ -372,10 +372,11 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
         for (MethodNode m : node.methods) {
             if (!m.name.equals("sendTo") || Type.getArgumentTypes(m.desc).length != 2) continue;
             InsnList head = new InsnList();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 0));
             head.add(new VarInsnNode(Opcodes.ALOAD, 1));
             head.add(new VarInsnNode(Opcodes.ALOAD, 2));
             head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "dev/horizonlab/platform1710/Popups1710", "sent",
-                    "(Ljava/lang/Object;Ljava/lang/Object;)V", false));
+                    "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", false));
             m.instructions.insert(head);
         }
         return write(node);

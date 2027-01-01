@@ -71,6 +71,7 @@ final class World1710 {
                 dropsAtTickEnd();
                 changesAtTickEnd();
                 Machines1710.tickEnd();
+                Popups1710.handOn();
                 if (serverTicks % 200 == 20) Dropped1710.listenToEvents();
                 Dropped1710.tick();
                 sight();
