@@ -175,7 +175,7 @@ impl super::super::Game<'_> {
     }
 
     /// The players the mods' code put to bed (a sleeping bag's, a hammock's) lie down there, and the mods hear of it when
-    /// they are up again.
+    /// they are up again, as with any bed.
     pub(in crate::game) fn tick_java12x_sleepers(&mut self) {
         // (`None`: the host's own player, who is no guest.)
         static ASLEEP: std::sync::Mutex<Vec<Option<u32>>> = std::sync::Mutex::new(Vec::new());
@@ -204,6 +204,13 @@ impl super::super::Game<'_> {
         }
         let up: Vec<Option<u32>> = {
             let mut asleep = ASLEEP.lock().unwrap_or_else(|e| e.into_inner());
+            // Whoever lies in an ordinary bed wakes up for them too.
+            let guests = self.lan.iter().flat_map(|host| host.hub.guests.iter()).filter(|g| g.bed.is_some()).map(|g| Some(g.conn));
+            for conn in self.sleeping.is_some().then_some(None).into_iter().chain(guests) {
+                if !asleep.contains(&conn) {
+                    asleep.push(conn);
+                }
+            }
             let in_bed = |conn: Option<u32>| match conn {
                 Some(conn) => self.lan.as_ref().and_then(|host| host.hub.guest(conn)).is_some_and(|g| g.bed.is_some()),
                 None => self.sleeping.is_some(),

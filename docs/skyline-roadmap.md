@@ -10,9 +10,8 @@
 - [ ] **What 1.21.1 has and 1.20.1 doesn't** (begun 2027-01-01). Done, the same on Forge and Fabric as on NeoForge 1.21.1:
       machines see and push the players (fans), blocks let one player through (crushing wheels), only changed machines are drawn
       again, blocks known between calls, changes told now and then: 1,200 Create shafts took 19 ms a tick, now 7. Then the loader's
-      events (damage, mining speed, 32 kinds: 29 heard on Forge with `told.py`), loot modifiers, the mods' own particles, and the
-      blocks and items 26.3 renamed (`short_grass` is `grass` to them). Left: the same events tried on Fabric 1.20.1 (they only
-      compile), the crafting event, the particles seen on a screen, shapes that hang on the block entity, items held in use, the
+      events (damage, mining speed, 32 kinds: 29 heard on Forge with `told.py`; Fabric's ten all heard, `told_fab.py`), loot modifiers, the mods' own particles, and the
+      blocks and items 26.3 renamed (`short_grass` is `grass` to them). Left: the crafting event, the particles seen on a screen, shapes that hang on the block entity, items held in use, the
       free camera, the lag tool. Tests in `scratch-keep/`: `create_moves.py`, `create_tps.py`, `create_still.py`, `create_keep.py`.
 - [ ] **Parallel Tick** is in the game's settings again (Performance), off by default. It is right (`HORIZON_PARALLEL_TICK=verify`,
       `scratch-keep/par.py`) and does little: nothing with 400 animals, a tenth with 900 dropped items.
