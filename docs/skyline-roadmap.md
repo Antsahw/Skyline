@@ -17,6 +17,10 @@
 - [x] **What mods' machines show by themselves** (2027-01-01, 1.20.1 and 1.21.1): the client's tick of those within 16 blocks of a
       player runs, a millisecond a tick at most, and its particles and sounds reach Horizon (a cooking pot's steam, `steam.py`);
       before, both were dropped. 1.21.1 has blocks' ambient effects too now (`animateTick`: a lit stove's flames).
+- [x] **1.7.10: Horizon's blocks and the mods' beside them** (2027-01-01): redstone, hoppers, bone meal, fuel, tooltips, 15 kinds of
+      events ([java-bridge-1710.md](java-bridge-1710.md), phase 57, with what is left).
+- [x] **A log for each version's mods** (2027-01-01): `logs/forge-1.7.10.log`, `logs/neoforge-1.21.1.log`..., the last run's as
+      `-previous.log`; `latest.log` keeps the game's own. `HORIZON_JAVA_LOG=all` writes them there too.
 - [ ] **Parallel Tick** is in the game's settings again (Performance), off by default. It is right (`HORIZON_PARALLEL_TICK=verify`,
       `scratch-keep/par.py`) and does little: nothing with 400 animals, a tenth with 900 dropped items.
 - [x] **Mobs' own ticks side by side: measured, left out** (2027-01-01, `scratch-keep/crowd.py`). On one thread 3,000 cows take

@@ -165,7 +165,7 @@ impl Mapping {
 }
 
 /// The version of what this module writes: bump it when the content changes.
-const FORMAT: u32 = 67;
+const FORMAT: u32 = 69;
 
 /// The stamp of a set of jars (and the platform jar): names, sizes, modification times, [`FORMAT`].
 pub fn stamp(jars: &[PathBuf], platform: &Path) -> String {
@@ -1205,7 +1205,14 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             if !opaque && !cross {
                 declaration["properties"]["occludes"] = json!(false);
             }
-            m.write(&format!("data/{ns}/horizon/block/{path}.json"), &declaration);
+            // (Its item's alone: the blocks made like it below, a plant's top or a door, have none.)
+            let mut with_item = declaration.clone();
+            if let Some(ticks) = block["fuel"].as_i64().filter(|&t| t > 0)
+                && declaration["item"] != json!(false)
+            {
+                with_item["components"] = json!({"minecraft:cooking_fuel": {"burn_time": ticks, "speed_multiplier": 1.0}});
+            }
+            m.write(&format!("data/{ns}/horizon/block/{path}.json"), &with_item);
             if declaration["collision_shapes"].is_null() {
                 let leaves = block["class"].as_str().is_some_and(|c| c.contains("Leaves"));
                 roofs.entry((ns.clone(), leaves)).or_default().push(format!("{ns}:{path}"));
@@ -1487,6 +1494,9 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
             if let (Some(nutrition), Some(saturation)) = (item["food"][0].as_i64(), item["food"][1].as_f64()) {
                 components.insert("minecraft:food".into(), json!({"nutrition": nutrition, "saturation": saturation}));
                 components.insert("minecraft:consumable".into(), json!({}));
+            }
+            if let Some(ticks) = item["fuel"].as_i64().filter(|&t| t > 0) {
+                components.insert("minecraft:cooking_fuel".into(), json!({"burn_time": ticks, "speed_multiplier": 1.0}));
             }
             let mut template = "minecraft:stick".to_string();
             // A bow: the game's own bow (drawn, fired, held as one), its draw time and damage the mod's, drawn with its
@@ -1992,9 +2002,55 @@ pub fn build(content: &str, jars: &[PathBuf], out: &Path) -> Result<Built, Strin
     Ok(built)
 }
 
-/// A 1.7.10 vanilla item's name in 26.3 ([`VANILLA`]): its own when it is the same.
-pub fn vanilla_item(id: &str, meta: i64) -> Option<&'static str> {
-    VANILLA.iter().find(|(old, m, _)| *old == id && (*m == -1 || *m == meta)).map(|(_, _, new)| *new)
+/// A 1.7.10 vanilla item's name in 26.3: None when it is the same.
+pub fn new_item(id: &str, meta: i64) -> Option<String> {
+    flattened(id, meta).or_else(|| VANILLA.iter().find(|(old, m, _)| *old == id && (*m == -1 || *m == meta)).map(|(_, _, new)| (*new).to_owned()))
+}
+
+/// A 26.3 vanilla item's name and metadata in 1.7.10: None when it is the same (or 1.7.10 has none such).
+pub fn old_item(id: &str) -> Option<(String, i64)> {
+    use std::collections::HashMap;
+    static OLD: std::sync::LazyLock<HashMap<String, (String, i64)>> = std::sync::LazyLock::new(|| {
+        let mut all = HashMap::new();
+        for name in FLATTENED {
+            for meta in 0..16 {
+                let old = format!("minecraft:{name}");
+                if let Some(new) = flattened(&old, meta) {
+                    all.entry(new).or_insert((old, meta));
+                }
+            }
+        }
+        for (old, meta, new) in VANILLA {
+            all.entry((*new).to_owned()).or_insert(((*old).to_owned(), (*meta).max(0)));
+        }
+        all
+    });
+    OLD.get(id).cloned()
+}
+
+/// The names [`flattened`] knows.
+const FLATTENED: [&str; 30] = [
+    "wool", "carpet", "stained_glass", "stained_glass_pane", "stained_hardened_clay", "hardened_clay", "dye", "planks", "sapling", "wooden_slab",
+    "leaves", "leaves2", "log", "log2", "stone", "stonebrick", "sandstone", "quartz_block", "sand", "dirt", "cobblestone_wall", "stone_slab", "fish",
+    "cooked_fished", "red_flower", "golden_apple", "noteblock", "skull", "reeds", "brick_block",
+];
+
+#[cfg(test)]
+mod name_tests {
+    use super::{new_item, old_item};
+
+    #[test]
+    fn an_items_name_goes_to_1710_and_comes_back() {
+        assert_eq!(old_item("minecraft:spruce_planks"), Some(("minecraft:planks".into(), 1)));
+        assert_eq!(old_item("minecraft:red_dye"), Some(("minecraft:dye".into(), 1)));
+        assert_eq!(old_item("minecraft:charcoal"), Some(("minecraft:coal".into(), 1)));
+        assert_eq!(old_item("minecraft:sugar_cane"), Some(("minecraft:reeds".into(), 0)));
+        assert_eq!(old_item("minecraft:diamond"), None);
+        for new in ["minecraft:oak_log", "minecraft:acacia_log", "minecraft:light_gray_wool", "minecraft:cod", "minecraft:bone_meal", "minecraft:stone_bricks"] {
+            let (old, meta) = old_item(new).expect(new);
+            assert_eq!(new_item(&old, meta).as_deref(), Some(new));
+        }
+    }
 }
 
 /// 1.7.10's vanilla items under the names 26.3 has them by: `(id, metadata)`; metadata `-1`

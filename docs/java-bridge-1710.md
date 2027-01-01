@@ -549,6 +549,28 @@ Today a mod's mob is a Horizon stand-in copied from a zombie: no AI, invisible, 
 - Known: for some 20 seconds after joining, while the runtime opens its world, clicks on the mods'
   blocks are lost.
 
+## Phase 57 - Horizon's blocks and the mods' beside them (2027-01-01)
+
+- **Redstone, both ways** (`Machines1710`, `java_mods_1710/machines.rs`). What Horizon's blocks give each side of a block of theirs
+  goes to the runtime when it changes (`powers`) and is added to `World.getIndirectPowerLevelTo`'s answer; what theirs give comes
+  back (`watch`, `signals`) into the table the newer bridges use. A block counts as a source if it gives any power: Electrical
+  Age's never say they do (`canProvidePower`).
+- **Hoppers** go through 1.7.10's own hopper code, by side: LOTR's oven takes coal from the side, food from above.
+- **Bone meal** by `ItemDye.applyBonemeal`. A click puts a block into their world only when it was not told of it yet: put again, a
+  sapling lost its stage at every click, and the off hand's click put it back into the trunk of its tree.
+- **The ground** under their blocks is told again when its kind changes (stone made grass), not only when it goes or comes.
+- **The hour and weather** of their overworld are Horizon's. 1.7.10 has no `randomTickSpeed`: what grows there keeps vanilla's pace.
+- **Furnace fuel** (`FORMAT` 69), and **tooltips** by the newer bridges' way: a mod item's own lines and `ItemTooltipEvent`'s.
+- **Events of what Horizon runs itself** (`Events1710`, `java_mods_1710/told.rs`), after the newer mods have heard them: blocks broken
+  (a mod may refuse), placed and used, hits, deaths and drops of vanilla mobs, crafting, mining speed, chat, explosions, respawning.
+  `Events1710.telling` is set meanwhile: our own handlers leave those alone, or a player is never hurt by a fall.
+- **Vanilla items' names** both ways (`content1710::old_item`, `new_item`): oak planks are `planks` there.
+- **`logs/skyline-dropped-1710-forge.txt`** (`Dropped1710`, read by `tools/java_bridge/dropped.py`): what was lost or failed, and each
+  event mods listen to with how often it came (`UNHEARD`: never). `HORIZON_1710_DEBUG=1` logs what each redstone block gets and gives.
+- Tests: `scratch-keep/gap1710.py` (blocks), `told1710.py` (events).
+- Left: LOTR's fast-travel timer, alignment and shield messages for the bridge's own player; `FillBucketEvent`, `UseHoeEvent`,
+  `AnvilUpdateEvent`, `ArrowNockEvent`, `EntityInteractEvent` and minecarts of Horizon's own; comparators reading their blocks.
+
 ## Working on this bridge (handoff)
 
 - **Repo:** Anthony's PC, `~/Documents/code/rs/bkp/horizon-old-fb-1201/horizon-java-bridge`, branch `multiversion`. Never push to upstream (iaxivers').

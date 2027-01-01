@@ -46,7 +46,7 @@ final class Runtime1710 implements RemoteRuntime {
         // What the player does in their world: the items it lets fall (a broken block's, one thrown from a screen) are
         // Horizon's to drop.
         switch (method) {
-            case "use", "useItem", "rightClick", "click", "interact", "attack", "break", "guiMouse", "guiKey", "press", "pressBinding", "releaseBinding", "guiClose", "guiEntity", "hurt" ->
+            case "use", "useItem", "rightClick", "click", "interact", "attack", "break", "guiMouse", "guiKey", "press", "pressBinding", "releaseBinding", "guiClose", "guiEntity", "hurt", "bonemeal" ->
                 World1710.actedAt = System.currentTimeMillis();
             default -> { }
         }
@@ -116,7 +116,7 @@ final class Runtime1710 implements RemoteRuntime {
                 World1710.ground(i(args, 0), i(args, 1), i(args, 2), i(args, 3) != 0, args.length > 4 ? String.valueOf(args[4]) : "");
                 return new Object[] {"true"};
             case "set":
-                World1710.set(i(args, 0), i(args, 1), i(args, 2), (String) args[3], i(args, 4));
+                World1710.set(i(args, 0), i(args, 1), i(args, 2), (String) args[3], i(args, 4), args.length > 5 ? (String) args[5] : "");
                 return new Object[] {"true"};
             case "quads":
                 return new Object[] {World1710.quads((String) args[0], i(args, 1))};
@@ -135,6 +135,31 @@ final class Runtime1710 implements RemoteRuntime {
                             (float) d(args, 7), (float) d(args, 8), (float) d(args, 9), (float) d(args, 10), (float) d(args, 11))};
                 }
                 return new Object[] {World1710.useItem(i(args, 0), i(args, 1), i(args, 2), i(args, 3), (String) args[4], i(args, 5), i(args, 6))};
+            case "powers":
+                Machines1710.powers(i(args, 0), (String) args[1]);
+                return new Object[] {""};
+            case "listened":
+                return new Object[] {Events1710.listened((String) args[0])};
+            case "event":
+                return new Object[] {Events1710.event((String) args[0], (String) args[1])};
+            case "sky":
+                Machines1710.sky(i(args, 0), i(args, 1) != 0, i(args, 2) != 0);
+                return new Object[] {""};
+            case "redstoneBlocks":
+                return new Object[] {Machines1710.redstoneBlocks()};
+            case "watch":
+                Machines1710.watch((String) args[0]);
+                return new Object[] {""};
+            case "signals":
+                return new Object[] {Machines1710.signals()};
+            case "hopperInsert":
+                return new Object[] {Machines1710.hopperInsert(i(args, 0), i(args, 1), i(args, 2), i(args, 3), (String) args[4])};
+            case "hopperExtract":
+                return new Object[] {Machines1710.hopperExtract(i(args, 0), i(args, 1), i(args, 2), i(args, 3), i(args, 4) != 0, (String) args[5])};
+            case "bonemeal":
+                return new Object[] {Machines1710.bonemeal(i(args, 0), i(args, 1), i(args, 2))};
+            case "tooltip":
+                return new Object[] {Machines1710.tooltip((String) args[0], i(args, 1), i(args, 2), (String) args[3], i(args, 4))};
             case "subItems":
                 return new Object[] {World1710.subItems((String) args[0])};
             case "container":

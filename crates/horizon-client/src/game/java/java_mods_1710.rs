@@ -23,6 +23,10 @@ use std::time::Duration;
 pub(in crate::game) mod sent;
 #[path = "java_mods_1710/commands.rs"]
 mod commands;
+#[path = "java_mods_1710/machines.rs"]
+pub(in crate::game) mod machines;
+#[path = "java_mods_1710/told.rs"]
+pub(in crate::game) mod told;
 
 /// The running Forge 1.7.10 with the mods' world (once it is up).
 static RUNTIME: Mutex<Option<forge1710::Runtime1710>> = Mutex::new(None);
@@ -37,6 +41,10 @@ struct Link {
     to_runtime: HashMap<BlockStateId, (String, i64)>,
     /// `registry name|metadata` to Horizon's state.
     to_horizon: HashMap<String, BlockStateId>,
+    /// The name of a block of theirs here to the 1.7.10 block and metadata.
+    by_name: HashMap<String, (String, i64)>,
+    /// The metadata each state stands for, `,`-joined, where that is more than one.
+    alike: HashMap<BlockStateId, String>,
     air: BlockStateId,
 }
 static LINK: Mutex<Option<Link>> = Mutex::new(None);
@@ -622,11 +630,11 @@ fn make_content(_base: &Path) -> Vec<PathBuf> {
         max_heap: horizon_jvm_remote::heap::first(jars(&super::Game::options_path().with_file_name(DIR)).len()),
         jvm_args: Vec::new(),
         timeout: Duration::from_secs(900),
-        log: Arc::new(|line: &str| log::info!("{line}")),
+        log: Arc::new(|line: &str| horizon_client::mods_log::write("forge-1.7.10", line)),
     };
     let cache = home.join("content");
-    let said: horizon_jvm_remote::child::Log = Arc::new(|line: &str| log::info!("{line}"));
-    match horizon_jvm_remote::heap::start("forge-1.7.10", &said, || content1710::make(&config(), &cache, &|l| log::info!("{l}"))) {
+    let said: horizon_jvm_remote::child::Log = Arc::new(|line: &str| horizon_client::mods_log::write("forge-1.7.10", line));
+    match horizon_jvm_remote::heap::start("forge-1.7.10", &said, || content1710::make(&config(), &cache, &|l| horizon_client::mods_log::write("forge-1.7.10", &l))) {
         Ok((folders, runtime)) => {
             log::info!("1.7.10 mods: {} content mod(s)", folders.len());
             *MAPPING.lock().unwrap_or_else(|e| e.into_inner()) = content1710::Mapping::read(&cache);
@@ -703,7 +711,7 @@ pub(in crate::game) fn starting() -> bool {
 fn start_runtime(config: fn() -> forge1710::Forge1710) {
     *STARTING.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
     let started = std::thread::Builder::new().name("1.7.10 runtime start".into()).spawn(move || {
-        let said: horizon_jvm_remote::child::Log = Arc::new(|line: &str| log::info!("{line}"));
+        let said: horizon_jvm_remote::child::Log = Arc::new(|line: &str| horizon_client::mods_log::write("forge-1.7.10", line));
         let up = || forge1710::start(&config()).and_then(|(mut runtime, _)| runtime.call("world").map(|_| runtime));
         match horizon_jvm_remote::heap::start("forge-1.7.10", &said, up) {
             Ok(runtime) => {
@@ -757,7 +765,16 @@ impl Link {
                 to_runtime.insert(id, v.clone());
             }
         }
-        Some(Link { to_runtime, to_horizon, air: parse("minecraft:air")? })
+        let mut metas: HashMap<BlockStateId, std::collections::BTreeSet<&str>> = HashMap::new();
+        for (key, state) in &to_horizon {
+            if let (Some((name, meta)), Some((of, _))) = (key.rsplit_once('|'), to_runtime.get(state))
+                && name == of
+            {
+                metas.entry(*state).or_default().insert(meta);
+            }
+        }
+        let alike = metas.into_iter().filter(|(_, m)| m.len() > 1).map(|(s, m)| (s, m.into_iter().collect::<Vec<_>>().join(","))).collect();
+        Some(Link { to_runtime, to_horizon, alike, by_name: by_block, air: parse("minecraft:air")? })
     }
 }
 
@@ -862,13 +879,25 @@ impl super::Game<'_> {
         super::render_control::parse_state(self.pack.assets.registry, want).ok()
     }
 
+    /// [`Self::java1710_put`] for a click: only where the runtime was not told of the block yet. What it was told of it has,
+    /// or has made something else of since (a sapling a tree), which comes with the next turn: the off hand's click, in the
+    /// same tick, put the sapling back in its trunk.
+    fn java1710_put_unknown(runtime: &mut forge1710::Runtime1710, link: &Link, pos: [i32; 3], state: BlockStateId) {
+        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        if known.get(&pos) != Some(&state) {
+            Self::java1710_put(runtime, link, pos, state);
+            known.insert(pos, state);
+        }
+    }
+
     fn java1710_put(runtime: &mut forge1710::Runtime1710, link: &Link, pos: [i32; 3], state: BlockStateId) {
         use horizon_jvm_remote::wire::Value::{I32, Str};
         let Some((name, meta)) = link.to_runtime.get(&state) else {
             return;
         };
         let [x, y, z] = ints(pos);
-        if let Err(e) = runtime.call_with("set", &[x.clone(), y.clone(), z.clone(), Str(name.clone()), I32(*meta as i32)]) {
+        let alike = link.alike.get(&state).cloned().unwrap_or_default();
+        if let Err(e) = runtime.call_with("set", &[x.clone(), y.clone(), z.clone(), Str(name.clone()), I32(*meta as i32), Str(alike)]) {
             log::warn!("1.7.10 mods: a block of theirs at {pos:?} was not put: {e}");
             return;
         }
@@ -1052,6 +1081,8 @@ impl super::Game<'_> {
             return;
         };
         let calls_before = runtime.child.peer.stats.calls_out;
+        #[cfg(feature = "java-mods-121")]
+        let _turn = told::Turn::begin();
         // Each Horizon world is a world of its own to the mods: the runtime plays a save of its own for it.
         if !self.java1710_open_world(runtime) {
             return;
@@ -1367,6 +1398,13 @@ impl super::Game<'_> {
             }
         }
         spans.mark("their blocks found");
+        self.java1710_redstone(runtime, link, &known);
+        if self.world.game_time % 20 == 11 {
+            self.java1710_sky(runtime);
+            #[cfg(feature = "java-mods-121")]
+            told::remember(runtime);
+        }
+        spans.mark("redstone");
         // Their world generators, a chunk at a time near the player.
         // (Not in the mods' own dimensions: their chunks come populated, ores and all, from the runtime's provider; this
         // one's flat stone base put ores into whatever Horizon had there, lake beds and sea floors.)
@@ -1876,15 +1914,17 @@ impl super::Game<'_> {
                     ];
                     let solid = state != link.air && !SOFT.contains(&name) && !SOFT_PARTS.iter().any(|n| name.contains(n));
                     // Lava is put there too: their mobs burn in it, and keep out of it, by their own rules.
-                    let kind = if name == "lava" { 2 } else { u8::from(solid) };
+                    // As the 1.7.10 block it is where that matters (a plant is placed and grows only on grass or dirt).
+                    let (kind, as_old) = match name {
+                        "lava" => (2, full.as_str()),
+                        _ if !solid => (0, "minecraft:stone"),
+                        "grass_block" => (3, "minecraft:grass"),
+                        "dirt" | "coarse_dirt" | "podzol" => (4, "minecraft:dirt"),
+                        "farmland" | "sand" | "gravel" => (5 + (name.len() % 8) as u8, full.as_str()),
+                        _ => (1, "minecraft:stone"),
+                    };
                     if ground.get(&[x, y, z]) != Some(&kind) {
                         // The runtime keeps what it has there (its own grass under its plants): only open ground is filled.
-                        // As the 1.7.10 block it is where that matters (a plant is placed only on grass or dirt).
-                        let as_old = match name {
-                            "grass_block" => "minecraft:grass",
-                            "dirt" | "coarse_dirt" | "podzol" | "farmland" | "sand" | "gravel" | "lava" => full.as_str(),
-                            _ => "minecraft:stone",
-                        };
                         entries.push_str(&format!("{x},{y},{z},{},{as_old};", solid as i32));
                         told.push(([x, y, z], kind));
                     }
@@ -3502,7 +3542,7 @@ impl super::Game<'_> {
             return Some(true);
         }
         if is_mod {
-            Self::java1710_put(runtime, link, pos, state);
+            Self::java1710_put_unknown(runtime, link, pos, state);
             // The runtime's player is as hungry as Horizon's (a pie, a cake of theirs is eaten only by one who is hungry).
             let fed = self.player.as_ref().map(|p| (p.health.food.food, p.health.food.saturation));
             if let Some((food, saturation)) = fed {
@@ -3670,7 +3710,14 @@ impl super::Game<'_> {
         let dimension = self.dim.id();
         for entry in list.split(';').filter(|e| !e.is_empty()) {
             let mut f = entry.split(',');
-            let Some(ty) = f.next().and_then(particle_of) else {
+            let Some(name) = f.next() else {
+                continue;
+            };
+            let Some(ty) = particle_of(name) else {
+                static SAID: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+                if SAID.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_owned()) {
+                    log::warn!("1.7.10 mods: a particle Horizon has none for: {name}");
+                }
                 continue;
             };
             let n: Vec<f64> = f.filter_map(|v| v.parse().ok()).collect();
@@ -3780,7 +3827,7 @@ fn runtime_item(id: &str) -> Option<(String, i32)> {
             return Some((name.to_string(), meta.parse().ok()?));
         }
     }
-    id.starts_with("minecraft:").then(|| (id.to_string(), 0))
+    id.starts_with("minecraft:").then(|| content1710::old_item(id).map_or_else(|| (id.to_string(), 0), |(n, m)| (n, m as i32)))
 }
 
 /// The 1.7.10 stack back as a Horizon stack.
@@ -3909,7 +3956,7 @@ fn horizon_stack(name: &str, meta: i64, count: i64, data: &str) -> Option<horizo
             .as_ref()
             .and_then(|m| m.items.get(&format!("{name}|{meta}")).or_else(|| m.items.get(&format!("{name}|0"))))
             .cloned()
-            .or_else(|| horizon_jvm_remote::content1710::vanilla_item(name, meta).map(str::to_string))
+            .or_else(|| content1710::new_item(name, meta))
             .or_else(|| name.starts_with("minecraft:").then(|| name.to_string()))?
     };
     let (tag, _) = horizon_core::nbt::parse_snbt(&format!("{{id:\"{id}\",count:{count}{}}}", data_snbt(data))).ok()?;
@@ -5714,14 +5761,9 @@ pub(in crate::game) fn is_stand_in(id: u32) -> bool {
     PROXIES.lock().unwrap_or_else(|e| e.into_inner()).values().any(|m| *m == id)
 }
 
-/// Says a line to the terminal and to `bridge.log` in the 1.7.10 cache (the game's own output is not kept anywhere else).
+/// Says a line in the 1.7.10 mods' log (`logs/forge-1.7.10.log`).
 pub(super) fn note(line: &str) {
-    use std::io::Write;
-    println!("1.7.10 mods: {line}");
-    let path = super::mods::horizon_cache().join("java-1710").join("bridge.log");
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{line}");
-    }
+    horizon_client::mods_log::write("forge-1.7.10", &format!("1.7.10 mods: {line}"));
 }
 
 /// Set while a game turn found the runtime busy with terrain: the terrain's next call lets it go first.

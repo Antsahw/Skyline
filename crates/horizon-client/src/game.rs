@@ -4856,6 +4856,11 @@ impl Game<'_> {
             };
             after_java
         };
+        // A 1.7.10 mod may refuse the break.
+        #[cfg(all(feature = "java-mods-1710", feature = "java-mods-121"))]
+        if self.java1710_refuses_break(pos, state) {
+            return Ok(false);
+        }
         // The same for the 1.20.1 mods: their own block is broken by their code; another is
         // Horizon's to break, with their break events around it.
         #[cfg(feature = "java-mods-120")]

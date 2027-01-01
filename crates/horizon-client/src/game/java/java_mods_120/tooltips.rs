@@ -321,6 +321,8 @@ impl Game<'_> {
         });
         #[cfg(feature = "java-mods-121")]
         let none_up = none_up && !super::super::java_mods_121::up();
+        #[cfg(feature = "java-mods-1710")]
+        let none_up = none_up && !super::super::java_mods_1710::machines::up();
         if self.remote.is_some() || none_up {
             return;
         }
@@ -365,6 +367,12 @@ impl Game<'_> {
                 conn,
                 &json!({"stack": stack, "flags": flags, "hover": lines(&hover), "after": lines(&after)}),
             );
+            return;
+        }
+        #[cfg(feature = "java-mods-1710")]
+        if super::super::java_mods_1710::machines::owns_item(&stack_id(stack)) {
+            let (hover, after) = super::super::java_mods_1710::machines::tooltip(stack, flags).unwrap_or((json!([]), json!([])));
+            self.send_tooltip(conn, &json!({"stack": stack, "flags": flags, "hover": hover, "after": after}));
             return;
         }
         // The item's mod's runtime (its id, in the stack's NBT: `{id:"ns:path",...}`).

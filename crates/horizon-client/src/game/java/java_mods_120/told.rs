@@ -56,9 +56,12 @@ fn hears(loader: Loader, name: &str) -> bool {
     listened.as_ref().is_some_and(|(names, _)| names.contains(name))
 }
 
-/// Whether some 1.20.1 mod listens to event `name`.
+/// Whether some 1.20.1 or 1.7.10 mod listens to event `name`.
 pub(in crate::game) fn listens(name: &str) -> bool {
-    loaders().into_iter().any(|l| hears(l, name))
+    let heard = loaders().into_iter().any(|l| hears(l, name));
+    #[cfg(feature = "java-mods-1710")]
+    let heard = heard || super::super::java_mods_1710::told::listens(name);
+    heard
 }
 
 /// What Horizon says of an event, its stacks written as 1.20.1 writes them (they come as 1.21.1 does).
@@ -111,6 +114,16 @@ fn tell(
                 join(all.get_or_insert_with(Answer::new), out);
             }
             Err(e) => log::warn!("1.20.1 mods ({loader:?}): the {name} event: {e}"),
+        }
+    }
+    // Then the 1.7.10 mods.
+    #[cfg(feature = "java-mods-1710")]
+    {
+        if let Some(items) = all.as_ref().and_then(|a| a.get("items")) {
+            json["items"] = items.clone();
+        }
+        if let Some(out) = super::super::java_mods_1710::told::tell(name, &json) {
+            join(all.get_or_insert_with(Answer::new), out);
         }
     }
     all

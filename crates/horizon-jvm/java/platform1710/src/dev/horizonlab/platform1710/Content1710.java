@@ -481,6 +481,8 @@ final class Content1710 {
             if (asItem != null) {
                 String tab = tabOf(asItem);
                 if (tab != null) out.append(",\"tab\":").append(Runtime1710.quote(tab));
+                int burns = Machines1710.burns(newStack.newInstance(asItem, 1, 0));
+                if (burns > 0) out.append(",\"fuel\":").append(burns);
             }
             Object l = call(light, b);
             if (l != null) out.append(",\"light\":").append(l);
@@ -659,6 +661,8 @@ final class Content1710 {
                     out.append(",\"food\":[").append(heal).append(',').append(sat).append(']');
                 }
             }
+            int burns = Machines1710.burns(newStack.newInstance(it, 1, 0));
+            if (burns > 0) out.append(",\"fuel\":").append(burns);
             gear(out, it);
             // All its metadata by the tab they are on, an entry a tab. The first drawn keeps the item's plain name, as when all
             // were one entry; the others' are of their metadata ("variant").

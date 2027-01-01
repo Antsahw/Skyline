@@ -278,6 +278,18 @@ public final class Transformer1710 implements net.minecraft.launchwrapper.IClass
         ClassNode node = new ClassNode();
         new ClassReader(bytes).accept(node, 0);
         for (MethodNode m : node.methods) {
+            // What Horizon's redstone gives a block of theirs is in every answer of `getIndirectPowerLevelTo`.
+            if (m.name.equals("func_72878_l") && m.desc.equals("(IIII)I")) {
+                for (org.objectweb.asm.tree.AbstractInsnNode insn : m.instructions.toArray()) {
+                    if (insn.getOpcode() != Opcodes.IRETURN) continue;
+                    InsnList ask = new InsnList();
+                    ask.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                    for (int i = 1; i <= 4; i++) ask.add(new VarInsnNode(Opcodes.ILOAD, i));
+                    ask.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "power", "(ILjava/lang/Object;IIII)I", false));
+                    m.instructions.insertBefore(insn, ask);
+                }
+                continue;
+            }
             if (!m.name.equals("func_152378_a") || !m.desc.equals("(Ljava/util/UUID;)Lnet/minecraft/entity/player/EntityPlayer;")) continue;
             InsnList head = new InsnList();
             LabelNode go = new LabelNode();

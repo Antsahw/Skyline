@@ -3,7 +3,8 @@
 
     tools/java_bridge/dropped.py [game folder] [--all]
 
-Reads the reports the runtimes write (`logs/skyline-dropped-*.txt`: Dropped120, Dropped121) and the
+Reads the reports the runtimes write (`logs/skyline-dropped-*.txt`: Dropped120, Dropped121, Dropped1710;
+UNHEARD there: an event of Forge's that mods listen to and that never came) and the
 bridge's own warnings in `logs/latest.log`, where there is one. What is as it should be (EXPECTED:
 Horizon does that part itself) is only counted, unless `--all` is given.
 """
@@ -27,7 +28,7 @@ def main() -> int:
         rows = [line.split("\t") for line in report.read_text(errors="replace").splitlines()[1:]]
         rows = [r for r in rows if len(r) == 5]
         print(f"== {report.stem.removeprefix('skyline-dropped-')}")
-        for kind in ("LOST", "FAILED", "EXPECTED"):
+        for kind in ("LOST", "FAILED", "UNHEARD", "EXPECTED"):
             these = [r for r in rows if r[0] == kind]
             if not these:
                 continue

@@ -3288,6 +3288,14 @@ impl Game<'_> {
         by_player: bool,
         stack: &mut ItemStack,
     ) -> BonemealAsk {
+        // A 1.7.10 mod's plant grows by its own code (its loader's event with it).
+        #[cfg(feature = "java-mods-1710")]
+        if let Some(successful) = self.java1710_bonemeal([pos.x, pos.y, pos.z], stack) {
+            return BonemealAsk {
+                crop: Some(successful),
+                check: None,
+            };
+        }
         // The 1.21.1 mods' BonemealEvent (java_mods_121/events.rs).
         #[cfg(feature = "java-mods-121")]
         if let Some(successful) = self.java121_bonemeal([pos.x, pos.y, pos.z], by_player, stack) {

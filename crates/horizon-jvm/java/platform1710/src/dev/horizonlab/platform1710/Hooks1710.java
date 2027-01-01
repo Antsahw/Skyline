@@ -214,6 +214,11 @@ public final class Hooks1710 {
         }
     }
 
+    /** `World.getIndirectPowerLevelTo`'s answer: {@link Machines1710#power}. */
+    public static int power(int own, Object world, int x, int y, int z, int side) {
+        return Machines1710.power(own, world, x, y, z, side);
+    }
+
     /** The mouse buttons Horizon's player holds on a mods' screen (bit per button). */
     static volatile int buttons;
 

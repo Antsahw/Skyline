@@ -56,6 +56,7 @@ public final class Popups1710 {
     /** `SimpleNetworkWrapper.sendTo`: a mod's message to a player (server thread). */
     public static void sent(Object message, Object to) {
         if (message == null || to == null) return;
+        if (to == World1710.player) told(message);
         boolean spoken = SPOKEN.contains(message.getClass().getName());
         if (!spoken && !SHOWN.contains(message.getClass().getName())) return;
         // (The hidden client has its own, by its connection.)
@@ -66,6 +67,14 @@ public final class Popups1710 {
             show(message);
             return null;
         });
+    }
+
+    /** A message for the bridge's own player, who has no client: the hidden client's player gets its own copy of what a mod
+     *  sends each player, so only which ones come is noted. */
+    private static void told(Object message) {
+        String kind = message.getClass().getSimpleName();
+        boolean passed = SHOWN.contains(message.getClass().getName()) || SPOKEN.contains(message.getClass().getName());
+        Dropped1710.note(passed ? Dropped1710.Kind.EXPECTED : Dropped1710.Kind.LOST, "message to the player " + kind, passed ? "handed on" : "the bridge's own player has no client");
     }
 
     private static Object nameOf(Object player) {

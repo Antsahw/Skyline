@@ -70,6 +70,9 @@ final class World1710 {
                 Particles1710.tick();
                 dropsAtTickEnd();
                 changesAtTickEnd();
+                Machines1710.tickEnd();
+                if (serverTicks % 200 == 20) Dropped1710.listenToEvents();
+                Dropped1710.tick();
                 sight();
                 arriving();
                 letGo();
@@ -1160,7 +1163,7 @@ final class World1710 {
         return world;
     }
 
-    private static String atIn(Object level, int x, int y, int z) throws Exception {
+    static String atIn(Object level, int x, int y, int z) throws Exception {
         Object block = getBlock.invoke(level, x, y, z);
         return nameOf.invoke(blockRegistry, block) + "|" + getMeta.invoke(level, x, y, z);
     }
@@ -1228,6 +1231,8 @@ final class World1710 {
                     // A plant of this world is not open ground (tall grass is replaceable, but a mod's plant stands there).
                     if (open && !name.startsWith("minecraft:")) open = false;
                 }
+                // What was put here for Horizon's ground, which is another kind of ground now (grass a sapling wants, where stone was).
+                if (!open && as != null && !as.isEmpty() && GROUND_PUT.contains(k) && !name.equals(as)) open = true;
                 if (open) {
                     Object put = blockByName.invoke(null, as == null || as.isEmpty() ? "minecraft:stone" : as);
                     if (put == null) put = blockByName.invoke(null, "minecraft:stone");
@@ -1305,6 +1310,11 @@ final class World1710 {
     }
 
     static void set(int x, int y, int z, String name, int meta) throws Exception {
+        set(x, y, z, name, meta, "");
+    }
+
+    /** `alike`: its metadata Horizon shows as one with this (a sapling's stages), `,`-joined: one there already is left as it is. */
+    static void set(int x, int y, int z, String name, int meta, String alike) throws Exception {
         init();
         later(() -> {
             Object block = blockByName.invoke(null, name);
@@ -1313,7 +1323,7 @@ final class World1710 {
             Object lvl = here();
             // The same block in another of its metadata that Horizon has as one with this (a machine, a lamp's brightness, a
             // machine's ghost blocks): what is here is right. Set again, 1.7.10 breaks the one there first, and it dropped as an item.
-            boolean same = getBlock.invoke(lvl, x, y, z) == block && (getTile.invoke(lvl, x, y, z) != null || Tiles1710.drawnByTile(block));
+            boolean same = getBlock.invoke(lvl, x, y, z) == block && (List.of(alike.split(",")).contains(String.valueOf(getMeta.invoke(lvl, x, y, z))) || getTile.invoke(lvl, x, y, z) != null || Tiles1710.drawnByTile(block));
             if (!same && !atIn(lvl, x, y, z).equals(want)) {
                 setBlock.invoke(lvl, x, y, z, block, meta, 3);
                 TILES_GIVEN.remove(tileKey(x, y, z));
@@ -2144,12 +2154,12 @@ final class World1710 {
     }
 
     /** A stack's own data (a LOTR modifier, what a pouch holds) as `hexOf`, "" for none. */
-    private static String itemData(Object stack) throws Exception {
+    static String itemData(Object stack) throws Exception {
         Object tag = Content1710.named(type("net.minecraft.item.ItemStack"), "func_77978_p").invoke(stack);
         return tag == null ? "" : hexOf(tag);
     }
 
-    private static void withData(Object stack, String hex) throws Exception {
+    static void withData(Object stack, String hex) throws Exception {
         if (stack == null || hex == null || hex.isEmpty()) return;
         Object tag = tagFrom(hex);
         if (tag != null) {
@@ -2475,7 +2485,7 @@ final class World1710 {
     }
 
     /** Horizon's damage type as a 1.7.10 `DamageSource` (a projectile's with an arrow as what hit, an attack's, fire...). */
-    private static Object damageSource(String kind) throws Exception {
+    static Object damageSource(String kind) throws Exception {
         Class<?> sourceType = type("net.minecraft.util.DamageSource");
         java.util.function.Function<String, Object> named = f -> {
             try {
@@ -3903,6 +3913,9 @@ final class World1710 {
                     if (kind.equals("S02PacketChat")) {
                         Object component = Content1710.field(packet, "field_148919_a");
                         say(component);
+                    } else {
+                        // (A mod's own is noted by its message: `Popups1710.sent`.)
+                        Dropped1710.note(Dropped1710.Kind.EXPECTED, "packet to the player " + kind, "vanilla's own, or noted by its message");
                     }
                 } catch (Throwable ignored) {
                 }
