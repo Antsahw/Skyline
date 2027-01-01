@@ -539,6 +539,8 @@ impl Game<'_> {
     /// Save before the streamer retires any state. Only accepted writes
     /// (durable writes when a provenance census is watching) may unload.
     fn save_departing_chunks(&mut self, plan: &mut horizon_client::streaming::StreamingUpdate) {
+        #[cfg(feature = "java-mods-120")]
+        self.tell_java_departing(plan.planned_unloads());
         let keys = plan.planned_unloads();
         if !self.save_departing_chunk_keys(keys) {
             plan.defer_dirty_unloads(&self.world);

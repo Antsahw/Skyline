@@ -947,6 +947,13 @@ fn text(args: &[Value], i: usize) -> Result<&str, String> {
         .ok_or_else(|| format!("argument {i}: text expected"))
 }
 
+/// Whether the chunk of a section at `corner` is loaded. One that isn't reads as air, and the runtime keeps that for no
+/// longer than the call: the chunk may come from the disk with an older number than the air was read at, and its machines
+/// stood still ("no block there") until something changed beside them.
+pub(crate) fn there(world: &dyn World120, dimension: &str, corner: [i32; 3]) -> bool {
+    world.chunks_loaded(dimension, &[corner[0] >> 4, corner[2] >> 4]).first() != Some(&0)
+}
+
 impl Handler for InWorld<'_> {
     fn call(&mut self, _: &mut Peer, method: &str, args: Vec<Value>) -> Result<Vec<Value>, String> {
         match method {
@@ -988,7 +995,20 @@ impl Handler for InWorld<'_> {
             "section" => {
                 let dimension = text(&args, 0)?;
                 let at = [int(&args, 1)?, int(&args, 2)?, int(&args, 3)?];
-                Ok(section(at, |x, y, z| self.world.block_state(dimension, x, y, z).unwrap_or_default()))
+                let mut answer = section(at, |x, y, z| self.world.block_state(dimension, x, y, z).unwrap_or_default());
+                answer.push(Value::Bool(there(self.world, dimension, at)));
+                Ok(answer)
+            }
+            // The chunks among these whose blocks changed since an earlier answer's number: the runtime keeps the rest.
+            "changed" => {
+                let dimension = text(&args, 0)?;
+                let (Some(Value::I64(since)), Some(Value::I32s(chunks))) = (args.get(1), args.get(2)) else {
+                    return Err("changed: no number or no chunks".into());
+                };
+                Ok(match self.world.changed(dimension, [*since, i64::MAX], chunks.as_chunks::<2>().0) {
+                    Some(changed) => vec![Value::I64(changed.now[0]), Value::I32s(changed.chunks.into_flattened())],
+                    None => Vec::new(),
+                })
             }
             "worldData" => Ok(vec![Value::Str(self.world.mods_data().unwrap_or_default())]),
             "worldSeed" => Ok(self.world.world_seed().map(Value::I64).into_iter().collect()),
@@ -1230,6 +1250,24 @@ impl Runtime120 {
                 Some(Value::I32(v)) => *v,
                 other => return Err(format!("tickBlockEntities: answer 0 is {other:?}")),
             },
+            set: std::mem::take(&mut handler.set),
+            block_entities: handler.take_block_entities(),
+            spawned: std::mem::take(&mut handler.spawned),
+        })
+    }
+
+    /// What the mods' machines changed and haven't told yet; `all`: every one of them as it is now (before a save).
+    pub fn tell_waiting(&mut self, world: &dyn World120, dimension: &str, all: bool) -> Result<Ticked, String> {
+        let mut handler = InWorld {
+            world,
+            set: Vec::new(),
+            block_entities: Vec::new(),
+            spawned: Vec::new(),
+            log: self.log.clone(),
+        };
+        self.call_values("tellWaiting", &[Value::Str(dimension.to_owned()), Value::Bool(all)], &mut handler)?;
+        Ok(Ticked {
+            ticked: 0,
             set: std::mem::take(&mut handler.set),
             block_entities: handler.take_block_entities(),
             spawned: std::mem::take(&mut handler.spawned),

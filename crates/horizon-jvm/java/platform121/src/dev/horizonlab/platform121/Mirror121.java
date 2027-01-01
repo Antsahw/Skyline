@@ -1972,6 +1972,8 @@ public final class Mirror121 {
         }
 
         final Map<Long, Integer> cubes = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+        /** Those of `whole` read where no chunk is loaded: good for the call alone. */
+        final Set<Long> gone = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
         long last = Long.MIN_VALUE;
         BlockState[] lastStates;
         /** Asked in this call; and whether Horizon says what changes (one generating land does not). */
@@ -1983,6 +1985,7 @@ public final class Mirror121 {
 
         void forget() {
             whole.clear();
+            gone.clear();
             foreign.clear();
             same.clear();
             sent.clear();
@@ -2001,6 +2004,14 @@ public final class Mirror121 {
         var sections = SECTIONS.computeIfAbsent(level, l -> new Sections());
         if (sections.asked) return sections;
         sections.asked = true;
+        // (Read where no chunk was: it may be there now.)
+        if (!sections.gone.isEmpty()) {
+            sections.whole.keySet().removeAll(sections.gone);
+            sections.gone.clear();
+            sections.columns = null;
+            sections.last = Long.MIN_VALUE;
+            sections.lastStates = null;
+        }
         if (standalone || call == null) return sections;
         int[] at = sections.columns();
         Object[] answer;
@@ -2104,6 +2115,7 @@ public final class Mirror121 {
             }
         }
         sections.whole.put(key, states);
+        if (answer.length > 2 && Boolean.FALSE.equals(answer[2])) sections.gone.add(key);
         if (sections.land != 0) sections.readAt.put(key, sections.land);
         sections.last = Long.MIN_VALUE;
         return true;

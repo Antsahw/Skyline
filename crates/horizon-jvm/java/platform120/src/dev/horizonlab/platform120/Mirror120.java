@@ -781,7 +781,13 @@ public final class Mirror120 {
         WRITES.clear();
         OffThread120.serve();
         READS.clear();
-        SECTIONS.clear();
+        SECTIONS.putAll(ASIDE);
+        ASIDE.clear();
+        for (var sections : SECTIONS.values()) {
+            sections.asked = false;
+            sections.cubes.clear();
+            if (!sections.kept) sections.forget();
+        }
         LIGHT_READS.clear();
         NO_ENTITY.clear();
     }
@@ -796,14 +802,17 @@ public final class Mirror120 {
         placedReady();
         HorizonEntities120.flush();
         PlayerWatch120.flush(PLAYERS.values());
-        // Only those that said they changed (setChanged), and those Horizon has no copy from this side of yet; all
-        // of them every 20th call, for a mod that changes one without saying so.
-        boolean all = ++finishes % 20 == 0;
+        // Only those that said they changed (setChanged), and those Horizon has no copy from this side of yet; each by
+        // turns as the machines tick, and all before a save, for a mod that changes one without saying so.
+        boolean all = tellAll;
         for (Map.Entry<Level, Map<Long, BlockEntity>> level : ENTITIES.entrySet()) {
             String dimension = dimension(level.getKey());
             for (Map.Entry<Long, BlockEntity> made : level.getValue().entrySet()) {
                 BlockEntity entity = made.getValue();
-                if (!all && !CHANGED.contains(entity) && !quiet(entity) && !ENTITY_NBT.getOrDefault(entity, "").isEmpty()) continue;
+                boolean had = !ENTITY_NBT.getOrDefault(entity, "").isEmpty();
+                if (!all && had && later(entity, made.getKey())) continue;
+                if (!all && had && !CHANGED.contains(entity) && !quiet(entity)
+                        && (!machinesTick || Math.floorMod(turn(made.getKey()), TURNS) != machineTicks % TURNS)) continue;
                 String now;
                 try {
                     now = entity.saveWithFullMetadata().toString();
@@ -817,9 +826,59 @@ public final class Mirror120 {
                         new Object[] {dimension, pos.getX(), pos.getY(), pos.getZ(), now});
                 // Horizon has this now: only a later change goes back.
                 ENTITY_NBT.put(entity, now);
+                WAITING.remove(entity);
             }
         }
         CHANGED.clear();
+    }
+
+    /** Whether the call is the machines' tick, and how many of those there were; whether it is the one before a save. */
+    private static boolean machinesTick, tellAll;
+    private static long machineTicks;
+    /** Changed in their tick and not told yet: since which tick. */
+    private static final Map<BlockEntity, Long> WAITING = new java.util.IdentityHashMap<>();
+    private static final int TOLD_EVERY = 40, TURNS = 64;
+
+    /** Spreads the block entities over the turns. */
+    private static int turn(long key) {
+        return (int) (key * 0x9E3779B97F4A7C15L >>> 40);
+    }
+
+    /**
+     * Whether what a machine's own tick changed in it waits: it is told every fortieth tick, and before the world is saved
+     * ({@link #tellWaiting}). Written out each tick, that was a third of a factory's. Not one beside a player with a menu
+     * open, nor one whose shape or signal Horizon asks for as it changes.
+     */
+    private static boolean later(BlockEntity entity, long key) {
+        if (!machinesTick || !CHANGED.contains(entity) && !WAITING.containsKey(entity)) return false;
+        Long since = WAITING.get(entity);
+        if (since == null) {
+            BlockState state = entity.getBlockState();
+            if (state.getBlock().hasDynamicShape() || state.isSignalSource() || state.hasAnalogOutputSignal()) return false;
+            WAITING.put(entity, since = machineTicks - Math.floorMod(turn(key), TOLD_EVERY / 2));
+        }
+        boolean looked = false;
+        for (var player : PLAYERS.values()) {
+            looked |= player.containerMenu != player.inventoryMenu && player.blockPosition().distSqr(entity.getBlockPos()) < 100;
+        }
+        if (!looked && machineTicks - since < TOLD_EVERY) return true;
+        WAITING.remove(entity);
+        CHANGED.add(entity);
+        return false;
+    }
+
+    /** What waits ({@link #later}) is told now: as chunks leave; and before the world is saved `all`, whether they said they changed or not. */
+    public static Object[] tellWaiting(String dimension, boolean all) {
+        begin();
+        level(dimension);
+        CHANGED.addAll(WAITING.keySet());
+        tellAll = all;
+        try {
+            finish();
+        } finally {
+            tellAll = false;
+        }
+        return new Object[] {"true"};
     }
 
     /** Block entities that said they changed since the last call's end (BlockEntityChangedMixin). */
@@ -829,10 +888,9 @@ public final class Mirror120 {
         BlockEntity entity = ENTITIES.getOrDefault(level, Map.of()).get(pos.asLong());
         if (entity == null) return;
         CHANGED.add(entity);
+        Render120.touched(entity);
         ClientBlockEntities120.told(entity);
     }
-
-    private static long finishes;
 
     /**
      * Whether a block entity's own setChanged stands in for vanilla's (Mekanism's): what it changes is not heard of,
@@ -873,6 +931,7 @@ public final class Mirror120 {
     /** A block entity said it changed (its setChanged). */
     public static void changed(BlockEntity entity) {
         CHANGED.add(entity);
+        Render120.touched(entity);
     }
 
     /**
@@ -1277,6 +1336,7 @@ public final class Mirror120 {
         Map<Long, BlockState> read = READS.computeIfAbsent(level, l -> new HashMap<>());
         BlockState known = read.get(pos.asLong());
         if (known == null) known = inSection(level, pos);
+        if (known == null && known(level).kept && section(level, pos)) known = inSection(level, pos);
         if (known != null) return known;
         if (lookingFrom == null && !HorizonEntities120.mobsTicking() && section(level, pos)) return inSection(level, pos);
         // Not read yet: this position and the ones around it, in one call. Code that looks at a
@@ -1412,16 +1472,83 @@ public final class Mirror120 {
     private static final class Sections {
         final Map<Long, Integer> cubes = new HashMap<>();
         final Map<Long, BlockState[]> whole = new HashMap<>();
+        /** Those of `whole` read where no chunk is loaded: good for the call alone. */
+        final Set<Long> gone = new HashSet<>();
         long last = Long.MIN_VALUE;
         BlockState[] lastStates;
+        /** Asked in this call what changed; and whether Horizon says so (of land being generated it doesn't): kept from call to call then. */
+        boolean asked, kept;
+        /** Horizon's number of the last answer. */
+        long blocksAt;
+
+        void forget() {
+            whole.clear();
+            gone.clear();
+            last = Long.MIN_VALUE;
+            lastStates = null;
+        }
+    }
+
+    private static final int MOST_SECTIONS = 3000;
+    /** What is known of a level whose land is being generated in this call, put by until the next. */
+    private static final Map<Level, Sections> ASIDE = new java.util.IdentityHashMap<>();
+
+    /**
+     * What is known of `level`, as it is now: the sections read in earlier calls, without those of chunks whose blocks changed
+     * since. Read anew in each call they were most of a machine's tick.
+     */
+    private static Sections known(Level level) {
+        var sections = SECTIONS.computeIfAbsent(level, l -> new Sections());
+        if (sections.asked) return sections;
+        sections.asked = true;
+        // (Read where no chunk was: it may be there now.)
+        if (!sections.gone.isEmpty()) {
+            sections.whole.keySet().removeAll(sections.gone);
+            sections.gone.clear();
+            sections.last = Long.MIN_VALUE;
+            sections.lastStates = null;
+        }
+        if (sections.whole.size() > MOST_SECTIONS) sections.forget();
+        var columns = new java.util.LinkedHashSet<Long>();
+        for (long key : sections.whole.keySet()) columns.add(net.minecraft.world.level.ChunkPos.asLong(BlockPos.getX(key), BlockPos.getZ(key)));
+        int[] at = new int[columns.size() * 2];
+        int n = 0;
+        for (long column : columns) {
+            at[n++] = net.minecraft.world.level.ChunkPos.getX(column);
+            at[n++] = net.minecraft.world.level.ChunkPos.getZ(column);
+        }
+        Object[] answer;
+        try {
+            answer = call.apply("changed", new Object[] {dimension(level), sections.blocksAt, at});
+        } catch (RuntimeException e) {
+            answer = null;
+        }
+        if (answer == null || answer.length < 2 || !(answer[0] instanceof Long blocks) || !(answer[1] instanceof int[] chunks)) {
+            // Another world than the level (land being generated), or a game older than the question.
+            if (sections.kept) ASIDE.put(level, sections);
+            sections = new Sections();
+            sections.asked = true;
+            SECTIONS.put(level, sections);
+            return sections;
+        }
+        sections.kept = true;
+        sections.blocksAt = blocks;
+        if (chunks.length > 0) {
+            var gone = new HashSet<Long>();
+            for (int i = 0; i + 1 < chunks.length; i += 2) gone.add(net.minecraft.world.level.ChunkPos.asLong(chunks[i], chunks[i + 1]));
+            sections.whole.keySet().removeIf(key -> gone.contains(net.minecraft.world.level.ChunkPos.asLong(BlockPos.getX(key), BlockPos.getZ(key))));
+            sections.last = Long.MIN_VALUE;
+            sections.lastStates = null;
+        }
+        return sections;
     }
 
     private static final Map<Level, Sections> SECTIONS = new java.util.IdentityHashMap<>();
     private static final int CUBES = 3;
 
     private static BlockState inSection(Level level, BlockPos pos) {
-        var sections = SECTIONS.get(level);
-        if (sections == null || sections.whole.isEmpty()) return null;
+        var sections = known(level);
+        if (sections.whole.isEmpty()) return null;
         long key = BlockPos.asLong(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
         if (key != sections.last) {
             sections.last = key;
@@ -1443,10 +1570,10 @@ public final class Mirror120 {
 
     /** Whether the section `pos` is in was read whole for it. */
     private static boolean section(Level level, BlockPos pos) {
-        var sections = SECTIONS.computeIfAbsent(level, l -> new Sections());
+        var sections = known(level);
         int x = pos.getX() >> 4, y = pos.getY() >> 4, z = pos.getZ() >> 4;
         long key = BlockPos.asLong(x, y, z);
-        if (sections.cubes.merge(key, 1, Integer::sum) <= CUBES) return false;
+        if (!sections.kept && sections.cubes.merge(key, 1, Integer::sum) <= CUBES) return false;
         Object[] answer;
         try {
             answer = call.apply("section", new Object[] {dimension(level), x << 4, y << 4, z << 4});
@@ -1462,6 +1589,7 @@ public final class Mirror120 {
             states[i] = kinds[kind];
         }
         sections.whole.put(key, states);
+        if (answer.length > 2 && Boolean.FALSE.equals(answer[2])) sections.gone.add(key);
         sections.last = Long.MIN_VALUE;
         return true;
     }
@@ -3667,6 +3795,9 @@ public final class Mirror120 {
         // What was loaded before (a HUD looked at a block) asked for what wasn't there yet: loaded again when next asked for.
         ENTITIES.clear();
         ENTITY_NBT.clear();
+        WAITING.clear();
+        SECTIONS.clear();
+        ASIDE.clear();
         NO_ENTITY.clear();
         HAD.clear();
         ClientBlockEntities120.forget();
@@ -3860,7 +3991,13 @@ public final class Mirror120 {
             Loader120.get().around(level, pos);
             if (tickOne(level, pos)) ticked++;
         }
-        finish();
+        machineTicks++;
+        machinesTick = true;
+        try {
+            finish();
+        } finally {
+            machinesTick = false;
+        }
         return new Object[] {ticked};
     }
 

@@ -1023,6 +1023,24 @@ pub(in crate::game) fn uuid_string(u: u128) -> String {
 pub(in crate::game) struct Level<'a, 'g>(pub(in crate::game) &'a super::Game<'g>);
 
 impl World120 for Level<'_, '_> {
+    /// The blocks alone: the 1.20.1 runtimes keep their block entities themselves.
+    fn changed(&self, dimension: &str, since: [i64; 2], chunks: &[[i32; 2]]) -> Option<horizon_jvm_remote::mirror120::Changed> {
+        let game = self.0;
+        if dimension != game.dim.id() {
+            return None;
+        }
+        let blocks = since[0].max(0) as u64;
+        let mark = horizon_client::chunk::BlockRevision::mark();
+        Some(horizon_jvm_remote::mirror120::Changed {
+            now: [mark as i64, 0],
+            // One that isn't loaded is asked for again each time.
+            chunks: (chunks.iter().copied())
+                .filter(|&[x, z]| game.world.chunks.get(&(x, z)).is_none_or(|c| c.block_revision.get() > blocks))
+                .collect(),
+            ..Default::default()
+        })
+    }
+
     fn world_seed(&self) -> Option<i64> {
         Some(self.0.level.seed)
     }
@@ -1483,10 +1501,48 @@ impl super::Game<'_> {
             .map(|p| [p[0], p[1], p[2]])
             .collect();
         self.tick_java120_touching();
+        // Within the simulation distance alone, as vanilla's (`ServerLevel.shouldTickBlocksAt`).
+        let levels = self.tickets.levels();
+        let all: Vec<[i32; 3]> = all.into_iter().filter(|p| levels.block_ticking(p[0] >> 4, p[2] >> 4)).collect();
         for (loader, group) in self.java120_by_owner(&all) {
             let _route = route(loader);
             let positions: Vec<i32> = group.iter().flatten().copied().collect();
             self.tick_java120_block_entities_of(&dimension, &positions);
+        }
+    }
+
+    /// Before a save (`all`), or as chunks leave: the 1.20.1 mods' machines as they are now.
+    pub(in crate::game) fn tell_java120_waiting(&mut self, all: bool) {
+        if self.remote.is_some() || !some_running() {
+            return;
+        }
+        let dimension = self.dim.id().to_owned();
+        for loader in loaders() {
+            let _route = route(loader);
+            let told = {
+                let mut guard = runtime().lock().unwrap_or_else(|e| e.into_inner());
+                let Some(runtime) = guard.as_mut() else {
+                    continue;
+                };
+                runtime.tell_waiting(&Level(self), &dimension, all)
+            };
+            match told {
+                Ok(told) => self.apply_java120(&dimension, &told.set, &told.block_entities, &told.spawned),
+                Err(e) => log::warn!("1.20.1 mods: their machines before a save: {e}"),
+            }
+        }
+    }
+
+    /// Chunks are about to leave the world: machines of the older versions' mods in them say what they hold first (they tell
+    /// it only now and then while they work).
+    pub(in crate::game) fn tell_java_departing(&mut self, chunks: &[(i32, i32)]) {
+        let machines = self.world.block_entities.iter().any(|((x, _, z), entity)| {
+            matches!(entity, horizon_client::containers::BlockEntity::Mod(_)) && chunks.contains(&(x >> 4, z >> 4))
+        });
+        if machines {
+            self.tell_java120_waiting(false);
+            #[cfg(feature = "java-mods-121")]
+            self.tell_java121_waiting();
         }
     }
 

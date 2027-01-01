@@ -270,14 +270,16 @@ impl Handler for InWorld<'_> {
                 let mut whole = Box::new([0u32; 4096]);
                 let read = self.world.section_numbers(dimension, at, &mut whole);
                 // Each kind of block is named once.
-                Ok(crate::mirror120::section_numbered(
+                let mut answer = crate::mirror120::section_numbered(
                     at,
                     |x, y, z| match read {
                         true => Some(whole[((y & 15) << 8 | (z & 15) << 4 | x & 15) as usize]),
                         false => self.world.state_number(dimension, x, y, z),
                     },
                     |x, y, z| self.world.block_state(dimension, x, y, z).unwrap_or_else(|| "minecraft:air".into()),
-                ))
+                );
+                answer.push(Value::Bool(crate::mirror120::there(self.world, dimension, at)));
+                Ok(answer)
             }
             "changed" => {
                 let since = match (args.get(1), args.get(2)) {

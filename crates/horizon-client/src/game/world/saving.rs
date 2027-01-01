@@ -760,6 +760,8 @@ impl Game<'_> {
         }
         // Check save admission before advancing any save round or touching state.
         self.admit_level_save()?;
+        #[cfg(feature = "java-mods-120")]
+        self.tell_java120_waiting(true);
         #[cfg(feature = "java-mods-121")]
         self.tell_java121_waiting();
         if terminal_shutdown {

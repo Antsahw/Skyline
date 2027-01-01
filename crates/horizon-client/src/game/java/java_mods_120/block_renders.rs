@@ -53,6 +53,8 @@ impl Shown {
 }
 
 static SHOWN: Shown = Shown::new(CHANNEL);
+/// Some far off weren't drawn yet: there was no time.
+static MORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Default)]
 struct Sent {
@@ -195,9 +197,12 @@ impl Game<'_> {
         if self.remote.is_some() || !self.ticks.is_multiple_of(2) || !super::some_running() {
             return;
         }
-        let Some(near) = self.block_entities_shown(|p| self.java120_owner_at(p).is_some(), false) else {
+        // Those far off now and then: they are kept as they were between. (At once while some there are not drawn at all yet.)
+        let far = self.ticks.is_multiple_of(24) || MORE.swap(false, std::sync::atomic::Ordering::Relaxed);
+        let Some(near) = self.block_entities_shown(|p| self.java120_owner_at(p).is_some(), far) else {
             return;
         };
+        let asked = (!far).then(|| near.iter().copied().collect::<std::collections::HashSet<_>>());
         let dimension = self.dim.id().to_owned();
         // Each runtime draws its own mods' block entities.
         let mut all = String::new();
@@ -234,7 +239,10 @@ impl Game<'_> {
                 }
             }
         }
-        self.send_block_renders(&SHOWN, &dimension, &all, None);
+        if all.lines().any(|l| l == "!more") {
+            MORE.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.send_block_renders(&SHOWN, &dimension, &all, asked.as_ref());
     }
 
     pub(in crate::game) fn remote_java120_block_renders(&mut self, data: &[u8]) {

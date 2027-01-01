@@ -222,9 +222,36 @@ final class Render120 {
     private static java.lang.reflect.Field createTicks;
     private static boolean createLooked;
 
+    /**
+     * Create's buffers bake a shade into their colours, by lights the parked client leaves as
+     * they were, and Horizon then shades those quads itself: twice over, unlike its blocks. They
+     * skip it when a shader pack is in use (Flywheel's answer), so that is what they are told.
+     */
+    private static void noBakedShade() {
+        try {
+            Class<?> link = Class.forName("dev.engine_room.flywheel.lib.internal.FlwLibLink", true,
+                    Render120.class.getClassLoader());
+            var field = link.getField("INSTANCE");
+            Object real = field.get(null);
+            Object told = java.lang.reflect.Proxy.newProxyInstance(link.getClassLoader(), new Class<?>[] {link},
+                    (proxy, method, args) -> method.getName().equals("isShaderPackInUse")
+                            ? Boolean.TRUE : method.invoke(real, args));
+            // A constant of an interface: reflection alone won't set it.
+            var theUnsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe");
+            theUnsafe.setAccessible(true);
+            var unsafe = (sun.misc.Unsafe) theUnsafe.get(null);
+            unsafe.putObjectVolatile(unsafe.staticFieldBase(field), unsafe.staticFieldOffset(field), told);
+        } catch (ClassNotFoundException e) {
+            // Not installed.
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            Mirror120.log("Create's baked shade stays: " + e);
+        }
+    }
+
     private static void createClock(Level level) {
         try {
             if (!createLooked) {
+                noBakedShade();
                 createLooked = true;
                 createTicks = Class.forName("net.createmod.catnip.animation.AnimationTickHolder", true,
                         Render120.class.getClassLoader()).getDeclaredField("ticks");
@@ -249,24 +276,64 @@ final class Render120 {
         /** Some of it changes by itself (a belt's scrolling): drawn again when there is time. */
         boolean live;
         long at;
+        /** How long drawing it took. */
+        long took;
+        /** The block entity it was drawn of. */
+        java.lang.ref.WeakReference<net.minecraft.world.level.block.entity.BlockEntity> of;
+        /** Nothing in it turns with the clock: drawn once a time, as it is. */
+        boolean plain;
+        /** How many ticks it stays as it is when nothing says it changed: longer, the longer it takes (a large wheel, 4 ms). */
+        long every(boolean near) {
+            return (near ? REDRAW_EVERY : 10 * REDRAW_EVERY) * Math.max(1, Math.min(near ? 30 : 6, took / 200_000));
+        }
+
         /** Until then it is drawn every time: something about it just changed, so it may be moving. */
         long hotUntil;
+        /** How many draws in a row looked the same. */
+        int same;
     }
 
     private static final Map<String, Drawn> DRAWN = new HashMap<>();
+    /** Block entities that said they changed since they were last looked at here. */
+    private static final java.util.Set<net.minecraft.world.level.block.entity.BlockEntity> TOUCHED =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
+    static synchronized void touched(net.minecraft.world.level.block.entity.BlockEntity entity) {
+        if (TOUCHED.size() < 1 << 16) TOUCHED.add(entity);
+    }
+
+    /** Whether some player looks toward `pos`, or is right by it. */
+    private static boolean watched(Level level, net.minecraft.core.BlockPos pos) {
+        for (var player : Mirror120.present(level)) {
+            var to = net.minecraft.world.phys.Vec3.atCenterOf(pos).subtract(player.getEyePosition());
+            double far = to.length();
+            if (far < 5 || to.dot(player.getLookAngle()) > 0.3 * far) return true;
+        }
+        return false;
+    }
     /** How many times each dimension was asked for. */
     private static final Map<String, Long> CALLS = new HashMap<>();
     /** How long one call draws before the rest wait for the next. */
-    private static final long DRAW_NANOS = 25_000_000L;
+    private static final long DRAW_NANOS = 12_000_000L;
+    /** The same for those that changed and are looked at: a whole line of belts stops or starts at once. */
+    private static final long CHANGED_NANOS = 40_000_000L;
+    /** One that changed and then looks the same this often in a row isn't about to move: the others get its time. */
+    private static final int SETTLED = 4;
     /**
      * What didn't change is drawn again this often anyway (in ticks): much of what a renderer
      * draws isn't in the saved data (a door's slide, a press's stroke).
      */
-    private static final long REDRAW_EVERY = 10;
+    private static final long REDRAW_EVERY = 40;
+    /** How many are asked for each time; more than these now and then (block_renders.rs: MOST, MOST_FAR). */
+    private static final int NEAR = 1024;
     /** What didn't change is told in full again this often (in ticks). */
     private static final long TELL_EVERY = 100;
     /** Set by a draw: some quads were neither still nor turning. */
     private static boolean drewLive;
+
+    private static final boolean DUMP = System.getenv("HORIZON_SCREEN_DUMP") != null;
+    /** The blocks nothing here draws, said once each. */
+    private static final java.util.Set<net.minecraft.world.level.block.Block> UNDRAWN = new java.util.HashSet<>();
 
     /**
      * What the mods' block entities at `positions` (x, y, z each) look like, as their own
@@ -290,27 +357,48 @@ final class Render120 {
         for (int i = 0; i + 2 < positions.length; i += 3) {
             var pos = new net.minecraft.core.BlockPos(positions[i], positions[i + 1], positions[i + 2]);
             var entity = level.getBlockEntity(pos);
-            if (entity == null || !blockRenderers.containsKey(entity.getType())) continue;
+            if (entity == null || !blockRenderers.containsKey(entity.getType())) {
+                if (DUMP && UNDRAWN.add(level.getBlockState(pos).getBlock())) {
+                    Mirror120.log("nothing draws " + level.getBlockState(pos) + ": " + (entity == null ? "no block entity"
+                            : BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(entity.getType()) + " has no renderer"));
+                }
+                continue;
+            }
             String key = pos.getX() + "," + pos.getY() + "," + pos.getZ();
             Drawn drawn = DRAWN.computeIfAbsent(dimension + " " + key, k -> new Drawn());
-            int data;
-            try {
-                data = ClientBlockEntities120.data(level, entity);
-            } catch (RuntimeException | LinkageError e) {
-                data = (int) now;
+            // (Its data is written out to tell whether it changed: only of one that said so, that moves, or by turns.)
+            int data = drawn.data;
+            boolean touched = TOUCHED.remove(entity);
+            if (touched || drawn.live || drawn.of == null || drawn.of.get() != entity || (i / 3 + now) % 32 == 0) {
+                try {
+                    data = ClientBlockEntities120.data(level, entity);
+                } catch (RuntimeException | LinkageError e) {
+                    data = (int) now;
+                }
+                if (drawn.of == null || drawn.of.get() != entity) drawn.of = new java.lang.ref.WeakReference<>(entity);
             }
             keys.add(key);
             all.add(drawn);
             if (drawn.state != entity.getBlockState() || drawn.data != data) drawn.hotUntil = now + 40;
-            if (drawn.live || now < drawn.hotUntil || now - drawn.at >= REDRAW_EVERY || now < drawn.at) {
+            // (The nearest come first. One far off is drawn again when it changed.)
+            boolean waits = (drawn.live || now < drawn.hotUntil) && now - drawn.at < 20 && !drawn.json.isEmpty() && !watched(level, pos);
+            if (!waits && (drawn.live || now < drawn.hotUntil) || now - drawn.at >= drawn.every(i < 3 * NEAR) || now < drawn.at) {
                 due.add(new Due(drawn, entity, data));
             }
         }
         // Never drawn and changed ones before those only due again.
         due.sort(java.util.Comparator.comparingLong(d -> d.drawn.data != d.data ? -2L : now < d.drawn.hotUntil ? -1L : d.drawn.at));
         long start = System.nanoTime();
+        boolean more = false;
         for (Due d : due) {
-            if (System.nanoTime() - start > DRAW_NANOS) break;
+            // One never seen yet gets more time than one that moves on: it isn't there at all.
+            boolean first = d.drawn.at == 0 && d.drawn.told == null;
+            long since = System.nanoTime();
+            boolean seenChange = d.drawn.data != d.data && watched(level, d.entity.getBlockPos());
+            if (System.nanoTime() - start > (seenChange ? CHANGED_NANOS : first ? 2 * DRAW_NANOS : DRAW_NANOS)) {
+                more |= first;
+                continue;
+            }
             @SuppressWarnings("unchecked")
             var renderer = (net.minecraft.client.renderer.blockentity.BlockEntityRenderer<net.minecraft.world.level.block.entity.BlockEntity>)
                     blockRenderers.get(d.entity.getType());
@@ -320,24 +408,29 @@ final class Render120 {
             Mirror120.half(true);
             String json;
             try {
-                json = blockMeshes(level, renderer, shown);
+                json = blockMeshes(level, renderer, shown, d.drawn);
             } finally {
                 Mirror120.half(false);
             }
             String before = d.drawn.json;
             d.drawn.json = json == null || json.equals("[]") ? "" : json;
+            boolean changed = d.drawn.data != d.data || !before.equals(d.drawn.json);
+            d.drawn.same = changed ? 0 : d.drawn.same + 1;
             if (!before.isEmpty() && !before.equals(d.drawn.json)) d.drawn.hotUntil = Math.max(d.drawn.hotUntil, now + 10);
+            else if (d.drawn.same >= SETTLED) d.drawn.hotUntil = now;
             d.drawn.live = drewLive;
             d.drawn.state = d.entity.getBlockState();
             d.drawn.data = d.data;
-            d.drawn.at = now;
+            d.drawn.at = Math.max(now, 1);
+            d.drawn.took = System.nanoTime() - since;
         }
         long call = CALLS.merge(dimension, 1L, Long::sum);
         StringBuilder out = new StringBuilder();
+        if (more) out.append("!more\n");
         for (int i = 0; i < keys.size(); i++) {
             Drawn drawn = all.get(i);
             // Out of sight since: the game forgot it.
-            if (drawn.json.isEmpty() || drawn.call != call - 1) drawn.told = null;
+            if (drawn.json.isEmpty() || drawn.call < call - 12) drawn.told = null;
             drawn.call = call;
             if (drawn.json.isEmpty()) continue;
             out.append(keys.get(i)).append('\t');
@@ -363,7 +456,10 @@ final class Render120 {
      */
     private static String blockMeshes(Level level,
             net.minecraft.client.renderer.blockentity.BlockEntityRenderer<net.minecraft.world.level.block.entity.BlockEntity> renderer,
-            net.minecraft.world.level.block.entity.BlockEntity entity) {
+            net.minecraft.world.level.block.entity.BlockEntity entity, Drawn drawn) {
+        // As the last times: all of it moves by itself, a press or a mixer at work.
+        if (drawn.plain && drawn.live && Math.floorMod(level.getGameTime() + entity.getBlockPos().hashCode(), 40) > 1) return now(renderer, entity);
+        drawn.plain = false;
         if (createTicks == null) {
             Capture now = draw(renderer, entity);
             return now == null ? null : now.text();
@@ -386,6 +482,7 @@ final class Render120 {
             Map<String, Mesh> still = new LinkedHashMap<>();
             Map<String, Mesh> turning = new LinkedHashMap<>();
             Map<String, double[]> spins = new HashMap<>();
+            Map<String, double[]> scrolls = new HashMap<>();
             Map<String, Mesh> live = null;
             // Something in it moves in another way (a head that turns and bobs): what turns by its
             // own angle is part of that and shown as it is now with the rest, or it came apart.
@@ -394,12 +491,19 @@ final class Render120 {
                 Mesh a = e.getValue(), b = second.get(e.getKey());
                 // A part shown or hidden between the two: all of it as it is now.
                 if (b == null || b.size != a.size || a.size % 36 != 0) return now(renderer, entity);
-                for (int q = 0; q < a.size && !mixed; q += 36) mixed = spin(a.v, b.v, q) == null;
+                for (int q = 0; q < a.size && !mixed; q += 36) mixed = spin(a.v, b.v, q) == null && scroll(a.v, b.v, q) == null;
             }
             for (var e : first.entrySet()) {
                 Mesh a = e.getValue(), b = second.get(e.getKey());
                 for (int q = 0; q < a.size; q += 36) {
                     double[] spin = spin(a.v, b.v, q);
+                    double[] scroll = spin == null && !mixed ? scrolling(renderer, entity, first, e.getKey(), q, second) : null;
+                    if (scroll != null) {
+                        String key = e.getKey() + "\n" + java.util.Arrays.toString(scroll);
+                        scrolls.put(key, scroll);
+                        append(turning, key, a, q);
+                        continue;
+                    }
                     if (spin == null || mixed && spin[1] == 0) {
                         if (live == null) {
                             Capture now = draw(renderer, entity);
@@ -430,10 +534,11 @@ final class Render120 {
                     }
                 }
             }
+            drawn.plain = live != null && turning.isEmpty();
             StringBuilder json = new StringBuilder("[");
-            for (var e : still.entrySet()) entry(json, e.getKey(), e.getValue(), null);
+            for (var e : still.entrySet()) entry(json, e.getKey(), e.getValue(), null, null);
             for (var e : turning.entrySet()) {
-                entry(json, e.getKey().substring(0, e.getKey().indexOf('\n')), e.getValue(), spins.get(e.getKey()));
+                entry(json, e.getKey().substring(0, e.getKey().indexOf('\n')), e.getValue(), spins.get(e.getKey()), scrolls.get(e.getKey()));
             }
             return json.append(']').toString();
         } catch (IllegalAccessException e) {
@@ -523,6 +628,118 @@ final class Render120 {
         return null;
     }
 
+    /** How far the texture of the quad at `q` slid from `a` to `b`, the quad staying: {0 for u or 1 for v, how far}; null otherwise. */
+    private static double[] scroll(double[] a, double[] b, int q) {
+        double[] by = {b[q + 3] - a[q + 3], b[q + 4] - a[q + 4]};
+        for (int i = q; i < q + 36; i++) {
+            int of = i % 9;
+            double moved = of == 3 || of == 4 ? by[of - 3] : 0;
+            if (Math.abs(b[i] - a[i] - moved) > 1e-4) return null;
+        }
+        int axis = Math.abs(by[0]) > Math.abs(by[1]) ? 0 : 1;
+        return Math.abs(by[1 - axis]) > 1e-4 || Math.abs(by[axis]) < 1e-5 ? null : new double[] {axis, by[axis]};
+    }
+
+    /** By texture, speed and the quad's place in it: {axis, how far a tick, how far until it starts over, how far on it is at time 0}. */
+    private static final Map<String, double[]> SCROLLS = new HashMap<>();
+    /** One that slides in no such way: drawn again whenever there is time. */
+    private static final double[] NO_SCROLL = {};
+
+    /**
+     * How the texture of a quad slides with Create's clock (a belt's), so the window slides it every frame: found by drawing
+     * the block at later and later times until it started over, and then at some times between for where it starts from. Null
+     * when it doesn't go steadily around.
+     */
+    private static double[] scrolling(
+            net.minecraft.client.renderer.blockentity.BlockEntityRenderer<net.minecraft.world.level.block.entity.BlockEntity> renderer,
+            net.minecraft.world.level.block.entity.BlockEntity entity, Map<String, Mesh> first, String texture, int q, Map<String, Mesh> second)
+            throws IllegalAccessException {
+        double[] at0 = first.get(texture).v, step = scroll(at0, second.get(texture).v, q);
+        if (step == null) return null;
+        int axis = (int) step[0];
+        double low = 1e9, high = -1e9;
+        for (int i = q; i < q + 36; i += 9) {
+            low = Math.min(low, at0[i + 3 + axis]);
+            high = Math.max(high, at0[i + 3 + axis]);
+        }
+        String key = texture + "|" + axis + "|" + Math.round(step[1] * 1e5) + "|" + Math.round(low * 1e3) + "|" + Math.round(high * 1e3);
+        double[] known = SCROLLS.get(key);
+        if (known == null) {
+            if (SCROLLS.size() > 4096) SCROLLS.clear();
+            SCROLLS.put(key, known = around(renderer, entity, at0, texture, q, axis, step[1]));
+        }
+        return known == NO_SCROLL ? null : known;
+    }
+
+    private static double[] around(
+            net.minecraft.client.renderer.blockentity.BlockEntityRenderer<net.minecraft.world.level.block.entity.BlockEntity> renderer,
+            net.minecraft.world.level.block.entity.BlockEntity entity, double[] at0, String texture, int q, int axis, double speed)
+            throws IllegalAccessException {
+        try {
+            // The first time it is not where that speed takes it, it started over once: by how much is how long it goes.
+            int fits = 1, gone = 0;
+            for (int t = 2; t <= 8192 && gone == 0; t *= 2) {
+                Double over = over(renderer, entity, at0, texture, q, axis, speed, t);
+                if (over == null) return NO_SCROLL;
+                if (over != 0) gone = t;
+                else fits = t;
+            }
+            if (gone == 0) return NO_SCROLL;
+            while (gone - fits > 1) {
+                int t = (gone + fits) / 2;
+                Double over = over(renderer, entity, at0, texture, q, axis, speed, t);
+                if (over == null) return NO_SCROLL;
+                if (over != 0) gone = t;
+                else fits = t;
+            }
+            double length = Math.abs(over(renderer, entity, at0, texture, q, axis, speed, gone));
+            if (length == 0 || length > 1) return NO_SCROLL;
+            // The tick between 0 and 1 may have been one it started over in, which looks like sliding back: the shorter way
+            // round is the way it goes.
+            speed -= length * Math.rint(speed / length);
+            if (Math.abs(speed) < 1e-5) return NO_SCROLL;
+            // Where it starts from: as far back as it is ever seen, over one time around.
+            double back = 0;
+            for (int i = 1; i <= 16; i++) {
+                int t = (int) Math.max(i, Math.round(i * length / Math.abs(speed) / 16));
+                Double is = slid(renderer, entity, at0, texture, q, axis, t);
+                if (is == null) return NO_SCROLL;
+                double off = (speed * t - is) / length;
+                if (Math.abs(off - Math.rint(off)) > 0.05) return NO_SCROLL;
+                back = Math.min(back, is);
+            }
+            return new double[] {axis, Math.round(speed * 1e6) / 1e6, Math.round(length * 1e5) / 1e5, Math.round(-back * 1e5) / 1e5};
+        } finally {
+            createClock(entity.getLevel());
+        }
+    }
+
+    /** How far off the quad's texture is at time `t` from where `speed` takes it: 0 when it is there. */
+    private static Double over(
+            net.minecraft.client.renderer.blockentity.BlockEntityRenderer<net.minecraft.world.level.block.entity.BlockEntity> renderer,
+            net.minecraft.world.level.block.entity.BlockEntity entity, double[] at0, String texture, int q, int axis, double speed, int t)
+            throws IllegalAccessException {
+        Double is = slid(renderer, entity, at0, texture, q, axis, t);
+        if (is == null) return null;
+        double over = speed * t - is;
+        return Math.abs(over) > 1e-3 + 1e-5 * t ? over : 0.0;
+    }
+
+    /** How far the quad's texture is from where it is at time 0, at time `t`; null when more than that changed. */
+    private static Double slid(
+            net.minecraft.client.renderer.blockentity.BlockEntityRenderer<net.minecraft.world.level.block.entity.BlockEntity> renderer,
+            net.minecraft.world.level.block.entity.BlockEntity entity, double[] at0, String texture, int q, int axis, int t)
+            throws IllegalAccessException {
+        createTicks.setInt(null, t);
+        Capture then = draw(renderer, entity);
+        Mesh mesh = then == null ? null : then.split().get(texture);
+        if (mesh == null || mesh.size < q + 36) return null;
+        double[] by = scroll(at0, mesh.v, q);
+        if (by != null) return by[0] == axis ? (Double) by[1] : null;
+        for (int i = q; i < q + 36; i++) if (Math.abs(at0[i] - mesh.v[i]) > 1e-4) return null;
+        return 0.0;
+    }
+
     /** Turns the quad at `q` about `axis` through the block's middle, its normals with it. */
     private static void turn(double[] m, int q, int axis, double degrees) {
         int u = (axis + 1) % 3, v = (axis + 2) % 3;
@@ -544,11 +761,12 @@ final class Render120 {
         return mesh;
     }
 
-    private static void entry(StringBuilder out, String texture, Mesh mesh, double[] spin) {
+    private static void entry(StringBuilder out, String texture, Mesh mesh, double[] spin, double[] scroll) {
         if (out.length() > 1) out.append(',');
         out.append("{\"tex\":\"").append(texture).append("\",\"o\":").append(mesh.overlay);
         if (spin != null) out.append(",\"r\":[").append((int) spin[0]).append(',').append(spin[1])
                 .append(spin.length > 2 ? ",1]" : "]");
+        if (scroll != null) out.append(",\"s\":").append(java.util.Arrays.toString(scroll));
         out.append(",\"v\":[");
         for (int i = 0; i < mesh.size; i++) {
             if (i > 0) out.append(',');
