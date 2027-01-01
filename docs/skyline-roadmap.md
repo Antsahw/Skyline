@@ -7,10 +7,18 @@
       `scratch-keep/trouble_all.py`. Not covered: the 26.3 mods, which still end the game when they can't start.
 - [x] **Memory by the number of mods** (2027-01-01): 3 GB, and more from a hundred jars on; one that runs out is started again
       with twice as much (`heap.rs`).
-- [ ] **What 1.21.1 has and 1.20.1 doesn't** (begun 2027-01-01; `scratch-keep/create_moves.py` runs one Create scene on all three).
-      Done: machines see and push the players (fans), blocks let one player through (crushing wheels). Left, in this order: what is
-      read and told for the machines' tick (TPS) and the lag tool, shapes that hang on the block entity, items held in use, the
-      loader's events (damage, mining speed), mods' particles, the free camera.
+- [ ] **What 1.21.1 has and 1.20.1 doesn't** (begun 2027-01-01). Done, the same on Forge and Fabric as on NeoForge 1.21.1:
+      machines see and push the players (fans), blocks let one player through (crushing wheels), only changed machines are drawn
+      again, blocks known between calls, changes told now and then: 1,200 Create shafts took 19 ms a tick, now 7. Left: shapes that
+      hang on the block entity, items held in use, the loader's events (damage, mining speed), mods' particles, the free camera,
+      the lag tool. Tests in `scratch-keep/`: `create_moves.py`, `create_tps.py`, `create_still.py`, `create_keep.py`.
+- [ ] **Parallel Tick** is in the game's settings again (Performance), off by default. It is right (`HORIZON_PARALLEL_TICK=verify`,
+      `scratch-keep/par.py`) and does little: nothing with 400 animals, a tenth with 900 dropped items. What would: the mobs' own
+      ticks side by side (`upstream-parallel-mobs`), which was written for another shape of the code and has to be fitted to ours.
+- [ ] **Upstream, without its 26.4**: 84 commits taken 2027-01-01 (speed, memory, shader API), those that fit our 26.3 as they are.
+      `scratch-keep/fits.py` and `chain.py` say what fits, `is264.py` what may carry 26.4 in, `picks.sh` and `shake.py` put them on a
+      branch and take out what doesn't compile. Left out on purpose: idle hoppers that sleep (#24869: the mods' machines wake none),
+      changes to how worlds are saved. By hand: some 30 shader API commits that build on each other, from #25472 on.
 
 Written 2026-12-24, after Create 1.21.1's trains, contraptions and machines worked in the game.
 Hours are agent time, builds and test runs included, estimated from that round. In order: what loses
