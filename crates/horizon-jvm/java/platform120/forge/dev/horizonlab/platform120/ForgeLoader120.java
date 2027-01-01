@@ -56,7 +56,7 @@ public final class ForgeLoader120 implements Loader120 {
     private final Set<Long> chunksLoaded = new HashSet<>();
 
     /** Posts `event` on Forge's bus; a listener that throws is said once and the call goes on. */
-    private static <T extends Event> T post(T event, String what) {
+    static <T extends Event> T post(T event, String what) {
         // Each on its own: the bus ends an event at the first listener that throws, and every mod after it would miss it.
         MinecraftForge.EVENT_BUS.post(event, (listener, one) -> {
             try {
@@ -540,14 +540,10 @@ public final class ForgeLoader120 implements Loader120 {
         return true;
     }
 
-    /** Forge's LivingAttackEvent then LivingHurtEvent, as a mob's hurt posts them: cancelled, not hurt. */
+    /** Forge's LivingAttackEvent, as a mob's hurt posts it first: cancelled, not hurt. (LivingHurtEvent: ForgeEvents120.) */
     @Override
     public boolean allowDamage(net.minecraft.world.entity.LivingEntity mob, net.minecraft.world.damagesource.DamageSource source, float amount) {
-        if (post(new net.minecraftforge.event.entity.living.LivingAttackEvent(mob, source, amount), "mob attacked").isCanceled()) {
-            return false;
-        }
-        var hurt = post(new net.minecraftforge.event.entity.living.LivingHurtEvent(mob, source, amount), "mob hurt");
-        return !hurt.isCanceled() && hurt.getAmount() > 0;
+        return !post(new net.minecraftforge.event.entity.living.LivingAttackEvent(mob, source, amount), "mob attacked").isCanceled();
     }
 
     /** Each mod's config screen factory (its ConfigScreenFactory extension point). */
@@ -1015,5 +1011,39 @@ public final class ForgeLoader120 implements Loader120 {
     @Override
     public net.minecraft.client.resources.model.BakedModel inSlot(net.minecraft.client.resources.model.BakedModel model) {
         return model.applyTransform(net.minecraft.world.item.ItemDisplayContext.GUI, new com.mojang.blaze3d.vertex.PoseStack(), false);
+    }
+
+    @Override
+    public String[] listened(String[] names) {
+        return ForgeEvents120.listened(names);
+    }
+
+    @Override
+    public void event(String name, Event120 event) {
+        ForgeEvents120.event(name, event);
+    }
+
+    /** Forge's loot modifier manager (loaded with the server's data), when there is one. */
+    private static net.minecraftforge.common.loot.LootModifierManager lootModifierManager() {
+        try {
+            var get = Class.forName("net.minecraftforge.common.ForgeInternalHandler").getDeclaredMethod("getLootModifierManager");
+            get.setAccessible(true);
+            return (net.minecraftforge.common.loot.LootModifierManager) get.invoke(null);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    @Override
+    public int lootModifiers() {
+        var manager = lootModifierManager();
+        return manager == null ? 0 : manager.getAllLootMods().size();
+    }
+
+    @Override
+    public java.util.List<net.minecraft.world.item.ItemStack> modifyLoot(net.minecraft.resources.ResourceLocation table,
+            it.unimi.dsi.fastutil.objects.ObjectArrayList<net.minecraft.world.item.ItemStack> items,
+            net.minecraft.world.level.storage.loot.LootContext context) {
+        return net.minecraftforge.common.ForgeHooks.modifyLoot(table, items, context);
     }
 }

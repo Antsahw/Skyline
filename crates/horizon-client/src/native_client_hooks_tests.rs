@@ -140,6 +140,7 @@ pub(crate) fn install() {
                 *cancel = context.setting("rules_mod", "stack").is_some();
             },
             has_mods: || CANCEL_CARRIED.get(),
+            java_hears_chat: || false,
             player_name_format: |context, _, displayname| {
                 if let Some(value) = context.setting("rules_mod", "stack") {
                     *displayname = crate::text::Text::literal(&value);

@@ -31,6 +31,8 @@ pub struct NativeClientHooks {
     pub player_login_start: fn(&str, &str, i32, &str, &mut bool, &mut Option<crate::text::Text>),
     pub farmland_trample: fn(&LoopContext, u32, [i32; 3], u32, f64, &mut bool),
     pub has_mods: fn() -> bool,
+    /// Whether a Java mod listens to what players say.
+    pub java_hears_chat: fn() -> bool,
     pub player_name_format: fn(&LoopContext, &crate::text::Text, &mut crate::text::Text),
     pub player_tab_list_name_format: fn(&LoopContext, u128, &str, &mut Option<crate::text::Text>),
     pub living_drown: fn(&LoopContext, u32, &str, &mut bool, &mut f32, &mut i32, &mut bool),
@@ -228,6 +230,11 @@ pub(crate) fn farmland_trample(
     if let Some(hooks) = HOOKS.get() {
         (hooks.farmland_trample)(context, entity, pos, state, distance, cancel);
     }
+}
+
+/// Whether a line said goes by the game first, for the mods.
+pub(crate) fn hears_chat() -> bool {
+    HOOKS.get().is_some_and(|hooks| (hooks.has_mods)() || (hooks.java_hears_chat)())
 }
 
 pub(crate) fn has_mods() -> bool {

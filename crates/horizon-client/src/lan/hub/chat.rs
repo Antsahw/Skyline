@@ -248,7 +248,7 @@ impl Hub {
         };
         // The `ServerChatEvent` counterpart runs here:
         // the game tells the mods, then broadcasts what they left.
-        if crate::native_client_hooks::has_mods() {
+        if crate::native_client_hooks::hears_chat() {
             events.push(HostEvent::ChatSubmitted {
                 message: Box::new(message),
                 bound: Box::new(bound),
@@ -263,7 +263,7 @@ impl Hub {
                 || format!("<{name}> {}", message.content),
                 |line| line.plain(),
             );
-        // No mods here (`has_mods` above), so no `chat_recipient` listener hides anyone.
+        // No mods here (`hears_chat` above), so no `chat_recipient` listener hides anyone.
         self.broadcast_chat(&message, &bound, line, &[], events);
         events.push(HostEvent::PlayerChat {
             sender: uuid,

@@ -184,6 +184,17 @@ impl Game<'_> {
         let progress =
             (mining.per_tick * (play.game_ticks - play.dig_start + 1) as f32 * 10.0) as i32;
         self.guest_destroy_stage(conn, pos, progress);
+        // A Java mod has them mine faster than their own game counts: it would say so late.
+        #[cfg(feature = "java-mods-121")]
+        if progress >= 10
+            && let Some(uuid) = self.lan.as_ref().and_then(|host| host.hub.guest(conn)).map(|g| g.uuid)
+            && crate::game::java_mods_121::events::breaks_early(uuid, pos)
+        {
+            if let Some(play) = self.lan.as_mut().and_then(|host| host.play.get_mut(&conn)) {
+                play.dig_ended();
+            }
+            self.guest_destroy(conn, pos);
+        }
     }
 
     /// The tail of `ServerPlayerGameMode.incrementDestroyProgress`: a crack stage other than the

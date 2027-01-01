@@ -793,6 +793,7 @@ impl Game<'_> {
                 return 0.0;
             }
             if let Some(n) = crate::game::java_mods_121::events::number(&answer, "amount") {
+                crate::game::java_mods_121::events::mines_faster(self.java120_actor(), pos, n as f32 > speed * 1.001);
                 speed = n as f32;
             }
         }

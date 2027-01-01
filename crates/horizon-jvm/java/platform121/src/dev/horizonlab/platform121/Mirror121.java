@@ -2539,12 +2539,17 @@ public final class Mirror121 {
     }
 
     /** A state by name; air for a block this game doesn't have. */
+    /** 26.3's name of a block or an item (its states' after it) as this version has it: a chain is an iron one since. */
+    static String old(String name) {
+        return name.equals("minecraft:iron_chain") || name.startsWith("minecraft:iron_chain[") ? "minecraft:chain" + name.substring(20) : name;
+    }
+
     public static synchronized BlockState state(String name) {
         BlockState known = STATES.get(name);
         if (known != null) return known;
         BlockState parsed;
         try {
-            parsed = BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK.asLookup(), name, false).blockState();
+            parsed = BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK.asLookup(), old(name), false).blockState();
         } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
             // A property this game's block lacks: the block's default state; no block: air.
             int bracket = name.indexOf('[');
@@ -3852,7 +3857,7 @@ public final class Mirror121 {
         if (slot == null || !slot.isJsonArray()) return net.minecraft.world.item.ItemStack.EMPTY;
         var a = slot.getAsJsonArray();
         // The whole stack when Horizon gave it (one with components: a backpack's contents).
-        String id = a.get(0).getAsString();
+        String id = old(a.get(0).getAsString());
         var known = ResourceLocation.tryParse(id);
         // An item this game lacks (another runtime's, a 26.3 mod's) is carried as paper
         // holding it, so it can go into a backpack and come back out as itself.
@@ -3949,7 +3954,7 @@ public final class Mirror121 {
     static net.minecraft.world.item.ItemStack stackOf(String item, int count) {
         if (item == null || item.isEmpty()) return net.minecraft.world.item.ItemStack.EMPTY;
         if (!item.startsWith("{")) {
-            return new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse(item)), count);
+            return new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse(old(item))), count);
         }
         net.minecraft.nbt.CompoundTag tag;
         try {
@@ -4621,7 +4626,7 @@ public final class Mirror121 {
                 BlockState state;
                 try {
                     state = net.minecraft.commands.arguments.blocks.BlockStateParser.parseForBlock(
-                            BuiltInRegistries.BLOCK.asLookup(), block, false).blockState();
+                            BuiltInRegistries.BLOCK.asLookup(), old(block), false).blockState();
                 } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
                     throw new IllegalArgumentException(block + ": " + e.getMessage());
                 }
@@ -4656,7 +4661,7 @@ public final class Mirror121 {
                 if (who != null) params.withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.THIS_ENTITY, who);
                 set = net.minecraft.world.level.storage.loot.parameters.LootContextParamSets.CHEST;
             }
-            var id = ResourceLocation.parse(table);
+            var id = ResourceLocation.parse(table.equals("minecraft:blocks/iron_chain") ? "minecraft:blocks/chain" : table);
             // The table's id is the loader's to set on the context (NeoForge's modifyLoot does).
             var context = new net.minecraft.world.level.storage.loot.LootContext.Builder(params.create(set))
                     .create(java.util.Optional.empty());

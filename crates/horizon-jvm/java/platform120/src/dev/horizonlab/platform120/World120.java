@@ -24,6 +24,26 @@ public final class World120 {
     /** Past this a frame's drawing is cut: it goes to the player's game each time it changes. */
     private static final int MOST = 60_000;
 
+    /** Where quads of a texture go (null: plain colour), their places relative to the camera. */
+    interface Sink {
+        com.mojang.blaze3d.vertex.VertexConsumer quads(String texture);
+    }
+
+    private record Quads(Render120.Mesh mesh) implements com.mojang.blaze3d.vertex.VertexConsumer {
+        @Override public com.mojang.blaze3d.vertex.VertexConsumer vertex(double x, double y, double z) { mesh.vertex(x + dx, y + dy, z + dz); return this; }
+        @Override public com.mojang.blaze3d.vertex.VertexConsumer color(int r, int g, int b, int a) { mesh.color(r, g, b, a); return this; }
+        @Override public com.mojang.blaze3d.vertex.VertexConsumer uv(float u, float v) { mesh.uv(u, v); return this; }
+        @Override public com.mojang.blaze3d.vertex.VertexConsumer overlayCoords(int u, int v) { return this; }
+        @Override public com.mojang.blaze3d.vertex.VertexConsumer uv2(int u, int v) { return this; }
+        @Override public com.mojang.blaze3d.vertex.VertexConsumer normal(float x, float y, float z) { mesh.normal(x, y, z); return this; }
+        @Override public void endVertex() {
+            mesh.endVertex();
+            vertices++;
+        }
+        @Override public void defaultColor(int r, int g, int b, int a) { mesh.defaultColor(r, g, b, a); }
+        @Override public void unsetDefaultColor() { mesh.unsetDefaultColor(); }
+    }
+
     public static boolean capturing() {
         return into != null;
     }
@@ -43,6 +63,10 @@ public final class World120 {
         Graphics120.shaderTexture = null;
         try {
             Loader120.get().renderLevel(client, camera);
+            if (client.level != null) {
+                Particles120.draw(Mirror120.level(client.level.dimension().location().toString()), camera,
+                        texture -> new Quads(capture.mesh(texture == null ? "minecraft:textures/misc/white.png" : texture)));
+            }
         } finally {
             into = null;
         }

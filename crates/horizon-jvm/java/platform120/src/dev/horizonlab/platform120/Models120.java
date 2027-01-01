@@ -141,6 +141,7 @@ final class Models120 {
         if ((Object) client.getResourceManager() instanceof dev.horizonlab.platform120.mixin.ReloadableResourceManagerAccess own) {
             own.horizon$setResources(resources);
         }
+        ParticleEngine120.make(client, resources);
         var executor = net.minecraft.Util.backgroundExecutor();
         Map<ResourceLocation, BlockModel> blockModels =
                 dev.horizonlab.platform120.mixin.ModelManagerAccess.horizon$loadBlockModels(resources, executor).join();

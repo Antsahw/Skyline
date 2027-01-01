@@ -4,8 +4,10 @@
 //! item picked up (ItemEntityPickupEvent.Post), an animal tamed (AnimalTameEvent). The mods
 //! run in their runtime; what they did lands here as every call's changes do.
 
+use super::super::java_mods_120::told;
 use super::{BUSY_WAIT, Level121, lock_runtime_for, stack_from_121};
 use horizon_client::items::ItemStack;
+use horizon_jvm_remote::boot120::Loader;
 
 fn snbt(stack: &ItemStack) -> String {
     super::super::java_mods_120::screens::stack_snbt_121(stack)
@@ -29,6 +31,20 @@ impl super::super::Game<'_> {
         weapon: Option<&ItemStack>,
         drops: &mut Vec<ItemStack>,
     ) {
+        if told::listens("livingDrops") {
+            let items: Vec<String> = drops.iter().map(super::super::java_mods_120::breaking::stack_to_120).collect();
+            let mut json = serde_json::json!({"entity": kind, "at": pos, "damage": damage, "items": items});
+            if let Some(killer) = killer {
+                json["attacker"] = super::super::java_mods_120::uuid_string(killer).into();
+                json["attackerName"] = self.acting_player_name().into();
+            }
+            let dimension = self.dim.id().to_owned();
+            let answer = self.java120_event(&dimension, "livingDrops", &json, &[]);
+            if let Some(left) = answer.as_ref().and_then(|a| a.get("items")).and_then(serde_json::Value::as_array) {
+                let left: Vec<String> = left.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect();
+                *drops = told::changed(&items, &left, std::mem::take(drops));
+            }
+        }
         if !self.java121_up() {
             return;
         }
@@ -75,6 +91,17 @@ impl super::super::Game<'_> {
         pos: [f64; 3],
         grid: &[Option<ItemStack>],
     ) {
+        if told::listens(kind) {
+            let grid: Vec<String> = grid.iter().map(|c| c.as_ref().map(snbt).unwrap_or_default()).collect();
+            let json = serde_json::json!({
+                "player": super::super::java_mods_120::uuid_string(player),
+                "name": self.acting_player_name(),
+                "stack": snbt(stack),
+                "grid": grid,
+            });
+            let dimension = self.dim.id().to_owned();
+            self.java120_event(&dimension, kind, &json, &[]);
+        }
         if !self.java121_up() {
             return;
         }
@@ -108,6 +135,18 @@ impl super::super::Game<'_> {
 
     /// A player tames an animal Horizon runs: true when a mod cancelled it.
     pub(in crate::game) fn java121_animal_tamed(&mut self, kind: &str, pos: [f64; 3], player: u128) -> bool {
+        if told::listens("animalTame") {
+            let json = serde_json::json!({
+                "entity": kind,
+                "at": pos,
+                "player": super::super::java_mods_120::uuid_string(player),
+                "name": self.acting_player_name(),
+            });
+            let dimension = self.dim.id().to_owned();
+            if self.java120_event(&dimension, "animalTame", &json, &[]).is_some_and(|a| canceled(&a)) {
+                return true;
+            }
+        }
         if !self.java121_up() {
             return false;
         }
@@ -181,7 +220,7 @@ static CHUNKS: std::sync::Mutex<Vec<(String, i32, i32, &'static str)>> = std::sy
 /// Chunk `chunk` of `dimension` loaded (`new`: just generated) or unloaded (`load` false),
 /// for the mods' chunk events at the next tick.
 pub(in crate::game) fn chunk_changed(dimension: &str, chunk: [i32; 2], load: bool, new: bool) {
-    if listens("chunks") {
+    if listens_121("chunks") {
         let what = if !load { "unload" } else if new { "new" } else { "load" };
         CHUNKS.lock().unwrap_or_else(|e| e.into_inner()).push((dimension.to_owned(), chunk[0], chunk[1], what));
     }
@@ -192,8 +231,12 @@ pub(in crate::game) fn forget_listened() {
     *LISTENED.write().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// Whether some 1.21.1 mod listens to event `name` (false until the runtime said).
+/// Whether some mod of 1.21.1 or 1.20.1 listens to event `name` (false until their runtimes said).
 pub(crate) fn listens(name: &str) -> bool {
+    listens_121(name) || told::listens(name)
+}
+
+fn listens_121(name: &str) -> bool {
     LISTENED
         .read()
         .unwrap_or_else(|e| e.into_inner())
@@ -241,7 +284,7 @@ pub(crate) fn number(answer: &Answer, key: &str) -> Option<f64> {
     answer.get(key).and_then(serde_json::Value::as_f64).filter(|n| n.is_finite())
 }
 
-fn parse(out: &str) -> Answer {
+pub(in crate::game) fn parse(out: &str) -> Answer {
     match serde_json::from_str::<serde_json::Value>(out) {
         Ok(serde_json::Value::Object(map)) => map,
         _ => Answer::new(),
@@ -259,8 +302,30 @@ impl horizon_jvm_remote::mirror120::World120 for Unread {
 
 /// Event `name` told with no game at hand, in `dimension`: the mods read no blocks, and what
 /// their code did lands at the next tick. `None` when no mod listens or the runtime is busy.
-pub(in crate::game) fn event_detached(dimension: &str, name: &str, json: serde_json::Value) -> Option<Answer> {
+pub(in crate::game) fn event_detached(dimension: &str, name: &str, mut json: serde_json::Value) -> Option<Answer> {
     if !listens(name) {
+        return None;
+    }
+    let first = event_detached_121(dimension, name, &json);
+    if let Some(answer) = &first {
+        told::follow(&mut json, answer);
+    }
+    both(first, told::detached(&Unread, dimension, name, &json))
+}
+
+/// What the 1.21.1 mods answered to an event, and the 1.20.1 ones after them.
+fn both(first: Option<Answer>, then: Option<Answer>) -> Option<Answer> {
+    match (first, then) {
+        (Some(mut all), Some(more)) => {
+            told::join(&mut all, more);
+            Some(all)
+        }
+        (first, then) => first.or(then),
+    }
+}
+
+fn event_detached_121(dimension: &str, name: &str, json: &serde_json::Value) -> Option<Answer> {
+    if !listens_121(name) {
         return None;
     }
     let mut guard = super::RUNTIME.try_lock().ok()?;
@@ -289,17 +354,33 @@ impl super::super::Game<'_> {
 
     /// [`Self::java121_event`] in another level than the one in place (a command runs in the one it names).
     fn java121_event_in(&mut self, dimension: String, name: &str, json: serde_json::Value) -> Option<Answer> {
-        if !self.java121_up() || !listens(name) {
+        self.java_event_to(dimension, name, json, false, &[])
+    }
+
+    /// Event `name` told to the 1.21.1 mods (not with `skip_121`) and then to the 1.20.1 ones but the loaders of `skip`.
+    fn java_event_to(&mut self, dimension: String, name: &str, mut json: serde_json::Value, skip_121: bool, skip: &[Loader]) -> Option<Answer> {
+        if self.remote.is_some() || !listens(name) {
+            return None;
+        }
+        let first = if skip_121 { None } else { self.java121_event_of(&dimension, name, &json) };
+        if let Some(answer) = &first {
+            told::follow(&mut json, answer);
+        }
+        both(first, self.java120_event(&dimension, name, &json, skip))
+    }
+
+    fn java121_event_of(&mut self, dimension: &str, name: &str, json: &serde_json::Value) -> Option<Answer> {
+        if !self.java121_up() || !listens_121(name) {
             return None;
         }
         let answer = {
             let mut guard = lock_runtime_for(BUSY_WAIT)?;
             let runtime = guard.as_mut()?;
-            runtime.event_in_world(&Level121(super::super::java_mods_120::Level(self)), &dimension, name, &json.to_string())
+            runtime.event_in_world(&Level121(super::super::java_mods_120::Level(self)), dimension, name, &json.to_string())
         };
         match answer {
             Ok((out, outcome)) => {
-                self.apply_java121(&dimension, &outcome);
+                self.apply_java121(dimension, &outcome);
                 Some(parse(&out))
             }
             Err(e) => {
@@ -403,6 +484,7 @@ impl super::super::Game<'_> {
                 self.java121_event("playerTick", serde_json::json!({"player": uuid, "name": name}));
             }
         }
+        self.java120_told_tick();
         let pending: Vec<_> = {
             let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
             let (here, elsewhere): (Vec<_>, Vec<_>) = pending.drain(..).partition(|(d, _)| *d == dimension);
@@ -511,12 +593,15 @@ impl super::super::Game<'_> {
         off: bool,
         stack: Option<&ItemStack>,
     ) -> Option<Answer> {
-        // A use of a 1.21.1 mod's own block runs in their runtime, events and all; a hit is only this.
-        if !listens(name)
-            || name == "rightClickBlock" && self.java121_owns(self.world.block(pos[0], pos[1], pos[2]))
-        {
+        if !listens(name) {
             return None;
         }
+        // A use of a mod's own block runs in its runtime, events and all (1.20.1's: of its item too); a hit is only this.
+        let used = name == "rightClickBlock";
+        let skip_121 = used && self.java121_owns(self.world.block(pos[0], pos[1], pos[2]));
+        let skip: Vec<Loader> = (used.then(|| self.java120_owner_at(pos)).flatten().into_iter())
+            .chain(stack.filter(|_| used).and_then(|s| super::super::java_mods_120::owner(&s.item)))
+            .collect();
         let mut json = serde_json::json!({
             "pos": pos,
             "face": face_index(face),
@@ -524,7 +609,8 @@ impl super::super::Game<'_> {
             "stack": stack.map(snbt).unwrap_or_default(),
         });
         self.java121_actor_json(&mut json);
-        self.java121_event(name, json)
+        let dimension = self.dim.id().to_owned();
+        self.java_event_to(dimension, name, json, skip_121, &skip)
     }
 }
 
@@ -623,7 +709,7 @@ impl super::super::Game<'_> {
             left.retain(|(who, whose)| *who != uuid || whose != of);
             left.len() < known
         };
-        if before && !listens("travel") {
+        if before && !listens_121("travel") {
             // Nobody asks about departures: none is missed.
             LEFT.lock().unwrap_or_else(|e| e.into_inner()).push((uuid.clone(), "1.21.1".to_owned()));
         }
@@ -787,6 +873,25 @@ impl super::super::Game<'_> {
         self.java121_actor_json(&mut extra);
         self.java121_event(name, extra)
     }
+}
+
+/// Who mines which block faster than their own game knows: it runs none of the mods' code, and says it is done when the
+/// block would be without them.
+static FASTER: std::sync::Mutex<Vec<(String, [i32; 3])>> = std::sync::Mutex::new(Vec::new());
+
+/// Player `uuid` mines the block at `pos`, by a mod's word `faster` than without it.
+pub(in crate::game) fn mines_faster(uuid: String, pos: [i32; 3], faster: bool) {
+    let mut all = FASTER.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(who, _)| *who != uuid);
+    if faster {
+        all.push((uuid, pos));
+    }
+}
+
+/// Whether the server is to break the block itself once it is done ([`mines_faster`]).
+pub(in crate::game) fn breaks_early(uuid: u128, pos: [i32; 3]) -> bool {
+    let all = FASTER.lock().unwrap_or_else(|e| e.into_inner());
+    !all.is_empty() && all.iter().any(|(who, at)| *at == pos && *who == super::super::java_mods_120::uuid_string(uuid))
 }
 
 /// Event `name` about living entity `entity` (`kind` when Horizon knows it; a player it knows

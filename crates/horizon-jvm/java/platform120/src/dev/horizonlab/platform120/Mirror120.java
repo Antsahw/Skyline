@@ -1735,12 +1735,23 @@ public final class Mirror120 {
         if (known != null) return known;
         BlockState state;
         try {
-            state = BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK.asLookup(), name, false).blockState();
+            state = BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK.asLookup(), old(name), false).blockState();
         } catch (Exception e) {
-            state = closest(name);
+            state = closest(old(name));
         }
         STATES.put(name, state);
         return state;
+    }
+
+    /** What blocks and items are called since 1.20.1, and were in it. */
+    private static final Map<String, String> RENAMED = Map.of("minecraft:short_grass", "minecraft:grass",
+            "minecraft:iron_chain", "minecraft:chain", "minecraft:turtle_scute", "minecraft:scute");
+
+    /** 26.3's name of a block or an item (its states' after it) as 1.20.1 has it. */
+    static String old(String name) {
+        int bracket = name.indexOf('[');
+        String was = RENAMED.get(bracket < 0 ? name : name.substring(0, bracket));
+        return was == null ? name : bracket < 0 ? was : was + name.substring(bracket);
     }
 
     private static BlockState closest(String name) {
@@ -2169,6 +2180,12 @@ public final class Mirror120 {
     public static void particles(Level level, net.minecraft.core.particles.ParticleOptions options,
             double x, double y, double z, int count, double dx, double dy, double dz, double speed) {
         if (event == null) return;
+        var id = BuiltInRegistries.PARTICLE_TYPE.getKey(options.getType());
+        if (!(options instanceof net.minecraft.core.particles.SimpleParticleType) && id != null && !"minecraft".equals(id.getNamespace())) {
+            // A mod's particle whose look is in its options (a colour, an axis): the mod's own draws it.
+            if (level instanceof ServerLevel server) Particles120.add(server, options, x, y, z, count, dx, dy, dz, speed);
+            return;
+        }
         emit("particles", new Object[] {dimension(level), options.writeToString(), x, y, z, count, dx, dy, dz, speed});
     }
 
@@ -3430,7 +3447,7 @@ public final class Mirror120 {
     }
 
     /** A DamageSource of the damage type `id` (generic when the registry lacks it). */
-    private static net.minecraft.world.damagesource.DamageSource damageSource(ServerLevel level, String id) {
+    static net.minecraft.world.damagesource.DamageSource damageSource(ServerLevel level, String id) {
         var registry = level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.DAMAGE_TYPE);
         String name = id == null || id.isEmpty() ? "generic" : id;
         var location = net.minecraft.resources.ResourceLocation.tryParse(name);
@@ -4429,7 +4446,8 @@ public final class Mirror120 {
 
     private static final java.util.Set<String> TICK_FAILED = new java.util.HashSet<>();
 
-    private static ItemStack stack(String item, int count, int damage) {
+    static ItemStack stack(String item, int count, int damage) {
+        item = old(item);
         ResourceLocation id = ResourceLocation.tryParse(item);
         if (id == null || count <= 0) return ItemStack.EMPTY;
         Item it = BuiltInRegistries.ITEM.get(id);
@@ -4500,4 +4518,126 @@ public final class Mirror120 {
         for (var player : PLAYERS.values()) if (player.level() == level) return player;
         return null;
     }
+
+    /**
+     * What the block at {@code pos} reads as for the rest of this call, without it being a write: an event told before
+     * Horizon sets it (a placed block, seen as placed).
+     */
+    static void seen(Level level, BlockPos pos, BlockState state) {
+        READS.computeIfAbsent(level, l -> new HashMap<>()).put(pos.asLong(), state);
+    }
+
+    /** Which of Horizon's events some mod listens to ({@link Loader120#listened}). */
+    public static Object[] listened(String[] names) {
+        return new Object[] {Loader120.get().listened(names)};
+    }
+
+    /**
+     * One of Horizon's events, told to the mods as their loader's ({@link Event120}): {@code json} what Horizon says of it;
+     * the answer what they changed, as JSON ({@code {}} for nothing).
+     */
+    public static Object[] event(String dimension, String name, String json) {
+        return PlayerWatch120.withItems(PLAYERS.values(), () -> {
+            begin();
+            try {
+                var told = new Event120(level(dimension), com.google.gson.JsonParser.parseString(json).getAsJsonObject());
+                try {
+                    Loader120.get().event(name, told);
+                } catch (RuntimeException | LinkageError e) {
+                    if (EVENT_FAILED.add(name + e.getClass())) log("the " + name + " event failed: " + e);
+                }
+                return new Object[] {told.out.toString()};
+            } finally {
+                finish();
+            }
+        });
+    }
+
+    private static final java.util.Set<String> EVENT_FAILED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** How many global loot modifiers the mods have ({@link Loader120#lootModifiers}). */
+    public static Object[] lootModifiers() {
+        return new Object[] {Loader120.get().lootModifiers()};
+    }
+
+    private static ItemStack read(String snbt) {
+        if (!snbt.startsWith("{")) return stack(snbt, 1, 0);
+        try {
+            return ItemStack.of(net.minecraft.nbt.TagParser.parseTag(snbt));
+        } catch (Exception e) {
+            return ItemStack.EMPTY;
+        }
+    }
+
+    /**
+     * Horizon's roll of loot table {@code table} after the mods' global loot modifiers: {@code block} the block broken
+     * (else empty), {@code entity} the mob that died, {@code player} who did it, {@code tool} what they held.
+     */
+    public static Object[] modifyLoot(String dimension, String table, double ox, double oy, double oz,
+            String block, int bx, int by, int bz, String entity, String player, String tool, double explosion,
+            String[] items) {
+        begin();
+        try {
+            ServerLevel level = level(dimension);
+            var stacks = new it.unimi.dsi.fastutil.objects.ObjectArrayList<net.minecraft.world.item.ItemStack>();
+            for (String item : items) {
+                var stack = read(item);
+                if (!stack.isEmpty()) stacks.add(stack);
+            }
+            var params = new net.minecraft.world.level.storage.loot.LootParams.Builder(level)
+                    .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.ORIGIN,
+                            new net.minecraft.world.phys.Vec3(ox, oy, oz));
+            net.minecraft.server.level.ServerPlayer who = player.isEmpty() ? null : PLAYERS.get(java.util.UUID.fromString(player));
+            var held = tool.isEmpty() ? net.minecraft.world.item.ItemStack.EMPTY : read(tool);
+            net.minecraft.world.level.storage.loot.parameters.LootContextParamSet set;
+            if (!block.isEmpty()) {
+                BlockState state = state(block);
+                params.withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.BLOCK_STATE, state)
+                        .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.TOOL, held);
+                if (who != null) {
+                    PlayerWatch120.holds(who, net.minecraft.world.InteractionHand.MAIN_HAND, held);
+                    params.withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.THIS_ENTITY, who);
+                }
+                if (explosion >= 0) params.withParameter(
+                        net.minecraft.world.level.storage.loot.parameters.LootContextParams.EXPLOSION_RADIUS, (float) explosion);
+                set = net.minecraft.world.level.storage.loot.parameters.LootContextParamSets.BLOCK;
+            } else if (!entity.isEmpty()) {
+                var type = BuiltInRegistries.ENTITY_TYPE.get(new ResourceLocation(entity));
+                var mob = type.create(level);
+                if (mob == null) return new Object[] {items};
+                mob.setPos(ox, oy, oz);
+                params.withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.THIS_ENTITY, mob);
+                if (who != null) {
+                    PlayerWatch120.holds(who, net.minecraft.world.InteractionHand.MAIN_HAND, held);
+                    params.withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.DAMAGE_SOURCE,
+                                    level.damageSources().playerAttack(who))
+                            .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.KILLER_ENTITY, who)
+                            .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.DIRECT_KILLER_ENTITY, who)
+                            .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.LAST_DAMAGE_PLAYER, who);
+                } else {
+                    params.withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.DAMAGE_SOURCE,
+                            level.damageSources().generic());
+                }
+                set = net.minecraft.world.level.storage.loot.parameters.LootContextParamSets.ENTITY;
+            } else {
+                if (who != null) params.withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.THIS_ENTITY, who);
+                set = net.minecraft.world.level.storage.loot.parameters.LootContextParamSets.CHEST;
+            }
+            var id = new ResourceLocation(table.startsWith("minecraft:blocks/") ? "minecraft:blocks/" + old("minecraft:" + table.substring(17)).substring(10) : table);
+            // The table's id is the loader's to set on the context (NeoForge's modifyLoot does).
+            var context = new net.minecraft.world.level.storage.loot.LootContext.Builder(params.create(set))
+                    .create(null);
+            var out = Loader120.get().modifyLoot(id, stacks, context);
+            String[] answer = new String[out.size()];
+            for (int i = 0; i < answer.length; i++) answer[i] = Event120.written(out.get(i));
+            return new Object[] {answer};
+        } catch (RuntimeException | LinkageError e) {
+            if (LOOT_FAILED.add(table)) log("the loot modifiers on " + table + " failed: " + e);
+            return new Object[] {items};
+        } finally {
+            finish();
+        }
+    }
+
+    private static final java.util.Set<String> LOOT_FAILED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 }

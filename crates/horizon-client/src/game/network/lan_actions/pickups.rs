@@ -169,7 +169,9 @@ impl Game<'_> {
             }
             // ItemEntityPickupEvent.Post, only on a whole pickup: the empty remainder is the
             // entity's while mods hear it, and the count after comes from the entity.
-            None if mod_api::__private::listened(mod_api::HookId::ItemPickedUpPost) => {
+            None if mod_api::__private::listened(mod_api::HookId::ItemPickedUpPost)
+                || crate::game::java_listens::java_hears_takes() =>
+            {
                 self.dropped[i].stack.count = 0;
                 let raised = self
                     .as_guest_here(conn, |g| g.native_pickup_post(item_id, &stack))

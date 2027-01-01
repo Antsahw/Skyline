@@ -507,7 +507,7 @@ final class HorizonEntities120 {
     /** Horizon's entities as this side's own, by Horizon's id. */
     private static final Map<Integer, Entity> STAND_INS = new java.util.HashMap<>();
 
-    private static Entity standIn(ServerLevel level, int id, String type) {
+    static Entity standIn(ServerLevel level, int id, String type) {
         var kept = STAND_INS.get(id);
         var registry = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE;
         if (kept != null && kept.level() == level && registry.getKey(kept.getType()).toString().equals(type)) return kept;

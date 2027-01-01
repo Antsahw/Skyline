@@ -677,4 +677,14 @@ final class FabricLoader120 implements Loader120 {
             default -> its.getAsBoolean();
         }
     }
+
+    @Override
+    public String[] listened(String[] names) {
+        return FabricEvents120.listened(names);
+    }
+
+    @Override
+    public void event(String name, Event120 event) {
+        FabricEvents120.event(name, event);
+    }
 }

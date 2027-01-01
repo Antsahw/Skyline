@@ -94,7 +94,7 @@ pub(in crate::game) fn stack_to_120(stack: &ItemStack) -> String {
     };
     format!(
         "{{id:{},Count:{}b{tag}}}",
-        quoted(&stack.item),
+        quoted(super::old_name(&stack.item)),
         stack.count.min(127)
     )
 }

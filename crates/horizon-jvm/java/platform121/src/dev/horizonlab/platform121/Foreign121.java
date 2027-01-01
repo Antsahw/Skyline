@@ -81,6 +81,12 @@ final class Foreign121 {
             if (!c.contains("id", Tag.TAG_STRING) || !(c.contains("count") || c.contains("Count"))) return null;
             ResourceLocation id = ResourceLocation.tryParse(c.getString("id"));
             if (id == null || BuiltInRegistries.ITEM.containsKey(id) || ours(id.getNamespace())) return null;
+            if (!Mirror121.old(c.getString("id")).equals(c.getString("id"))) {
+                // The same item under the name it had here.
+                CompoundTag named = c.copy();
+                named.putString("id", Mirror121.old(c.getString("id")));
+                return named;
+            }
             return wrap(c);
         }
         CompoundTag components = c.getCompound("components");

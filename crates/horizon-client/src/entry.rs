@@ -380,6 +380,7 @@ pub(crate) fn install_client_hooks() {
             mod_api::dispatch_farmland_trample(&context, entity, pos, state, distance, cancel);
         },
         has_mods: || !mod_api::__private::mods().is_empty(),
+        java_hears_chat: || crate::game::java_listens::java_listens("chat"),
         player_name_format: |context, username, displayname| {
             use game::api_values::{TryIntoApi, TryIntoEngine};
             if !mod_api::__private::listened(mod_api::HookId::PlayerNameFormat) {

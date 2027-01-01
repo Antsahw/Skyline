@@ -49,6 +49,8 @@
     "ChunkMapMixin"
   ],
   "client": [
+    "ParticleEngineAccess",
+    "TextureSheetParticleAccess",
     "LevelRendererMixin",
     "ItemRendererMixin",
     "LightTextureMixin",

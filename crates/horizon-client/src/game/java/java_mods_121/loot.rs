@@ -57,6 +57,7 @@ impl super::super::Game<'_> {
         explosion: Option<f32>,
         drops: &mut Vec<ItemStack>,
     ) {
+        self.java120_modify_loot(table, origin, block, entity, player, tool, explosion, drops);
         if table.is_empty() || !self.java121_has_loot_modifiers() {
             return;
         }

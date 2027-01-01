@@ -265,6 +265,28 @@ public interface Loader120 {
         }
     }
 
+    /**
+     * Which of the events Horizon can tell ({@code names}: "incomingDamage", "breakSpeed"...) some mod listens to; Horizon
+     * tells only those.
+     */
+    default String[] listened(String[] names) {
+        return new String[0];
+    }
+
+    /** One of Horizon's events ({@link Event120}), told as the loader's: what the mods changed goes in its {@code out}. */
+    default void event(String name, Event120 event) {}
+
+    /** How many global loot modifiers the mods have (Forge's); none, and Horizon asks no more. */
+    default int lootModifiers() {
+        return 0;
+    }
+
+    /** What a loot table's roll becomes after them. */
+    default List<ItemStack> modifyLoot(ResourceLocation table, it.unimi.dsi.fastutil.objects.ObjectArrayList<ItemStack> items,
+            net.minecraft.world.level.storage.loot.LootContext context) {
+        return items;
+    }
+
     /** The thread this is called on now runs the client's half of the game, or the server's: for a loader that tells them apart. */
     default void side(boolean client) {}
 

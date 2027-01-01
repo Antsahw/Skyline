@@ -91,7 +91,8 @@ impl Game<'_> {
         original: &ItemStack,
     ) -> Option<ItemStack> {
         let mut remaining = None;
-        if mod_api::__private::listened(mod_api::HookId::ItemPickedUpPost)
+        if (mod_api::__private::listened(mod_api::HookId::ItemPickedUpPost)
+                || crate::game::java_listens::java_hears_takes())
             && let Some(item) = self.native_item_handle(item)
         {
             let player = self.native_acting_id();
@@ -158,7 +159,9 @@ impl Game<'_> {
                         game.native_pickup_partial(original, rest)
                     })
                 }
-                None if listened(mod_api::HookId::ItemPickedUpPost) => {
+                None if listened(mod_api::HookId::ItemPickedUpPost)
+                    || crate::game::java_listens::java_hears_takes() =>
+                {
                     let id = items[i].id;
                     let mut during = items[i].stack.clone();
                     during.count = 0;
@@ -251,7 +254,9 @@ impl Game<'_> {
                 self.dropped[i].stack = rest;
                 Some(i)
             }
-            None if mod_api::__private::listened(mod_api::HookId::ItemPickedUpPost) => {
+            None if mod_api::__private::listened(mod_api::HookId::ItemPickedUpPost)
+                || crate::game::java_listens::java_hears_takes() =>
+            {
                 self.dropped[i].stack.count = 0;
                 let raised = self.native_pickup_post(item_id, &stack);
                 let at = self.dropped.iter().position(|d| d.id == item_id);

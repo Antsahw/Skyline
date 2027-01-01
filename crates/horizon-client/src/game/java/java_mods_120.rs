@@ -562,6 +562,8 @@ fn keep(loader: Loader, mut runtime: Runtime120) {
     log::info!("1.20.1 mods ({loader:?}): their code runs");
     let _route = route(loader);
     worldgen::install(loader, &mut runtime);
+    #[cfg(feature = "java-mods-121")]
+    told::remember(loader, &mut runtime);
     mobs::know_types(&mut runtime);
     match runtime.mod_block_entity_blocks() {
         Ok(blocks) => {
@@ -965,13 +967,23 @@ fn stand_in_120(
     )
 }
 
+/// A block or an item of 26.3's as 1.20.1 calls it (`Mirror120.old`).
+pub(in crate::game) fn old_name(id: &str) -> &str {
+    match id {
+        "minecraft:short_grass" => "minecraft:grass",
+        "minecraft:iron_chain" => "minecraft:chain",
+        "minecraft:turtle_scute" => "minecraft:scute",
+        other => other,
+    }
+}
+
 fn stand_in_among(
     known: &HashSet<String>,
     name: &str,
     shape: Option<&horizon_core::geometry::VoxelShape>,
 ) -> Option<&'static str> {
     let id = name.split('[').next().unwrap_or(name);
-    if known.contains(id) {
+    if known.contains(id) || known.contains(old_name(id)) {
         return None;
     }
     let shape = shape?;
@@ -2092,7 +2104,7 @@ pub(in crate::game) mod player_changes;
 #[path = "java_mods_120/block_renders.rs"]
 pub(in crate::game) mod block_renders;
 #[path = "java_mods_120/breaking.rs"]
-mod breaking;
+pub(in crate::game) mod breaking;
 #[path = "java_mods_120/commands.rs"]
 pub(in crate::game) mod commands;
 #[path = "java_mods_120/fluids.rs"]
@@ -2144,6 +2156,8 @@ pub(in crate::game) mod screens;
 pub(in crate::game) mod stacks;
 #[path = "java_mods_120/ticks.rs"]
 mod ticks;
+#[path = "java_mods_120/told.rs"]
+pub(in crate::game) mod told;
 #[path = "java_mods_120/tooltips.rs"]
 pub(in crate::game) mod tooltips;
 #[path = "java_mods_120/worldgen.rs"]

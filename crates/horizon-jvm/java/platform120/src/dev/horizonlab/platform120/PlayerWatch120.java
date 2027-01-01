@@ -64,6 +64,19 @@ public final class PlayerWatch120 {
         items.put(player, had);
     }
 
+    /**
+     * What `player` holds, as Horizon says it: put there, and known to be theirs. Set in the middle of a call that watches
+     * the inventory it looked like a mod's gift, and they got the stack they held a second time (and lost what was here
+     * before, that they had long put away).
+     */
+    static void holds(ServerPlayer player, net.minecraft.world.InteractionHand hand, ItemStack stack) {
+        player.setItemInHand(hand, stack);
+        var had = items == null ? null : items.get(player);
+        if (had == null) return;
+        int slot = hand == net.minecraft.world.InteractionHand.OFF_HAND ? net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND : player.getInventory().selected;
+        if (slot >= 0 && slot < had.length) had[slot] = stack.copy();
+    }
+
     /** This call answers with `player`'s slots itself. */
     static void counted(ServerPlayer player) {
         if (items != null) items.put(player, null);

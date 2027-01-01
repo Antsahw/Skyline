@@ -2918,6 +2918,83 @@ impl Runtime120 {
         }
     }
 
+    /// Which of Horizon's events (`names`) some mod listens to.
+    pub fn listened_events(&mut self, names: &[&str]) -> Result<Vec<String>, String> {
+        match self.call_answers("listened", &[Value::Strs(names.iter().map(|n| (*n).to_owned()).collect())])?.first() {
+            Some(Value::Strs(names)) => Ok(names.clone()),
+            Some(Value::Null) => Ok(Vec::new()),
+            other => Err(format!("listened: answer {other:?}")),
+        }
+    }
+
+    /// How many global loot modifiers the mods have (Forge's).
+    pub fn loot_modifiers(&mut self) -> Result<i32, String> {
+        match self.call_answers("lootModifiers", &[])?.first() {
+            Some(Value::I32(n)) => Ok(*n),
+            other => Err(format!("lootModifiers: answer {other:?}")),
+        }
+    }
+
+    /// One of Horizon's events told to the mods as their loader's (`Event120`): `json` what Horizon says of it; the answer
+    /// what they changed (JSON, `{}` for nothing), and what their code did to the world.
+    pub fn event(&mut self, world: &dyn World120, dimension: &str, name: &str, json: &str) -> Result<(String, InputDone), String> {
+        let args = [dimension, name, json].map(|a| Value::Str(a.into()));
+        let (values, done) = self.doing(world, "event", &args)?;
+        match values.into_iter().next() {
+            Some(Value::Str(out)) => Ok((out, done)),
+            other => Err(format!("event: answer {other:?}")),
+        }
+    }
+
+    /// Horizon's roll of loot table `table` (`items`, 1.20.1 item NBT) after the mods' global loot modifiers: `block` the
+    /// block broken and where, `entity` the mob that died, `player` who did it with `tool`, `explosion` its radius.
+    #[allow(clippy::too_many_arguments)]
+    pub fn modify_loot(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        table: &str,
+        origin: [f64; 3],
+        block: Option<(&str, [i32; 3])>,
+        entity: Option<&str>,
+        player: Option<&str>,
+        tool: Option<&str>,
+        explosion: Option<f32>,
+        items: Vec<String>,
+    ) -> Result<(Vec<String>, InputDone), String> {
+        let (state, at) = block.unwrap_or(("", [0, 0, 0]));
+        let text = |t: Option<&str>| Value::Str(t.unwrap_or_default().to_owned());
+        let mut args = vec![text(Some(dimension)), text(Some(table))];
+        args.extend(origin.map(Value::F64));
+        args.push(text(Some(state)));
+        args.extend(at.map(Value::I32));
+        args.extend([text(entity), text(player), text(tool)]);
+        args.extend([Value::F64(explosion.map_or(-1.0, f64::from)), Value::Strs(items)]);
+        let (values, done) = self.doing(world, "modifyLoot", &args)?;
+        match values.into_iter().next() {
+            Some(Value::Strs(items)) => Ok((items, done)),
+            other => Err(format!("modifyLoot: answer {other:?}")),
+        }
+    }
+
+    /// A call, its answer and what it did to the world.
+    fn doing(&mut self, world: &dyn World120, command: &str, args: &[Value]) -> Result<(Vec<Value>, InputDone), String> {
+        let mut handler = InWorld {
+            world,
+            set: Vec::new(),
+            block_entities: Vec::new(),
+            spawned: Vec::new(),
+            log: self.log.clone(),
+        };
+        let values = self.call_values(command, args, &mut handler)?;
+        let done = InputDone {
+            set: std::mem::take(&mut handler.set),
+            block_entities: std::mem::take(&mut handler.block_entities),
+            spawned: std::mem::take(&mut handler.spawned),
+        };
+        Ok((values, done))
+    }
+
     pub fn player_left(&mut self, world: &dyn World120, uuid: &str) -> Result<bool, String> {
         let mut handler = InWorld {
             world,
