@@ -1520,6 +1520,7 @@ impl super::Game<'_> {
             let _route = route(loader);
             let positions: Vec<i32> = group.iter().flatten().copied().collect();
             self.tick_java120_block_entities_of(&dimension, &positions);
+            self.java120_shapes_tick(&dimension, &group);
         }
     }
 
@@ -2151,6 +2152,9 @@ pub(in crate::game) mod keys;
 pub(in crate::game) mod overlay;
 #[path = "java_mods_120/screens.rs"]
 pub(in crate::game) mod screens;
+
+#[path = "java_mods_120/shapes.rs"]
+mod shapes;
 
 #[path = "java_mods_120/stacks.rs"]
 pub(in crate::game) mod stacks;

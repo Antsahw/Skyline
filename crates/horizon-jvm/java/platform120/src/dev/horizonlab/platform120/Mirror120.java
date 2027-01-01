@@ -3815,6 +3815,7 @@ public final class Mirror120 {
         ENTITIES.clear();
         ENTITY_NBT.clear();
         WAITING.clear();
+        SHAPED.clear();
         SECTIONS.clear();
         ASIDE.clear();
         NO_ENTITY.clear();
@@ -4301,12 +4302,59 @@ public final class Mirror120 {
         return new Object[] {out.toArray(new String[0])};
     }
 
+    /** A block's shapes where it stands, as last told; {@code state}: the id Horizon has there. */
+    private record Shaped(int state, java.util.List<net.minecraft.world.phys.AABB> outline,
+            java.util.List<net.minecraft.world.phys.AABB> solid) {}
+
+    private static final Map<String, Map<BlockPos, Shaped>> SHAPED = new HashMap<>();
+
+    /**
+     * Of the blocks at {@code positions}, those whose shape isn't what this last gave ({@code Mirror121.blockShapes}): a
+     * shape can change without its mod saying that anything did. Their indices with how many boxes each has to aim at and
+     * to walk into, and the boxes. A block nobody can aim at isn't read yet: asked again.
+     */
+    public static Object[] shapesChanged(String dimension, int[] positions, int[] states) {
+        begin();
+        try {
+            ServerLevel level = level(dimension);
+            var told = SHAPED.computeIfAbsent(dimension, d -> new HashMap<>());
+            var which = new java.util.ArrayList<Integer>();
+            var boxes = new java.util.ArrayList<net.minecraft.world.phys.AABB>();
+            for (int i = 0; i + 2 < positions.length; i += 3) {
+                BlockPos pos = new BlockPos(positions[i], positions[i + 1], positions[i + 2]);
+                try {
+                    BlockState state = blockState(level, pos);
+                    var now = new Shaped(states[i / 3], state.getShape(level, pos).toAabbs(), state.getCollisionShape(level, pos).toAabbs());
+                    if (now.outline.isEmpty() || now.equals(told.put(pos, now))) continue;
+                    which.add(i / 3);
+                    which.add(now.outline.size());
+                    which.add(now.solid.size());
+                    boxes.addAll(now.outline);
+                    boxes.addAll(now.solid);
+                } catch (RuntimeException | LinkageError e) {
+                    shapeFailed(pos, e);
+                }
+            }
+            double[] flat = new double[boxes.size() * 6];
+            int at = 0;
+            for (var box : boxes) {
+                for (double d : new double[] {box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ}) flat[at++] = d;
+            }
+            return new Object[] {which.stream().mapToInt(Integer::intValue).toArray(), flat};
+        } finally {
+            finish();
+        }
+    }
+
     private static Object[] shapes(String dimension, int[] positions, boolean collision) {
         begin();
         ServerLevel level = level(dimension);
+        // (What is told here is what Horizon has from now on: shapesChanged says the next one whatever it said before.)
+        var told = SHAPED.get(dimension);
         java.util.List<Double> out = new java.util.ArrayList<>();
         for (int i = 0; i + 2 < positions.length; i += 3) {
             BlockPos pos = new BlockPos(positions[i], positions[i + 1], positions[i + 2]);
+            if (told != null) told.remove(pos);
             int at = out.size();
             out.add(0.0);
             int boxes = 0;

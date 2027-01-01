@@ -887,6 +887,29 @@ struct InWorld<'a> {
     log: Log,
 }
 
+/// A block, and its boxes to aim at and to walk into; `None` where both are its state's own.
+pub type ShapeTold = ([i32; 3], Option<[Vec<[f64; 6]>; 2]>);
+
+/// Reads `blockShapes`' (1.21.1) and `shapesChanged`'s (1.20.1) answer about `positions`.
+pub(crate) fn shapes_told(values: &[Value], positions: &[i32]) -> Result<Vec<ShapeTold>, String> {
+    let (Some(Value::I32s(which)), Some(Value::F64s(flat))) = (values.first(), values.get(1)) else {
+        return Err("blockShapes: not indices and boxes".into());
+    };
+    // Each: its index in `positions`, then how many boxes of each kind (-1: its state's own).
+    let mut boxes = flat.chunks_exact(6).map(|b| std::array::from_fn(|i| b[i]));
+    which
+        .chunks_exact(3)
+        .map(|w| {
+            let at = usize::try_from(w[0]).map_err(|e| e.to_string())? * 3;
+            let pos = positions.get(at..at + 3).ok_or("blockShapes: no such position")?;
+            let shapes = (w[1] >= 0).then(|| {
+                [w[1], w[2]].map(|n| boxes.by_ref().take(usize::try_from(n).unwrap_or(0)).collect())
+            });
+            Ok(([pos[0], pos[1], pos[2]], shapes))
+        })
+        .collect()
+}
+
 /// Block entities the runtime sent during a call whose answer has no place for them (a shape, a
 /// HUD, a signal): its side holds them as told, so they wait here for the next
 /// [`Runtime120::server_tick`] of their level. The last of each position.
@@ -3307,6 +3330,31 @@ impl Runtime120 {
         positions: &[i32],
     ) -> Result<Vec<Vec<[f64; 6]>>, String> {
         self.shapes("collisionShapes", world, dimension, positions)
+    }
+
+    /// Of the blocks at `positions`, those whose shape isn't what the runtime last gave, as
+    /// [`crate::mirror121::Mirror121::block_shapes_in_world`]. `states`: the state id Horizon has at each.
+    pub fn shapes_changed(
+        &mut self,
+        world: &dyn World120,
+        dimension: &str,
+        positions: &[i32],
+        states: &[i32],
+    ) -> Result<Vec<ShapeTold>, String> {
+        let args = [
+            Value::Str(dimension.to_owned()),
+            Value::I32s(positions.to_vec()),
+            Value::I32s(states.to_vec()),
+        ];
+        let mut handler = InWorld {
+            world,
+            set: Vec::new(),
+            block_entities: Vec::new(),
+            spawned: Vec::new(),
+            log: self.log.clone(),
+        };
+        let values = self.call_values("shapesChanged", &args, &mut handler)?;
+        shapes_told(&values, positions)
     }
 
     /// The redstone the block at each of `positions` gives toward each side: per position

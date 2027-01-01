@@ -584,36 +584,20 @@ impl Runtime121 {
     /// Of the blocks at `positions`, those whose shape isn't what this last gave: the boxes to aim at
     /// (`getShape`) and to walk into (`getCollisionShape`); `None` where both are their state's own. `states`:
     /// the state id Horizon has at each, which the answer is kept for (given again once it is another).
-    #[allow(clippy::type_complexity)]
     pub fn block_shapes_in_world(
         &mut self,
         world: &dyn World120,
         dimension: &str,
         positions: &[i32],
         states: &[i32],
-    ) -> Result<Vec<([i32; 3], Option<[Vec<[f64; 6]>; 2]>)>, String> {
+    ) -> Result<Vec<crate::mirror120::ShapeTold>, String> {
         let args = [
             Value::Str(dimension.to_owned()),
             Value::I32s(positions.to_vec()),
             Value::I32s(states.to_vec()),
         ];
         let (values, _) = self.in_world(world, "blockShapes", &args)?;
-        let (Some(Value::I32s(which)), Some(Value::F64s(flat))) = (values.first(), values.get(1)) else {
-            return Err("blockShapes: not indices and boxes".into());
-        };
-        // Each: its index in `positions`, then how many boxes of each kind (-1: its state's own).
-        let mut boxes = flat.chunks_exact(6).map(|b| std::array::from_fn(|i| b[i]));
-        which
-            .chunks_exact(3)
-            .map(|w| {
-                let at = usize::try_from(w[0]).map_err(|e| e.to_string())? * 3;
-                let pos = positions.get(at..at + 3).ok_or("blockShapes: no such position")?;
-                let shapes = (w[1] >= 0).then(|| {
-                    [w[1], w[2]].map(|n| boxes.by_ref().take(usize::try_from(n).unwrap_or(0)).collect())
-                });
-                Ok(([pos[0], pos[1], pos[2]], shapes))
-            })
-            .collect()
+        crate::mirror120::shapes_told(&values, positions)
     }
 
     /// Horizon updated the neighbours of `positions` (x, y, z each): the mods' blocks beside them
