@@ -30,11 +30,15 @@ final class FabricEvents121 {
             Map.entry("rightClickBlock", new Event<?>[] {UseBlockCallback.EVENT}),
             Map.entry("leftClickBlock", new Event<?>[] {AttackBlockCallback.EVENT}),
             Map.entry("rightClickItem", new Event<?>[] {UseItemCallback.EVENT}),
-            Map.entry("respawn", new Event<?>[] {ServerPlayerEvents.AFTER_RESPAWN}),
+            Map.entry("respawn", new Event<?>[] {ServerPlayerEvents.AFTER_RESPAWN, ServerPlayerEvents.COPY_FROM}),
             Map.entry("loggedOut", new Event<?>[] {ServerPlayerEvents.LEAVE}),
             Map.entry("changedDimension", new Event<?>[] {ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD}),
             Map.entry("entityJoin", new Event<?>[] {ServerEntityEvents.ENTITY_LOAD}),
+            Map.entry("wakeUp", new Event<?>[] {net.fabricmc.fabric.api.entity.event.v1.EntitySleepEvents.STOP_SLEEPING}),
+            Map.entry("chat", new Event<?>[] {net.fabricmc.fabric.api.message.v1.ServerMessageEvents.ALLOW_CHAT_MESSAGE,
+                    net.fabricmc.fabric.api.message.v1.ServerMessageEvents.CHAT_MESSAGE}),
             Map.entry("chunks", new Event<?>[] {net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.CHUNK_LOAD,
+                    net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.CHUNK_GENERATE,
                     net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.CHUNK_UNLOAD}));
 
     private static java.lang.reflect.Field handlers;
@@ -148,7 +152,22 @@ final class FabricEvents121 {
             }
             case "respawn" -> {
                 var player = e.playerOrThrow();
+                // (One player all along here: what a mod copies over from the dead one is there already, and what it does
+                // beside that it does now.)
+                each(ServerPlayerEvents.COPY_FROM, h -> h.copyFromPlayer(player, player, e.flag("conquered")));
                 ServerPlayerEvents.AFTER_RESPAWN.invoker().afterRespawn(player, player, !e.flag("conquered"));
+            }
+            case "wakeUp" -> {
+                var player = e.playerOrThrow();
+                each(net.fabricmc.fabric.api.entity.event.v1.EntitySleepEvents.STOP_SLEEPING, h -> h.onStopSleeping(player, player.blockPosition()));
+            }
+            case "chat" -> {
+                var player = e.playerOrThrow();
+                var message = net.minecraft.network.chat.PlayerChatMessage.unsigned(player.getUUID(), e.str("text"));
+                var bound = net.minecraft.network.chat.ChatType.bind(net.minecraft.network.chat.ChatType.CHAT, player);
+                if (net.fabricmc.fabric.api.message.v1.ServerMessageEvents.ALLOW_CHAT_MESSAGE.invoker().allowChatMessage(message, player, bound))
+                    each(net.fabricmc.fabric.api.message.v1.ServerMessageEvents.CHAT_MESSAGE, h -> h.onChatMessage(message, player, bound));
+                else e.cancel(true);
             }
             case "loggedOut" -> ServerPlayerEvents.LEAVE.invoker().onLeave(e.playerOrThrow());
             case "changedDimension" -> {
@@ -169,7 +188,11 @@ final class FabricEvents121 {
                             new net.minecraft.world.level.ChunkPos(chunk.get(0).getAsInt(), chunk.get(1).getAsInt()));
                     if (chunk.get(2).getAsString().equals("unload"))
                         each(net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.CHUNK_UNLOAD, h -> h.onChunkUnload(e.level, level));
-                    else
+                    else if (chunk.get(2).getAsString().equals("new")) {
+                        // (Loaded, then made: the order Fabric tells it in.)
+                        each(net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.CHUNK_LOAD, h -> h.onChunkLoad(e.level, level));
+                        each(net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.CHUNK_GENERATE, h -> h.onChunkGenerate(e.level, level));
+                    } else
                         each(net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.CHUNK_LOAD, h -> h.onChunkLoad(e.level, level));
                 }
             }

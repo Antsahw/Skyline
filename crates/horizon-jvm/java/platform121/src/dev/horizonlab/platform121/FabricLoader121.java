@@ -192,6 +192,17 @@ final class FabricLoader121 implements Loader121 {
     }
 
     @Override
+    public void clientEntityJoined(net.minecraft.world.entity.Entity copy, net.minecraft.client.multiplayer.ClientLevel level) {
+        FabricEvents121.each(net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents.ENTITY_LOAD, l -> l.onLoad(copy, level));
+    }
+
+    @Override
+    public void clientEntityLeft(net.minecraft.world.entity.Entity copy) {
+        if (!(copy.level() instanceof net.minecraft.client.multiplayer.ClientLevel level)) return;
+        FabricEvents121.each(net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents.ENTITY_UNLOAD, l -> l.onUnload(copy, level));
+    }
+
+    @Override
     public void serverTickEnd(MinecraftServer server) {
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(server);
     }
