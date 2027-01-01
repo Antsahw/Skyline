@@ -1,7 +1,5 @@
 package dev.horizonlab.platform120;
 
-import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.entity.vehicle.AbstractMinecart;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -12,7 +10,9 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.entity.vehicle.AbstractMinecart;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Horizon's own entities (its mobs and dropped items) as the mods' code finds them in a box
@@ -37,22 +37,38 @@ final class HorizonEntities120 {
         if (Mirror120.clientHalf || hidden) return List.of();
         var call = Mirror120.call;
         if (call == null || !(level instanceof ServerLevel server)) return List.of();
-        if (cells == null || box.getXsize() > CELL || box.getYsize() > CELL || box.getZsize() > CELL) return asked(call, server, box);
-        var around = new AABB(down(box.minX), down(box.minY), down(box.minZ), up(box.maxX), up(box.maxY), up(box.maxZ));
-        var there = cells.computeIfAbsent(server, l -> new java.util.HashMap<>());
-        var all = there.get(around);
-        if (all == null) there.put(around, all = asked(call, server, around));
+        if (cells == null) return asked(call, server, box);
+        int x0 = (int) Math.floor(box.minX / CELL), x1 = (int) Math.floor(box.maxX / CELL);
+        int z0 = (int) Math.floor(box.minZ / CELL), z1 = (int) Math.floor(box.maxZ / CELL);
+        if ((long) (x1 - x0 + 1) * (z1 - z0 + 1) > 36) return asked(call, server, box);
+        var there = cells.computeIfAbsent(server, l -> new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>());
         var out = new ArrayList<Entity>();
-        for (Entity entity : all) if (!entity.isRemoved() && entity.getBoundingBox().intersects(box)) out.add(entity);
+        // (One across an edge is in both.)
+        var twice = x0 == x1 && z0 == z1 ? null : java.util.Collections.newSetFromMap(new IdentityHashMap<Entity, Boolean>());
+        for (int x = x0; x <= x1; x++) {
+            for (int z = z0; z <= z1; z++) {
+                long key = net.minecraft.world.level.ChunkPos.asLong(x, z);
+                var all = there.get(key);
+                if (all == null) {
+                    // (The level's whole height: they are all about the ground, and each step up was another question.)
+                    all = asked(call, server, new AABB(x * (double) CELL, server.getMinBuildHeight() - 256, z * (double) CELL,
+                            (x + 1) * (double) CELL, server.getMaxBuildHeight() + 1024, (z + 1) * (double) CELL));
+                    there.put(key, all);
+                }
+                for (Entity entity : all) {
+                    if (!entity.isRemoved() && entity.getBoundingBox().intersects(box) && (twice == null || twice.add(entity))) out.add(entity);
+                }
+            }
+        }
         return out;
     }
 
-    private static final int CELL = 16;
+    private static final int CELL = 32;
     /**
-     * What stood around while the mods' mobs tick, by the 16-block cells asked for: each of them looks for others
+     * What stood around while the mods' mobs tick, by the 32-block columns asked for: each of them looks for others
      * several times a tick, and Horizon's stay where they are until the call ends. Null outside that.
      */
-    private static Map<Level, Map<AABB, List<Entity>>> cells;
+    private static Map<Level, it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<List<Entity>>> cells;
 
     /** Whether the mods' mobs are ticking, whose reads are kept from one tick to the next. */
     static boolean mobsTicking() {
@@ -61,14 +77,6 @@ final class HorizonEntities120 {
 
     static synchronized void cells(boolean keep) {
         cells = keep ? new IdentityHashMap<>() : null;
-    }
-
-    private static double down(double at) {
-        return Math.floor(at / CELL) * CELL;
-    }
-
-    private static double up(double at) {
-        return Math.floor(at / CELL) * CELL + CELL;
     }
 
     private static List<Entity> asked(java.util.function.BiFunction<String, Object[], Object[]> call, ServerLevel server, AABB box) {
@@ -212,6 +220,7 @@ final class HorizonEntities120 {
             CARRIED.add(player);
             told(level, player, player.onGround());
         }
+        for (var player : Mirror120.present(level)) let(level, player, players.contains(player));
         for (int i = 0; i < ids.length; i++) {
             Entity entity;
             boolean ground = numbers[i * 5 + 4] != 0;
@@ -233,7 +242,24 @@ final class HorizonEntities120 {
     private static final Map<net.minecraft.server.level.ServerPlayer, net.minecraft.world.phys.Vec3> WATCHED = new IdentityHashMap<>();
 
     /** The mods' blocks are about to tick: what they do to those {@link #CARRIED} counts too. */
-    static synchronized void ticking() {
+    static synchronized void ticking(ServerLevel level) {
+        PUSHED.clear();
+        long now = System.nanoTime();
+        late = Math.max(1, Math.min(6, Math.round((now - tickedAt) / 5.0e7)));
+        tickedAt = now;
+        for (var player : Mirror120.present(level)) {
+            if (player.level() != level || player.isPassenger()) continue;
+            // How it moves: from where it was, by its own game's ticks (twenty a second, however late this side is).
+            var last = LAST.put(player, new At(player.position(), now));
+            var moving = Vec3.ZERO;
+            if (last != null && now - last.when() < 1_000_000_000L) {
+                moving = player.position().subtract(last.pos()).scale(1.0 / Math.max(1, Math.round((now - last.when()) / 5.0e7)));
+                // (Farther than anyone falls or flies in a tick: teleported.)
+                if (moving.lengthSqr() > 1) moving = Vec3.ZERO;
+            }
+            player.setDeltaMovement(moving);
+            PUSHED.put(player, moving);
+        }
         for (Entity entity : CARRIED) {
             if (entity.isRemoved()) continue;
             if (entity instanceof net.minecraft.server.level.ServerPlayer player) {
@@ -249,6 +275,22 @@ final class HorizonEntities120 {
         CARRIED.clear();
     }
 
+    /** What was added to a motion, one block a tick at most; nothing where it was only taken away. */
+    private static double gained(double was, double now) {
+        if (Math.abs(now) < 1.0e-4 || now * was > 0 && Math.abs(now) < Math.abs(was)) return 0;
+        return net.minecraft.util.Mth.clamp(now - was, -1.0, 1.0);
+    }
+
+    /** How many ticks of a player's game went by since the machines ticked before, and when they did. */
+    private static long late = 1, tickedAt;
+
+    /** Where a player was, and when. */
+    private record At(Vec3 pos, long when) {}
+
+    private static final Map<net.minecraft.server.level.ServerPlayer, At> LAST = new java.util.WeakHashMap<>();
+    /** The players' motion as the machines' tick began: what those change of it (a fan) is a push, in Java done by the client's half. */
+    private static final Map<net.minecraft.server.level.ServerPlayer, Vec3> PUSHED = new IdentityHashMap<>();
+
     /** How far the call moved the players, told to Horizon. */
     private static void players() {
         for (var entry : WATCHED.entrySet()) {
@@ -258,6 +300,24 @@ final class HorizonEntities120 {
             Mirror120.emit("playerCarried", new Object[] {player.getUUID().toString(), by.x, by.y, by.z});
         }
         WATCHED.clear();
+        for (var entry : PUSHED.entrySet()) {
+            var player = entry.getKey();
+            // What it only stopped (a belt, the fall of who lands on it) is no push the other way: the player's own game has
+            // them stand there already.
+            Vec3 now = player.getDeltaMovement(), was = entry.getValue();
+            // Pulled in by the block that lets them through, and held in it: that much of the pull is what they move, as the
+            // ground takes of their speed what it takes (a crushing wheel's 0.5, a twentieth of it).
+            var held = LET.getOrDefault(player, "").isEmpty() ? Vec3.ZERO : ((dev.horizonlab.platform120.mixin.EntityStuckAccess) player).horizon$stuck();
+            if (held.lengthSqr() > 1.0e-7) {
+                now = now.multiply(held);
+                was = was.scale(0.546);
+            }
+            var by = new Vec3(gained(was.x, now.x), gained(was.y, now.y), gained(was.z, now.z));
+            if (player.hurtMarked || by.lengthSqr() < 1.0e-10) continue;
+            by = by.scale(Math.min(late, 3));
+            Mirror120.emit("playerChanged", new Object[] {player.getUUID().toString(), "{\"push\":[" + by.x + "," + by.y + "," + by.z + "]}"});
+        }
+        PUSHED.clear();
     }
 
     /** The mods' blocks under and around `entity` told of it. */
@@ -291,6 +351,63 @@ final class HorizonEntities120 {
             var state = level.getBlockState(at);
             if (modded(state)) told(state, "being in", () -> state.entityInside(level, at.immutable(), entity));
         }
+    }
+
+    /**
+     * The machines about to tick, those that let a player through last: what they set of that player's motion stands, where
+     * a belt under them, ticking after, moved the player and took it away.
+     */
+    static synchronized int[] inOrder(int[] positions) {
+        var open = new java.util.HashSet<Long>();
+        for (String let : LET.values()) {
+            if (let.isEmpty()) continue;
+            var at = let.split(",");
+            for (int i = 0; i + 2 < at.length; i += 3) {
+                open.add(net.minecraft.core.BlockPos.asLong(Integer.parseInt(at[i]), Integer.parseInt(at[i + 1]), Integer.parseInt(at[i + 2])));
+            }
+        }
+        if (open.isEmpty()) return positions;
+        int[] out = new int[positions.length], last = new int[positions.length];
+        int n = 0, m = 0;
+        for (int i = 0; i + 2 < positions.length; i += 3) {
+            boolean lets = open.contains(net.minecraft.core.BlockPos.asLong(positions[i], positions[i + 1], positions[i + 2]));
+            for (int k = 0; k < 3; k++) {
+                if (lets) last[m++] = positions[i + k];
+                else out[n++] = positions[i + k];
+            }
+        }
+        System.arraycopy(last, 0, out, n, m);
+        return out;
+    }
+
+    /** The blocks each player was last said to be let through, as told to Horizon. */
+    private static final Map<net.minecraft.server.level.ServerPlayer, String> LET = new java.util.WeakHashMap<>();
+
+    /**
+     * The mods' blocks that stop others and not `player`, now: the block between crushing wheels, for whom they pull in.
+     * Horizon keeps one shape of a block for all, and opens these for this player alone.
+     */
+    private static void let(ServerLevel level, net.minecraft.server.level.ServerPlayer player, boolean touching) {
+        var open = new StringBuilder();
+        if (touching) {
+            var box = player.getBoundingBox().inflate(0.5);
+            for (var at : net.minecraft.core.BlockPos.betweenClosed(net.minecraft.core.BlockPos.containing(box.minX, box.minY, box.minZ),
+                    net.minecraft.core.BlockPos.containing(box.maxX, box.maxY, box.maxZ))) {
+                var state = level.getBlockState(at);
+                if (!modded(state)) continue;
+                try {
+                    if (state.getCollisionShape(level, at, net.minecraft.world.phys.shapes.CollisionContext.empty()).isEmpty()
+                            || !state.getCollisionShape(level, at, net.minecraft.world.phys.shapes.CollisionContext.of(player)).isEmpty()) continue;
+                } catch (RuntimeException | LinkageError e) {
+                    continue;
+                }
+                open.append(open.isEmpty() ? "" : ",").append(at.getX()).append(',').append(at.getY()).append(',').append(at.getZ());
+            }
+        }
+        String now = open.toString();
+        if (now.equals(LET.getOrDefault(player, ""))) return;
+        LET.put(player, now);
+        Mirror120.emit("playerChanged", new Object[] {player.getUUID().toString(), "{\"through\":[" + now + "]}"});
     }
 
     /**

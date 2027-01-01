@@ -3843,8 +3843,9 @@ public final class Mirror120 {
 
     private static Object[] tickBlockEntitiesNow(String dimension, int[] positions, int[] missing) {
         begin();
-        HorizonEntities120.ticking();
         ServerLevel level = level(dimension);
+        HorizonEntities120.ticking(level);
+        positions = HorizonEntities120.inOrder(positions);
         // Horizon has none at `missing` (a command put the block down): one this side still
         // holds went with the block that was there before, so a new one is made.
         Map<Long, BlockEntity> made = ENTITIES.get(level);

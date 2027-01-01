@@ -264,10 +264,22 @@ public final class Entities120 implements LevelEntityGetter<Entity> {
         }
     }
 
+    /** Horizon's entities in `box`, its players too: a fan blows them, a machine sees who stands before it. */
+    private List<Entity> around(AABB box) {
+        var level = level();
+        var out = new ArrayList<>(HorizonEntities120.in(level, box));
+        if (level == null || Mirror120.clientHalf || HorizonEntities120.hidden) return out;
+        for (var player : Mirror120.present(level)) {
+            if (player.level() == level && !player.isRemoved() && !player.isSpectator() && player.getBoundingBox().intersects(box)
+                    && !entities.contains(player)) out.add(player);
+        }
+        return out;
+    }
+
     @Override
     public void get(AABB box, Consumer<Entity> consumer) {
         for (Entity e : getAll()) if (e.getBoundingBox().intersects(box)) consumer.accept(e);
-        for (Entity e : HorizonEntities120.in(level(), box)) consumer.accept(e);
+        for (Entity e : around(box)) consumer.accept(e);
     }
 
     @Override
@@ -277,7 +289,7 @@ public final class Entities120 implements LevelEntityGetter<Entity> {
             U u = test.tryCast(e);
             if (u != null && consumer.accept(u).shouldAbort()) return;
         }
-        for (Entity e : HorizonEntities120.in(level(), box)) {
+        for (Entity e : around(box)) {
             U u = test.tryCast(e);
             if (u != null && consumer.accept(u).shouldAbort()) return;
         }
