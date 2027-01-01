@@ -59,7 +59,7 @@ public final class Lag121 {
         at[1]++;
     }
 
-    /** A level's machines are about to tick. */
+    /** The mods' server is about to tick (on 1.20.1 a level of it). */
     static synchronized void tick(String dimension) {
         long now = System.nanoTime();
         if (on) {

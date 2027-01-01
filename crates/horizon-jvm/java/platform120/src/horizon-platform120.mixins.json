@@ -69,6 +69,7 @@
     "GlStateManagerMixin",
     "GuiAccess",
     "GuiMixin",
+    "CameraAccess",
     "RenderTargetMixin",
     "ClientTelemetryManagerMixin",
     "ClientChunkCacheMixin",

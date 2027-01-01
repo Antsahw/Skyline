@@ -16,6 +16,7 @@ CALLS = {
     "tickBlockEntities": "machines (their own work and the bridge's)",
     "renderBlockEntities": "drawing moving machines",
     "tickEntities": "mods' creatures",
+    "tickEntitiesAndLooks": "mods' creatures and how they look",
     "hud": "mods' HUD, keys and client effects",
     "entitiesTouch": "things on belts and in machines",
     "renderEntitiesBin": "drawing the mods' creatures",
@@ -82,7 +83,7 @@ def main() -> int:
             places[kind].append((ms, what, x, y, z))
     n = max(ticks.values(), default=0)
     if not n:
-        print("No tick of the mods' machines in that time.")
+        print("No tick of the mods in that time.")
         return 1
     per = took / n
     mods = sum(calls.values()) / n

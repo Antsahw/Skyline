@@ -44,6 +44,7 @@
     "TextureAtlasUploadMixin",
     "GuiAccess",
     "GuiMixin",
+    "CameraAccess",
     "RenderTargetMixin",
     "GuiGraphicsAccess",
     "MinecraftAccess",

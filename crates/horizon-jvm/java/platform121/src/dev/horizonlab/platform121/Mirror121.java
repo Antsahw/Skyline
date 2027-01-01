@@ -4069,6 +4069,7 @@ public final class Mirror121 {
      * the server's tick, and of each level's), for mods that count ticks or run per-tick work.
      */
     public static Object[] serverTick(long gameTime, long dayTime, int weather) {
+        Lag121.tick("all");
         begin0();
         long began = System.nanoTime();
         var server = Server121.server();
@@ -4775,7 +4776,6 @@ public final class Mirror121 {
         ServerLevel level = level(dimension);
         HorizonEntities121.ticking(level);
         positions = HorizonEntities121.inOrder(positions);
-        Lag121.tick(dimension);
         // Room for them all from the start.
         int many = positions.length / 3;
         if (ENTITY_NBT.isEmpty()) ENTITY_NBT = new java.util.IdentityHashMap<>(many);

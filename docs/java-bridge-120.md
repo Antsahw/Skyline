@@ -1999,3 +1999,7 @@ waited for the sprites' lock and the game never came up.
 - **Fuel, compost, stack sizes and rarities** come from the mods' own items (`content120::numbers`, 1.21.1 too). What a mod item lacks is
   filled from flint: the stick it was before burns, so every mod item was furnace fuel.
 - `scratch-keep/sweep_all.py` puts down, clicks and breaks a spread of every mod's blocks, uses its items and summons its mobs, on each version.
+- **Mods' own minecarts** (Supplementaries' dispenser minecart) stood still and unseen on 1.20.1 and 1.21.1: the rule that gives a
+  vanilla cart back to Horizon once it carries nothing of the mods' (`HorizonEntities12x.released`) took them too, each tick.
+- **Mods' thrown items** that draw as vanilla's do (`ThrownItemRenderer`: a rotten tomato) ask whose eyes the camera is at; one failure
+  and the kind was never drawn again. `Render12x.looksAt` puts it at the nearest player. Test of both: `scratch-keep/cart.py`.

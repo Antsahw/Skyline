@@ -674,6 +674,7 @@ public final class Mirror120 {
      * asks less often. What the mods' listeners set and dropped goes back as every call's does.
      */
     public static Object[] serverTick(String dimension, long gameTime, long dayTime, int weather) {
+        Lag120.tick(dimension);
         begin();
         try {
             ServerLevel level = level(dimension);
@@ -4004,7 +4005,6 @@ public final class Mirror120 {
         ServerLevel level = level(dimension);
         HorizonEntities120.ticking(level);
         positions = HorizonEntities120.inOrder(positions);
-        Lag120.tick(dimension);
         // Horizon has none at `missing` (a command put the block down): one this side still
         // holds went with the block that was there before, so a new one is made.
         Map<Long, BlockEntity> made = ENTITIES.get(level);

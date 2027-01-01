@@ -196,7 +196,8 @@ final class HorizonEntities121 {
 
     /** A cart of {@link #kept} with nothing of the mods' on it any more: Horizon's own, as it stands. */
     static boolean released(Entity entity) {
-        if (!(entity instanceof AbstractMinecart) || !entity.getPassengers().isEmpty()) return false;
+        // (A mod's own cart is theirs for good: Horizon has none of its kind.)
+        if (!(entity instanceof AbstractMinecart) || Entities121.modded(entity) || !entity.getPassengers().isEmpty()) return false;
         var tag = new net.minecraft.nbt.CompoundTag();
         if (!entity.save(tag)) return false;
         Mirror121.emit("addEntity", new Object[] {Mirror121.dimension(entity.level()), tag.toString()});

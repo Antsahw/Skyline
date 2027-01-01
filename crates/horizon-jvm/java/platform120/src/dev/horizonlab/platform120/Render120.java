@@ -39,6 +39,14 @@ final class Render120 {
             net.minecraft.client.renderer.blockentity.BlockEntityRenderer<?>> blockRenderers;
     private static net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher blockDispatcher;
     private static net.minecraft.client.Camera camera;
+
+    /** The dispatcher's camera is at the player nearest to `entity`, or at itself with nobody there: some renderers ask whose it is. */
+    private static void looksAt(net.minecraft.world.entity.Entity entity) {
+        var dispatcher = net.minecraft.client.Minecraft.getInstance().getEntityRenderDispatcher();
+        if (dispatcher == null || dispatcher.camera == null) return;
+        var near = entity.level().getNearestPlayer(entity, -1);
+        ((dev.horizonlab.platform120.mixin.CameraAccess) dispatcher.camera).horizon$setEntity(near == null ? entity : near);
+    }
     /** The client's item renderer, over its baked item models (made in setUp). */
     private static net.minecraft.client.renderer.entity.ItemRenderer items;
     private static final Set<String> FAILED = new HashSet<>();
@@ -1021,6 +1029,7 @@ final class Render120 {
             Capture capture = new Capture();
             var shown = ClientEntities120.drawn(entity);
             try {
+                looksAt(shown);
                 var pose = new PoseStack();
                 // Told relative to where the server's stands.
                 if (shown != entity) pose.translate(shown.getX() - entity.getX(), shown.getY() - entity.getY(), shown.getZ() - entity.getZ());
