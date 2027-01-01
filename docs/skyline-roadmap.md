@@ -7,13 +7,13 @@
       `scratch-keep/trouble_all.py`. Not covered: the 26.3 mods, which still end the game when they can't start.
 - [x] **Memory by the number of mods** (2027-01-01): 3 GB, and more from a hundred jars on; one that runs out is started again
       with twice as much (`heap.rs`).
-- [ ] **What 1.21.1 has and 1.20.1 doesn't** (begun 2027-01-01). Done, the same on Forge and Fabric as on NeoForge 1.21.1:
+- [x] **What 1.21.1 has and 1.20.1 doesn't** (begun 2027-01-01). Done, the same on Forge and Fabric as on NeoForge 1.21.1:
       machines see and push the players (fans), blocks let one player through (crushing wheels), only changed machines are drawn
       again, blocks known between calls, changes told now and then: 1,200 Create shafts took 19 ms a tick, now 7. Then the loader's
       events (damage, mining speed, 32 kinds: 29 heard on Forge with `told.py`; Fabric's ten all heard, `told_fab.py`), loot modifiers, the mods' own particles, and the
       blocks and items 26.3 renamed (`short_grass` is `grass` to them). Items held in use and the
-      crafting event work (`shapes_fab.py`, `told.py`); a block whose shape changes without its mod saying so is followed. Left: the
-      free camera, the lag tool. Tests in `scratch-keep/`: `create_moves.py`, `create_tps.py`, `create_still.py`, `create_keep.py`.
+      crafting event work (`shapes_fab.py`, `told.py`); a block whose shape changes without its mod saying so is followed. The
+      free camera and the lag tool too. Tests in `scratch-keep/`: `create_moves.py`, `create_tps.py`, `create_still.py`, `create_keep.py`.
 - [x] **What mods' machines show by themselves** (2027-01-01, 1.20.1 and 1.21.1): the client's tick of those within 16 blocks of a
       player runs, a millisecond a tick at most, and its particles and sounds reach Horizon (a cooking pot's steam, `steam.py`);
       before, both were dropped. 1.21.1 has blocks' ambient effects too now (`animateTick`: a lit stove's flames).

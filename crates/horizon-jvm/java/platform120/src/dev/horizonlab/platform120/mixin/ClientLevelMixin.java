@@ -78,4 +78,15 @@ public abstract class ClientLevelMixin {
         Level server = Hud120.serverFor((Level) (Object) this);
         if (server != null) cir.setReturnValue(server.getScoreboard());
     }
+
+    /** An entity of a mod's client alone (a free camera) comes and goes: the level keeps none, it is the mod's to hold. */
+    @Inject(method = "addEntity(ILnet/minecraft/world/entity/Entity;)V", at = @At("HEAD"), cancellable = true)
+    private void horizon$added(int id, Entity entity, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        if (Hud120.serverFor((Level) (Object) this) != null) ci.cancel();
+    }
+
+    @Inject(method = "removeEntity(ILnet/minecraft/world/entity/Entity$RemovalReason;)V", at = @At("HEAD"), cancellable = true)
+    private void horizon$removed(int id, Entity.RemovalReason reason, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        if (Hud120.serverFor((Level) (Object) this) != null) ci.cancel();
+    }
 }

@@ -1985,3 +1985,17 @@ start's options (`Constructed120.clientBegins`), and a sprite of a mod's atlas i
 The client's resources are first loaded on the thread that asks (`Models120.clientResources`): with a mod's listener on another thread, both
 waited for the sprites' lock and the game never came up.
 
+## Free camera, lag tool, and what a sweep of 34 Fabric mods found (2027-01-01)
+
+- **The camera away from the player** (Freecam, `Minecraft.setCameraEntity`): `Hud120.camera` keeps which entity a player's camera
+  is at from frame to frame and tells Horizon (`playerChanged`, `camera`), which flies its own. The client level refuses such an
+  entity (`ClientLevelMixin`): it is the mod's to hold. Test: `scratch-keep/freecam.py`.
+- **What mods spend a tick on**: `tools/java_bridge/lag.py <game folder>`, all four of 1.21.1's and 1.20.1's loaders (`Lag120`, `Lag121`).
+- **Made for mods that ask for them**: a telemetry manager that sends nothing, a chunk source on the client level (GraphLib keeps its
+  graphs on it) with what mods add to both at the end of their constructors, the folders a launcher starts the client with
+  (SpectreLib), the save access at the end of `ServerLevel`'s constructor (YUNG's Desert Temples), a main render target, and
+  framebuffers that are always complete.
+- **One `ItemColors` for the JVM**: Fabric refuses a second, so no mod's item tints were read on Fabric.
+- **Fuel, compost, stack sizes and rarities** come from the mods' own items (`content120::numbers`, 1.21.1 too). What a mod item lacks is
+  filled from flint: the stick it was before burns, so every mod item was furnace fuel.
+- `scratch-keep/sweep_all.py` puts down, clicks and breaks a spread of every mod's blocks, uses its items and summons its mobs, on each version.

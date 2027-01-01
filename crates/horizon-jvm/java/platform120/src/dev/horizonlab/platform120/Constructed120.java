@@ -265,12 +265,24 @@ final class Constructed120 {
                         || !inConstructor(m, java.util.Set.of("INVOKE"))) continue;
                 Method handler = merged(owner, m, mixin);
                 if (handler == null) continue;
-                // (With the options the game was started with, which few look at: there are none.)
+                // (With the options the game was started with: the folders, which SpectreLib reads its configs from.)
                 boolean options = handler.getParameterCount() == 2
                         && handler.getParameterTypes()[0] == net.minecraft.client.main.GameConfig.class;
-                if (options || handler.getParameterCount() == 1) call(owner, client, handler, new Object[options ? 1 : 0], mixin);
+                if (options || handler.getParameterCount() == 1) call(owner, client, handler, options ? new Object[] {started(client)} : new Object[0], mixin);
             }
         }
+    }
+
+    /** What a launcher would have started the client with. */
+    private static net.minecraft.client.main.GameConfig started(net.minecraft.client.Minecraft client) {
+        var folder = client.gameDirectory;
+        return new net.minecraft.client.main.GameConfig(
+                new net.minecraft.client.main.GameConfig.UserData(client.getUser(), new com.mojang.authlib.properties.PropertyMap(),
+                        new com.mojang.authlib.properties.PropertyMap(), java.net.Proxy.NO_PROXY),
+                new com.mojang.blaze3d.platform.DisplayData(854, 480, java.util.OptionalInt.empty(), java.util.OptionalInt.empty(), false),
+                new net.minecraft.client.main.GameConfig.FolderData(folder, new java.io.File(folder, "resourcepacks"), new java.io.File(folder, "assets"), null),
+                new net.minecraft.client.main.GameConfig.GameData(false, "1.20.1", "release", true, true),
+                new net.minecraft.client.main.GameConfig.QuickPlayData(null, null, null, null));
     }
 
     private static boolean inConstructor(MethodNode m, java.util.Set<String> places) {

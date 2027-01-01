@@ -514,7 +514,7 @@ public final class Mirror120 {
             // What mods do at the end of Level's and ServerLevel's constructors, with the
             // arguments a server gives them (Lithium's height cache, ...).
             java.util.function.Supplier<net.minecraft.util.profiling.ProfilerFiller> profiler = () -> net.minecraft.util.profiling.InactiveProfiler.INSTANCE;
-            Constructed120.run(level, worldData, key, registries, typeOf(d), profiler, server, java.util.List.of());
+            Constructed120.run(level, worldData, key, registries, typeOf(d), profiler, server, storage(), java.util.List.of());
             return level;
         });
     }
@@ -4004,6 +4004,7 @@ public final class Mirror120 {
         ServerLevel level = level(dimension);
         HorizonEntities120.ticking(level);
         positions = HorizonEntities120.inOrder(positions);
+        Lag120.tick(dimension);
         // Horizon has none at `missing` (a command put the block down): one this side still
         // holds went with the block that was there before, so a new one is made.
         Map<Long, BlockEntity> made = ENTITIES.get(level);
@@ -4477,7 +4478,9 @@ public final class Mirror120 {
                 block.getTicker(level, state, entity.getType());
         if (ticker == null) return false;
         try {
+            long began = Lag120.on ? System.nanoTime() : 0;
             ticker.tick(level, pos, state, entity);
+            if (began != 0) Lag120.spentOn(entity, began);
         } catch (RuntimeException | LinkageError e) {
             // One mod's bad tick must not stop the rest of them.
             tickFailed(entity, e);

@@ -127,4 +127,10 @@ public abstract class GlStateManagerMixin {
         }
         ci.cancel();
     }
+
+    /** A framebuffer of a mod's own is "complete" (GL_FRAMEBUFFER_COMPLETE): vanilla throws otherwise, and nothing is drawn into it. */
+    @Inject(method = "glCheckFramebufferStatus(I)I", at = @At("HEAD"), cancellable = true, require = 0)
+    private static void horizon$complete(int target, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Integer> cir) {
+        if (dev.horizonlab.platform120.Loader120.headless()) cir.setReturnValue(0x8CD5);
+    }
 }

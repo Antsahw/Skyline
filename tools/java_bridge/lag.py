@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""What the 1.21.1 mods spend a tick on in a running game: which machines, which creatures, and where they are.
+"""What the 1.21.1 and 1.20.1 mods spend a tick on in a running game: which machines, which creatures, and where they are.
 
     python3 tools/java_bridge/lag.py <game folder> [seconds]
 
-Asks the bridge (Lag121.java), which times every machine and creature of the mods for that long. Start the game first,
+Asks the bridge (Lag121.java, Lag120.java), which times every machine and creature of the mods for that long. Start the game first,
 and stand where it lags.
 """
 import collections
@@ -37,21 +37,26 @@ def main() -> int:
         print(__doc__)
         return 2
     seconds = int(sys.argv[2]) if len(sys.argv) > 2 else 15
-    folder = pathlib.Path(sys.argv[1]) / ".horizon-cache/java-121-neoforge/game"
-    if not folder.is_dir():
-        print(f"No NeoForge 1.21.1 mods have run in {sys.argv[1]} yet.")
+    # Each loader's own folder; the one that runs answers.
+    folders = [f for v in ("121-neoforge", "121-fabric", "120-forge", "120")
+               if (f := pathlib.Path(sys.argv[1]) / f".horizon-cache/java-{v}/game").is_dir()]
+    if not folders:
+        print(f"No 1.21.1 or 1.20.1 mods have run in {sys.argv[1]} yet.")
         return 1
-    report = folder / "lag-report"
-    report.unlink(missing_ok=True)
-    (folder / "lag-request").write_text(str(seconds))
+    for folder in folders:
+        (folder / "lag-report").unlink(missing_ok=True)
+        (folder / "lag-request").write_text(str(seconds))
     print(f"Measuring for {seconds} seconds. Stay where it lags...")
     end = time.time() + seconds + 15
-    while not report.exists():
+    while not (report := next((r for f in folders if (r := f / "lag-report").exists()), None)):
         if time.time() > end:
-            (folder / "lag-request").unlink(missing_ok=True)
+            for folder in folders:
+                (folder / "lag-request").unlink(missing_ok=True)
             print("No answer: is the game running, with a world open?")
             return 1
         time.sleep(0.3)
+    for folder in folders:
+        (folder / "lag-request").unlink(missing_ok=True)
     took = 1.0
     ticks, calls, asks, draws = {}, {}, {}, {}
     kinds = {"machine": collections.defaultdict(lambda: [0.0, 0]), "entity": collections.defaultdict(lambda: [0.0, 0])}

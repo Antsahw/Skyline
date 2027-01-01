@@ -50,6 +50,17 @@ final class Tints120 {
         return out.toString();
     }
 
+    private static net.minecraft.client.color.item.ItemColors itemColors;
+
+    /** The client's item colours, one for the whole JVM: Fabric's registry refuses a second ("Cannot set colorMap twice"). */
+    static synchronized net.minecraft.client.color.item.ItemColors itemColors(net.minecraft.client.Minecraft client) {
+        if (itemColors == null) itemColors = ((dev.horizonlab.platform120.mixin.MinecraftAccess) client).horizon$itemColors();
+        if (itemColors == null && client.getBlockColors() != null) {
+            itemColors = net.minecraft.client.color.item.ItemColors.createDefault(client.getBlockColors());
+        }
+        return itemColors;
+    }
+
     /**
      * The mods' item tints (their ItemColors: a leaves item's foliage green): {item id: [a tint
      * index's ARGB, -1 for none]}, those with any. Spawn eggs are left to Mirror120.spawnEggs.
@@ -57,10 +68,7 @@ final class Tints120 {
     static String items() {
         Loader120.get().baked();
         var client = net.minecraft.client.Minecraft.getInstance();
-        var colors = ((dev.horizonlab.platform120.mixin.MinecraftAccess) client).horizon$itemColors();
-        if (colors == null && client.getBlockColors() != null) {
-            colors = net.minecraft.client.color.item.ItemColors.createDefault(client.getBlockColors());
-        }
+        var colors = itemColors(client);
         JsonObject out = new JsonObject();
         if (colors == null) return out.toString();
         for (var item : BuiltInRegistries.ITEM) {

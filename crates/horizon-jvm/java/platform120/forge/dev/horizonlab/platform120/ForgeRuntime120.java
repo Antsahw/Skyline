@@ -58,7 +58,7 @@ final class ForgeRuntime120 implements RemoteRuntime {
 
     private Object[] mirror(String method, Object[] args) throws Exception {
         if (!hooked) {
-            Mirror120.call = Host::call;
+            Mirror120.call = Lag120.asking(Host::call);
             Mirror120.aside = Host::aside;
             Mirror120.here = Host::here;
             Mirror120.event = Host::event;
@@ -70,6 +70,7 @@ final class ForgeRuntime120 implements RemoteRuntime {
                 Object[] converted = new Object[args.length];
                 Class<?>[] types = m.getParameterTypes();
                 for (int i = 0; i < args.length; i++) converted[i] = convert(args[i], types[i]);
+                long began = Lag120.BEGAN.getAsLong();
                 try {
                     return (Object[]) m.invoke(null, converted);
                 } catch (java.lang.reflect.InvocationTargetException e) {
@@ -77,6 +78,8 @@ final class ForgeRuntime120 implements RemoteRuntime {
                     e.getCause().printStackTrace(new java.io.PrintWriter(trace));
                     trace.toString().lines().limit(25).forEach(l -> Host.log("Mirror120." + method + ": " + l));
                     throw e.getCause() instanceof Exception x ? x : e;
+                } finally {
+                    Lag120.ENDED.accept(method, began);
                 }
             }
         }

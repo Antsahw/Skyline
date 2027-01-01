@@ -11,7 +11,7 @@ import net.minecraft.core.BlockPos;
  * many seconds in it, starts it; `lag-report` is the answer, a line each: what kind, its name, nanoseconds, how many times.
  * Off, it costs one look for the file a second.
  */
-final class Lag121 {
+public final class Lag121 {
     private Lag121() {}
 
     private static final Path REQUEST = Path.of("lag-request"), REPORT = Path.of("lag-report");
@@ -27,6 +27,29 @@ final class Lag121 {
         var one = SPENT.computeIfAbsent(kind + "\t" + name, k -> new long[2]);
         one[0] += System.nanoTime() - since;
         one[1]++;
+    }
+
+    private static int depth;
+
+    /** Horizon calls the mods' side: when it began, 0 when nobody asks or it is inside another call. */
+    public static final java.util.function.LongSupplier BEGAN = () -> depth++ == 0 && on ? System.nanoTime() : 0;
+    /** That call is over: its name, and what BEGAN gave. */
+    public static final java.util.function.BiConsumer<String, Long> ENDED = (method, began) -> {
+        depth--;
+        if (began != 0) spent("call", method, began);
+    };
+
+    /** What the mods' side asks Horizon through, timed. */
+    public static java.util.function.BiFunction<String, Object[], Object[]> asking(java.util.function.BiFunction<String, Object[], Object[]> call) {
+        return (question, asked) -> {
+            if (!on) return call.apply(question, asked);
+            long began = System.nanoTime();
+            try {
+                return call.apply(question, asked);
+            } finally {
+                spent("ask", question, began);
+            }
+        };
     }
 
     static synchronized void spentOn(Object one, long since) {

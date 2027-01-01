@@ -123,12 +123,16 @@ public final class Entities120 implements LevelEntityGetter<Entity> {
                 entity.setOldPosAndRot();
                 entity.tickCount++;
                 if (HorizonEntities120.released(entity)) continue;
+                long began = Lag120.on ? System.nanoTime() : 0;
                 entity.tick();
+                if (began != 0) Lag120.spentOn(entity, began);
                 for (Entity rider : entity.getIndirectPassengers()) {
                     if (!now.contains(rider) || rider.isRemoved()) continue;
                     rider.setOldPosAndRot();
                     rider.tickCount++;
+                    began = Lag120.on ? System.nanoTime() : 0;
                     rider.rideTick();
+                    if (began != 0) Lag120.spentOn(rider, began);
                 }
             } catch (RuntimeException | LinkageError e) {
                 String type = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();

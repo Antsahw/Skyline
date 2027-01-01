@@ -69,7 +69,7 @@ public final class Hud120 {
         var screenBefore = minecraft.screen;
         minecraft.screen = null;
         minecraft.level = clientLevel(player.serverLevel());
-        minecraft.cameraEntity = local;
+        minecraft.cameraEntity = AWAY.getOrDefault(player.getUUID(), local);
         // The client's tick before its frame, as Minecraft.runTick comes before the render:
         // what the player looks at (`hitResult`) and Fabric's client tick events, where
         // overlays about the world find it (Jade's).
@@ -116,6 +116,7 @@ public final class Hud120 {
         } finally {
             if (Graphics120.current() == recording) recording.finish();
             minecraft.level = levelBefore;
+            camera(minecraft, player, local);
             minecraft.cameraEntity = cameraBefore;
             minecraft.screen = screenBefore;
         }
@@ -236,6 +237,17 @@ public final class Hud120 {
             TIMER = new net.minecraft.client.Timer(20f, 0L);
             client.horizon$setTimer(TIMER);
             if (minecraft.gui == null) client.horizon$setGui(gui);
+            // What a mod goes back to once it has drawn into a framebuffer of its own.
+            if (minecraft.getMainRenderTarget() == null) {
+                var target = Allocate.make(com.mojang.blaze3d.pipeline.MainTarget.class);
+                target.width = target.viewWidth = 854;
+                target.height = target.viewHeight = 480;
+                Allocate.put(minecraft, Minecraft.class, com.mojang.blaze3d.pipeline.RenderTarget.class, target);
+            }
+            if (minecraft.getTelemetryManager() == null) {
+                Allocate.put(minecraft, Minecraft.class, net.minecraft.client.telemetry.ClientTelemetryManager.class,
+                        Allocate.make(net.minecraft.client.telemetry.ClientTelemetryManager.class));
+            }
         }
         return gui;
     }
@@ -276,6 +288,14 @@ public final class Hud120 {
         Allocate.put(level, net.minecraft.client.multiplayer.ClientLevel.class, Minecraft.class, Minecraft.getInstance());
         SERVER_LEVELS.put(level, server);
         CLIENT_LEVELS.put(server, level);
+        // Its chunk source, for the mods that keep something of their own on it (GraphLib its graphs); its chunks are the level's.
+        var chunks = Allocate.make(net.minecraft.client.multiplayer.ClientChunkCache.class);
+        Allocate.put(chunks, net.minecraft.client.multiplayer.ClientChunkCache.class, net.minecraft.client.multiplayer.ClientLevel.class, level);
+        Allocate.put(level, net.minecraft.client.multiplayer.ClientLevel.class, net.minecraft.client.multiplayer.ClientChunkCache.class, chunks);
+        part("what mods add to its chunks", () -> Constructed120.run(chunks, level, 12));
+        part("what mods add to it", () -> Constructed120.run(level, data, server.dimension(), server.dimensionTypeRegistration(), 12, 12,
+                (java.util.function.Supplier<net.minecraft.util.profiling.ProfilerFiller>) () -> net.minecraft.util.profiling.InactiveProfiler.INSTANCE,
+                false, server.getSeed()));
         part("telling of its world", () -> Loader120.get().clientLevelMade(level));
         return level;
     }
@@ -325,6 +345,19 @@ public final class Hud120 {
         return at != null && System.nanoTime() - at < 500_000_000L;
     }
 
+    /** The entities the players' cameras are at, those that aren't at their player (a mod's free camera). */
+    private static final java.util.Map<java.util.UUID, net.minecraft.world.entity.Entity> AWAY = new java.util.HashMap<>();
+
+    /** A mod moved the camera off the player or back (Minecraft.setCameraEntity): Horizon flies its own meanwhile. */
+    private static void camera(Minecraft client, ServerPlayer player, net.minecraft.client.player.LocalPlayer local) {
+        var at = client.cameraEntity;
+        boolean away = at != null && at != local && at != client.player;
+        if (away == AWAY.containsKey(player.getUUID())) return;
+        if (away) AWAY.put(player.getUUID(), at);
+        else AWAY.remove(player.getUUID());
+        Mirror120.emit("playerChanged", new Object[] {player.getUUID().toString(), "{\"camera\":" + away + "}"});
+    }
+
     interface Doing {
         void run(Minecraft client) throws Exception;
     }
@@ -345,7 +378,7 @@ public final class Hud120 {
         var screenBefore = minecraft.screen;
         minecraft.screen = null;
         minecraft.level = clientLevel(player.serverLevel());
-        minecraft.cameraEntity = local;
+        minecraft.cameraEntity = AWAY.getOrDefault(player.getUUID(), local);
         try {
             part("crosshair", () -> look(minecraft, player, local, state));
             Render120.client();
@@ -364,6 +397,7 @@ public final class Hud120 {
             });
         } finally {
             minecraft.level = levelBefore;
+            camera(minecraft, player, local);
             minecraft.cameraEntity = cameraBefore;
             minecraft.screen = screenBefore;
         }

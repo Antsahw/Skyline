@@ -68,6 +68,11 @@ final class Events120 {
             String who = listener.getClass().getName();
             if (FAILED.add(what + " " + who)) {
                 Mirror120.log(what + ": " + who + " failed and is skipped from now on in this place: " + e);
+                Throwable cause = e;
+                while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
+                if (cause != e) Mirror120.log("    because of " + cause);
+                int lines = 0;
+                for (StackTraceElement at : cause.getStackTrace()) if (lines++ < 12) Mirror120.log("    at " + at);
             }
         }
     }

@@ -256,6 +256,9 @@ public final class Boot120 implements RemoteRuntime {
     }
 
     private boolean mirrorHooked;
+    /** The lag tool's (Lag120): a call begins, and is over. */
+    private java.util.function.LongSupplier began;
+    private java.util.function.BiConsumer<String, Long> ended;
 
     /**
      * Calls platform120's Mirror120 (the 1.20.1 world as Horizon's) on the game's class loader,
@@ -270,7 +273,12 @@ public final class Boot120 implements RemoteRuntime {
             if (!mirrorHooked) {
                 java.util.function.BiFunction<String, Object[], Object[]> call = Host::call;
                 java.util.function.BiConsumer<String, Object[]> event = Host::event;
-                mirror.getField("call").set(null, call);
+                Class<?> lag = Class.forName("dev.horizonlab.platform120.Lag120", true, game);
+                mirror.getField("call").set(null, lag.getMethod("asking", java.util.function.BiFunction.class).invoke(null, call));
+                began = (java.util.function.LongSupplier) lag.getField("BEGAN").get(null);
+                @SuppressWarnings("unchecked")
+                var over = (java.util.function.BiConsumer<String, Long>) lag.getField("ENDED").get(null);
+                ended = over;
                 java.util.function.BiFunction<String, Object[], Object[]> aside = Host::aside;
                 mirror.getField("aside").set(null, aside);
                 java.util.function.BooleanSupplier here = Host::here;
@@ -283,7 +291,12 @@ public final class Boot120 implements RemoteRuntime {
                     Object[] converted = new Object[args.length];
                     Class<?>[] types = m.getParameterTypes();
                     for (int i = 0; i < args.length; i++) converted[i] = convert(args[i], types[i]);
-                    return (Object[]) m.invoke(null, converted);
+                    long since = began.getAsLong();
+                    try {
+                        return (Object[]) m.invoke(null, converted);
+                    } finally {
+                        ended.accept(method, since);
+                    }
                 }
             }
             throw new UnsupportedOperationException("Mirror120." + method + "/" + args.length);

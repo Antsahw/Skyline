@@ -136,7 +136,7 @@ final class Render120 {
 
         // Block entity renderers (phase 7b): a cutting board's item, a skillet's food. They draw
         // items through an ItemRenderer over the client's baked item models (Models120).
-        var itemColors = net.minecraft.client.color.item.ItemColors.createDefault(client.getBlockColors());
+        var itemColors = Tints120.itemColors(client);
         var holder = new net.minecraft.client.renderer.entity.ItemRenderer[1];
         blockDispatcher = new net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher(
                 client.font, models, () -> blocks, () -> holder[0], () -> dispatcher);
@@ -406,11 +406,13 @@ final class Render120 {
             // The client's copy, as a client draws it; what it asks the level for are copies too.
             var shown = ClientBlockEntities120.of(d.entity, d.data);
             Mirror120.half(true);
+            long began = Lag120.on ? System.nanoTime() : 0;
             String json;
             try {
                 json = blockMeshes(level, renderer, shown, d.drawn);
             } finally {
                 Mirror120.half(false);
+                if (began != 0) Lag120.spent("draw", String.valueOf(BuiltInRegistries.BLOCK.getKey(d.entity.getBlockState().getBlock())), began);
             }
             String before = d.drawn.json;
             d.drawn.json = json == null || json.equals("[]") ? "" : json;
