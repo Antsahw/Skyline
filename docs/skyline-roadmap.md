@@ -9,16 +9,23 @@
       with twice as much (`heap.rs`).
 - [ ] **What 1.21.1 has and 1.20.1 doesn't** (begun 2027-01-01). Done, the same on Forge and Fabric as on NeoForge 1.21.1:
       machines see and push the players (fans), blocks let one player through (crushing wheels), only changed machines are drawn
-      again, blocks known between calls, changes told now and then: 1,200 Create shafts took 19 ms a tick, now 7. Left: shapes that
-      hang on the block entity, items held in use, the loader's events (damage, mining speed), mods' particles, the free camera,
-      the lag tool. Tests in `scratch-keep/`: `create_moves.py`, `create_tps.py`, `create_still.py`, `create_keep.py`.
+      again, blocks known between calls, changes told now and then: 1,200 Create shafts took 19 ms a tick, now 7. Then the loader's
+      events (damage, mining speed, 32 kinds: 29 heard on Forge with `told.py`), loot modifiers, the mods' own particles, and the
+      blocks and items 26.3 renamed (`short_grass` is `grass` to them). Left: the same events tried on Fabric 1.20.1 (they only
+      compile), the crafting event, the particles seen on a screen, shapes that hang on the block entity, items held in use, the
+      free camera, the lag tool. Tests in `scratch-keep/`: `create_moves.py`, `create_tps.py`, `create_still.py`, `create_keep.py`.
 - [ ] **Parallel Tick** is in the game's settings again (Performance), off by default. It is right (`HORIZON_PARALLEL_TICK=verify`,
-      `scratch-keep/par.py`) and does little: nothing with 400 animals, a tenth with 900 dropped items. What would: the mobs' own
-      ticks side by side (`upstream-parallel-mobs`), which was written for another shape of the code and has to be fitted to ours.
-- [ ] **Upstream, without its 26.4**: 84 commits taken 2027-01-01 (speed, memory, shader API), those that fit our 26.3 as they are.
+      `scratch-keep/par.py`) and does little: nothing with 400 animals, a tenth with 900 dropped items.
+- [x] **Mobs' own ticks side by side: measured, left out** (2027-01-01, `scratch-keep/crowd.py`). On one thread 3,000 cows take
+      22 ms, 1,500 zombies 10, 1,000 villagers 14: a world has to hold thousands before it would help. The code
+      (`creatures/mob_islands.rs`, feature `upstream-parallel-mobs`) compiles and nothing calls it.
+- [ ] **Upstream, without its 26.4**: 84 commits taken 2027-01-01 (speed, memory, shader API) as they are, 15 shader ones fitted by hand.
       `scratch-keep/fits.py` and `chain.py` say what fits, `is264.py` what may carry 26.4 in, `picks.sh` and `shake.py` put them on a
       branch and take out what doesn't compile. Left out on purpose: idle hoppers that sleep (#24869: the mods' machines wake none),
-      changes to how worlds are saved. By hand: some 30 shader API commits that build on each other, from #25472 on.
+      changes to how worlds are saved. Shader commits left out because they build on
+      code we lack: #29538 (flat indices shrink), Clear View, the pack authors' vertex hooks, the loading screen. Eight of the
+      renderer's tests fail with and without the picks: two of made HDR frames, three of ray tracing, unused language keys, the emote
+      key's move, the forced ring.
 
 Written 2026-12-24, after Create 1.21.1's trains, contraptions and machines worked in the game.
 Hours are agent time, builds and test runs included, estimated from that round. In order: what loses
