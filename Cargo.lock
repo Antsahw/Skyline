@@ -3555,9 +3555,8 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "toml",
- "zip 9.9.0",
  "unicode-ident",
- "zip",
+ "zip 9.9.0",
 ]
 
 [[package]]
@@ -3568,9 +3567,8 @@ dependencies = [
  "horizon-core",
  "naga",
  "png",
- "zip 9.9.0",
  "spirv",
- "zip",
+ "zip 9.9.0",
 ]
 
 [[package]]

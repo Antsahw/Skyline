@@ -1310,7 +1310,7 @@ mod tests {
             assert!(!tracker.waiting_for_batch(&lods));
             lods.visible(DVec3::ZERO, &view, now + FADE / 2, &mut drawn);
             assert_eq!(drawn.len(), 1);
-            assert_eq!(*lods.listed(&drawn[0]).mesh, 2);
+            assert_eq!(*lods[&drawn[0].key].mesh, 2);
             assert_eq!(drawn[0].fade, 0);
             assert_eq!(drawn[0].old, keep);
             assert_tracker_matches(&tracker, &lods);

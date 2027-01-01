@@ -516,6 +516,29 @@ file = "post.wgsl"
     }
 }
 
+fn post_manifest(id: &str, name: &str) -> String {
+    format!(
+        r#"
+schema = 1
+id = "{id}"
+name = "{name}"
+version = "1"
+api = "0.2"
+[[post]]
+file = "post.wgsl"
+"#
+    )
+}
+
+fn compose_post(manifest: &str, post: &str) -> String {
+    let files = [(MANIFEST, manifest), ("post.wgsl", post)]
+        .map(|(k, v)| (k.to_owned(), v.as_bytes().to_vec()))
+        .into();
+    let pack = Pack::from_files(files).unwrap();
+    check(&pack).unwrap();
+    horizon_shader_api::compose(&pack, StageKind::Post, "post.wgsl").text
+}
+
 #[test]
 fn held_light_does_not_require_item_ids_or_dynamic_lights() {
     let manifest = post_manifest("hands", "Hands");

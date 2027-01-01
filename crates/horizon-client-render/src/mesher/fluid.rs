@@ -714,6 +714,7 @@ mod tests {
                     },
                     &pad,
                     || 0x3F76E4,
+                    None,
                     &mut mesh,
                     [x, 0, 0],
                 );
